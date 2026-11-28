@@ -291,16 +291,19 @@ Read-only like `list`: no lock, nothing created. Reason: one verb in the existin
 `MaxMergeTextBytes` (262144) equals `SyncValidation.maxRecordBytes`, so a maximum merge gives a record the push blocks as `too-large`
 (a `swap` can do the same with a long local loser). A fixed lower cap cannot be proven safe (the writer escapes `"` and `\` to two bytes
 and the record's other fields vary), so the rule checks the record itself, in `SetConflictText` (the one place both `swap` and `merge`
-write a text, `ReviewService.Conflicts.cs:260-300`): after the fresh stamp is issued (`:294`), the row's **parsed** base (`ParsedRecord`:
-`ConflictFacts` carries `parsed.Parsed` instead of only its `Record`, so the unknown content and the stored tier stay in) is patched with
-`RecordPatcher.Patch` (the content group: the chosen text, the fresh content stamp, the entry's current type, project and scope; the tags
-group: the entry's current tags) and `SyncValidation.checkWritable(result.Record, result.Bytes.Length)` is run on what the patcher returns
-(no separate `RecordWriter.Write`). This is the push's own patch of the record after a complete pull, whose bytes it validates the same
-way (`GitSyncPusher.Plan.cs:230, 262`). `TooLarge` refuses with the existing `bad-merge-text`
+write a text, `ReviewService.Conflicts.cs:260-300`): after the fresh stamp is issued (`:294`), the record the push would write is built **with the push's own code**: `SyncPush.planChanged`
+over the row's parsed base (`ParsedRecord`: `ConflictFacts` carries `parsed.Parsed` instead of only its `Record`, so the unknown content
+and the stored tier stay in), the entry as it stands after `ApplyText` (the scan's local view) and the row's stamps with the fresh content
+stamp (`GroupStamps(fresh, row.StickyStamp, row.TierStamp)`), so the source change and any pending pin or tier stamp are in it too; the plan
+is mapped to a `RecordPatch` by the pusher's `ToPatch` (non-repush branch), which moves unchanged into an internal helper
+`PushPatch.cs` (it names neither the cycle nor the pusher, D9) that the pusher and the answer both call, and applied by
+`RecordPatcher.Patch`; `SyncValidation.checkWritable(result.Record, result.Bytes.Length)` runs on what the patcher returns (the push's
+check at `GitSyncPusher.Plan.cs:271-275`, no separate `RecordWriter.Write`). `TooLarge` refuses with the existing `bad-merge-text`
 (`the chosen text would make the memory's record <n> bytes, over the 262144-byte limit; nothing changed`), exit 1, rolled back with the
-stamp. A patch failure (`MissingTierStamp`, `NotEncodable`) is `failed`, nothing changed. The 262144-byte pre-check and the CLI's
+stamp. A patch failure (`MissingTierStamp`, `NotEncodable`) is `failed`, nothing changed. A row flagged for a repush after a reset is outside the
+guarantee (the push then writes the base's groups). The 262144-byte pre-check and the CLI's
 `MaxTextFileBytes` stay as cheap early limits. Other blocks (tag count, a token: Part 1) are not this check's to judge. The guarantee is
-exactly: an accepted text is never blocked as `too-large` by the next push while the memory's tags, project, scope, pin and tier are unchanged (a
+exactly: an accepted text is never blocked as `too-large` by the next push while the memory's tags, project, scope, source, pin and tier are unchanged (a
 later pin or tier move adds stamps and is an ordinary edit under the push's own limit).
 
 ### D12. Ctrl-C
@@ -373,7 +376,8 @@ text.
 - **Cancel scope** (`CancelKeyScopeTests.cs`, Cli): the handler stays subscribed until the awaited run ends and is removed after it, also
   when the run throws; the handler the scope gives out cancels the token on the first call and keeps the process; a second call ends it.
 - **Caller** (`GitSyncCycleCallerTests.cs`): D9's assertions, plus a planted-name check of the matcher on an in-memory list.
-- **Merge and swap size** (`ReviewServiceConflictTests.cs`): a merged and a swapped text just under the computed limit are accepted and a
+- **Pusher** (existing `GitSyncPusher*Tests`, unchanged): the move of `ToPatch` changes no byte it writes.
+- **Merge and swap size** (`ReviewServiceConflictTests.cs`): a pending unpin, a pending tier move and a changed source count in the size; a merged and a swapped text just under the computed limit are accepted and a
   text one byte over, or made over by `"` escapes, is `bad-merge-text` with nothing changed (stamp and item rolled back); a patch failure is `failed`.
 - **Server** (`tests/TotalRecall.Server.Tests/StatusHandlerTests.cs`): `storage` echoes the option; `sync` is literal null without a
   reader; with a reader it carries every field; a throwing reader gives `error` and the tool succeeds; a composition test that git mode
@@ -420,6 +424,8 @@ About 2.5k lines: Core (renderers, exit codes, text helpers) 250 plus 250 of tes
 
 - A `Failed` cycle carries no summary, so `sync now` reports the failure and the waiting counts but not what the apply did before it.
 - An embedder that cannot load makes pulled entries fail until it can; the failures are counted, not explained per entry.
+- A never-joined machine whose database has a pending write-ahead log (or cannot be opened read-only) skips the early check (D1 step 5), so the sync
+  directory, the lock and the migration happen before the cycle refuses it with `not-joined`.
 - A clock warning is only ever added to (`SyncScan.fs:184`): status shows it until the person edits `_meta` by hand; clearing it is later work.
 - A `sync leave` that finishes between the mode check (D1 step 2) and the cycle's lock still lets one cycle run: `leave` writes only the mode
   and the cycle reads none. The window is the preflight; the next `sync now` refuses.
@@ -435,7 +441,7 @@ None.
 - [ ] Given a second machine on the same repository, when both run `sync now`, then each ends with the other's memories and no duplicate.
 - [ ] Given a pull that holds a deletion (guard or unproven), when `sync now` ends, then it exits 3 and says how many deletions wait; after the deletion is answered and `sync now` runs again, it exits 0.
 - [ ] Given a repository whose manifest has a newer format, when `sync now` runs, then it exits 4 with "update total-recall", nothing is applied or pushed, no memory changes, the repository is unchanged and the last success is kept.
-- [ ] Given a machine that never joined, has no remote or no database, or whose repository was recreated, when `sync now` runs, then it exits 5, and where nothing was joined it creates, migrates and locks nothing.
+- [ ] Given a machine that never joined, has no remote or no database, or whose repository was recreated, when `sync now` runs, then it exits 5, and where nothing was joined (and the database has no pending write-ahead log) it creates, migrates and locks nothing.
 - [ ] Given `storage.mode` is not `git` (also after `sync leave`), when `sync now` runs, then it refuses with `wrong-mode`, exits 1 and creates or locks nothing.
 - [ ] Given another process holds the sync lock, when `sync now` runs, then it exits 1 with `busy` and records nothing.
 - [ ] Given a public GitHub repository, when `sync now` runs, then it refuses with `public-repo` before any cycle.
