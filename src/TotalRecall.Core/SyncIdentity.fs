@@ -96,6 +96,13 @@ let reasonText (reason: NotJoinedReason) : string =
     | DataDirectoryMoved -> "this data directory moved or was copied: run `total-recall sync join`"
     | RepositoryReplaced -> "the sync repository was recreated (a different repo id): run `total-recall sync join`"
 
+/// Whether a reason is (ordinal) the `reasonText` of one of the five reasons, so `sync now` can map a cycle refusal
+/// that carries one to `not-joined` without parsing free text. Null-safe.
+let isNotJoinedReason (reason: string) : bool =
+    not (isNull reason)
+    && [ NotConfigured; NeverJoined; RemoteChanged; DataDirectoryMoved; RepositoryReplaced ]
+       |> List.exists (fun r -> String.Equals(reasonText r, reason, StringComparison.Ordinal))
+
 /// `SHA-256("total-recall/host/v1\n" + osMachineId + "\n" + canonicalPath)`, the first 32 lowercase hex digits.
 /// `osMachineId` is the operating system's machine id, or the empty text when there is none. Never the hostname.
 let hostFingerprint (osMachineId: string) (canonicalPath: string) : string =

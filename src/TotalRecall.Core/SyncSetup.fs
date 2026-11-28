@@ -58,6 +58,10 @@ type Refusal =
     | UnknownLoser
     /// Answering a conflict item with merged text: the text cannot be used (empty, too long, or it does not survive sanitising unchanged).
     | BadMergeText
+    /// `sync now` (#166): this machine has not joined the configured repository, or has no remote or no database.
+    | NotJoined
+    /// `sync now`: the person stopped the run.
+    | Cancelled
 
 let refusalName (r: Refusal) : string =
     match r with
@@ -92,6 +96,8 @@ let refusalName (r: Refusal) : string =
     | NoConflictItem -> "no-conflict-item"
     | UnknownLoser -> "unknown-loser"
     | BadMergeText -> "bad-merge-text"
+    | NotJoined -> "not-joined"
+    | Cancelled -> "cancelled"
 
 // ---------------------------------------------------------------------------
 // storage mode

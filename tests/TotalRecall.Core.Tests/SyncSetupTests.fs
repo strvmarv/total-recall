@@ -9,7 +9,7 @@ let private allRefusals =
     [ NoGit; GitTooOld; WrongMode; BadRemote; BadBranch; PublicRepo; RepoExists; NotEmpty; NothingToJoin; NotASyncRepo
       InvalidManifest; FormatTooNew; HostUnverified; Busy; NeedsAuth; Unreachable; Failed; NotBlocked; UnknownEntry
       UnreadableEntry; ChangedSinceBlocked; NoHeldItem; StaleItem; EditedLocally; ShownHashRequired; NoPinItem; OverPinCap; UnshowableText
-      NoConflictItem; UnknownLoser; BadMergeText ]
+      NoConflictItem; UnknownLoser; BadMergeText; NotJoined; Cancelled ]
 
 [<Tests>]
 let refusalTests =
@@ -25,7 +25,7 @@ let refusalTests =
                   "nothing-to-join"; "not-a-sync-repo"; "invalid-manifest"; "format-too-new"; "host-unverified"; "busy"
                   "needs-auth"; "unreachable"; "failed"; "not-blocked"; "unknown-entry"; "unreadable-entry"
                   "changed-since-blocked"; "no-held-item"; "stale-item"; "edited-locally"; "shown-hash-required"; "no-pin-item"; "over-pin-cap"; "unshowable-text"
-                  "no-conflict-item"; "unknown-loser"; "bad-merge-text" ]
+                  "no-conflict-item"; "unknown-loser"; "bad-merge-text"; "not-joined"; "cancelled" ]
                 "names"
 
         testCase "effectiveMode reduces like the server does and keeps the text as written" <| fun _ ->

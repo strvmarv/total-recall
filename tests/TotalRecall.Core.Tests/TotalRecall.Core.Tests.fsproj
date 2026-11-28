@@ -35,6 +35,7 @@
     <Compile Include="SyncAliasTests.fs" />
     <Compile Include="SyncPushTests.fs" />
     <Compile Include="SyncCycleTests.fs" />
+    <Compile Include="SyncReportTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

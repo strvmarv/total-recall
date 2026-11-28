@@ -107,3 +107,14 @@ let tests =
             Expect.notEqual a (hostFingerprint "m" "/b/db") "path"
             Expect.notEqual (hostFingerprint "" "/a/db") a "empty id"
     ]
+
+[<Tests>]
+let notJoinedReasonTests =
+    testList "SyncIdentity.isNotJoinedReason" [
+        testCase "every reason text is recognised" <| fun _ ->
+            for r in [ NotConfigured; NeverJoined; RemoteChanged; DataDirectoryMoved; RepositoryReplaced ] do
+                Expect.isTrue (isNotJoinedReason (reasonText r)) (sprintf "%A" r)
+        testCase "other texts are not" <| fun _ ->
+            for t in [ ""; null; TotalRecall.Core.SyncCycle.newerFormatReason 2; reasonText NeverJoined + "." ] do
+                Expect.isFalse (isNotJoinedReason t) (sprintf "%A" t)
+    ]
