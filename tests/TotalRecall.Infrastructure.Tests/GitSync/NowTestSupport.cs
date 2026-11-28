@@ -1,0 +1,127 @@
+using TotalRecall.Core;
+using TotalRecall.Infrastructure.Embedding;
+using TotalRecall.Infrastructure.GitSync;
+using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Tests.TestSupport;
+
+namespace TotalRecall.Infrastructure.Tests.GitSync;
+
+/// <summary>
+/// One machine for the <see cref="SyncNowService"/> tests (milestone 1b-iii part 6): a <see cref="SetupRig"/> over a bare
+/// remote that several rigs may share (give each a different <see cref="Seed"/> so their machine ids differ), with
+/// <c>init</c>/<c>join</c> through the setup service, the review environment the service takes, and small helpers over
+/// the database file. Only the rig that made the remote disposes it.
+/// </summary>
+internal class NowRig : IDisposable
+{
+    private readonly bool _ownsRemote;
+
+    public SetupRig Rig { get; } = new();
+    public BareRemote Remote { get; }
+
+    /// <param name="sharedRemote">Another rig's remote; none: an empty remote of this rig's own.</param>
+    public NowRig(BareRemote? sharedRemote = null)
+    {
+        _ownsRemote = sharedRemote is null;
+        Remote = sharedRemote ?? BareRemote.Create(commits: 0);
+    }
+
+    /// <summary>Makes the injected random bytes (and so the machine id <c>init</c>/<c>join</c> pick) differ from another rig's.</summary>
+    public int Seed { set => Rig.Seed = value; }
+
+    public string DbPath => Rig.DbPath;
+
+    /// <summary>The configured remote, or the bare remote's address when none is configured.</summary>
+    private string ConfiguredRemote =>
+        Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(Rig.Settings.Remote) ? Rig.Settings.Remote.Value : Remote.Url;
+
+    private GitSyncPaths Paths => GitSyncPaths.For(DbPath, ConfiguredRemote, Rig.Env().CaseInsensitive);
+
+    public string ClonePath => Paths.CloneDirectory;
+
+    public string LockPath => Paths.LockPath;
+
+    /// <summary>Starts the sync repository on the remote and puts the rig in git mode on it.</summary>
+    public async Task InitAsync()
+    {
+        var result = await Rig.Service().InitAsync(Remote.Url, null);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"init failed: {result.Refusal} {result.RefusalText}");
+        GitMode();
+    }
+
+    /// <summary>Joins the remote another rig started and puts the rig in git mode on it.</summary>
+    public async Task JoinAsync()
+    {
+        var result = await Rig.Service().JoinAsync(Remote.Url, null);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"join failed: {result.Refusal} {result.RefusalText}");
+        GitMode();
+    }
+
+    private void GitMode()
+    {
+        Rig.Mode = "git";
+        Rig.Settings = GuardSettings.For(Remote.Url);
+    }
+
+    public ReviewEnvironment Env(IEmbedder? embedder = null, int hotMax = 0) =>
+        new(Rig.Env(), () => embedder ?? new FakeEmbedder(), hotMax, 500);
+
+    public Task<SetupResult> Now(CancellationToken ct = default, Action<SyncNowService>? configure = null)
+    {
+        var service = new SyncNowService(Env());
+        configure?.Invoke(service);
+        return service.RunAsync(ct);
+    }
+
+    /// <summary>Adds a memory through a borrowed store over the migrated database file (warm unless told).</summary>
+    public void Insert(string id, string text, Tier? tier = null)
+    {
+        using var conn = SyncDb.OpenMigrated(DbPath);
+        new SqliteStore(conn).Insert(tier ?? Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: text, Id: id));
+    }
+
+    public bool Has(string id)
+    {
+        using var conn = SyncDb.OpenMigrated(DbPath);
+        var store = new SqliteStore(conn);
+        return new[] { Tier.Hot, Tier.Warm, Tier.Cold }.Any(t => store.Get(t, ContentType.Memory, id) is not null);
+    }
+
+    public string? Meta(string key)
+    {
+        using var conn = SyncDb.OpenMigrated(DbPath);
+        return SyncDb.Meta(conn, key);
+    }
+
+    /// <summary>
+    /// The four identity keys of a joined machine, as <see cref="PullRig.Join"/> sets them, through a borrowed store and
+    /// with no network call: the remote, a repository id, the host fingerprint (<paramref name="host"/>, or this rig's
+    /// fingerprint as it is with the machine id found, computed apart from <see cref="SetupRig.Host"/>, whose value is
+    /// computed once, so a test may still make that one fail) and a machine id.
+    /// </summary>
+    public void SeedJoinedIdentity(string remote, string? host = null)
+    {
+        using var conn = SyncDb.OpenMigrated(DbPath);
+        var store = new SqliteStore(conn);
+        host ??= new HostIdentity(() => new MachineIdResult(MachineIdKind.Found, Rig.MachineIdText), DbPath, Rig.CaseInsensitive).Fingerprint!;
+        store.SetMeta(SyncIdentity.MetaKeys.Remote, remote);
+        store.SetMeta(SyncIdentity.MetaKeys.RepoId, PullRig.RepoId);
+        store.SetMeta(SyncIdentity.MetaKeys.Host, host);
+        store.SetMeta(SyncIdentity.MetaKeys.Machine, PullRig.MachineId);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Rig.Dispose();
+        }
+        finally
+        {
+            if (_ownsRemote)
+                Remote.Dispose();
+        }
+    }
+}

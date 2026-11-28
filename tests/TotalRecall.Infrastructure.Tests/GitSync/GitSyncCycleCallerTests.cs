@@ -3,13 +3,36 @@ using Xunit;
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
 /// <summary>
-/// Milestone 1b-i-4, AC 17: nothing but the cycle and its tests calls the cycle, and nothing but the cycle (and the
-/// pusher's own files) names the pusher. The cycle runs the push, so until the secret scan of 1b-iii has merged it
-/// must have no caller. A source scan over the code files, in the style of <c>StaleLineageReferenceTests</c>; the
-/// contributor guides are markdown and are not scanned.
+/// Milestone 1b-i-4, AC 17, tightened by milestone 1b-iii part 6 (D9): the cycle is named only by its own four files
+/// and its one caller, the sync now service; the pusher only by its own five files and the cycle's push step. The
+/// allow-lists are exact repository-relative paths, so a new file whose name merely starts with the class name (a
+/// <c>GitSyncCycleFactory.cs</c>) is an offender. A source scan over the code files, in the style of
+/// <c>StaleLineageReferenceTests</c>; the contributor guides are markdown and are not scanned.
 /// </summary>
 public sealed class GitSyncCycleCallerTests
 {
+    private const string Dir = "src/TotalRecall.Infrastructure/GitSync/";
+
+    private static readonly string[] CycleFiles =
+    [
+        Dir + "GitSyncCycle.cs",
+        Dir + "GitSyncCycle.Attempt.cs",
+        Dir + "GitSyncCycle.Clone.cs",
+        Dir + "GitSyncCycle.Push.cs",
+    ];
+
+    private const string CycleCaller = Dir + "SyncNowService.cs";
+
+    private static readonly string[] PusherFiles =
+    [
+        Dir + "GitSyncPusher.cs",
+        Dir + "GitSyncPusher.Finalize.cs",
+        Dir + "GitSyncPusher.Plan.cs",
+        Dir + "GitSyncPusher.Prepare.cs",
+        Dir + "GitSyncPusher.Write.cs",
+        Dir + "GitSyncCycle.Push.cs",
+    ];
+
     private static readonly string[] SkippedDirectories = ["bin", "obj"];
 
     private static IEnumerable<(string FullPath, string Relative)> SourceFiles()
@@ -29,30 +52,60 @@ public sealed class GitSyncCycleCallerTests
         }
     }
 
-    private static List<string> FilesNaming(string word) =>
-        [.. SourceFiles().Where(f => File.ReadAllText(f.FullPath).Contains(word, StringComparison.Ordinal)).Select(f => f.Relative)];
+    private static List<(string Relative, string Text)> ReadSources() =>
+        [.. SourceFiles().Select(f => (f.Relative, File.ReadAllText(f.FullPath)))];
+
+    /// <summary>The files that name <paramref name="word"/> (ordinal) and are not in <paramref name="allowed"/> (exact paths), sorted.</summary>
+    internal static List<string> Offenders(IEnumerable<(string Relative, string Text)> files, string word, IReadOnlySet<string> allowed) =>
+        [.. files
+            .Where(f => f.Text.Contains(word, StringComparison.Ordinal) && !allowed.Contains(f.Relative))
+            .Select(f => f.Relative)
+            .Order(StringComparer.Ordinal)];
+
+    private static void AssertExists(string relative) =>
+        Assert.True(File.Exists(Path.Combine(FindRepoRoot(), relative)), $"listed file {relative} does not exist");
 
     [Fact]
-    public void NothingOutsideTheCycleNamesTheCycle()
+    public void NothingOutsideTheCycleAndItsOneCallerNamesTheCycle()
     {
-        Assert.NotEmpty(SourceFiles());
-        var offenders = FilesNaming("GitSyncCycle").Where(f => !Path.GetFileName(f).StartsWith("GitSyncCycle", StringComparison.Ordinal)).ToList();
-        Assert.True(offenders.Count == 0, "code outside GitSyncCycle*.cs names the cycle:\n  " + string.Join("\n  ", offenders));
-        Assert.NotEmpty(FilesNaming("GitSyncCycle")); // the scan sees the cycle's own files, so it proves something
+        var sources = ReadSources();
+        Assert.NotEmpty(sources);
+        foreach (var file in CycleFiles.Append(CycleCaller))
+            AssertExists(file);
+
+        var allowed = new HashSet<string>(CycleFiles.Append(CycleCaller), StringComparer.Ordinal);
+        var offenders = Offenders(sources, "GitSyncCycle", allowed);
+        Assert.True(offenders.Count == 0, "code outside the cycle and its one caller names the cycle:\n  " + string.Join("\n  ", offenders));
+
+        var caller = sources.Single(f => f.Relative == CycleCaller);
+        Assert.Contains("GitSyncCycle", caller.Text, StringComparison.Ordinal);
+        var nonCycleNaming = Offenders(sources, "GitSyncCycle", new HashSet<string>(CycleFiles, StringComparer.Ordinal));
+        Assert.Equal([CycleCaller], nonCycleNaming);
     }
 
     [Fact]
-    public void NothingButTheCycleAndThePushersOwnFilesNamesThePusher()
+    public void NothingButThePushersFilesAndTheCyclePushNamesThePusher()
     {
-        var offenders = FilesNaming("GitSyncPusher")
-            .Where(f =>
-            {
-                var name = Path.GetFileName(f);
-                return !name.StartsWith("GitSyncPusher", StringComparison.Ordinal) && !name.StartsWith("GitSyncCycle", StringComparison.Ordinal);
-            })
-            .ToList();
-        Assert.True(offenders.Count == 0, "code outside the pusher and the cycle names the pusher:\n  " + string.Join("\n  ", offenders));
-        Assert.Contains(FilesNaming("GitSyncPusher"), f => Path.GetFileName(f).StartsWith("GitSyncCycle", StringComparison.Ordinal));
+        var sources = ReadSources();
+        foreach (var file in PusherFiles)
+            AssertExists(file);
+
+        var offenders = Offenders(sources, "GitSyncPusher", new HashSet<string>(PusherFiles, StringComparer.Ordinal));
+        Assert.True(offenders.Count == 0, "code outside the pusher and the cycle's push names the pusher:\n  " + string.Join("\n  ", offenders));
+        Assert.Contains("GitSyncPusher", sources.Single(f => f.Relative == Dir + "GitSyncCycle.Push.cs").Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheMatcher_FindsAPlantedName()
+    {
+        var files = new[]
+        {
+            (Dir + "GitSyncCycleFactory.cs", "internal static class F { public static object Make() => typeof(GitSyncCycle); }"),
+            (Dir + "Other.cs", "internal static class O { }"),
+        };
+        var allowed = new HashSet<string>(CycleFiles.Append(CycleCaller), StringComparer.Ordinal);
+
+        Assert.Equal([Dir + "GitSyncCycleFactory.cs"], Offenders(files, "GitSyncCycle", allowed));
     }
 
     // Throws instead of returning null: a guard that cannot find the repository must fail, not skip.
