@@ -58,9 +58,9 @@ public sealed class ReviewServiceConflictTests : IDisposable
 
     private static string StampText(SyncStamp.Stamp stamp) => SyncStamp.StampModule.format(stamp);
 
-    private static SyncRecordModule.SyncRecord Rec(string text, int minute, Tier? tier = null, string id = Id) =>
-        ApplyRig.Rec(id, text, tier: tier, tags: ["a", "b"], project: "o/r", scope: "s", source: SourceTool.ClaudeCode, minute: minute,
-            writtenBy: Other);
+    private static SyncRecordModule.SyncRecord Rec(string text, int minute, Tier? tier = null, string id = Id, bool noSource = false) =>
+        ApplyRig.Rec(id, text, tier: tier, tags: ["a", "b"], project: "o/r", scope: "s", source: noSource ? null : SourceTool.ClaudeCode,
+            minute: minute, writtenBy: Other);
 
     private GitSyncRow Row(ApplyRig? rig = null) => (rig ?? _rig).Scan.Rows()[Id];
 
@@ -108,16 +108,25 @@ public sealed class ReviewServiceConflictTests : IDisposable
     }
 
     /// <summary>A synced memory (base at minute 10) edited here at <paramref name="editAt"/>, then the record's edit at minute 20 pulled.</summary>
-    private static SyncRecordModule.SyncRecord Conflict(ApplyRig r, string localText, long editAt, string theirText = "Their edit.", Tier? tier = null)
+    private static SyncRecordModule.SyncRecord Conflict(
+        ApplyRig r, string localText, long editAt, string theirText = "Their edit.", Tier? tier = null, bool noSource = false)
     {
-        Is<EntryResult.Carried>(r.Apply(Rec("Use bun, not npm.", 10, tier)));
+        Is<EntryResult.Carried>(r.Apply(Rec("Use bun, not npm.", 10, tier, noSource: noSource)));
         r.Now = editAt;
         Edit(r, localText);
         Assert.NotNull(r.Scan.Rows()[Id].ContentStamp);
-        var record = Rec(theirText, 20, tier);
+        var record = Rec(theirText, 20, tier, noSource: noSource);
         Is<EntryResult.Carried>(r.Apply(record));
         Assert.NotNull(GitSyncReviews.ReadConflictItem(r.Scan.Connection, Id));
         return record;
+    }
+
+    /// <summary>The <c>n</c> of a <c>bad-merge-text</c> refusal's <c>record n bytes</c>, less the <paramref name="textBytes"/> of the refused text.</summary>
+    private static int Overhead(SetupResult result, int textBytes)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(result.RefusalText ?? "", @"the memory's record (\d+) bytes, over the 262144-byte limit");
+        Assert.True(match.Success, result.RefusalText);
+        return int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) - textBytes;
     }
 
     /// <summary>FC4: the local text <c>Local edit.</c> kept with its pending stamp, the record's <c>Their edit.</c> a remote loser.</summary>
@@ -357,6 +366,154 @@ public sealed class ReviewServiceConflictTests : IDisposable
         Assert.Equal(0, (await Service().SwapAsync(Id, shown, 2)).ExitCode);
         Assert.Equal("Local edit.", Text());
         Assert.Null(Item());
+    }
+
+    // ---- the record limit (D11) ----
+
+    [Fact]
+    public async Task AMergedTextAtTheComputedLimit_IsAccepted_AndOneByteOverIsBadMergeText()
+    {
+        var shown = Fc4();
+        var before = NonReview();
+        var item = Item();
+
+        var probe = await Service().MergeAsync(Id, shown, new string('y', 262144));
+        AssertRefused(probe, SyncSetup.Refusal.BadMergeText);
+        Assert.EndsWith("over the 262144-byte limit; nothing changed", probe.RefusalText);
+        Assert.Equal(before, NonReview());
+        Assert.Equal(item, Item());
+        var o = Overhead(probe, 262144);
+        Assert.True(o > 0);
+
+        var over = await Service().MergeAsync(Id, shown, new string('y', 262144 - o + 1));
+        AssertRefused(over, SyncSetup.Refusal.BadMergeText);
+        Assert.Contains("262145 bytes", over.RefusalText);
+        Assert.Equal(before, NonReview());
+        Assert.Equal(item, Item());
+
+        var text = new string('y', 262144 - o);
+        var accepted = await Service().MergeAsync(Id, shown, text);
+        Assert.Equal(0, accepted.ExitCode);
+        Assert.Equal(text, Text());
+        Assert.Null(Item());
+    }
+
+    [Fact]
+    public async Task QuoteEscapes_MakeAMergedTextOver_AndItIsBadMergeText()
+    {
+        var shown = Fc4();
+        var before = NonReview();
+        var item = Item();
+        var stamp = Row().ContentStamp;
+
+        var result = await Service().MergeAsync(Id, shown, new string('"', 140000));
+
+        AssertRefused(result, SyncSetup.Refusal.BadMergeText);
+        Assert.Contains("over the 262144-byte limit", result.RefusalText);
+        Assert.Equal(before, NonReview());
+        Assert.Equal(item, Item());
+        Assert.Equal(stamp, Row().ContentStamp);
+    }
+
+    [Fact]
+    public async Task ASwapOfALongLocalLoser_OverTheRecordLimit_IsBadMergeText()
+    {
+        Fc4();
+        var item = Item()!;
+        var stamp = GitSyncReviews.ReadConflictLosers(item.PayloadJson).Single().Stamp;
+        var longText = new string('l', 262000);
+        var shown = Shown("Local edit.", longText);
+        // the item as a pull leaves one with a long local loser, written by plain SQL
+        GitSyncReviews.UpsertConflictItem(
+            _rig.Scan.Connection,
+            item with
+            {
+                RecordHash = shown,
+                PayloadJson = GitSyncReviews.ConflictPayload([new SyncConflict.Loser(SyncMerge.Side.Local, longText, stamp, ThisMachine)]),
+            },
+            keepArrivedAt: true);
+        var before = _rig.Full();
+
+        var result = await Service().SwapAsync(Id, shown, null);
+
+        AssertRefused(result, SyncSetup.Refusal.BadMergeText);
+        Assert.Contains("over the 262144-byte limit", result.RefusalText);
+        Assert.Equal(before, _rig.Full());
+    }
+
+    /// <summary>
+    /// The record the answer checks is the one the push writes: a pending unpin, a tier move and a changed source are in it.
+    /// The probe at 262144 bytes reports the record's size with the state; a text that much shorter is accepted.
+    /// </summary>
+    [Theory]
+    [InlineData("unpin")]
+    [InlineData("tier")]
+    [InlineData("source")]
+    public async Task APendingUnpinATierMoveAndAChangedSource_CountInTheSize(string state)
+    {
+        string shown;
+        int? plain = null;
+        switch (state)
+        {
+            case "unpin":
+                shown = PinnedFc4();
+                _rig.Scan.Store.SetSticky(ContentType.Memory, Id, false);
+                _rig.RunScan();
+                Assert.False(_rig.Scan.Store.IsSticky(ContentType.Memory, Id));
+                Assert.NotNull(Row().StickyStamp);
+                break;
+            case "tier":
+                shown = Fc4();
+                // a promotion: the scan stamps only a move to a warmer tier than the base's
+                _rig.Scan.Store.Move(Tier.Warm, ContentType.Memory, Tier.Hot, ContentType.Memory, Id);
+                _rig.RunScan();
+                Assert.NotNull(Row().TierStamp);
+                break;
+            default:
+                Conflict(_rig, "Local edit.", Later, noSource: true);
+                shown = Shown("Local edit.", "Their edit.");
+                Assert.Null(Base().Source);
+                plain = Overhead(await Service().MergeAsync(Id, shown, new string('y', 262144)), 262144);
+                var pending = Row().ContentStamp;
+                ScanRig.Exec(_rig.Scan.Connection, $"UPDATE warm_memories SET source_tool = 'claude-code' WHERE id = '{Id}'");
+                _rig.RunScan();
+                Assert.NotEqual(pending, Row().ContentStamp);
+                break;
+        }
+        var before = NonReview();
+
+        var probe = await Service().MergeAsync(Id, shown, new string('y', 262144));
+        AssertRefused(probe, SyncSetup.Refusal.BadMergeText);
+        Assert.Equal(before, NonReview());
+        var o = Overhead(probe, 262144);
+        if (plain is { } p)
+            Assert.True(o > p, $"with the source {o}, without {p}");
+
+        var text = new string('y', 262144 - o);
+        var accepted = await Service().MergeAsync(Id, shown, text);
+        Assert.Equal(0, accepted.ExitCode);
+        Assert.Equal(text, Text());
+    }
+
+    [Fact]
+    public async Task APatchFailure_IsFailed_AndChangesNothing()
+    {
+        var shown = Fc4();
+        // pinned here (moved to hot), then the row's tier stamp gone: a pending pin with no tier stamp over a base in warm,
+        // which the patch cannot raise (MissingTierStamp)
+        _rig.Scan.Store.Move(Tier.Warm, ContentType.Memory, Tier.Hot, ContentType.Memory, Id);
+        _rig.Scan.Pin(Id);
+        _rig.RunScan();
+        Assert.NotNull(Row().StickyStamp);
+        GitSyncRows.Write(_rig.Scan.Connection, Row() with { TierStamp = null });
+        Assert.Equal(Tier.Warm, Base().Placement.Tier);
+        var before = _rig.Full();
+
+        var result = await Service().MergeAsync(Id, shown, "Merged.");
+
+        AssertRefused(result, SyncSetup.Refusal.Failed);
+        Assert.Contains("MissingTierStamp", result.RefusalText);
+        Assert.Equal(before, _rig.Full());
     }
 
     // ---- the refusals ----

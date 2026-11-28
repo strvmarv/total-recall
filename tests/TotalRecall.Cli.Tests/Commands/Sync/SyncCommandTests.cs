@@ -1435,7 +1435,7 @@ public sealed class SyncCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Review_Merge_OfExactlyTheLimit_IsReadWhole_AndOneByteMoreIsAUsageError()
+    public async Task Review_Merge_OfTheOldCap_IsBadMergeText_AndOneByteMoreIsAUsageError()
     {
         var conflict = TwoLoserConflict();
         SeedConflicts(conflict);
@@ -1445,9 +1445,11 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(2, await Run("review", "merge", ConflictA, "--shown", conflict.Hash[..8], "--text-file", "-"));
         Assert.Equal(before, DatabaseBytes());
 
+        // read whole, but the record it would make is over the record limit (D11)
         UseReviewCommand(() => new MemoryStream(Encoding.UTF8.GetBytes(new string('y', 262144))));
-        Assert.Equal(0, await Run("review", "merge", ConflictA, "--shown", conflict.Hash[..8], "--text-file", "-"));
-        Assert.Equal(262144, EntryText(ConflictA)!.Length);
+        Assert.Equal(1, await Run("review", "merge", ConflictA, "--shown", conflict.Hash[..8], "--text-file", "-"));
+        Assert.StartsWith("refused: bad-merge-text: ", Err);
+        Assert.Equal(before, DatabaseBytes());
     }
 
     [Theory]
