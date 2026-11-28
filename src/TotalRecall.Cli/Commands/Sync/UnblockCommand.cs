@@ -4,7 +4,7 @@ using TotalRecall.Infrastructure.GitSync;
 namespace TotalRecall.Cli.Commands.Sync;
 
 /// <summary>
-/// <c>total-recall sync unblock &lt;id&gt;</c> (hidden; #161, spec decision D7): allows the current fields of a memory held
+/// <c>total-recall sync unblock &lt;id&gt;</c> (#161, spec decision D7): allows the current fields of a memory held
 /// back because a secret was found in it, on this machine. The id travels in the address slot of <see cref="Parse"/>.
 /// </summary>
 public sealed class UnblockCommand : SyncCommandBase

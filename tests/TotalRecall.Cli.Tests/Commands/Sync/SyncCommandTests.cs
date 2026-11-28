@@ -21,7 +21,7 @@ using SyncRecordModule = TotalRecall.Core.SyncRecord;
 namespace TotalRecall.Cli.Tests.Commands.Sync;
 
 /// <summary>
-/// End-to-end tests of the hidden <c>sync</c> commands through <see cref="CliApp.RunAsync"/>: the data directory, the
+/// End-to-end tests of the <c>sync</c> commands through <see cref="CliApp.RunAsync"/>: the data directory, the
 /// database path, HOME and git's global configuration are all redirected to a temporary tree for the duration of a test.
 /// </summary>
 [Collection("ConsoleCapture")]
@@ -148,12 +148,20 @@ public sealed class SyncCommandTests : IDisposable
     [InlineData("review", "show", "a", "--loser")]
     [InlineData("review", "show", "a", "--loser", "0")]
     [InlineData("review", "show", "a", "--loser", "x")]
+    [InlineData("now", "x")]
+    [InlineData("now", "--branch", "x")]
     public async Task ArgumentErrors_ExitTwo_WithUsageOnStandardError(params string[] args)
     {
         var code = await Run(args);
 
         Assert.Equal(2, code);
         Assert.Contains("Usage: total-recall sync", Err);
+        if (args[0] == "now")
+        {
+            Assert.StartsWith("sync now: unexpected extra argument", Err);
+            // the argument is never echoed
+            Assert.Equal("sync now: unexpected extra argument", Err.Replace("\r\n", "\n").Split('\n')[0]);
+        }
         Assert.False(Directory.Exists(DataDir));
     }
 
@@ -1804,5 +1812,70 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, await Run("status"));
         Assert.Equal(repoId, Fact("repository id"));
         Assert.Equal("join state: joined", Fact("join state"));
+    }
+
+    // ---- now ------------------------------------------------------------------------------------------------------
+
+    /// <summary>The production registry with <c>sync now</c> given the fake embedder and a token (no Ctrl-C scope).</summary>
+    private static void UseNowWithFakeEmbedder()
+    {
+        var registry = CliApp.GetRegistryForTestsInternal()
+            .Select(c => c is TotalRecall.Cli.Commands.Sync.NowCommand
+                ? new TotalRecall.Cli.Commands.Sync.NowCommand(
+                    () => new TotalRecall.Cli.Tests.Commands.Transcripts.FakeEmbedder(), System.Threading.CancellationToken.None)
+                : c)
+            .ToList();
+        CliApp.SetRegistryForTestsInternal(registry);
+    }
+
+    [GitAvailableFact]
+    public async Task InitThenNow_AgainstARealRepository_ExitsZero_AndStatusShowsALastSync()
+    {
+        UseNowWithFakeEmbedder();
+        var remote = MakeBareRepository();
+        Assert.Equal(0, await Run("init", "--url", remote));
+        Assert.Contains("run `total-recall sync now` to sync your memories", Out);
+
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false))
+        {
+            MigrationRunner.RunMigrations(conn);
+            new SqliteStore(conn).Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: "the build runs on dotnet 10"));
+        }
+        MsSqliteConnection.ClearAllPools();
+
+        var code = await Run("now");
+
+        Assert.True(code == 0, $"exit {code}; out: {Out}; err: {Err}");
+        Assert.Contains("this machine: 1 new", Out);
+        Assert.Contains(OutLines, l => l.StartsWith("pushed ", StringComparison.Ordinal));
+        Assert.Contains("syncing with", Err);
+
+        Assert.Equal(0, await Run("status"));
+        Assert.Matches(@"^last sync: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(", Fact("last sync"));
+    }
+
+    [Fact]
+    public async Task Now_InTheDefaultMode_IsWrongMode_ExitOne()
+    {
+        var code = await Run("now");
+
+        Assert.Equal(1, code);
+        Assert.Contains("refused: wrong-mode:", Err);
+        Assert.False(Directory.Exists(DataDir), "sync now created the data directory");
+    }
+
+    [Fact]
+    public async Task Now_WithNoDatabaseInGitMode_IsNotJoined_ExitFive()
+    {
+        Directory.CreateDirectory(DataDir);
+        File.WriteAllText(
+            ConfigPath,
+            "[storage]\nmode = \"git\"\n\n[git_sync]\nremote = \"https://example.invalid/o/r.git\"\nbranch = \"main\"\n");
+
+        var code = await Run("now");
+
+        Assert.Equal(5, code);
+        Assert.Contains("refused: not-joined:", Err);
+        Assert.False(File.Exists(ConfigLoader.GetDbPath()), "sync now created the database");
     }
 }

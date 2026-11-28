@@ -232,6 +232,7 @@ public static class CliApp
             new Commands.Config.SetCommand(),
             new Commands.Sync.InitCommand(),
             new Commands.Sync.JoinCommand(),
+            new Commands.Sync.NowCommand(),
             new Commands.Sync.LeaveCommand(),
             new Commands.Sync.StatusCommand(),
             new Commands.Sync.UnblockCommand(),

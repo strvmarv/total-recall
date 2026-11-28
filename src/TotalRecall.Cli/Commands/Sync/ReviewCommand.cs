@@ -1,4 +1,4 @@
-// Git sync, milestone 1b-iii parts 2 to 4 (held deletions, pin review and conflict review), D7 and D8: the hidden
+// Git sync, milestone 1b-iii parts 2 to 4 (held deletions, pin review and conflict review), D7 and D8: the
 // `sync review` verbs, a thin command over the review service. `list` prints every item (a held deletion, a new pin, a held
 // pin edit, a conflict) with its kind and the memory's text as data between fixed delimiter lines, every text line behind
 // `| ` so no line of it can end the block; `show` prints one id's items the same way with no text cut (D10 of sync now); `accept` and `restore` answer the held deletion of an id, `approve` and
@@ -21,7 +21,7 @@ namespace TotalRecall.Cli.Commands.Sync;
 /// <c>total-recall sync review list | show &lt;id&gt; [--loser &lt;n&gt;] | accept &lt;id&gt; [--shown &lt;hash&gt;] | restore &lt;id&gt; [--shown &lt;hash&gt;] |
 /// approve &lt;id&gt; --shown &lt;hash&gt; | decline &lt;id&gt; --shown &lt;hash&gt; | keep &lt;id&gt; --shown &lt;hash&gt; |
 /// swap &lt;id&gt; --shown &lt;hash&gt; [--loser &lt;n&gt;] | merge &lt;id&gt; --shown &lt;hash&gt; --text-file &lt;path|-&gt; |
-/// accept-deletions --all | restore-deletions --all</c> (hidden; spec decisions D7 and D8, and D10 of sync now for
+/// accept-deletions --all | restore-deletions --all</c> (spec decisions D7 and D8, and D10 of sync now for
 /// <c>show</c>): lists, shows in full and answers the held deletions, the pin review items and the conflict items of git sync.
 /// </summary>
 public sealed class ReviewCommand : ICliCommand
@@ -72,9 +72,6 @@ public sealed class ReviewCommand : ICliCommand
         + "approve <id> --shown <hash> | decline <id> --shown <hash> | keep <id> --shown <hash> | "
         + "swap <id> --shown <hash> [--loser <n>] | merge <id> --shown <hash> --text-file <path|-> | "
         + "accept-deletions --all | restore-deletions --all";
-
-    // Hidden until milestone 1b-iii advertises the feature.
-    public bool Hidden => true;
 
     public async Task<int> RunAsync(string[] args)
     {

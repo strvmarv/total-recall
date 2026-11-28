@@ -3,7 +3,7 @@ using TotalRecall.Infrastructure.GitSync;
 
 namespace TotalRecall.Cli.Commands.Sync;
 
-/// <summary><c>total-recall sync init --url &lt;repository&gt; [--branch &lt;name&gt;]</c> (hidden): starts a sync repository at an empty remote.</summary>
+/// <summary><c>total-recall sync init --url &lt;repository&gt; [--branch &lt;name&gt;]</c>: starts a sync repository at an empty remote.</summary>
 public sealed class InitCommand : SyncCommandBase
 {
     public override string Name => "init";

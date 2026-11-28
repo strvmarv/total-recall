@@ -71,7 +71,7 @@ public sealed class SyncSetupInitTests
         var machine = Meta(rig, SyncIdentity.MetaKeys.Machine);
         Assert.Matches("^[0-9a-f]{8}$", machine);
         Assert.True(FSharpOption<SyncStamp.MachineId>.get_IsSome(SyncStamp.MachineIdModule.tryCreate(machine!)));
-        Assert.Contains(result.Lines, l => l.Contains("not part of this build yet"));
+        Assert.Contains(result.Lines, l => l.Contains("run `total-recall sync now` to sync your memories"));
         Assert.DoesNotContain(result.Lines, l => l.Contains("tokenx"));
 
         // the 1a-2 guard now says joined

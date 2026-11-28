@@ -1,0 +1,52 @@
+// Git sync now (spec D12): the Ctrl-C scope of an async command. TranscriptsCommandBase.WithCancelKey is synchronous, so for
+// an async run its handler would be removed when the task is created, not when it ends; this scope awaits the run first.
+
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using TotalRecall.Cli.Commands.Transcripts;
+
+namespace TotalRecall.Cli.Commands.Sync;
+
+/// <summary>
+/// Runs an async operation with a Ctrl-C handler that lives exactly as long as the awaited run: the first press cancels the
+/// token and keeps the process, a second press ends it (<see cref="TranscriptsCommandBase.KeepProcessOnCancelKey"/>).
+/// </summary>
+public static class CancelKeyScope
+{
+    /// <summary>
+    /// Subscribes the handler (by default to <see cref="Console.CancelKeyPress"/>; a test passes both
+    /// <paramref name="subscribe"/> and <paramref name="unsubscribe"/>, which receive the press decision), awaits
+    /// <paramref name="run"/>, then removes the handler and disposes the token source, also when the run throws.
+    /// </summary>
+    public static async Task<T> RunAsync<T>(
+        Func<CancellationToken, Task<T>> run,
+        Action<Func<bool>>? subscribe = null,
+        Action<Func<bool>>? unsubscribe = null)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        var cts = new CancellationTokenSource();
+        Func<bool> press = () => TranscriptsCommandBase.KeepProcessOnCancelKey(cts);
+        Action remove;
+        if (subscribe is not null && unsubscribe is not null)
+        {
+            subscribe(press);
+            remove = () => unsubscribe(press);
+        }
+        else
+        {
+            ConsoleCancelEventHandler handler = (_, e) => e.Cancel = press();
+            Console.CancelKeyPress += handler;
+            remove = () => Console.CancelKeyPress -= handler;
+        }
+        try
+        {
+            return await run(cts.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            remove();
+            cts.Dispose();
+        }
+    }
+}

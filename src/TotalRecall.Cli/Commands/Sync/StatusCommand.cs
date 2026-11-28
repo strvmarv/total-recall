@@ -3,7 +3,7 @@ using TotalRecall.Infrastructure.GitSync;
 
 namespace TotalRecall.Cli.Commands.Sync;
 
-/// <summary><c>total-recall sync status</c> (hidden): what this machine knows about its sync setup. Read-only, no network, creates nothing.</summary>
+/// <summary><c>total-recall sync status</c>: what this machine knows about its sync setup. Read-only, no network, creates nothing.</summary>
 public sealed class StatusCommand : SyncCommandBase
 {
     public override string Name => "status";
