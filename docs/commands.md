@@ -41,12 +41,12 @@ Benchmark candidates captured from retrieval misses are reviewed (accepted or re
 
 ## Transcript archive commands
 
-The opt-in [transcript archive](transcripts.md) is managed with the `total-recall transcripts` command line (not the `/total-recall:commands` skill). Once enabled it archives your Claude Code sessions in the background at each session start, embeds them on your machine and can be searched by the assistant with `transcript_search`, read with `transcript_get` and browsed with `transcript_sessions`; these commands enable it, fill and embed it on demand, inspect and empty it.
+The opt-in [transcript archive](transcripts.md) is managed with the `total-recall transcripts` command line (not the `/total-recall:commands` skill). Once enabled it archives your Claude Code and pi sessions in the background at each session start, embeds them on your machine and can be searched by the assistant with `transcript_search`, read with `transcript_get` and browsed with `transcript_sessions`; these commands enable it, fill and embed it on demand, inspect and empty it.
 
 | Command | Description |
 |---|---|
 | `total-recall transcripts enable` | Turn the archive on (asks first; needs a terminal) |
-| `total-recall transcripts backfill [--host claude-code] [--no-embed]` | Store your existing Claude Code sessions in the archive, with known secret shapes redacted, then embed the chunks that wait (`--no-embed` skips the embedding; no terminal needed; refuses while the archive is off; safe to repeat; Ctrl+C stops) |
+| `total-recall transcripts backfill [--host claude-code\|pi] [--no-embed]` | Store your existing Claude Code and pi sessions in the archive (every host whose session directory exists, one report per host; `--host` limits it to one), with known secret shapes redacted, then embed the chunks that wait (`--no-embed` skips the embedding; no terminal needed; refuses while the archive is off; safe to repeat; Ctrl+C stops) |
 | `total-recall transcripts embed [--retry-failed]` | Turn the chunks that have no vector into vectors, in the foreground, until none is left or Ctrl+C (`--retry-failed` first gives chunks that failed three times a fresh start; no terminal needed; refuses while the archive is off) |
 | `total-recall transcripts disable` | Turn the archive off (no terminal needed; what it holds is kept) |
 | `total-recall transcripts status` | Show whether it is on, where it is, what it holds and how much of it is embedded (and whether search uses meaning and words or words only) |
