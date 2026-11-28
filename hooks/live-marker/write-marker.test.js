@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   isValidSessionId, buildMarker, writeMarker, prune, resolveDataDir,
+  HOSTS, removeMarker, readMarkerFile,
 } from './write-marker.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -474,5 +475,143 @@ describe('pruning', () => {
     touch(liveDir, `claude-code-${pid}.json`);
     assertSilent(run({ env, input: payload({ hook_event_name: 'UserPromptSubmit' }) }));
     assert.deepEqual(markerFiles(liveDir), [`claude-code-${pid}.json`, 'claude-code-4242.json'].sort());
+  });
+});
+
+describe('host pi (the pi extension writes through the same code)', () => {
+  const PI_ID = '01a1f222-0391-72be-9b34-3529b517bd7a';
+  const PI_FILE = `/home/u/.pi/agent/sessions/--work-proj--/2026-11-19T04-47-57-842Z_${PI_ID}.jsonl`;
+  const piPayload = () => ({ session_id: PI_ID, transcript_path: PI_FILE, cwd: '/work/proj' });
+  const day = 24 * 3600 * 1000;
+
+  function liveDirFor() {
+    const { dataDir, liveDir } = freshEnv();
+    fs.mkdirSync(liveDir, { recursive: true });
+    return { dataDir, liveDir };
+  }
+
+  test('HOSTS lists claude-code and pi', () => {
+    assert.deepEqual(HOSTS, ['claude-code', 'pi']);
+  });
+
+  test('buildMarker for host pi', () => {
+    const m = buildMarker(piPayload(), 777, Date.UTC(2026, 10, 19, 4, 48, 0), 'pi');
+    assert.deepEqual(m, {
+      v: 1, host: 'pi', host_pid: 777, session_id: PI_ID, transcript_path: PI_FILE, cwd: '/work/proj',
+      at: '2026-11-19T04:48:00.000Z',
+    });
+    // the default host is unchanged
+    assert.equal(buildMarker(piPayload(), 777, Date.now()).host, 'claude-code');
+  });
+
+  test('an unknown host builds nothing', () => {
+    for (const host of ['other', 'Pi', '', 'claude-code ', null, '../x']) {
+      assert.equal(buildMarker(piPayload(), 777, Date.now(), host), null, String(host));
+    }
+  });
+
+  test('writeMarker names pi-<pid>.json, mode 0600 in a 0700 live directory', () => {
+    const { dataDir } = freshEnv();
+    const marker = buildMarker(piPayload(), 777, Date.now(), 'pi');
+    const name = writeMarker({ dataDir, marker });
+    assert.equal(name, 'pi-777.json');
+    const liveDir = path.join(dataDir, 'live');
+    assert.deepEqual(markerFiles(liveDir), ['pi-777.json']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(liveDir, name), 'utf8')), marker);
+    if (posix) {
+      assert.equal(fs.statSync(path.join(liveDir, name)).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(liveDir).mode & 0o777, 0o700);
+    }
+  });
+
+  test('writeMarker refuses a marker whose host is not known', () => {
+    const { dataDir } = freshEnv();
+    const marker = { ...buildMarker(piPayload(), 777, Date.now(), 'pi'), host: '../evil' };
+    assert.throws(() => writeMarker({ dataDir, marker }));
+    assert.deepEqual(markerFiles(path.join(dataDir, 'live')), []);
+  });
+
+  test('prune with host pi removes only dead pi markers, never claude-code ones, and the reverse', async () => {
+    const dead = await deadPid();
+    const old = new Date(Date.now() - 2 * 3600 * 1000);
+    const seed = (liveDir) => {
+      for (const n of [`pi-${dead}.json`, `claude-code-${dead}.json`, 'pi-1.json.9.abcd.tmp', 'claude-code-1.json.9.abcd.tmp']) {
+        fs.writeFileSync(path.join(liveDir, n), '{}');
+        if (n.endsWith('.tmp')) fs.utimesSync(path.join(liveDir, n), old, old);
+      }
+    };
+    const a = liveDirFor();
+    seed(a.liveDir);
+    prune({ liveDir: a.liveDir, now: Date.now(), selfName: 'pi-4242.json', host: 'pi' });
+    assert.deepEqual(markerFiles(a.liveDir), [`claude-code-${dead}.json`, 'claude-code-1.json.9.abcd.tmp'].sort());
+    const b = liveDirFor();
+    seed(b.liveDir);
+    prune({ liveDir: b.liveDir, now: Date.now(), selfName: 'claude-code-4242.json' });
+    assert.deepEqual(markerFiles(b.liveDir), [`pi-${dead}.json`, 'pi-1.json.9.abcd.tmp'].sort());
+  });
+
+  test('prune with host pi keeps a live pi pid and its own name, removes one older than 30 days', async () => {
+    const { liveDir } = liveDirFor();
+    const dead = await deadPid();
+    fs.writeFileSync(path.join(liveDir, `pi-${process.pid}.json`), '{}');
+    fs.writeFileSync(path.join(liveDir, `pi-${dead}.json`), '{}');
+    prune({ liveDir, now: Date.now(), selfName: `pi-${dead}.json`, host: 'pi' });
+    assert.deepEqual(markerFiles(liveDir), [`pi-${dead}.json`, `pi-${process.pid}.json`].sort());
+    const t = new Date(Date.now() - 31 * day);
+    fs.utimesSync(path.join(liveDir, `pi-${process.pid}.json`), t, t);
+    prune({ liveDir, now: Date.now(), selfName: `pi-${dead}.json`, host: 'pi' });
+    assert.deepEqual(markerFiles(liveDir), [`pi-${dead}.json`]);
+  });
+
+  test('prune with an unknown host removes nothing', async () => {
+    const { liveDir } = liveDirFor();
+    const dead = await deadPid();
+    fs.writeFileSync(path.join(liveDir, `pi-${dead}.json`), '{}');
+    fs.writeFileSync(path.join(liveDir, `claude-code-${dead}.json`), '{}');
+    assert.equal(prune({ liveDir, now: Date.now(), selfName: 'x', host: '.*' }), 0);
+    assert.equal(markerFiles(liveDir).length, 2);
+  });
+
+  test('removeMarker removes a regular file, leaves a symlink and a missing file', { skip: posix ? false : 'symlinks need a privilege on Windows' }, () => {
+    const { dataDir, liveDir } = liveDirFor();
+    fs.writeFileSync(path.join(liveDir, 'pi-777.json'), '{}');
+    fs.writeFileSync(path.join(liveDir, 'claude-code-777.json'), '{}');
+    assert.equal(removeMarker({ dataDir, host: 'pi', pid: 777 }), true);
+    assert.deepEqual(markerFiles(liveDir), ['claude-code-777.json']);
+    assert.equal(removeMarker({ dataDir, host: 'pi', pid: 777 }), false); // missing
+    const target = path.join(dataDir, 'outside.json');
+    fs.writeFileSync(target, '{}');
+    fs.symlinkSync(target, path.join(liveDir, 'pi-778.json'));
+    assert.equal(removeMarker({ dataDir, host: 'pi', pid: 778 }), false);
+    assert.equal(fs.lstatSync(path.join(liveDir, 'pi-778.json')).isSymbolicLink(), true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{}');
+    fs.mkdirSync(path.join(liveDir, 'pi-779.json'));
+    assert.equal(removeMarker({ dataDir, host: 'pi', pid: 779 }), false);
+    // a missing live directory, an unknown host or a bad pid is not a marker
+    assert.equal(removeMarker({ dataDir: path.join(dataDir, 'nope'), host: 'pi', pid: 777 }), false);
+    assert.equal(removeMarker({ dataDir, host: 'other', pid: 777 }), false);
+    assert.equal(removeMarker({ dataDir, host: 'pi', pid: 0 }), false);
+    assert.deepEqual(markerFiles(liveDir), ['claude-code-777.json', 'pi-778.json', 'pi-779.json']);
+  });
+
+  test('readMarkerFile reads a marker, refuses a file over 16 KiB and a symlink', { skip: posix ? false : 'symlinks need a privilege on Windows' }, () => {
+    const { dataDir, liveDir } = liveDirFor();
+    const marker = buildMarker(piPayload(), 777, Date.now(), 'pi');
+    writeMarker({ dataDir, marker });
+    assert.deepEqual(readMarkerFile({ dataDir, host: 'pi', pid: 777 }), marker);
+    assert.equal(readMarkerFile({ dataDir, host: 'claude-code', pid: 777 }), null);
+    fs.writeFileSync(path.join(liveDir, 'pi-778.json'), JSON.stringify({ pad: 'x'.repeat(16 * 1024) }));
+    assert.equal(readMarkerFile({ dataDir, host: 'pi', pid: 778 }), null);
+    // exactly 16 KiB is accepted
+    const exact = JSON.stringify({ pad: '' });
+    fs.writeFileSync(path.join(liveDir, 'pi-780.json'), JSON.stringify({ pad: 'y'.repeat(16 * 1024 - exact.length) }));
+    assert.notEqual(readMarkerFile({ dataDir, host: 'pi', pid: 780 }), null);
+    fs.symlinkSync(path.join(liveDir, 'pi-777.json'), path.join(liveDir, 'pi-779.json'));
+    assert.equal(readMarkerFile({ dataDir, host: 'pi', pid: 779 }), null);
+    fs.writeFileSync(path.join(liveDir, 'pi-781.json'), 'not json');
+    assert.equal(readMarkerFile({ dataDir, host: 'pi', pid: 781 }), null);
+    fs.writeFileSync(path.join(liveDir, 'pi-782.json'), '[1,2]');
+    assert.equal(readMarkerFile({ dataDir, host: 'pi', pid: 782 }), null);
+    assert.equal(readMarkerFile({ dataDir, host: 'other', pid: 777 }), null);
   });
 });
