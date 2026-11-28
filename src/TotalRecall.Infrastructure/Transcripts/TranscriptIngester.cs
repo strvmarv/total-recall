@@ -177,8 +177,16 @@ internal sealed class TranscriptIngester
                 return Apply(Reset(source, head, state, key, keySource, root, cwd, cutoffRaw), SessionIngestStatus.Empty, stats);
             }
 
+            // The head and the records are two reads of a file the host may still be appending to: a fork's header can
+            // be read alone and its copied entries (user turns included) by the record read, which would make a fork
+            // look like a child. The file only grows, so a head read now sees the copied line whenever the records
+            // include it; a child is decided by that fresh head (used for nothing else). A host without the child rule
+            // (IsChild null) reads the head once.
+            var isChild = _adapter.IsChild(head);
+            if (isChild == true)
+                isChild = _adapter.IsChild(_adapter.ReadHead(source));
             var kind = SessionKindRule.Decide(head.Entrypoint, settledBefore, build.UserTurns, build.FirstUserText, state?.Kind,
-                _adapter.IsChild(head));
+                isChild);
             if (resume && !string.Equals(kind, state!.Kind, StringComparison.Ordinal))
             {
                 // The earlier units' headers carry the old kind: redo once from the start (a whole-file read is final).

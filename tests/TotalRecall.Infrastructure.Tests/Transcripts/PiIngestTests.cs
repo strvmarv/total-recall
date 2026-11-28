@@ -248,6 +248,28 @@ public sealed class PiIngestTests : IDisposable
         Assert.True(stored > 0, "no prefix was stored at all");
     }
 
+    [Theory]
+    [InlineData("fork", 6)]          // forked after one turn: the copied turn and the fork's own first turn
+    [InlineData("fork-early", 0)]    // only setup entries copied
+    [InlineData("clone", 0)]         // the whole file
+    public void Ingest_CopiedLinesAppendedBetweenHeadAndRecords_NeverAutomated(string fixture, int lineCount)
+    {
+        // pi writes a fork as the header, then the copied entries: the head read can see the header alone and the
+        // record read the copied turns. lineCount 0 means every line.
+        var s = PlaceWithParent(fixture, "race-" + fixture);
+        var lines = PiIngestHarness.Lines(File.ReadAllBytes(s.Path));
+        var later = PiIngestHarness.Concat(lineCount == 0 ? lines : lines.Take(lineCount));
+        Home.Write(s, lines[0]);
+        var source = IngestHarness.Stat(s);
+        var adapter = new HookAdapter(_h.Adapter(), _ => Home.Write(s, later));
+
+        new TranscriptIngester(Db.Store, adapter, new ProjectResolver(), _h.UserHome)
+            .IngestSession(source, CancellationToken.None);
+
+        Assert.Equal(1, adapter.HookFired);
+        Assert.Equal("interactive", Kind(s.Id));
+    }
+
     [Fact]
     public void RootSession_Interactive()
     {
