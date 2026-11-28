@@ -104,6 +104,8 @@ public sealed class TranscriptSyncAcceptanceTests : IDisposable
         Set("HOME", UserHome);
         Set("USERPROFILE", UserHome);
         Set("CLAUDE_CONFIG_DIR", _home.Root);
+        Set("PI_CODING_AGENT_DIR", Path.Combine(_dir, "pi-agent"));
+        Set("PI_CODING_AGENT_SESSION_DIR", Path.Combine(_dir, "pi-sessions"));
         Set("XDG_CONFIG_HOME", Path.Combine(_dir, "xdg-config"));
         Set("XDG_DATA_HOME", Path.Combine(_dir, "xdg-data"));
         Set("HERMES_HOME", Path.Combine(_dir, "hermes"));

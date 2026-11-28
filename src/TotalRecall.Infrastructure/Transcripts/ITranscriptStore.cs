@@ -26,6 +26,9 @@ public sealed record TranscriptStatus(
 {
     /// <summary>Sessions and chunks per project key and kind, most chunks first, then key, then kind; returned whole.</summary>
     public IReadOnlyList<ProjectKindCount> ByProjectAndKind { get; init; } = Array.Empty<ProjectKindCount>();
+
+    /// <summary>Sessions and chunks per host, ordered by host; returned whole.</summary>
+    public IReadOnlyList<HostCount> ByHost { get; init; } = Array.Empty<HostCount>();
 }
 
 /// <summary>How many sessions and chunks a forget would remove (shown before the command asks).</summary>

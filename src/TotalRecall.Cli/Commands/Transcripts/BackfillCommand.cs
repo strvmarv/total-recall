@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Diagnostics;
@@ -10,28 +12,30 @@ using EmbeddingConfig = TotalRecall.Core.Config.EmbeddingConfig;
 namespace TotalRecall.Cli.Commands.Transcripts;
 
 /// <summary>
-/// <c>total-recall transcripts backfill [--host claude-code] [--no-embed]</c> (spec section 9; search the archive,
-/// section 4): stores the host's existing sessions in the archive, then gives the waiting chunks their vectors, and
-/// prints what it did. Needs no terminal and asks nothing. The order is part of the contract: arguments, the
-/// configuration (strictly), the archive on and the storage mode not postgres, the archive's location, the archive
-/// opened without creating anything (an older one is migrated here), and only then the adapter, so that while the
-/// archive is off nothing under the host's directory is read. The embed step runs after the ingest, also when the host
-/// has no session files, and is skipped when the ingest was interrupted or <c>--no-embed</c> is given (which prints only
-/// the waiting count). Exit 0 when no file failed (also an interrupted run), 1 when a file failed or the archive cannot
-/// be used, 2 for a usage error; the embed step never changes it (an embed that cannot run is reported as
-/// <c>N chunks wait for embedding: &lt;state&gt;</c>). Ctrl+C stops after the current session or batch; a second
-/// Ctrl+C ends the process.
+/// <c>total-recall transcripts backfill [--host claude-code|pi] [--no-embed]</c> (spec section 9; search the archive,
+/// section 4; pi sessions, section 6 and call 9): stores the existing sessions of every host (or of the one
+/// <c>--host</c> names) in the archive, one report per host in the order of <see cref="TranscriptAdapters.Hosts"/>,
+/// then gives the waiting chunks their vectors, and prints what it did. Needs no terminal and asks nothing. The order
+/// is part of the contract: arguments, the configuration (strictly), the archive on and the storage mode not postgres,
+/// the archive's location, the archive opened without creating anything (an older one is migrated here), and only then
+/// the adapters, so that while the archive is off nothing under a host's directory is read. The embed step runs once,
+/// after every host, also when no host has session files, and is skipped when an ingest was interrupted (the remaining
+/// hosts are not run then either) or <c>--no-embed</c> is given (which prints only the waiting count). Exit 0 when no
+/// file failed (also an interrupted run), 1 when a file failed or the archive cannot be used, 2 for a usage error; the
+/// embed step never changes it (an embed that cannot run is reported as <c>N chunks wait for embedding: &lt;state&gt;</c>).
+/// Ctrl+C stops after the current session or batch; a second Ctrl+C ends the process.
 /// </summary>
 public sealed class BackfillCommand : TranscriptsCommandBase
 {
-    public const string ClaudeCode = "claude-code";
+    public const string ClaudeCode = ClaudeCodeAdapter.HostName;
+    public const string Pi = PiAdapter.HostName;
     private const int ProgressEvery = 50;
 
     private readonly Func<string, ITranscriptAdapter>? _adapterFactory;
     private readonly CancellationToken? _cancellation;
     private readonly TimeProvider _time = TimeProvider.System;
 
-    /// <summary>Production: the Claude Code adapter, cancelled by Ctrl+C.</summary>
+    /// <summary>Production: each host's adapter from <see cref="TranscriptAdapters.Create"/>, cancelled by Ctrl+C.</summary>
     public BackfillCommand() { }
 
     /// <summary>Test seam.</summary>
@@ -59,13 +63,13 @@ public sealed class BackfillCommand : TranscriptsCommandBase
     }
 
     public override string Name => "backfill";
-    public override string Description => "Store the existing sessions of a host in the transcript archive";
-    protected override string Usage => "Usage: total-recall transcripts backfill [--host claude-code] [--no-embed]";
+    public override string Description => "Store the existing sessions of your agent hosts in the transcript archive";
+    protected override string Usage => "Usage: total-recall transcripts backfill [--host claude-code|pi] [--no-embed]";
 
     protected override int Execute(string[] args)
     {
-        var host = ParseHost(args, out var noEmbed, out var usage);
-        if (host is null)
+        var hosts = ParseHosts(args, out var noEmbed, out var usage);
+        if (hosts is null)
             return usage;
 
         if (!ConfigReadable())
@@ -100,28 +104,34 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         }
 
         using var store = opened.Store;
-        // Only now: nothing of the host's directory has been touched before this point.
-        var adapter = CreateAdapter(host);
-
-        return WithCancelKey(_cancellation, ct => IngestThenEmbed(store, adapter, settings, noEmbed, ct));
+        return WithCancelKey(_cancellation, ct => IngestThenEmbed(store, hosts, settings, noEmbed, ct));
     }
 
     private int IngestThenEmbed(
-        ITranscriptStore store, ITranscriptAdapter adapter, TranscriptsSettings settings, bool noEmbed, CancellationToken ct)
+        ITranscriptStore store, IReadOnlyList<string> hosts, TranscriptsSettings settings, bool noEmbed, CancellationToken ct)
     {
-        if (!adapter.Detect())
+        var failed = false;
+        foreach (var host in hosts)
         {
-            Out.WriteLine($"no Claude Code sessions found at {adapter.Root}");
-            // The host's files may be gone while chunks still wait: that is the case the archive exists for.
-            EmbedStep(store, settings, noEmbed, ct);
-            return 0;
+            // Only now: nothing of the host's directory has been touched before this point.
+            var adapter = CreateAdapter(host);
+            if (!adapter.Detect())
+            {
+                var where = adapter.Root.Length > 0 ? $" at {adapter.Root}" : "";
+                Out.WriteLine($"no {TranscriptAdapters.DisplayName(host)} sessions found{where}");
+                continue;
+            }
+
+            var summary = Run(store, adapter, ct);
+            Print(host, summary);
+            failed |= summary.Failed > 0;
+            if (summary.Cancelled) // the person asked to stop: no further host, no embed step
+                return failed ? 1 : 0;
         }
 
-        var summary = Run(store, adapter, ct);
-        Print(adapter.Host, summary);
-        if (!summary.Cancelled) // the person asked to stop
-            EmbedStep(store, settings, noEmbed, ct);
-        return summary.Failed == 0 ? 0 : 1;
+        // A host's files may be gone while chunks still wait: that is the case the archive exists for.
+        EmbedStep(store, settings, noEmbed, ct);
+        return failed ? 1 : 0;
     }
 
     /// <summary>
@@ -195,13 +205,13 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         });
 
     private ITranscriptAdapter CreateAdapter(string host) =>
-        _adapterFactory is not null ? _adapterFactory(host) : new ClaudeCodeAdapter();
+        _adapterFactory is not null ? _adapterFactory(host) : TranscriptAdapters.Create(host);
 
     /// <summary>
-    /// The host: <c>--host</c>'s value or <c>claude-code</c>, and whether <c>--no-embed</c> was given; null after a
-    /// usage error was printed.
+    /// The hosts to run: <c>--host</c>'s value alone, or every host of <see cref="TranscriptAdapters.Hosts"/>; and
+    /// whether <c>--no-embed</c> was given. Null after a usage error was printed.
     /// </summary>
-    private string? ParseHost(string[] args, out bool noEmbed, out int usage)
+    private IReadOnlyList<string>? ParseHosts(string[] args, out bool noEmbed, out int usage)
     {
         usage = 0;
         noEmbed = false;
@@ -234,13 +244,14 @@ public sealed class BackfillCommand : TranscriptsCommandBase
             }
         }
 
-        host ??= ClaudeCode;
-        if (host != ClaudeCode)
+        if (host is null)
+            return TranscriptAdapters.Hosts;
+        if (!TranscriptAdapters.Hosts.Contains(host))
         {
-            usage = UsageError($"unknown host '{host}'; the only host is {ClaudeCode}");
+            usage = UsageError($"unknown host '{host}'; the hosts are {ClaudeCode} and {Pi}");
             return null;
         }
-        return host;
+        return new[] { host };
     }
 
     private void Print(string host, BackfillSummary s)

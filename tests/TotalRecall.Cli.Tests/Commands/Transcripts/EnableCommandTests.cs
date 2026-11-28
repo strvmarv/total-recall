@@ -87,6 +87,21 @@ public sealed class EnableCommandTests : IDisposable
         Assert.Contains(_h.DbPath, prompt);
     }
 
+    [Fact]
+    public void Enable_TextsNameBothHosts()
+    {
+        var code = Enable();
+
+        Assert.Equal(0, code);
+        var prompt = Assert.Single(_h.Prompts);
+        Assert.Contains("your Claude Code and pi sessions", prompt);
+        Assert.DoesNotContain("agent host", prompt);
+        Assert.Contains(
+            "From now on each session start archives your Claude Code and pi sessions in the background. " +
+            "Run 'total-recall transcripts backfill' to archive the existing ones now.",
+            _h.Out.ToString());
+    }
+
     [Theory]
     [InlineData("[storage]\nmode = \"postgres\"\nconnection_string = \"Host=h\"\n")]
     [InlineData("[storage]\nconnection_string = \"Host=h\"\n")]
@@ -131,7 +146,7 @@ public sealed class EnableCommandTests : IDisposable
         var output = _h.Out.ToString();
         Assert.Contains("enabled", output);
         Assert.Contains(_h.DbPath, output);
-        Assert.Contains("From now on each session start archives your Claude Code sessions in the background. Run 'total-recall transcripts backfill' to archive the existing ones now.", output);
+        Assert.Contains("From now on each session start archives your Claude Code and pi sessions in the background. Run 'total-recall transcripts backfill' to archive the existing ones now.", output);
         Assert.DoesNotContain("arrives in a later release", output);
         Assert.DoesNotContain("Nothing is stored yet", output);
     }
