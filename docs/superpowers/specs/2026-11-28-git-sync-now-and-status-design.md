@@ -50,8 +50,7 @@ the release build pass with no new warning.
 
 - **O1.** The `deletions-held` exit code is **3**, given when a cycle ends `Done` and **any** `held-delete` item is `open` after it
   (not only one held in this run). A refused, failed, busy, not-joined or cancelled cycle always wins with its own code. 0, 1 and 2 keep
-  their meaning. Only the codes the umbrella names for `sync now` are added (`format-too-new`, `not-joined`; D2); milestone 4 owns the
-  rest of the table and `--json`.
+  their meaning.
 - **O2.** The MCP `status` tool carries the `sync` block only when the engine really runs in git mode. When git mode failed and the
   server fell back (`sqlite (git failed)`), or the mode is `sqlite`, `cortex` or `postgres`, the field is `null`, and the mode string
   says the rest.
@@ -73,24 +72,33 @@ re-invented. In order, refusing before it creates anything when a check fails:
    after `sync leave`, which keeps the identity (the cycle itself never reads the mode);
 3. `[git_sync] remote` absent is `not-joined`; a remote `SyncGit.validateRemote` refuses is `bad-remote`; no branch is `bad-branch`;
 4. no database file is `not-joined` (nothing is opened or created);
-5. `GitExecutable.TryFind` and `GitClient.VersionAsync`: `no-git`, `git-too-old`;
-6. `GitSyncPaths.For(db, remote, ci)`, `EnsureCreated`, the sync lock with the verbs' 3 s wait (`busy`), `LegacyDatabaseProbe.Check`
-   (`failed`), `SqliteConnection.Open(path, pooling: false)`, `MigrationRunner.RunMigrations`, a **borrowed** `new SqliteStore(connection)`;
-7. `new RepoGuard(env.Setup.Settings, store, client, env.Setup.Host, env.Setup.Probe, env.Setup.Clock)`, then
-   `EvaluateIdentityAsync()`: a `NotJoined` join state is `not-joined` with `SyncIdentity.reasonText`; `HostUnverified` is
-   `host-unverified`. This early check gives the refusal its structured name; the cycle repeats the check under the lock and stays the
-   authority (a race between the two is reported as the cycle reports it, D2);
+5. **the local identity, read-only, before anything is created:** `ReadOnlyDatabase.Open` and `ReadOnlyMeta` (as `sync status` does,
+   `SyncSetupService.LeaveStatus.cs`), a `RepoGuard` built with no git client, and `EvaluateIdentityAsync(null)`: a `NotJoined` join
+   state is `not-joined` with `SyncIdentity.reasonText`, an unverified host is `host-unverified`. A machine that never joined, whose
+   remote changed or whose data directory was copied therefore ends here, with no sync directory, no lock file and no migration
+   (acceptance criterion 5). The read-only handle is closed before step 7;
+6. `GitExecutable.TryFind` and `GitClient.VersionAsync`: `no-git`, `git-too-old`;
+7. `GitSyncPaths.For(db, remote, ci)`, `EnsureCreated`, the sync lock with the verbs' 3 s wait (`busy`), `LegacyDatabaseProbe.Check`
+   (`failed`), `SqliteConnection.Open(path, pooling: false)`, `MigrationRunner.RunMigrations`, a **borrowed** `new SqliteStore(connection)`,
+   and `new RepoGuard(env.Setup.Settings, store, client, env.Setup.Host, env.Setup.Probe, env.Setup.Clock)`. The cycle repeats the identity
+   check under its own lock and stays the authority (a change between step 5 and the cycle, or a repository recreated on the remote, is
+   reported as the cycle reports it, D2);
 8. `guard.CheckPublicAsync()`: its notice goes to `env.Setup.Report` (standard error); a public repository is `public-repo`. The
    umbrella's "first cycle of every process" check is this one: the cycle has no public check (verified: only `init` and `join` call
    `CheckPublicAsync`, `SyncSetupService.cs:271`), and a `sync now` process runs exactly one cycle;
 9. the lock handle is released, the start line `syncing with <displayRemote> (branch <b>)...` goes to `Report`, the embedder is made
-   (`env.Embedder()`: building `OnnxEmbedder` is cheap, its model loads on the first `Embed`), and
+   (`env.Embedder()`: building `OnnxEmbedder` is cheap, its model loads on the first `Embed`; a factory that throws, such as `openai`
+   without an endpoint, is `failed` with its message and nothing runs), and
    `new GitSyncCycle(client, guard, store, embedder, paths, new CycleSettings(remote, branch, machineLabel ?? Environment.MachineName,
    env.HotMaxContentChars, LockWait: 3 s, Settings.DeleteGuardPercent), clock, nowMs)` runs `RunAsync(ct)` once. The cycle takes the
    lock itself (`GitSyncCycle.cs:139`); the service cannot hold it across the call (a second `FileShare.None` open in one process fails),
    so the gap is microseconds and a taker in it makes the cycle `Busy`, which is the honest answer;
 10. after the cycle, the status reader (D5) runs on the same connection, and the outcome, the summary and the block are reduced to
-    `SyncReport.NowFacts` (counts, a few strings) and rendered by Core (D3). The embedder and the connection are disposed.
+    `SyncReport.NowFacts` (counts, a few strings) and rendered by Core (D3). A reader that fails after a `Done` leaves the block
+    unread: the exit code is then 0 (the held count is unknown) and a note says `the waiting counts could not be read: <reason>`. The
+    embedder and the connection are disposed.
+
+A cancellation before step 9 (the lock wait, `VersionAsync`) is `cancelled`, exit 1, nothing recorded.
 
 The machine label is the OS machine name, as `GitSyncPusher`'s constructor documents (`GitSyncPusher.cs:70`); the recorded machine id is
 not a label. Nothing else in the cycle's contract changes: the service passes values, the cycle reads no configuration.
@@ -105,17 +113,19 @@ maps the ending to the code; the service returns a `SetupResult` with that `Exit
 | Ending | Code | Standard error |
 |---|---|---|
 | usage error (any argument) | 2 | `sync now: unexpected extra argument` and the usage |
-| preflight `not-joined` (D1 steps 3, 4, 7) or cycle `NotJoined` | 5 | `refused: not-joined: <reason>` |
+| preflight `not-joined` (D1 steps 3, 4, 5), cycle `NotJoined`, or cycle `Refused` whose reason is a not-joined text (D4) | 5 | `refused: not-joined: <reason>` |
 | cycle `Refused(reason, "fetch")` whose reason is the newer-format text (D4) | 4 | `refused: format-too-new: <reason>` |
 | any other preflight refusal; cycle `Refused` (other), `Failed`, `Busy`, `Cancelled` | 1 | `refused: <name>: <text>` (`failed`, `busy`, `cancelled`) |
 | cycle `Done` and at least one `open` `held-delete` item after it (read by D5) | 3 | `note: deletions-held: <n> deletions wait for your answer: total-recall sync review list` |
 | cycle `Done`, no open held deletion | 0 | notices only |
 
-Precedence is the table's order from the top: the first row that holds decides. A cycle `Refused` at the `identity` step (the race of D1
-step 7) is `failed` with the cycle's text, code 1. A `Failed` push whose `Published` is `Yes` or `Unknown` adds
+Precedence is the table's order from the top: the first row that holds decides. A cycle `Refused` at the `identity` step whose reason is a
+`SyncIdentity.reasonText` value (the race of D1 step 7, or a repository recreated on the remote, which the fetch finds) is `not-joined`,
+code 5, as the umbrella names a different `repo_id`; any other `Refused` is 1. A `Failed` push whose `Published` is `Yes` or `Unknown` adds
 `note: the commit may have reached the repository; the next sync checks`. `approved` held deletions (accepted, carried out by the next
 sync) do not count for code 3: they wait for the sync, not the person. These codes are stable: milestone 4 adds codes for the names the
-umbrella lists and keeps 3, 4 and 5.
+umbrella lists and keeps 3, 4 and 5. The codes 4 and 5 are this part's own choice (the owner's O1 fixes only 3): the umbrella names
+`format-too-new` and `not-joined` for `sync now`, and nothing else is added here (Departures).
 
 ### D3. What `sync now` prints
 
@@ -150,7 +160,9 @@ stays internal; progress is milestone 3).
 (`GitSyncFetcher.cs:238`) and records `<time> fetch Refused: <reason>` (`GitSyncCycle.cs:188`). To recognise it without parsing free
 text in two places, Core owns the text: `SyncCycle.newerFormatReason (version: int) : string` returns exactly today's text, the fetcher
 calls it (same bytes, so `GitSyncFetcherTests` and `GitSyncCyclePullTests` are untouched), `SyncCycle.isNewerFormatReason` recognises a
-reason and `SyncCycle.isNewerFormatError` a stored line (`<okValue> fetch Refused: ` followed by such a reason). `sync now` maps it to
+reason and `SyncCycle.isNewerFormatError` a stored line (`<okValue> fetch Refused: ` followed by such a reason). `SyncIdentity.isNotJoinedReason`
+recognises a reason equal to `SyncIdentity.reasonText` of any `NotJoinedReason`, so `sync now` maps a cycle `Refused` carrying one to
+`not-joined` (D2) without parsing free text. `sync now` maps it to
 `format-too-new` (code 4); the reader sets `formatTooNew` from `git_sync_last_error`, so it shows until the next `Done` deletes the
 line, i.e. after the update. "Writes nothing" is read as the existing test reads it (`GitSyncCyclePullTests.cs:56-90`): no apply, no
 push, no clone change and `last_ok` kept; the scan before the fetch may stamp rows and the error line is written, as today.
@@ -158,7 +170,7 @@ push, no clone change and `last_ok` kept; the scan before the fetch may stamp ro
 **Damaged clone.** The cycle moves a damaged clone to `repo.broken-<UTC>` (`CloneSideline.Move`, once per instance) and reports the path
 only in `Done`'s `SidelinedClone`; a second damage in the process is `Failed("clone", "CloneUnusable", ...)`, recorded as the last
 error. The persistent record is the directory itself: the reader counts the directories beside the clone whose name starts with
-`<clone name>.broken-` and keeps the newest by ordinal name (the stamp is `yyyyMMddHHmmss`, then `-2`, `-3`). Reason: no new write, no
+`<clone name>.broken-` and keeps the newest by stamp, then numeric suffix (the stamp is `yyyyMMddHHmmss`, then `-2`, `-3`, ... so `-10` is newer than `-9`). Reason: no new write, no
 schema or `_meta` key, and it stays true until the person removes a copy by hand. Many copies show as a count and the newest path; status
 never deletes one. `sync init`/`join` sidelines of an unreadable clone use the same label and are counted too (they are damaged clones
 as well). A `sync now` process builds one cycle, so "once per process" is once per `sync now`.
@@ -184,7 +196,7 @@ server's connection), so the three never disagree. Fields:
 | `Conflicts` | `conflict` items in `open` or `unseen` | same |
 | `HeldDeletions` | `held-delete` items in `open` (waiting for the person; drives code 3) | same |
 | `HeldDeletionsAccepted` | `held-delete` items in `approved` (answered, carried out by the next sync) | same |
-| `ClockWarnings` | kind names of this machine's clock (`clock-reset`, `clock-unreadable`, `far-future`, `exhausted`) | `_meta git_sync_clock_warning` (`clock: a,b`; another text is one kind `unknown`) |
+| `ClockWarnings` | kind names of this machine's clock that were ever seen (`clock-reset`, `clock-unreadable`, `far-future`, `exhausted`); the status line reads `clock warnings (ever seen)` | `_meta git_sync_clock_warning` (`clock: a,b`; another text is one kind `unknown`) |
 | `SidelinedClones`, `NewestSidelinedClone` | damaged copies kept beside the clone; the newest path | the file system (D4) |
 | `Unreadable` | why the counts could not be read (no `git_sync_*` table, a read error); counts are then zero and unused | the reader |
 
@@ -208,7 +220,7 @@ apply failures: 2 (most attempts: 3)
 pins awaiting review: 1
 conflicts: 1
 held deletions: 3 waiting for you (1 accepted, carried out by the next sync)
-clock warnings: none
+clock warnings (ever seen): none
 damaged clones kept: 2 (newest: /home/me/.total-recall/sync/3f.../9a.../repo.broken-20261128094501)
 waiting for you: total-recall sync review list
 ```
@@ -222,7 +234,7 @@ no lock, no network, creates nothing, exit 0.
 
 `StatusResultDto` gains `storage` (string) and `sync` (`SyncStatusDto?`), both in `JsonContext.cs`. `StatusOptions` gains
 `StorageMode` (default `"sqlite"`), set by each `Open*` from the storage string it already builds (`ServerComposition.cs:296-309`).
-`StatusHandler` gains an optional `Func<SyncReport.Block>?`; `OpenSqlite` passes one, over `GitSyncStatusReader` on its own connection
+`StatusHandler` gains an optional `Func<SyncReport.Block>?`; `OpenSqlite` passes one, over `GitSyncStatusReader` on the server's own connection (`conn`)
 with the source from `cfg.GitSync` and `GitSyncPaths.For(resolvedDbPath, remote, ci)`, **only when its `storageMode` is exactly
 `"git"`** (`OpenGit` ends in `OpenSqlite(..., "git", ...)`, `ServerComposition.cs:344`; the fallback passes `"sqlite (git failed)"`).
 Wire form: the context's `DefaultIgnoreCondition = Never` emits `"sync": null` in every other mode, as it already does for
@@ -276,24 +288,30 @@ Read-only like `list`: no lock, nothing created. Reason: one verb in the existin
 
 ### D11. Merge cap headroom
 
-`MaxMergeTextBytes` (262144) equals `SyncValidation.maxRecordBytes`, so a maximum merge gives a record the push blocks as `too-large`.
-A fixed lower cap cannot be proven safe (the writer escapes `"` and `\` to two bytes and the record's other fields vary), so the rule
-checks the record itself: in `SetConflictText`, after the fresh stamp is issued (`ReviewService.Conflicts.cs:294`) and only for `merge`,
-the row's base is parsed with its unknown content (`ApplyPlanning.ParseBase`), patched with `RecordPatcher.Patch` with the merged text,
-the fresh content stamp and the entry's current project, scope, type and tags, written by `RecordWriter.Write`, and checked with
-`SyncValidation.checkWritable`; `TooLarge` refuses with the existing `bad-merge-text` ("the merged text would make the memory's record
-<n> bytes, over the 262144-byte limit; nothing changed"), exit 1, rolled back with the stamp. The 262144-byte pre-check and the CLI's
-`MaxTextFileBytes` stay as cheap early limits. Other blocks (tag count) are not the merge's to judge. This is safe for the record as it
-stands at the answer; a later edit of tags or project is a new edit under the push's ordinary limit.
+`MaxMergeTextBytes` (262144) equals `SyncValidation.maxRecordBytes`, so a maximum merge gives a record the push blocks as `too-large`
+(a `swap` can do the same with a long local loser). A fixed lower cap cannot be proven safe (the writer escapes `"` and `\` to two bytes
+and the record's other fields vary), so the rule checks the record itself, in `SetConflictText` (the one place both `swap` and `merge`
+write a text, `ReviewService.Conflicts.cs:260-300`): after the fresh stamp is issued (`:294`), `facts.Base` (the already parsed base) is
+patched with `RecordPatcher.Patch` with the chosen text, the fresh content stamp and the entry's current project, scope, type and tags,
+written by `RecordWriter.Write` and checked with `SyncValidation.checkWritable`. `TooLarge` refuses with the existing `bad-merge-text`
+(`the chosen text would make the memory's record <n> bytes, over the 262144-byte limit; nothing changed`), exit 1, rolled back with the
+stamp. A patch failure (`MissingTierStamp`, `NotEncodable`) is `failed`, nothing changed. The 262144-byte pre-check and the CLI's
+`MaxTextFileBytes` stay as cheap early limits. Other blocks (tag count, a token: Part 1) are not this check's to judge. The guarantee is
+exactly: an accepted text is never blocked as `too-large` by the next push while the memory's tags, project and scope are unchanged.
 
 ### D12. Ctrl-C
 
-`NowCommand` copies `TranscriptsCommandBase.WithCancelKey` (`TranscriptsCommandBase.cs:355-371`) and reuses its public
-`KeepProcessOnCancelKey`: the first press cancels the token and keeps the process, the cycle returns `Cancelled` at its next check (per
-step and per applied entry, `GitSyncApplier.Pull.cs:413`), which records nothing, and the command prints the waiting line and exits 1
-with `refused: cancelled: the sync was stopped; nothing was recorded and the next sync starts over`. A second press ends the process: the
-operating system releases the lock, SQLite rolls back an open transaction, and a push cut after its command is repaired by the next
-apply (the cycle design's guarantee). Once the push command succeeded the cycle is `Done` whatever the token says.
+`TranscriptsCommandBase.WithCancelKey` (`:355-371`) is synchronous: its `finally` removes the handler and disposes the token source when
+`run` returns, which for an async cycle is when the task is created, not when it ends. `NowCommand` therefore has its own async scope,
+`CancelKeyScope.RunAsync<T>(Func<CancellationToken, Task<T>> run, ...)`, which subscribes the handler, **awaits** `run` inside the `try`
+and removes the handler and disposes the source only after the awaited task ended. It takes the subscribe and unsubscribe actions as
+optional parameters (default `Console.CancelKeyPress`), so a test can prove the lifetime, and it reuses the public
+`KeepProcessOnCancelKey` decision: the first press cancels the token and keeps the process, the cycle returns `Cancelled` at its next
+check (per step and per applied entry, `GitSyncApplier.Pull.cs:413`), which records nothing, and the command prints
+`refused: cancelled: the sync was stopped; nothing was recorded and the next sync starts over` and exits 1. A second press ends the
+process: the operating system releases the lock, SQLite rolls back an open transaction, and a push cut after its command is repaired by
+the next apply (the cycle design's guarantee). Once the push command succeeded the cycle is `Done` whatever the token says. A test
+token injected into the command skips the scope, as in the other commands.
 
 ## Failure and edge behaviour
 
@@ -334,7 +352,7 @@ text.
   `sync now`; each refusal of D1 creates nothing (a database, the sync directory or a lock file) where the table says so; after `sync
   leave` it refuses; busy when the lock is held; a newer manifest gives code 4, rows and entries unchanged, the remote unchanged and the
   block's `FormatTooNew`; a damaged clone is moved aside, re-cloned, reported and counted by the reader, nothing deleted; a guard-tripped
-  remote deletion gives code 3 and a later `accept` plus `sync now` gives 0; a cancelled token records nothing; the public check refuses a
+  remote deletion gives code 3 and a later `accept` plus `sync now` gives 0; a cancelled token records nothing; a damaged clone twice in one process is already covered by `GitSyncCycleCloneTests` (kept unchanged); the public check refuses a
   public GitHub slug through a fake probe; the init/join line names `sync now` (`SyncSetupInitTests`, `SyncSetupJoinTests` updated).
 - **Status** (`SyncSetupLeaveStatusTests.cs`): the block replaces the fixed line (`:142`, `:363`, `:371`), and status still creates
   nothing.
@@ -347,7 +365,11 @@ text.
   the top-level help lists the `sync` group; the group help lists seven verbs, `now` included, and each answers its own help; the
   stub tests stay; `NoUserFacingDocumentNamesTheSyncCommands` is **removed** (the verbs are now meant to be named; inverting it would
   pin which documents mention them, which milestone 4 changes).
+- **Cancel scope** (`CancelKeyScopeTests.cs`, Cli): the handler stays subscribed until the awaited run ends and is removed after it, also
+  when the run throws; the handler the scope gives out cancels the token on the first call and keeps the process; a second call ends it.
 - **Caller** (`GitSyncCycleCallerTests.cs`): D9's assertions, plus a planted-name check of the matcher on an in-memory list.
+- **Merge and swap size** (`ReviewServiceConflictTests.cs`): a merged and a swapped text just under the computed limit are accepted and a
+  text one byte over, or made over by `"` escapes, is `bad-merge-text` with nothing changed (stamp and item rolled back); a patch failure is `failed`.
 - **Server** (`tests/TotalRecall.Server.Tests/StatusHandlerTests.cs`): `storage` echoes the option; `sync` is literal null without a
   reader; with a reader it carries every field; a throwing reader gives `error` and the tool succeeds; a composition test that git mode
   wires the reader and `sqlite (git failed)` does not.
@@ -363,22 +385,22 @@ text.
 - `src/TotalRecall.Core/AGENTS.md`: line 31 (`SyncSetup` no longer for hidden commands; new refusals) and a `SyncReport.fs` row.
 - `src/TotalRecall.Server/Handlers/AGENTS.md`: the status row (`storage`, `sync` only in git mode).
 - `CHANGELOG.md` Unreleased, Added: git sync can now be run by hand (`sync init`, `join`, `now`, `status`, `review`, `unblock`,
-  `leave`), with the exit codes and the `status` block, part of #93. `PRIVACY.md` section 4 gains a git sync bullet (memories, pins and
-  this machine's name in commit messages go to the repository you choose). No README or `docs/` page (milestone 4).
+  `leave`), with the exit codes and the `status` block, part of #93. `PRIVACY.md`: section 4 says "Four optional configurations" and gains a git
+  sync bullet (memories, pins and this machine's name in commit messages go to the repository you choose), and "Cross-device sync"
+  names git sync as the second opt-in exception instead of saying total-recall provides no sync. No README or `docs/` page (milestone 4).
 - The acceptance-criteria draft `docs/superpowers/specs/2026-11-15-git-sync-acceptance-criteria.md` gets
   `### 1b-iii part 6. sync now, the sync block and the verbs (#166)` with the criteria below.
 
 ## Size
 
 About 2.5k lines: Core (renderers, exit codes, text helpers) 250 plus 250 of tests; `SyncNowService` and the reader 450 plus 550; CLI
-(`NowCommand`, `review show`, un-hiding) 230 plus 350; Server 90 plus 130; merge cap 40 plus 80; caller test 60; documents 150. If it
-grows past 3k, D10 and D11 (Part 4's deferrals) are the cut line: they can move to a follow-up ticket without touching the rest.
+(`NowCommand`, `review show`, un-hiding) 230 plus 350; Server 90 plus 130; merge cap 40 plus 80; caller test 60; documents 150. D10 and D11 are Part 4's deferrals (PR #174 left them for "before the verbs are un-hidden", and un-hiding is this part), so they stay here: leaving them would advertise a `sync review merge` that can accept a text the push then refuses. If the change grows past 3k, they are the cut line and can move to a ticket that merges first, without touching the rest.
 
 ## Departures from the earlier designs
 
 - **`init` and `join` do not run the first cycle** (umbrella "Setup flow"); they print a hint to run `sync now`. Running it there is
   milestone 4's setup flow.
-- **Only two new exit codes** (`format-too-new` 4, `not-joined` 5) besides `deletions-held` 3; the umbrella's other distinct codes and
+- **Only two new exit codes beyond the owner's 3** (`format-too-new` 4, `not-joined` 5, both named by the umbrella for `sync now`); the umbrella's other distinct codes and
   `--json` are milestone 4's. `busy`, `public-repo`, `no-git` and `cancelled` exit 1 with their names on standard error.
 - **No live progress** in `sync now` (the umbrella's "in the foreground with live progress" is for `join`); one start line only.
 - **The MCP `sync` field is `null` outside git mode, including the fallback**, and `status` gains a `storage` field so the mode is visible
@@ -393,6 +415,7 @@ grows past 3k, D10 and D11 (Part 4's deferrals) are the cut line: they can move 
 
 - A `Failed` cycle carries no summary, so `sync now` reports the failure and the waiting counts but not what the apply did before it.
 - An embedder that cannot load makes pulled entries fail until it can; the failures are counted, not explained per entry.
+- A clock warning is only ever added to (`SyncScan.fs:184`): status shows it until the person edits `_meta` by hand; clearing it is later work.
 - The newer-format flag clears only with the next successful cycle; a clone that is fixed by hand still shows it until then.
 
 ## Open questions
@@ -404,19 +427,19 @@ None.
 - [ ] Given a joined machine with local changes and a reachable repository, when `sync now` runs, then the changes are pushed, other machines' memories are applied, the report names the counts, and it exits 0.
 - [ ] Given a second machine on the same repository, when both run `sync now`, then each ends with the other's memories and no duplicate.
 - [ ] Given a pull that holds a deletion (guard or unproven), when `sync now` ends, then it exits 3 and says how many deletions wait; after the deletion is answered and `sync now` runs again, it exits 0.
-- [ ] Given a repository whose manifest has a newer format, when `sync now` runs, then it exits 4 with "update total-recall", and no memory, sync row or repository commit changes.
-- [ ] Given a machine that never joined, has no remote or no database, when `sync now` runs, then it exits 5 and creates nothing.
+- [ ] Given a repository whose manifest has a newer format, when `sync now` runs, then it exits 4 with "update total-recall", nothing is applied or pushed, no memory changes, the repository is unchanged and the last success is kept.
+- [ ] Given a machine that never joined, has no remote or no database, or whose repository was recreated, when `sync now` runs, then it exits 5, and where nothing was joined it creates, migrates and locks nothing.
 - [ ] Given `storage.mode` is not `git` (also after `sync leave`), when `sync now` runs, then it refuses with `wrong-mode`, exits 1 and creates or locks nothing.
 - [ ] Given another process holds the sync lock, when `sync now` runs, then it exits 1 with `busy` and records nothing.
 - [ ] Given a public GitHub repository, when `sync now` runs, then it refuses with `public-repo` before any cycle.
 - [ ] Given Ctrl-C during `sync now`, when the cycle stops, then nothing is recorded as a success or an error and it exits 1 with `cancelled`.
-- [ ] Given a damaged clone, when `sync now` runs, then the clone is moved aside (nothing deleted), cloned again, the report names where it went, and a second damage in the same process stops sync with the error recorded.
+- [ ] Given a damaged clone, when `sync now` runs, then the clone is moved aside (nothing deleted), cloned again, the report names where it went,.
 - [ ] Given any state, when `sync status` runs, then it shows last success, last error, rejected records, ineligible ids, apply failures, pins awaiting review, conflicts, held deletions, clock warnings and damaged clones kept, after the existing setup lines, and creates nothing.
 - [ ] Given git mode, when the `status` tool runs, then its `sync` field carries the same counts as `sync status`, and its `storage` field says `git`.
 - [ ] Given any other mode or a failed git mode, when the `status` tool runs, then `sync` is null and `storage` names the mode.
 - [ ] Given a last error that quotes repository text, when either status form shows it, then it is one sanitised line of at most 500 characters, and no memory text appears in either form or in the `sync now` report.
 - [ ] Given a conflict loser longer than the review cap, when `sync review show <id> --loser <n>` runs, then the whole text prints between the data delimiters, and its shown hash answers `keep`, `swap` and `merge` as before.
-- [ ] Given a merged text whose record would exceed 262144 bytes, when `sync review merge` runs, then it refuses with `bad-merge-text` and changes nothing; any merge it accepts is pushed by the next `sync now`.
+- [ ] Given a merged or swapped text that would make the memory's record exceed the size limit, when `sync review merge` or `swap` runs, then it refuses with `bad-merge-text` and changes nothing; a text it accepts is never blocked as too large by the next `sync now` while the memory's tags, project and scope are unchanged.
 - [ ] Given the top-level help, when it is printed, then the `sync` group appears, and `sync --help` lists `init`, `join`, `leave`, `now`, `status`, `unblock` and `review`.
-- [ ] Given the source tree, when `GitSyncCycleCallerTests` runs, then the cycle is named only by its own files and `SyncNowService.cs`.
+- [ ] Given the source tree, when the automated checks run, then exactly one place in the product can run a sync cycle: the `sync now` command.
 - [ ] Given the existing automated checks, the shim tests, the tool catalog check and the release build, when they run, then they pass and the release build shows no new warning.
