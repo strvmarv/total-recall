@@ -75,8 +75,10 @@ internal static class PiRecordMapper
                 MapAssistant(message, map);
                 break;
             case "toolResult":
-                if (message.TryGetProperty("isError", out var isError) && isError.ValueKind == JsonValueKind.True)
-                    map.Add(RecordKind.ToolError, message.TryGetProperty("content", out var c) ? JoinText(c) : "", null);
+                if (message.TryGetProperty("isError", out var isError) && isError.ValueKind == JsonValueKind.True
+                    && message.TryGetProperty("content", out var c)
+                    && JoinText(c) is { } errorText && !string.IsNullOrWhiteSpace(errorText))
+                    map.Add(RecordKind.ToolError, errorText, null);
                 break;
             case "bashExecution":
                 map.Add(RecordKind.ToolStub, StringField(message, "command"), "bash");

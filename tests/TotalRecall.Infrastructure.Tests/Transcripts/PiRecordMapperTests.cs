@@ -107,6 +107,19 @@ public sealed class PiRecordMapperTests
     }
 
     [Fact]
+    public void ToolResult_IsError_WithoutText_IsNothing()
+    {
+        Assert.Empty(Map(Message("toolResult", "\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"isError\":true")));
+        Assert.Empty(Map(Message("toolResult", "\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"content\":[],\"isError\":true")));
+        Assert.Empty(Map(Message("toolResult", "\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"content\":[" + Text("") + "],\"isError\":true")));
+        Assert.Empty(Map(Message("toolResult", "\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"content\":[" + Text(" \n ") + "],\"isError\":true")));
+
+        var r = Single(Map(Message("toolResult", "\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"content\":[" + Text("boom") + "],\"isError\":true")));
+        Assert.Equal(RecordKind.ToolError, r.Kind);
+        Assert.Equal("boom", r.Text);
+    }
+
+    [Fact]
     public void BashExecution_IsBashStubWithCommand_OutputDropped()
     {
         var records = Map(Message("bashExecution",
