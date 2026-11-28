@@ -355,6 +355,173 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     }
 
     // ------------------------------------------------------------------
+    // The working-directory default (spec 2026-11-27, section 5, calls 7, 8 and 10)
+    // ------------------------------------------------------------------
+
+    /// <summary>A repository with an <c>origin</c> remote (key <c>owner/repo</c>) and a subdirectory of it.</summary>
+    private string RepoSubdir()
+    {
+        var repo = IngestHarness.MakeRepo(Path.Combine(Home.Root, "repos", "repo"), "https://github.com/Owner/Repo.git");
+        var sub = Path.Combine(repo, "src", "deep");
+        Directory.CreateDirectory(sub);
+        return sub;
+    }
+
+    private static TranscriptSyncOptions WorkingDir(Func<string?> host, Func<string?> cwd) =>
+        new(Host: host, WorkingDirectory: cwd);
+
+    [Fact]
+    public void Sync_HostPi_NoMarker_InsideARepo_ProjectKeyIsTheRepos()
+    {
+        var sub = RepoSubdir();
+
+        var result = Sync(Service(Adapter(), WorkingDir(() => "pi", () => sub)));
+
+        Assert.Equal(CurrentKind.None, result.Current.Kind);
+        Assert.Null(result.Current.Ref);
+        Assert.True(result.Complete);
+        Assert.Equal("owner/repo", result.ProjectKey);
+    }
+
+    [Fact]
+    public void Sync_HostPi_Guessed_KeepsGuessed_AndSetsTheKey()
+    {
+        var sub = RepoSubdir();
+        var s = Home.Place("decision", _h.Cwd, "pi-guess-1");
+        Home.SetMtime(s, _clock.GetUtcNow().AddMinutes(-5));
+
+        var result = Sync(Service(Adapter(), WorkingDir(() => "pi", () => sub)));
+
+        Assert.Equal(CurrentKind.Guessed, result.Current.Kind);
+        Assert.Equal(Host + ":pi-guess-1", result.Current.Ref);
+        Assert.True(result.Complete);
+        Assert.Equal("owner/repo", result.ProjectKey);   // the working directory's, not the guessed session's ("proj")
+    }
+
+    [Fact]
+    public void Sync_HostPi_IncompleteSync_StillSetsTheKey()
+    {
+        var sub = RepoSubdir();
+        var s = Home.Place("decision", _h.Cwd, "pi-guess-2");
+        Home.SetMtime(s, _clock.GetUtcNow().AddMinutes(-5));
+        var options = WorkingDir(() => "pi", () => sub) with
+        {
+            Open = _ => throw new IOException("the archive is gone"),
+        };
+
+        var result = Sync(Service(Adapter(), options));
+
+        Assert.Equal(CurrentKind.Guessed, result.Current.Kind);
+        Assert.False(result.Complete);
+        Assert.Equal("owner/repo", result.ProjectKey);
+    }
+
+    [Fact]
+    public void Sync_HostPi_OutsideARepo_NoKey()
+    {
+        var plain = Path.Combine(Home.Root, "plain", "dir");
+        Directory.CreateDirectory(plain);
+
+        var result = Sync(Service(Adapter(), WorkingDir(() => "pi", () => plain)));
+        Assert.Equal(CurrentKind.None, result.Current.Kind);
+        Assert.True(result.Complete);
+        Assert.Null(result.ProjectKey);
+
+        // A working directory that does not exist is no repository either.
+        var missing = Path.Combine(Home.Root, "missing");
+        Assert.Null(Sync(Service(Adapter(), WorkingDir(() => "pi", () => missing))).ProjectKey);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("claude-code")]
+    [InlineData("Pi")]   // the host comes normalised from CurrentHost; any other spelling is not pi
+    public void Sync_HostUnknown_Or_ClaudeCode_NoKey(string? host)
+    {
+        var sub = RepoSubdir();
+        var s = Home.Place("decision", _h.Cwd, "cc-guess-1");
+        Home.SetMtime(s, _clock.GetUtcNow().AddMinutes(-5));
+
+        var guessed = Sync(Service(Adapter(), WorkingDir(() => host, () => sub)));
+        Assert.Equal(CurrentKind.Guessed, guessed.Current.Kind);
+        Assert.Null(guessed.ProjectKey);
+
+        _clock.Advance(TimeSpan.FromMinutes(40));
+        var none = Sync(Service(Adapter(), WorkingDir(() => host, () => sub)));
+        Assert.Equal(CurrentKind.None, none.Current.Kind);
+        Assert.Null(none.ProjectKey);
+
+        // No host seam at all: the same.
+        Assert.Null(Sync(Service(Adapter(), new TranscriptSyncOptions(WorkingDirectory: () => sub))).ProjectKey);
+    }
+
+    [Fact]
+    public void Sync_HostPi_Marker_KeyIsTheSessions_NotTheWorkingDirectorys()
+    {
+        var sub = RepoSubdir();
+        var s = Home.Place("decision", _h.Cwd, "pi-marker-1");
+        Marker(s);
+
+        var result = Sync(Service(Adapter(), WorkingDir(() => "pi", () => sub)));
+
+        Assert.Equal(CurrentKind.Marker, result.Current.Kind);
+        Assert.Equal("proj", result.ProjectKey);
+    }
+
+    [Fact]
+    public void Sync_HostPi_LinkedWorktree_IsTheMainRepositorysKey()
+    {
+        // /src/app has the remote; `git worktree add ../app-hotfix` makes a sibling whose .git file leads back to it.
+        var repo = IngestHarness.MakeRepo(Path.Combine(Home.Root, "src", "app"), "https://github.com/Owner/App.git");
+        var worktree = Path.Combine(Home.Root, "src", "app-hotfix");
+        var admin = Path.Combine(repo, ".git", "worktrees", "app-hotfix");
+        Directory.CreateDirectory(admin);
+        File.WriteAllText(Path.Combine(admin, "commondir"), "../..\n");
+        Directory.CreateDirectory(Path.Combine(worktree, "lib"));
+        File.WriteAllText(Path.Combine(worktree, ".git"), $"gitdir: {admin}\n");
+
+        var result = Sync(Service(Adapter(), WorkingDir(() => "pi", () => Path.Combine(worktree, "lib"))));
+
+        Assert.Equal("owner/app", result.ProjectKey);
+    }
+
+    [Fact]
+    public void Sync_WorkingDirectoryThrows_NoKey_NeverThrows()
+    {
+        var s = Home.Place("decision", _h.Cwd, "pi-throw-1");
+        Home.SetMtime(s, _clock.GetUtcNow().AddMinutes(-5));
+
+        var cwdThrows = Sync(Service(Adapter(), WorkingDir(() => "pi", () => throw new InvalidOperationException("no cwd"))));
+        Assert.Equal(CurrentKind.Guessed, cwdThrows.Current.Kind);
+        Assert.True(cwdThrows.Complete);
+        Assert.Null(cwdThrows.ProjectKey);
+
+        var hostThrows = Sync(Service(Adapter(), WorkingDir(() => throw new InvalidOperationException("no host"), () => Home.Root)));
+        Assert.Equal(CurrentKind.Guessed, hostThrows.Current.Kind);
+        Assert.True(hostThrows.Complete);
+        Assert.Null(hostThrows.ProjectKey);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Guess_AcrossBothHosts_TheNewestWins(bool piNewer)
+    {
+        using var pi = new PiFixtureHome();
+        var now = _clock.GetUtcNow();
+        var claude = Home.Place("decision", _h.Cwd, "claude-guess-1");
+        var piSession = pi.Place("compaction", _h.Cwd, "pi-guess-across-1");
+        Home.SetMtime(claude, now.AddMinutes(piNewer ? -10 : -2));
+        pi.SetMtime(piSession, now.AddMinutes(piNewer ? -2 : -10));
+        var adapters = new ITranscriptAdapter[] { Adapter(), new PiAdapter(pi.SessionsDir, 2) };
+
+        var result = Sync(Service(Adapter(), new TranscriptSyncOptions(Adapters: () => adapters)));
+
+        Assert.Equal(CurrentKind.Guessed, result.Current.Kind);
+        Assert.Equal(piNewer ? "pi:pi-guess-across-1" : Host + ":claude-guess-1", result.Current.Ref);
+    }
+
+    // ------------------------------------------------------------------
     // Budgets and failures
     // ------------------------------------------------------------------
 

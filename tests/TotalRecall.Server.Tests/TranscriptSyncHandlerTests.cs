@@ -16,6 +16,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Transcripts;
+using TotalRecall.Server.Handlers;
 using TotalRecall.TestSupport.Transcripts;
 using Xunit;
 
@@ -74,6 +75,7 @@ public sealed class TranscriptSyncHandlerTests : IDisposable
         Set("XDG_CONFIG_HOME", Path.Combine(_dir, "xdg-config"));
         Set("XDG_DATA_HOME", Path.Combine(_dir, "xdg-data"));
         Set("HERMES_HOME", Path.Combine(_dir, "hermes"));
+        Set("TOTAL_RECALL_HOST", null);
         File.WriteAllText(Path.Combine(DataDir, "config.toml"), config);
         new TranscriptSentinel(DataDir).Write();
         var open = TranscriptStore.Open(MainLocation, create: true, UserHome);
@@ -186,6 +188,149 @@ public sealed class TranscriptSyncHandlerTests : IDisposable
         Assert.Equal("none", json.GetProperty("currentSession").GetString());
         Assert.True(Volatile.Read(ref adapters) >= 1);
         Assert.True(Volatile.Read(ref ancestors) >= 1);
+    }
+
+    // ---- the host from session_start and the working-directory default (spec 2026-11-27, section 5, call 7) -------
+
+    private sealed class ThrowingLifecycle : ISessionLifecycle
+    {
+        public string SessionId => "sess-throwing";
+        public bool IsInitialized => false;
+
+        public Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default) =>
+            throw new InvalidOperationException("the lifecycle failed");
+
+        public Task<RefreshResult> RefreshAsync(string? task = null, CancellationToken ct = default) =>
+            Task.FromResult(new RefreshResult());
+    }
+
+    private static async Task<ToolCallResult> Execute(IToolHandler handler, string arguments)
+    {
+        using var doc = JsonDocument.Parse(arguments);
+        return await handler.ExecuteAsync(doc.RootElement, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task SessionStart_RecordsTheHostForTheSync()
+    {
+        var host = new CurrentHost(() => null);
+        var handler = new SessionStartHandler(new TestSupport.FakeSessionLifecycle(), currentHost: host);
+        Assert.Null(host.Get());
+
+        Assert.NotEqual(true, (await Execute(handler, "{\"host\":\"pi\"}")).IsError);
+        Assert.Equal("pi", host.Get());
+
+        // A malformed argument is no host: recorded as other, read as unknown.
+        Assert.NotEqual(true, (await Execute(handler, "{\"host\":42}")).IsError);
+        Assert.Null(host.Get());
+
+        // The host is recorded first, so a failing lifecycle still leaves it.
+        var host2 = new CurrentHost(() => null);
+        var failing = new SessionStartHandler(new ThrowingLifecycle(), currentHost: host2);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Execute(failing, "{\"host\":\"pi\"}"));
+        Assert.Equal("pi", host2.Get());
+
+        // A host value that cannot be read never fails session_start.
+        var broken = new CurrentHost(() => throw new InvalidOperationException("no environment"));
+        var survives = new SessionStartHandler(new TestSupport.FakeSessionLifecycle(), currentHost: broken);
+        Assert.NotEqual(true, (await Execute(survives, "{\"host\":\"pi\"}")).IsError);
+    }
+
+    /// <summary>A repository with an <c>origin</c> remote (key <c>o/r</c>), as <c>SessionLifecycleProjectScopeTests</c> makes one.</summary>
+    private string MakeRepo(string name, string remoteUrl)
+    {
+        var repo = Path.Combine(_dir, "repos", name);
+        var git = Path.Combine(repo, ".git");
+        Directory.CreateDirectory(git);
+        File.WriteAllText(Path.Combine(git, "config"), $"[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = {remoteUrl}\n");
+        return repo;
+    }
+
+    /// <summary>
+    /// Two archived projects: a session in a subdirectory of a repository (key <c>o/r</c>) and one in a plain folder.
+    /// Returns the repository's subdirectory, the engine's working directory in these tests.
+    /// </summary>
+    private string TwoProjects()
+    {
+        var repoSub = Path.Combine(MakeRepo("app", "https://github.com/o/r.git"), "src");
+        Directory.CreateDirectory(repoSub);
+        ReadFixtureHome.Place(_home, repoSub, "repo-session",
+            ReadFixtureHome.Dialogue(2, n => $"Repo zqxshared question {n}", n => $"Repo answer {n}."));
+        ReadFixtureHome.Place(_home, Beta, "beta-other",
+            ReadFixtureHome.Dialogue(2, n => $"Beta zqxshared question {n}", n => $"Beta answer {n}."));
+        Backfill();
+        return repoSub;
+    }
+
+    private static void AssertDefaultedToRepo(JsonElement json)
+    {
+        Assert.Equal("none", json.GetProperty("currentSession").GetString());
+        Assert.Equal("project", json.GetProperty("scope").GetString());
+        Assert.Equal("defaulted to the current project (o/r)", json.GetProperty("scopeNote").GetString());
+        var results = json.GetProperty("results").EnumerateArray().ToArray();
+        Assert.NotEmpty(results);
+        Assert.All(results, r =>
+        {
+            Assert.Equal("o/r", r.GetProperty("project").GetString());
+            Assert.Equal(Host + ":repo-session", r.GetProperty("session").GetString());
+        });
+    }
+
+    [Fact]
+    public async Task Composition_HostPi_NoMarker_SearchDefaultsToTheWorkingDirectorysProject()
+    {
+        Setup("[transcripts]\nenabled = true\n" + OpenAiEmbedding);
+        var repoSub = TwoProjects();
+        var h = Compose(new ArchivePassOptions(Sync: HermeticSync.Options with { WorkingDirectory = () => repoSub }));
+
+        // Before session_start the host is unknown (no TOTAL_RECALL_HOST): no default.
+        var before = await Call(h, "transcript_search", "{\"query\":\"zqxshared\"}");
+        Assert.Equal("all", before.GetProperty("scope").GetString());
+
+        await Call(h, "session_start", "{\"host\":\"pi\"}");
+        await h.ArchivePass!.WaitIdleAsync().WaitAsync(TimeSpan.FromMinutes(2));
+
+        AssertDefaultedToRepo(await Call(h, "transcript_search", "{\"query\":\"zqxshared\"}"));
+
+        // An explicit argument still wins.
+        var all = await Call(h, "transcript_search", "{\"query\":\"zqxshared\",\"scope\":\"all\"}");
+        Assert.Equal("all", all.GetProperty("scope").GetString());
+        Assert.Contains(all.GetProperty("results").EnumerateArray(),
+            r => r.GetProperty("session").GetString() == Host + ":beta-other");
+    }
+
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("cortex")]
+    public async Task Composition_NoSessionStart_EnvHostPi_AlsoDefaults(string mode)
+    {
+        Setup("[transcripts]\nenabled = true\n" + OpenAiEmbedding);
+        var repoSub = TwoProjects();
+        Set("TOTAL_RECALL_HOST", "pi");
+        var h = Compose(new ArchivePassOptions(Sync: HermeticSync.Options with { WorkingDirectory = () => repoSub }), mode);
+
+        AssertDefaultedToRepo(await Call(h, "transcript_search", "{\"query\":\"zqxshared\"}"));
+    }
+
+    [Fact]
+    public async Task Composition_HostClaudeCode_NoDefault()
+    {
+        Setup("[transcripts]\nenabled = true\n" + OpenAiEmbedding);
+        var repoSub = TwoProjects();
+        Set("TOTAL_RECALL_HOST", "claude-code");
+        var h = Compose(new ArchivePassOptions(Sync: HermeticSync.Options with { WorkingDirectory = () => repoSub }));
+
+        // The environment wins over the client name session_start passes.
+        await Call(h, "session_start", "{\"host\":\"pi\"}");
+        await h.ArchivePass!.WaitIdleAsync().WaitAsync(TimeSpan.FromMinutes(2));
+
+        var json = await Call(h, "transcript_search", "{\"query\":\"zqxshared\"}");
+        Assert.Equal("none", json.GetProperty("currentSession").GetString());
+        Assert.Equal("all", json.GetProperty("scope").GetString());
+        Assert.True(!json.TryGetProperty("scopeNote", out var note) || note.ValueKind == JsonValueKind.Null);
+        var sessions = json.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("session").GetString()).ToHashSet();
+        Assert.Contains(Host + ":repo-session", sessions);
+        Assert.Contains(Host + ":beta-other", sessions);
     }
 
     [Theory]

@@ -30,9 +30,11 @@ public sealed record SyncEmbedPlan(
 
 /// <summary>
 /// What one sync did. <paramref name="Complete"/> is false when the catch-up of the current session did not finish
-/// (<paramref name="Note"/> then says why, as one short sentence). <paramref name="ProjectKey"/> is set only for a
-/// <see cref="CurrentKind.Marker"/> session: the key the archive stored for it, else (when the session was not excluded)
-/// the key derived from the head of its file, else null.
+/// (<paramref name="Note"/> then says why, as one short sentence). <paramref name="ProjectKey"/> is, for a
+/// <see cref="CurrentKind.Marker"/> session, the key the archive stored for it, else (when the session was not excluded)
+/// the key derived from the head of its file, else null; with no marker it is the working directory's key when the host
+/// is pi and that directory lies inside a git repository (spec 2026-11-27, section 5), else null. A guessed session's own
+/// key is never reported.
 /// </summary>
 public sealed record SyncResult(CurrentSession Current, bool Complete, string? Note, string? ProjectKey);
 
@@ -43,6 +45,9 @@ public sealed record SyncResult(CurrentSession Current, bool Complete, string? N
 /// <see cref="ConfigLoader.GetDataDir"/>, the real process start time, <see cref="TranscriptAdapters.All"/>, the system
 /// clock and <see cref="TranscriptStore.Open"/> with <c>create: false</c>. <paramref name="Embedder"/>, when set, replaces
 /// the composition's own embedder for the transcript tools (composition tests use it to run without a model).
+/// <paramref name="Host"/> gives the current host id (null: unknown, so no working-directory default; the composition
+/// passes its <see cref="CurrentHost.Get"/>) and <paramref name="WorkingDirectory"/> the engine's working directory
+/// (null: <see cref="Environment.CurrentDirectory"/>).
 /// </summary>
 public sealed record TranscriptSyncOptions(
     TimeSpan? IngestBudget = null,
@@ -56,7 +61,9 @@ public sealed record TranscriptSyncOptions(
     Func<IReadOnlyList<ITranscriptAdapter>>? Adapters = null,
     TimeProvider? Time = null,
     Func<TranscriptLocation, TranscriptOpenResult>? Open = null,
-    IEmbedder? Embedder = null);
+    IEmbedder? Embedder = null,
+    Func<string?>? Host = null,
+    Func<string?>? WorkingDirectory = null);
 
 /// <summary>Where the archive is and the <c>[transcripts]</c> settings, read when a sync runs.</summary>
 public sealed record SyncContext(TranscriptLocation Location, TranscriptsSettings Settings);
@@ -125,6 +132,12 @@ public sealed class TranscriptSyncService : ITranscriptSync
     }
 
     public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct)
+    {
+        var result = SyncCurrentCore(embed, ct);
+        return result.Current.Kind == CurrentKind.Marker ? result : result with { ProjectKey = WorkingDirectoryKey() };
+    }
+
+    private SyncResult SyncCurrentCore(SyncEmbedPlan? embed, CancellationToken ct)
     {
         var current = CurrentSession.None;
         try
@@ -474,6 +487,28 @@ public sealed class TranscriptSyncService : ITranscriptSync
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log("reading the session's project", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The default project of a call with no marker (spec 2026-11-27, section 5): only when the host is <c>pi</c> and
+    /// the working directory lies inside a git repository (call 8), its key as the ingest derives it (a linked worktree
+    /// gives the main repository's). Null otherwise and on any failure (logged); never throws.
+    /// </summary>
+    private string? WorkingDirectoryKey()
+    {
+        try
+        {
+            if (!string.Equals(_options.Host?.Invoke(), PiAdapter.HostName, StringComparison.Ordinal)) return null;
+            var cwd = _options.WorkingDirectory?.Invoke() ?? Environment.CurrentDirectory;
+            if (string.IsNullOrEmpty(cwd)) return null;
+            var resolver = new ProjectResolver();
+            return resolver.ResolveRoot(cwd) is null ? null : resolver.Resolve(cwd);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log("reading the working directory's project", ex);
             return null;
         }
     }
