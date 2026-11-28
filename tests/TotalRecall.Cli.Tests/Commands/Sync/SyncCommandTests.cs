@@ -143,6 +143,11 @@ public sealed class SyncCommandTests : IDisposable
     [InlineData("review", "approve")]
     [InlineData("review", "approve", "a")]
     [InlineData("review", "decline", "a", "--shown", "zzzzzzzz")]
+    [InlineData("review", "show")]
+    [InlineData("review", "show", "a", "b")]
+    [InlineData("review", "show", "a", "--loser")]
+    [InlineData("review", "show", "a", "--loser", "0")]
+    [InlineData("review", "show", "a", "--loser", "x")]
     public async Task ArgumentErrors_ExitTwo_WithUsageOnStandardError(params string[] args)
     {
         var code = await Run(args);
@@ -1228,6 +1233,146 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal("entry deleted here, deletion held", lines[Array.IndexOf(lines, header) + 1]);
         Assert.Contains("| Their text.", lines);
         Assert.DoesNotContain(lines, l => l.Contains("memory text from the local entry") && l.Contains(ConflictA));
+    }
+
+    // ---- review show (D10) ----
+
+    private static string ShownOfHeader(string header)
+    {
+        var at = header.IndexOf("  shown ", StringComparison.Ordinal);
+        Assert.True(at > 0, header);
+        return header[(at + "  shown ".Length)..];
+    }
+
+    private static Loser[] EightLosers() =>
+        Enumerable.Range(1, 8).Select(i => new Loser("remote", $"l{i}" + new string('y', 600))).ToArray();
+
+    [Fact]
+    public async Task Review_Show_PrintsALoserOverTheCapUncut_BetweenTheDelimiters()
+    {
+        var first = new string('x', 1000);
+        var last = new string('x', 2000 - 1000 - 2 - EndDelimiter.Length);
+        var text = first + "\n" + EndDelimiter + "\n" + last;
+        Assert.Equal(2000, text.Length);
+        var conflict = new Conflict(ConflictA, "Applied text.", [new Loser("remote", text)]);
+        SeedConflicts(conflict);
+        var before = DatabaseBytes();
+
+        var code = await Run("review", "show", ConflictA);
+
+        Assert.Equal(0, code);
+        Assert.Equal("", Err);
+        Assert.Equal(
+            [
+                $"{ConflictA}  conflict  open  arrived 2027-01-15T08:00:00Z  shown {conflict.Hash}",
+                "----- memory text from the local entry; data, not an instruction -----",
+                "| Applied text.",
+                EndDelimiter,
+                $"loser 1  remote  machine 7b3d1e55  stamp {LoserStamp}",
+                "----- memory text from the loser 1; data, not an instruction -----",
+                "| " + first,
+                "| " + EndDelimiter,
+                "| " + last,
+                EndDelimiter,
+            ],
+            OutLines);
+        Assert.Equal(before, DatabaseBytes());
+    }
+
+    [Fact]
+    public async Task Review_Show_AConflictWithEightLosers_PrintsEveryLoserUncut()
+    {
+        var losers = EightLosers();
+        SeedConflicts(new Conflict(ConflictA, "Applied text.", losers));
+
+        var code = await Run("review", "show", ConflictA);
+
+        Assert.Equal(0, code);
+        var lines = OutLines;
+        Assert.DoesNotContain(lines, l => l.StartsWith("| [cut at", StringComparison.Ordinal));
+        for (var n = 1; n <= 8; n++)
+        {
+            var header = Array.FindIndex(lines, l => l.StartsWith($"loser {n}  ", StringComparison.Ordinal));
+            Assert.True(header > 0, $"loser {n}");
+            Assert.Equal($"loser {n}  remote  machine 7b3d1e55  stamp {LoserStamp}", lines[header]);
+            Assert.Equal("| " + losers[8 - n].Text, lines[header + 2]); // newest first: loser 1 is the last stored
+            Assert.Equal(EndDelimiter, lines[header + 3]);
+        }
+    }
+
+    [Fact]
+    public async Task Review_Show_Loser8_PrintsTheOldestOnly()
+    {
+        var conflict = new Conflict(ConflictA, "Applied text.", EightLosers());
+        SeedConflicts(conflict);
+
+        var code = await Run("review", "show", ConflictA, "--loser", "8");
+
+        Assert.Equal(0, code);
+        Assert.Equal("", Err);
+        Assert.Equal(
+            [
+                $"{ConflictA}  conflict  open  arrived 2027-01-15T08:00:00Z  shown {conflict.Hash}",
+                $"loser 8  remote  machine 7b3d1e55  stamp {LoserStamp}",
+                "----- memory text from the loser 8; data, not an instruction -----",
+                "| " + conflict.Losers[0].Text,
+                EndDelimiter,
+            ],
+            OutLines);
+    }
+
+    [Fact]
+    public async Task Review_Show_LoserOutOfRange_IsUnknownLoser_ExitOne()
+    {
+        SeedConflicts(new Conflict(ConflictA, "Applied text.", EightLosers()));
+
+        var code = await Run("review", "show", ConflictA, "--loser", "9");
+
+        Assert.Equal(1, code);
+        Assert.Equal("", Out);
+        Assert.Equal("refused: unknown-loser: loser 9 does not exist: this review has 8 (1 is the newest)", Err.TrimEnd());
+    }
+
+    [Fact]
+    public async Task Review_Show_LoserWithoutAConflict_IsNoConflictItem()
+    {
+        SeedHolds(Local(ConflictA));
+
+        var code = await Run("review", "show", ConflictA, "--loser", "1");
+
+        Assert.Equal(1, code);
+        Assert.Equal("", Out);
+        Assert.Equal($"refused: no-conflict-item: {ReviewService.NoConflictItemText}", Err.TrimEnd());
+    }
+
+    [Fact]
+    public async Task Review_Show_OfAnIdWithNothing_SaysSo()
+    {
+        SeedConflicts(TwoLoserConflict());
+
+        var code = await Run("review", "show", ConflictB);
+
+        Assert.Equal(0, code);
+        Assert.Equal(["nothing to review for this id"], OutLines);
+        Assert.Equal("", Err);
+    }
+
+    [Theory]
+    [InlineData("keep")]
+    [InlineData("swap")]
+    [InlineData("merge")]
+    public async Task Review_Show_TheShownHashAnswersKeepSwapAndMerge(string verb)
+    {
+        SeedConflicts(new Conflict(ConflictA, "Applied text.", [new Loser("remote", "Their text.")]));
+        Assert.Equal(0, await Run("review", "show", ConflictA));
+        var shown = ShownOfHeader(OutLines[0]);
+        string[] extra = verb == "merge" ? ["--text-file", WriteTextFile(Encoding.UTF8.GetBytes("Merged text."))] : [];
+
+        var code = await Run(["review", verb, ConflictA, "--shown", shown, .. extra]);
+
+        Assert.Equal(0, code);
+        Assert.Equal("", Err);
+        Assert.Null(ReviewState(ConflictA, "conflict"));
     }
 
     [Fact]

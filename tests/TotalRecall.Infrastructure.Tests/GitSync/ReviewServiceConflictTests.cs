@@ -899,4 +899,75 @@ public sealed class ReviewServiceConflictTests : IDisposable
         Assert.Equal("open", GitSyncReviews.ReadPinItem(_rig.Scan.Connection, Id, "new-pin")!.State);
         AssertRefused(await Service().KeepAsync(Id, shown), SyncSetup.Refusal.NoConflictItem);
     }
+
+    // ---- show (D10) ----
+
+    [Fact]
+    public void Show_PrintsALoserOverTheCapUncut_WithTheListsHash()
+    {
+        var long2000 = new string('t', 2000);
+        Conflict(_rig, "Local edit.", Later, theirText: long2000);
+
+        var listed = Assert.Single(Service().List().Items);
+        var shown = Assert.Single(Service().Show(Id).Items);
+
+        var listedLoser = Assert.Single(listed.Losers);
+        Assert.True(listedLoser.TextCut);
+        Assert.Equal(500, listedLoser.Text!.Length);
+        var loser = Assert.Single(shown.Losers);
+        Assert.False(loser.TextCut);
+        Assert.Equal(long2000, loser.Text);
+        Assert.Equal(listed.ShownHash, shown.ShownHash);
+        Assert.Equal(Shown("Local edit.", long2000), shown.ShownHash);
+    }
+
+    [Fact]
+    public void Show_StillSanitises()
+    {
+        Conflict(_rig, "Local edit.", Later, theirText: "Their\u202E edit.");
+
+        var loser = Assert.Single(Assert.Single(Service().Show(Id).Items).Losers);
+
+        Assert.Equal("Their edit.", loser.Text);
+        Assert.False(loser.TextCut);
+    }
+
+    [Fact]
+    public void Show_OfAnIdWithoutItems_IsEmpty()
+    {
+        Fc4();
+
+        var listing = Service().Show(Id2);
+
+        Assert.Null(listing.Failed);
+        Assert.Empty(listing.Items);
+    }
+
+    [Fact]
+    public void Show_WritesNothing()
+    {
+        Fc4();
+        var dir = Path.Combine(Path.GetTempPath(), "tr-review-show-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var copy = Path.Combine(dir, "total-recall.db");
+            SyncDb.Exec(_rig.Scan.Connection, "VACUUM INTO $path", ("$path", copy));
+            var service = ReviewServices.For(copy, () => _rig.Now, syncDirectory: false);
+            var before = SyncDb.Snapshot(dir);
+
+            var listing = service.Show(Id);
+
+            Assert.Null(listing.Failed);
+            Assert.Equal("conflict", Assert.Single(listing.Items).Kind);
+            Assert.Equal(before, SyncDb.Snapshot(dir));
+            Assert.False(Directory.Exists(ReviewServices.SyncDirectory(copy)), "the sync directory was created");
+        }
+        finally
+        {
+            MsSqliteConnection.ClearAllPools();
+            if (Directory.Exists(dir))
+                GitTestEnvironment.ForceDelete(dir);
+        }
+    }
 }

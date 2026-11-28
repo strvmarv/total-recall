@@ -56,7 +56,7 @@ public sealed record ReviewItem(
 /// <summary>
 /// One kept alternative of a <c>conflict</c> item as the list shows it (conflict review D7): its side (<c>local</c> or
 /// <c>remote</c>), the machine and stamp text through <see cref="ReviewService.ShownField"/> (null when the item stores
-/// none), and the text through <see cref="ReviewService.ShownText"/> at the pinned cap, with whether it was cut.
+/// none), and the text through <see cref="ReviewService.ShownText"/> at the pinned cap (uncut in <see cref="ReviewService.Show"/>), with whether it was cut.
 /// </summary>
 public sealed record ConflictLoser(string Side, string? Machine, string? Stamp, string? Text, bool TextCut);
 
@@ -83,7 +83,21 @@ public sealed partial class ReviewService
     /// base cannot be read, and the item is listed all the same. A pin item is shown by <see cref="PinListItem"/>, a conflict
     /// item by <see cref="ConflictListItem"/>.
     /// </summary>
-    public ReviewListing List()
+    public ReviewListing List() => Read(null, env.PinnedMaxContentChars);
+
+    /// <summary>
+    /// The items <see cref="List"/> gives, restricted to <paramref name="entryId"/> (ordinal), with every text uncut (D10):
+    /// <see cref="ShownText"/> at <see cref="int.MaxValue"/>, every other rule unchanged, so the shown hashes are the same live
+    /// hashes as the list's. Read-only like <see cref="List"/>: no lock, nothing created.
+    /// </summary>
+    public ReviewListing Show(string entryId)
+    {
+        ArgumentNullException.ThrowIfNull(entryId);
+        return Read(entryId, int.MaxValue);
+    }
+
+    /// <summary>The listing of every item, or of <paramref name="onlyId"/>'s items only, with the texts cut at <paramref name="cap"/>.</summary>
+    private ReviewListing Read(string? onlyId, int cap)
     {
         if (env.Setup.LoadError is not null)
             return new ReviewListing([], env.Setup.LoadError);
@@ -100,26 +114,27 @@ public sealed partial class ReviewService
             var store = new SqliteStore(connection); // borrowed, over the read-only connection: only reads are made
             var held = GitSyncReviews.ReadOpenHeld(connection).Values
                 .Concat(GitSyncReviews.ReadApprovedHeld(connection).Values)
+                .Where(item => Wanted(onlyId, item.EntryId))
                 .OrderBy(item => item.EntryId, StringComparer.Ordinal);
             var items = new List<ReviewItem>();
             foreach (var item in held)
             {
                 var remote = item.Direction == "remote";
                 var text = remote ? EntryText(store, item.EntryId) : BaseText(connection, item.EntryId);
-                var (shown, cut) = text is null ? (null, false) : ShownText(text, env.PinnedMaxContentChars);
+                var (shown, cut) = text is null ? (null, false) : ShownText(text, cap);
                 items.Add(new ReviewItem(
                     HeldDeleteKind, item.EntryId, item.State, item.Direction, item.Cause, remote ? null : item.RecordHash, item.ArrivedAt,
                     null, null, null, shown, cut, remote ? LocalEntrySource : RepositoryRecordSource, null, false, ReviewItem.NoLosers));
             }
             foreach (var pin in GitSyncReviews.ReadPinItems(connection))
             {
-                if (pin.State is "open" or "unseen")
-                    items.Add(PinListItem(store, connection, pin));
+                if (pin.State is "open" or "unseen" && Wanted(onlyId, pin.EntryId))
+                    items.Add(PinListItem(store, connection, pin, cap));
             }
             foreach (var conflict in GitSyncReviews.ReadConflictItems(connection))
             {
-                if (conflict.State is "open" or "unseen")
-                    items.Add(ConflictListItem(store, connection, conflict));
+                if (conflict.State is "open" or "unseen" && Wanted(onlyId, conflict.EntryId))
+                    items.Add(ConflictListItem(store, connection, conflict, cap));
             }
             items.Sort((a, b) =>
             {
@@ -133,6 +148,9 @@ public sealed partial class ReviewService
             return new ReviewListing([], ex.Message);
         }
     }
+
+    private static bool Wanted(string? onlyId, string entryId) =>
+        onlyId is null || string.Equals(onlyId, entryId, StringComparison.Ordinal);
 
     private static bool HasReviewTable(MsSqliteConnection connection)
     {
@@ -172,12 +190,11 @@ public sealed partial class ReviewService
     /// A pin item as the list shows it (pin review D8): a <c>new-pin</c> shows the local entry's text, project and scope
     /// (source <c>local entry</c>); a <c>pin-edit</c> the held text, project and scope of the row's base (source
     /// <c>repository record</c>) and, as <see cref="ReviewItem.CurrentText"/>, the text pinned here. The texts follow
-    /// <see cref="ShownText"/> at the pinned cap; the machine, project and scope follow <see cref="ShownField"/>; the shown
+    /// <see cref="ShownText"/> at <paramref name="cap"/>; the machine, project and scope follow <see cref="ShownField"/>; the shown
     /// hash is <see cref="LiveHash"/> of the raw fields, null when what the item shows cannot be read.
     /// </summary>
-    private ReviewItem PinListItem(SqliteStore store, MsSqliteConnection connection, PinItem pin)
+    private static ReviewItem PinListItem(SqliteStore store, MsSqliteConnection connection, PinItem pin, int cap)
     {
-        var cap = env.PinnedMaxContentChars;
         var entry = EntryView(store, pin.EntryId);
         string? text, project, scope, hash;
         string? current = null;
@@ -210,15 +227,14 @@ public sealed partial class ReviewService
 
     /// <summary>
     /// A conflict item as the list shows it (conflict review D7): the applied text is the local entry's (source
-    /// <c>local entry</c>, <see cref="ShownText"/> at the pinned cap); with the entry absent while a held deletion of the id is
+    /// <c>local entry</c>, <see cref="ShownText"/> at <paramref name="cap"/>); with the entry absent while a held deletion of the id is
     /// open or approved the text is null and the source <c>held deletion</c>; an entry absent otherwise, in two tiers or
     /// unreadable has a null text. The shown hash is <see cref="SyncConflict.shownHash"/> of the raw entry text (none when the
     /// entry is absent) and the payload's loser texts, null when the entry cannot be read. The losers are newest first; the
     /// item's machine and each loser's machine and stamp go through <see cref="ShownField"/>, an empty one being null.
     /// </summary>
-    private ReviewItem ConflictListItem(SqliteStore store, MsSqliteConnection connection, ConflictItem item)
+    private static ReviewItem ConflictListItem(SqliteStore store, MsSqliteConnection connection, ConflictItem item, int cap)
     {
-        var cap = env.PinnedMaxContentChars;
         var losers = GitSyncReviews.ReadConflictLosers(item.PayloadJson);
         var texts = ListModule.OfSeq(losers.Select(l => l.Text));
         var read = LocalEntryReader.Read(
