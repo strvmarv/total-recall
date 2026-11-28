@@ -112,6 +112,52 @@ internal class NowRig : IDisposable
         store.SetMeta(SyncIdentity.MetaKeys.Machine, PullRig.MachineId);
     }
 
+    /// <summary>Damages the sync clone as <see cref="CycleRig.CorruptClone"/> does: a garbage <c>HEAD</c>, no objects, no refs.</summary>
+    public void CorruptClone()
+    {
+        var git = Path.Combine(ClonePath, ".git");
+        File.WriteAllText(Path.Combine(git, "HEAD"), "garbage, not a ref\n");
+        foreach (var name in new[] { "objects", "refs" })
+        {
+            var directory = Path.Combine(git, name);
+            if (Directory.Exists(directory))
+                GitTestEnvironment.ForceDelete(directory);
+        }
+    }
+
+    /// <summary>
+    /// Another machine replaces <c>manifest.json</c> on the remote (<paramref name="bytes"/>; null: removes it): a scratch
+    /// clone under the rig root, one commit on top of <c>main</c>, pushed.
+    /// </summary>
+    public void ReplaceManifestOnRemote(byte[]? bytes)
+    {
+        var scratch = Path.Combine(Rig.Root, "manifest-" + Guid.NewGuid().ToString("N"));
+        var env = Rig.GitEnv;
+        env.RunGit(Rig.Root, "clone", "--branch", "main", Remote.Url, scratch);
+        if (bytes is null)
+        {
+            env.RunGit(scratch, "rm", "--quiet", "manifest.json");
+        }
+        else
+        {
+            File.WriteAllBytes(Path.Combine(scratch, "manifest.json"), bytes);
+            env.RunGit(scratch, "add", "manifest.json");
+        }
+        env.RunGit(
+            scratch,
+            "-c", "user.name=Other", "-c", "user.email=other@example.com", "-c", "commit.gpgsign=false",
+            "commit", "--quiet", "-m", "another machine replaces the manifest");
+        env.RunGit(scratch, "push", "--quiet", "origin", "HEAD:main");
+    }
+
+    private string AwayPath => Remote.Path + ".away";
+
+    /// <summary>Moves the bare repository aside, so a fetch fails while the configured address stays the same.</summary>
+    public void MoveRemoteAway() => Directory.Move(Remote.Path, AwayPath);
+
+    /// <summary>Puts the bare repository back where <see cref="MoveRemoteAway"/> took it from.</summary>
+    public void RestoreRemote() => Directory.Move(AwayPath, Remote.Path);
+
     public void Dispose()
     {
         try
