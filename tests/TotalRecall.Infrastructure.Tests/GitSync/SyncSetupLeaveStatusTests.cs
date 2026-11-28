@@ -139,7 +139,7 @@ public sealed class SyncSetupLeaveStatusTests
         Assert.Equal("host check: not recorded", Line(result, "host check"));
         Assert.Equal("clone: no clone", Line(result, "clone"));
         Assert.Contains("git sync has no [git_sync] remote configured", Line(result, "join state"));
-        Assert.Equal("last sync: never (this build does not run the sync cycle)", result.Lines[^1]);
+        Assert.Equal("last sync: unknown (no database)", result.Lines[^1]);
     }
 
     private static void SeedIdentity(SetupRig rig, string? remote, string? repoId, string? host, string? machine)
@@ -351,6 +351,82 @@ public sealed class SyncSetupLeaveStatusTests
         Assert.Equal(before, SyncDb.Snapshot(rig.Root));
     }
 
+    // ---- status: the sync block (D6) --------------------------------------------------------------------------
+
+    private static string[] AfterBlocked(SetupResult result, string blockedLine)
+    {
+        var lines = result.Lines.ToArray();
+        var at = Array.IndexOf(lines, blockedLine);
+        Assert.True(at >= 0, "no " + blockedLine + " line");
+        return lines[(at + 1)..];
+    }
+
+    [GitFact]
+    public async Task Status_OfAMigratedDatabase_PrintsTheBlock_AfterTheBlockedSection()
+    {
+        using var rig = new SetupRig { Settings = GuardSettings.For(Remote) };
+        SyncDb.CreateMigrated(rig.DbPath);
+
+        var result = await rig.Service().StatusAsync();
+
+        Assert.Equal(0, result.ExitCode);
+        string[] expected =
+        [
+            "last sync: never", "last error: none", "rejected records: 0", "ineligible ids: 0", "apply failures: 0",
+            "pins awaiting review: 0", "conflicts: 0", "held deletions: 0 waiting for you", "clock warnings (ever seen): none",
+            "damaged clones kept: 0",
+        ];
+        Assert.Equal(expected, AfterBlocked(result, "blocked: 0"));
+    }
+
+    [GitFact]
+    public async Task Status_ShowsTheSeededCounts_AndTheNewestDamagedClone()
+    {
+        using var rig = new SetupRig { Settings = GuardSettings.For(Remote) };
+        var lastOk = rig.Now.AddMinutes(-12);
+        using (var conn = SyncDb.OpenMigrated(rig.DbPath))
+        {
+            SyncDb.Exec(conn, "INSERT OR REPLACE INTO _meta (key, value) VALUES ('git_sync_last_ok', $v)", ("$v", SyncCycle.okValue(lastOk)));
+            SyncDb.Exec(conn, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ('r1', 'held-delete', 'open', 1)");
+        }
+        MsSqliteConnection.ClearAllPools();
+        var clone = rig.PathsFor(Remote).CloneDirectory;
+        var broken = Path.Combine(Path.GetDirectoryName(clone)!, Path.GetFileName(clone) + ".broken-20261116100000");
+        Directory.CreateDirectory(broken);
+        var before = SyncDb.Snapshot(rig.Root);
+
+        var result = await rig.Service().StatusAsync();
+
+        MsSqliteConnection.ClearAllPools();
+        Assert.Equal(0, result.ExitCode);
+        string[] expected =
+        [
+            "last sync: 2026-11-16T10:18:00Z (12 minutes ago)", "last error: none", "rejected records: 0", "ineligible ids: 0",
+            "apply failures: 0", "pins awaiting review: 0", "conflicts: 0", "held deletions: 1 waiting for you",
+            "clock warnings (ever seen): none", $"damaged clones kept: 1 (newest: {broken})",
+            "waiting for you: total-recall sync review list",
+        ];
+        Assert.Equal(expected, AfterBlocked(result, "blocked: 0"));
+        Assert.Equal("last sync: 2026-11-16T10:18:00Z (12 minutes ago)", Line(result, "last sync"));
+        Assert.Equal("held deletions: 1 waiting for you", Line(result, "held deletions"));
+        Assert.Equal("waiting for you: total-recall sync review list", result.Lines[^1]);
+        Assert.Equal($"damaged clones kept: 1 (newest: {broken})", Line(result, "damaged clones kept"));
+        Assert.Equal(before, SyncDb.Snapshot(rig.Root));
+    }
+
+    [GitFact]
+    public async Task Status_WithAPendingWal_PrintsLastSyncUnknown()
+    {
+        using var rig = new SetupRig { Settings = GuardSettings.For(Remote) };
+        SyncDb.CreateMigrated(rig.DbPath);
+        File.WriteAllBytes(rig.DbPath + "-wal", []);
+
+        var result = await rig.Service().StatusAsync();
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("last sync: unknown (a write-ahead log is pending: start total-recall once)", result.Lines[^1]);
+    }
+
     [GitFact]
     public async Task Status_ALoadError_PrintsUnknownForTheFactsThatNeedIt_AndStillReportsGit()
     {
@@ -360,15 +436,13 @@ public sealed class SyncSetupLeaveStatusTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("storage mode: unknown (config.toml is malformed)", Line(result, "storage mode"));
         Assert.Equal("configured remote: unknown (config.toml is malformed)", Line(result, "configured remote"));
-        Assert.Equal("last sync: never (this build does not run the sync cycle)", result.Lines[^1]);
+        Assert.Equal("last sync: unknown (config.toml is malformed)", result.Lines[^1]);
         Assert.Matches(@"^git: \d+\.\d+$", Line(result, "git"));
         Assert.StartsWith("host check: unknown (", Line(result, "host check"));
         rig.AssertNothingCreated();
     }
 
     // ---- status: the blocked list (#161, D8) ---------------------------------------------------------------------
-
-    private const string LastSyncLine = "last sync: never (this build does not run the sync cycle)";
 
     /// <summary>A migrated database with these sync rows (an unknown state is written past the CHECK constraint).</summary>
     private static void SeedRows(SetupRig rig, params (string Id, string State, string? Reason)[] rows)
@@ -386,14 +460,15 @@ public sealed class SyncSetupLeaveStatusTests
         MsSqliteConnection.ClearAllPools();
     }
 
-    /// <summary>The <c>blocked</c> section: its count line and the indented lines after it, which end right before the last line.</summary>
+    /// <summary>The <c>blocked</c> section: its count line and the indented lines after it, which end right before the sync block (D6).</summary>
     private static string[] BlockedSection(SetupResult result)
     {
         var lines = result.Lines.ToArray();
         var start = Array.FindIndex(lines, l => l.StartsWith("blocked:", StringComparison.Ordinal));
         Assert.True(start >= 0, "no blocked line");
-        Assert.Equal(LastSyncLine, lines[^1]);
-        return lines[start..^1];
+        var end = Array.FindIndex(lines, l => l.StartsWith("last sync:", StringComparison.Ordinal));
+        Assert.True(end >= 0, "no last sync line");
+        return lines[start..end];
     }
 
     [GitFact]

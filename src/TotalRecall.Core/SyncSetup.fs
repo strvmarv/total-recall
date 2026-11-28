@@ -312,11 +312,13 @@ type StatusFacts =
       Host: HostCheck
       Join: string
       Clone: string
-      Blocked: BlockedFact }
+      Blocked: BlockedFact
+      /// The sync block's lines (`SyncReport.renderBlock`, spec D6), printed last, after the `blocked` section.
+      Sync: string list }
 
 /// The lines of `sync status`, one labelled fact each, in a fixed order; addresses go through `displayRemote`. The
 /// `blocked` count is followed by one indented `  <id>  <reason>` line per shown memory and `  and N more` for the rest,
-/// right before the last line.
+/// then come the `Sync` lines unchanged (spec D6).
 let renderStatus (facts: StatusFacts) : string list =
     let show (absent: string) (render: string -> string) (f: Fact) =
         match f with
@@ -352,4 +354,4 @@ let renderStatus (facts: StatusFacts) : string list =
       sprintf "join state: %s" facts.Join
       sprintf "clone: %s" facts.Clone ]
     @ blocked
-    @ [ "last sync: never (this build does not run the sync cycle)" ]
+    @ facts.Sync

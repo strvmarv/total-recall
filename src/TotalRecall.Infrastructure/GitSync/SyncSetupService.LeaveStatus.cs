@@ -65,6 +65,10 @@ public sealed partial class SyncSetupService
         var blocked = loadError is null ? SyncSetup.BlockedFact.NoDatabase : SyncSetup.BlockedFact.NewBlockedUnreadable(loadError);
         var join = loadError is null ? "unknown" : $"unknown ({loadError})";
         var clone = loadError is null ? "unknown" : $"unknown ({loadError})";
+        var branch = FSharpOption<string>.get_IsSome(env.Settings.Branch) ? env.Settings.Branch.Value : null;
+        var shownRemote = remote is null ? null : FSharpOption<string>.Some(SyncSetup.displayRemote(remote));
+        var shownBranch = branch is null ? null : FSharpOption<string>.Some(branch);
+        var block = SyncReport.unreadable(shownRemote, shownBranch, loadError ?? "no database");
 
         // git: asked even when the settings could not be read (over a path that is never used, so nothing is created)
         string git;
@@ -129,6 +133,13 @@ public sealed partial class SyncSetupService
                         blocked = ReadBlocked(connection);
                 }
 
+                if (open.Unknown is not null)
+                    block = SyncReport.unreadable(shownRemote, shownBranch, open.Unknown);
+                else if (connection is not null)
+                    block = GitSyncStatusReader.Read(
+                        connection,
+                        new SyncStatusSource(remote, branch, pathsError is null && remote is not null && paths is not null ? paths.CloneDirectory : null));
+
                 (join, clone) = await JoinAndCloneAsync(open, meta, remote, pathsError is null ? paths : null, pathsError, client, ct).ConfigureAwait(false);
             }
         }
@@ -139,7 +150,8 @@ public sealed partial class SyncSetupService
 
         return new SetupResult(
             0, null, null,
-            SyncSetup.renderStatus(new SyncSetup.StatusFacts(mode, git, configuredRemote, configuredBranch, storedRemote, repoId, machineId, host, join, clone, blocked))
+            SyncSetup.renderStatus(new SyncSetup.StatusFacts(mode, git, configuredRemote, configuredBranch, storedRemote, repoId, machineId, host, join, clone, blocked,
+                    SyncReport.renderBlock(env.Clock(), block)))
                 .ToArray(),
             []);
     }

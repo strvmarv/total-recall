@@ -177,7 +177,7 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, code);
         Assert.Equal("storage mode: local", Fact("storage mode"));
         Assert.Equal("recorded remote: not recorded", Fact("recorded remote"));
-        Assert.Contains("last sync: never", Out);
+        Assert.Contains("last sync: unknown (no database)", Out);
         Assert.False(Directory.Exists(DataDir), "status created the data directory");
     }
 

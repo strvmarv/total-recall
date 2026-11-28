@@ -7,7 +7,7 @@ namespace TotalRecall.Cli.Commands.Sync;
 public sealed class StatusCommand : SyncCommandBase
 {
     public override string Name => "status";
-    public override string Description => "Show this machine's git sync setup (read-only): sync status";
+    public override string Description => "Show this machine's git sync setup and state (read-only): sync status";
     protected override string Usage => "Usage: total-recall sync status";
     protected override (string? Address, string? Branch)? Parse(string[] args) => ParseNone(args);
     protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, string? address, string? branch) =>
