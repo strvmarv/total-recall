@@ -10,6 +10,8 @@
 //   UserPromptSubmit (pinned-directive floor)         before_agent_start -> engine `pinned-floor`
 //   SessionStart / UserPromptSubmit (live marker)     session_start, before_agent_start, tool_call,
 //                                                     turn_end -> pi/liveMarker.js (archive on only)
+//   SessionStart, matcher compact (breadcrumb)        appended to the queued text while a compaction is
+//                                                     unanswered -> pi/breadcrumb.js (archive on only)
 //
 // Both pieces ride one hidden message returned from before_agent_start. Every hook
 // degrades to "said nothing": a failure here must never delay or break a prompt.
@@ -29,6 +31,7 @@ import {
 } from './whatsNew.js';
 import { resolveDataDir as realResolveDataDir } from '../scripts/fetch-binary.js';
 import { archiveEnabled, createLiveMarker } from './liveMarker.js';
+import { BREADCRUMB_TEXT, noteOwed } from './breadcrumb.js';
 
 export const MCP_SERVER_NAME = 'total-recall';
 export const CONTEXT_MESSAGE_TYPE = 'total-recall-context';
@@ -133,9 +136,26 @@ export function createExtension({
     `\`node "${path.join(rootDir, 'bin', 'start.js')}" <args>\` (for example \`compact --run\` or \`ui\`), never a bare \`total-recall\`.`,
   ].join('\n');
 
-  const queuedText = () => {
+  // The compaction note, when the active branch owes one and the archive is on for the store the MCP
+  // tools use. The branch is read first, so a queue that owes nothing resolves no data directory. Any
+  // failure, or a followed server that cannot be followed, means no note.
+  const breadcrumb = (ctx) => {
+    try {
+      if (!noteOwed(ctx.sessionManager.getBranch(), CONTEXT_MESSAGE_TYPE)) return undefined;
+      const user = resolveUserServer ? resolveUserServer(ctx.cwd) : { skip: false, env: {} };
+      if (!user || user.skip) return undefined;
+      const dataDir = resolveDataDir({ ...env, ...user.env });
+      if (typeof dataDir !== 'string' || dataDir === '' || !archiveOn(dataDir)) return undefined;
+      return BREADCRUMB_TEXT;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const queuedText = (ctx) => {
     const text = loadSkillText();
-    return text ? `${text}\n${cliNote()}` : undefined;
+    const parts = [text ? `${text}\n${cliNote()}` : undefined, breadcrumb(ctx)].filter((t) => t !== undefined);
+    return parts.length === 0 ? undefined : parts.join('\n\n');
   };
 
   return (pi) => {
@@ -258,7 +278,7 @@ export function createExtension({
       updateMarker(ctx, { removeWhenNoFile: true, prune: true });
       // A reload rebuilds this instance (the queue is lost) but keeps the transcript: skip only when
       // the earlier message is still in context.
-      if (!(event.reason === 'reload' && deliveredInContext(ctx))) pending = queuedText();
+      if (!(event.reason === 'reload' && deliveredInContext(ctx))) pending = queuedText(ctx);
       showNotice(event, ctx);
       return undefined;
     });
@@ -267,14 +287,15 @@ export function createExtension({
     // compaction that dropped them) without emitting session_start or session_compact.
     pi.on('session_tree', (_event, ctx) => {
       if (!hookable(ctx) || deliveredInContext(ctx)) return undefined;
-      pending = queuedText();
+      pending = queuedText(ctx);
       return undefined;
     });
 
-    // After a compaction the injected text is gone from the transcript.
+    // After a compaction the injected text is gone from the transcript. A failed or cancelled compaction
+    // fires no session_compact, so it queues nothing and owes no note.
     pi.on('session_compact', (_event, ctx) => {
       if (!hookable(ctx)) return undefined;
-      pending = queuedText();
+      pending = queuedText(ctx);
       return undefined;
     });
 

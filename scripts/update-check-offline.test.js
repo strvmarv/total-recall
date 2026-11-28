@@ -81,7 +81,7 @@ test('no other C# start site names the checker or an HttpClient', () => {
 });
 
 test('the pi extension and the session-start hook make no network call', () => {
-  for (const rel of ['pi/extension.js', 'pi/whatsNew.js', 'pi/liveMarker.js', 'hooks/live-marker/write-marker.js', 'hooks/session-start/whats-new.js']) {
+  for (const rel of ['pi/extension.js', 'pi/whatsNew.js', 'pi/liveMarker.js', 'pi/breadcrumb.js', 'hooks/live-marker/write-marker.js', 'hooks/session-start/whats-new.js']) {
     assert.ok(!NETWORK.test(stripCode(read(rel))), `${rel} reaches the network`);
   }
   const sh = stripShell(read('hooks/session-start/run.sh'));

@@ -10,6 +10,7 @@ import {
   createExtension, mcpServerConfig, nodeCommand,
 } from './extension.js';
 import { createLiveMarker } from './liveMarker.js';
+import { BREADCRUMB_TEXT } from './breadcrumb.js';
 import * as realWriter from '../hooks/live-marker/write-marker.js';
 import { resolveDataDir as realResolveDataDir } from '../scripts/fetch-binary.js';
 
@@ -771,6 +772,151 @@ test('marker: the default liveMarker writes through the real module (archive sen
     }
   } finally {
     h.cleanup();
+  }
+});
+
+// ---- the compaction breadcrumb (pi/breadcrumb.js) ----
+
+const NOTE_MARK = 'this conversation was just compacted';
+
+/** An instance with the archive on and no floor, recording the data directories asked about. */
+function archiveBoot(over = {}) {
+  const archiveDirs = [];
+  const b = boot({
+    runFloor: async () => undefined,
+    archiveOn: (d) => { archiveDirs.push(d); return true; },
+    ...over,
+  });
+  return { ...b, archiveDirs };
+}
+const contentOf = (r) => r?.message.content ?? '';
+
+test('breadcrumb: after session_compact the next hidden message carries it once', async () => {
+  const { fire, archiveDirs } = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, compaction] });
+  await fire('session_compact', { reason: 'manual' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.ok(contentOf(r).endsWith(`\n\n${BREADCRUMB_TEXT}`));
+  assert.equal(count(contentOf(r), NOTE_MARK), 1);
+  assert.deepEqual(archiveDirs, ['/data']);
+  const r2 = await fire('before_agent_start', PROMPT, c);
+  assert.equal(count(contentOf(r2), NOTE_MARK), 0);
+});
+
+test('breadcrumb: two prompts awaited concurrently deliver it once', async () => {
+  const { fire } = archiveBoot();
+  const c = ctx({ branch: [msg, compaction] });
+  await fire('session_compact', { reason: 'threshold' }, c);
+  const [a, b] = await Promise.all([fire('before_agent_start', PROMPT, c), fire('before_agent_start', PROMPT, c)]);
+  assert.equal(count(contentOf(a) + contentOf(b), NOTE_MARK), 1);
+});
+
+test('breadcrumb: session_tree adds it while owed, not after a context message followed the last compaction', async () => {
+  const owed = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, compaction, msg] });
+  await owed.fire('session_tree', {}, c);
+  assert.equal(count(contentOf(await owed.fire('before_agent_start', PROMPT, c)), NOTE_MARK), 1);
+  const paid = archiveBoot();
+  const c2 = ctx({ branch: [compaction, delivered, msg] });
+  await paid.fire('session_tree', {}, c2);
+  assert.equal(await paid.fire('before_agent_start', PROMPT, c2), undefined);
+});
+
+test('breadcrumb: a reload adds it while owed, not when delivered', async () => {
+  const owed = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, compaction] });
+  await owed.fire('session_start', { reason: 'reload' }, c);
+  assert.equal(count(contentOf(await owed.fire('before_agent_start', PROMPT, c)), NOTE_MARK), 1);
+  const paid = archiveBoot();
+  const c2 = ctx({ branch: [msg, compaction, delivered] });
+  await paid.fire('session_start', { reason: 'reload' }, c2);
+  assert.equal(await paid.fire('before_agent_start', PROMPT, c2), undefined);
+});
+
+test('breadcrumb: a resume of a session whose last compaction is unanswered adds it', async () => {
+  const { fire } = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, compaction, msg] });
+  await fire('session_start', { reason: 'resume' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 1);
+  // a resume whose compaction was answered gets the instructions alone
+  const other = archiveBoot();
+  const c2 = ctx({ branch: [compaction, delivered] });
+  await other.fire('session_start', { reason: 'resume' }, c2);
+  const r2 = await other.fire('before_agent_start', PROMPT, c2);
+  assert.ok(contentOf(r2).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r2), NOTE_MARK), 0);
+});
+
+test('breadcrumb: absent with the archive off', async () => {
+  const archiveDirs = [];
+  const { fire } = boot({ runFloor: async () => undefined, archiveOn: (d) => { archiveDirs.push(d); return false; } });
+  const c = ctx({ branch: [msg, compaction] });
+  await fire('session_compact', { reason: 'manual' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  assert.deepEqual(archiveDirs, ['/data']);
+});
+
+test('breadcrumb: absent after a failed compaction (no session_compact)', async () => {
+  const { fire, calls } = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, msg] });
+  await fire('session_start', { reason: 'startup' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  // a failed compaction appends no entry and fires no event: the next prompt carries nothing
+  assert.equal(await fire('before_agent_start', PROMPT, c), undefined);
+  // and a queue that owes no note asks for no data directory (no UI here, so the notice asks none either)
+  assert.equal(calls.dataDirEnvs.length, 0);
+});
+
+test('breadcrumb: absent for a child and for an unfollowable server', async () => {
+  const liveSessions = new Set();
+  const parent = archiveBoot({ liveSessions });
+  const child = archiveBoot({ liveSessions });
+  await parent.fire('session_start', { reason: 'startup' }, ctx({ file: '/p.jsonl' }));
+  const cc = ctx({ file: '/c.jsonl', parent: '/p.jsonl', branch: [msg, compaction] });
+  await child.fire('session_start', { reason: 'startup' }, cc);
+  await child.fire('session_compact', { reason: 'manual' }, cc);
+  assert.equal(await child.fire('before_agent_start', PROMPT, cc), undefined);
+  assert.deepEqual(child.archiveDirs, []);
+
+  const skipped = archiveBoot({ resolveUserServer: () => ({ skip: true }) });
+  const c = ctx({ branch: [msg, compaction] });
+  await skipped.fire('session_compact', { reason: 'manual' }, c);
+  const r = await skipped.fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  assert.deepEqual(skipped.archiveDirs, []);
+});
+
+test('breadcrumb: a throwing getBranch leaves the instructions and adds no note', async () => {
+  const { fire } = archiveBoot();
+  const c = ctx();
+  c.sessionManager.getBranch = () => { throw new Error('boom'); };
+  assert.equal(await fire('session_compact', { reason: 'manual' }, c), undefined);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+});
+
+test('breadcrumb: a throwing archive test or data directory leaves the instructions alone', async () => {
+  for (const over of [
+    { archiveOn: () => { throw new Error('boom'); } },
+    { resolveDataDir: () => { throw new Error('boom'); } },
+    { resolveDataDir: () => undefined },
+    { resolveUserServer: () => { throw new Error('boom'); } },
+  ]) {
+    const { fire } = archiveBoot(over);
+    const c = ctx({ branch: [compaction] });
+    assert.equal(await fire('session_compact', { reason: 'manual' }, c), undefined);
+    const r = await fire('before_agent_start', PROMPT, c);
+    assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+    assert.equal(count(contentOf(r), NOTE_MARK), 0);
   }
 });
 
