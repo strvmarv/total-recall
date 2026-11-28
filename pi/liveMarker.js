@@ -87,7 +87,9 @@ function isCurrent(existing, marker, processStartMs) {
  * - a file name that does not parse: nothing;
  * - otherwise the marker is written unless the file on disk already says the same since this process
  *   started (compared with the file, never with a memory of the last write, so a leftover of a crashed
- *   process whose pid was reused is rewritten); with `prune`, ended pi processes' markers are removed.
+ *   process whose pid was reused is rewritten).
+ * With `prune`, ended pi processes' markers are removed once the archive checks pass, before the
+ * session-file checks (this process's own marker is never pruned).
  */
 export function createLiveMarker({
   env,
@@ -108,6 +110,15 @@ export function createLiveMarker({
       if (!user || user.skip) return;
       const dataDir = resolveDataDir({ ...env, ...user.env });
       if (typeof dataDir !== 'string' || dataDir === '' || !archiveOn(dataDir)) return;
+      // Before the session-file checks: at a fresh pi start (the only call with `prune`) the file does
+      // not exist yet, and the markers of ended pi processes must still go.
+      if (prune) {
+        try {
+          writer.prune({ liveDir: path.join(dataDir, 'live'), now: now(), selfName: `${HOST}-${pid}.json`, host: HOST });
+        } catch {
+          // pruning failing must not stop this process's marker
+        }
+      }
       const file = ctx.sessionManager.getSessionFile();
       if (typeof file !== 'string' || file === '') return;
       if (!fileExists(file)) {
@@ -121,9 +132,6 @@ export function createLiveMarker({
       if (marker === null) return;
       if (!isCurrent(writer.readMarkerFile({ dataDir, host: HOST, pid }), marker, processStartMs)) {
         writer.writeMarker({ dataDir, marker });
-      }
-      if (prune) {
-        writer.prune({ liveDir: path.join(dataDir, 'live'), now: t, selfName: `${HOST}-${pid}.json`, host: HOST });
       }
     } catch {
       // The marker is a convenience: never a failure, never output.

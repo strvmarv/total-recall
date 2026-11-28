@@ -238,6 +238,27 @@ test('prune runs only when asked', async () => {
   assert.deepEqual(liveNames(s), [claudeDead, 'enabled', `pi-${PID}.json`].sort());
 });
 
+test('prune runs at session_start before the session file exists', () => {
+  const s = setup();
+  const deadName = 'pi-2147483000.json'; // above any real pid_max: dead
+  fs.writeFileSync(path.join(s.liveDir, deadName), '{}');
+  const missing = path.join(s.sessions, NAME);
+  make(s).update(ctxFor(missing), { removeWhenNoFile: true, prune: true });
+  assert.deepEqual(liveNames(s), ['enabled']);
+  // this process's marker handling is unchanged: removed for a missing file, written once it exists
+  const old = sessionFile(s, '2026-11-19T04-00-00-000Z_old-session.jsonl');
+  make(s).update(ctxFor(old), {});
+  fs.writeFileSync(path.join(s.liveDir, deadName), '{}');
+  make(s).update(ctxFor(missing), { prune: true });
+  assert.deepEqual(liveNames(s), ['enabled', `pi-${PID}.json`]);
+  make(s).update(ctxFor(missing), { removeWhenNoFile: true, prune: true });
+  assert.deepEqual(liveNames(s), ['enabled']);
+  // a file name that does not parse still prunes and writes nothing
+  fs.writeFileSync(path.join(s.liveDir, deadName), '{}');
+  make(s).update(ctxFor(sessionFile(s, 'session.jsonl')), { prune: true });
+  assert.deepEqual(liveNames(s), ['enabled']);
+});
+
 test('a throwing writer, fileExists or resolveDataDir never throws', () => {
   const s = setup();
   const file = sessionFile(s);
