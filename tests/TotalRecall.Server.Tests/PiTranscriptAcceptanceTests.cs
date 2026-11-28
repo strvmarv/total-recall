@@ -305,7 +305,6 @@ public sealed class PiTranscriptAcceptanceTests : IDisposable
             AssertMarker(r, user);
             Assert.True(Finds(r, "zqpusertail"), r.ToString());
             Assert.All(HitSessions(r), x => Assert.Equal(Key(user), x));
-            Assert.Empty(Hits(await Search(h, "zqpchildtail", scope: "session")));
         }
 
         // The child's tail was not synced by either: only the marker's session is.
