@@ -12,24 +12,31 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 public sealed class SyncNowServiceTests
 {
     private const string Secret = "tokenSECRET";
+    private const string Marker = "MARKER-7f3a9c";
     private const string CancelText = "the sync was stopped; nothing was recorded and the next sync starts over";
     private const string GitHubRemote = "git@github.com:o/r.git";
 
-    private static void AssertClean(SetupResult result)
+    /// <summary>
+    /// AC 14 and D3: no credential, no memory text (the memories here carry <see cref="Marker"/>, which the secret scan does
+    /// not flag) and no inserted memory id in the report or, when a rig is given, in what it was told.
+    /// </summary>
+    private static void AssertClean(SetupResult result, NowRig? now = null)
     {
-        Assert.DoesNotContain(Secret, result.RefusalText ?? "", StringComparison.Ordinal);
-        Assert.All(result.Lines, l => Assert.DoesNotContain(Secret, l, StringComparison.Ordinal));
-        Assert.All(result.Notes, l => Assert.DoesNotContain(Secret, l, StringComparison.Ordinal));
+        string[] banned = [Secret, Marker, .. now?.Inserted ?? []];
+        string[] texts = [result.RefusalText ?? "", .. result.Lines, .. result.Notes, .. now?.Rig.Reported ?? []];
+        foreach (var text in texts)
+            foreach (var word in banned)
+                Assert.False(text.Contains(word, StringComparison.Ordinal), $"'{word}' leaked into: {text}");
     }
 
-    private static void AssertRefused(SetupResult result, int code, string name, string? text = null)
+    private static void AssertRefused(SetupResult result, int code, string name, string? text = null, NowRig? now = null)
     {
         Assert.Equal(code, result.ExitCode);
         Assert.NotNull(result.Refusal);
         Assert.Equal(name, SyncSetup.refusalName(result.Refusal));
         if (text is not null)
             Assert.Equal(text, result.RefusalText);
-        AssertClean(result);
+        AssertClean(result, now);
     }
 
     private static async Task AssertLockFree(NowRig now)
@@ -54,8 +61,12 @@ public sealed class SyncNowServiceTests
     {
         using var now = new NowRig();
         await now.InitAsync();
-        now.Insert("wal-memory", "Remember the sidecar test " + Secret + ".");
-        Assert.Equal(0, (await now.Now()).ExitCode);
+        now.Insert("a7a1-0001", "Remember the sidecar test " + Marker + ".");
+        var first = await now.Now();
+        Assert.Equal(0, first.ExitCode);
+        Assert.Contains(first.Lines, l => l.StartsWith("pushed ", StringComparison.Ordinal) && l.EndsWith(": 1 new", StringComparison.Ordinal));
+        AssertClean(first, now);
+        Assert.Equal(1, EntryRows(now, "a7a1-0001")); // eligible: the scan stamped it and the push carried it
         var lastOk = now.Meta(SyncIdentity.MetaKeys.LastOk); // read before the sidecar is planted: it opens read-write
 
         if (File.Exists(now.DbPath + "-shm"))
@@ -72,7 +83,7 @@ public sealed class SyncNowServiceTests
         var result = await now.Now();
 
         // the early read-only check is skipped (Unknown is never read as NeverJoined); the probe under the lock refuses
-        AssertRefused(result, 1, "failed", "checking the database: " + ReadOnlyDatabase.PendingWalText);
+        AssertRefused(result, 1, "failed", "checking the database: " + ReadOnlyDatabase.PendingWalText, now);
         Assert.Empty(result.Lines); // a preflight stop renders no block; the CLI prints `refused: failed: <text>`
         // no cycle ran: only `git --version`, no start line
         Assert.All(now.Rig.Recorder.Calls.Skip(callsBefore), c => Assert.True(c.Command.IsVersion, string.Join(' ', c.Argv)));
@@ -228,7 +239,7 @@ public sealed class SyncNowServiceTests
     {
         using var now = new NowRig();
         await now.InitAsync();
-        now.Insert("busy-memory", "Remember the busy test " + Secret + ".");
+        now.Insert("b05e-0001", "Remember the busy test " + Marker + ".");
 
         SetupResult result;
         using (var held = await SyncLock.TryAcquireAsync(now.LockPath, TimeSpan.Zero))
@@ -237,8 +248,8 @@ public sealed class SyncNowServiceTests
             result = await now.Now();
         }
 
-        AssertRefused(result, 1, "busy", "another total-recall process is syncing this database: try again in a moment");
-        Assert.Equal(0, EntryRows(now, "busy-memory"));
+        AssertRefused(result, 1, "busy", "another total-recall process is syncing this database: try again in a moment", now);
+        Assert.Equal(0, EntryRows(now, "b05e-0001")); // an eligible id: a scan would have stamped it
         Assert.Null(now.Meta(SyncIdentity.MetaKeys.LastError));
     }
 
@@ -309,14 +320,14 @@ public sealed class SyncNowServiceTests
     {
         using var now = new NowRig();
         await now.InitAsync();
-        now.Insert("waiting-memory", "Remember the embedder test " + Secret + ".");
+        now.Insert("e3be-0001", "Remember the embedder test " + Marker + ".");
         var lastOk = now.Meta(SyncIdentity.MetaKeys.LastOk);
         var env = now.Env() with { Embedder = () => throw new InvalidOperationException("no endpoint") };
 
         var result = await new SyncNowService(env).RunAsync();
 
-        AssertRefused(result, 1, "failed", "the embedder could not be created: no endpoint");
-        Assert.Equal(0, EntryRows(now, "waiting-memory"));
+        AssertRefused(result, 1, "failed", "the embedder could not be created: no endpoint", now);
+        Assert.Equal(0, EntryRows(now, "e3be-0001")); // an eligible id: a scan would have stamped it
         Assert.Equal(lastOk, now.Meta(SyncIdentity.MetaKeys.LastOk));
         Assert.Null(now.Meta(SyncIdentity.MetaKeys.LastError));
         await AssertLockFree(now);

@@ -15,36 +15,42 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 public sealed class SyncNowServiceCycleTests
 {
     private const string Secret = "tokenSECRET";
+    private const string Marker = "MARKER-7f3a9c";
     private const string HeldNote = "note: deletions-held: 11 deletions wait for your answer: total-recall sync review list";
     private const string HeldLine = "11 deletions held for your answer (the delete guard stopped them)";
     private const string WaitingLine = "waiting for you: 11 held deletions: total-recall sync review list";
 
     // ---- helpers ----
 
-    private static void AssertClean(SetupResult result, NowRig? now = null)
+    /// <summary>
+    /// AC 14 and D3: no credential, no memory text and no memory id reaches the report (lines, notes, refusal text) or what
+    /// the rigs were told (<see cref="SetupRig.Reported"/>). Every memory of this suite carries <see cref="Marker"/> in its
+    /// text (a marker the secret scan does not flag, so the memory still moves), and every id it inserted is checked.
+    /// </summary>
+    private static void AssertClean(SetupResult result, NowRig[] rigs)
     {
-        Assert.DoesNotContain(Secret, result.RefusalText ?? "", StringComparison.Ordinal);
-        Assert.All(result.Lines, l => Assert.DoesNotContain(Secret, l, StringComparison.Ordinal));
-        Assert.All(result.Notes, l => Assert.DoesNotContain(Secret, l, StringComparison.Ordinal));
-        if (now is not null)
-            Assert.All(now.Rig.Reported, l => Assert.DoesNotContain(Secret, l, StringComparison.Ordinal));
+        string[] banned = [Secret, Marker, .. rigs.SelectMany(r => r.Inserted).Distinct(StringComparer.Ordinal)];
+        string[] texts = [result.RefusalText ?? "", .. result.Lines, .. result.Notes, .. rigs.SelectMany(r => r.Rig.Reported)];
+        foreach (var text in texts)
+            foreach (var word in banned)
+                Assert.False(text.Contains(word, StringComparison.Ordinal), $"'{word}' leaked into: {text}");
     }
 
-    private static void AssertDone(SetupResult result, int code = 0)
+    private static void AssertDone(SetupResult result, NowRig[] rigs, int code = 0)
     {
         Assert.True(code == result.ExitCode, $"exit {result.ExitCode}: {result.Refusal} {result.RefusalText} | {string.Join(" | ", result.Lines)}");
         Assert.Null(result.Refusal);
-        AssertClean(result);
+        AssertClean(result, rigs);
     }
 
-    private static void AssertRefused(SetupResult result, int code, string name, string? text = null)
+    private static void AssertRefused(SetupResult result, NowRig[] rigs, int code, string name, string? text = null)
     {
         Assert.True(code == result.ExitCode, $"exit {result.ExitCode}: {result.Refusal} {result.RefusalText} | {string.Join(" | ", result.Lines)}");
         Assert.NotNull(result.Refusal);
         Assert.Equal(name, SyncSetup.refusalName(result.Refusal));
         if (text is not null)
             Assert.Equal(text, result.RefusalText);
-        AssertClean(result);
+        AssertClean(result, rigs);
     }
 
     private static string[] Ids(string prefix, int count) => [.. Enumerable.Range(0, count).Select(i => $"{prefix}-{i:x2}")];
@@ -122,6 +128,7 @@ public sealed class SyncNowServiceCycleTests
         public NowRig A { get; } = new();
         public NowRig B { get; }
         public string[] Ids { get; set; } = [];
+        public NowRig[] All => [A, B];
 
         public Pair()
         {
@@ -153,17 +160,17 @@ public sealed class SyncNowServiceCycleTests
             pair.Ids = Ids("eeeeee", 11);
             await pair.A.InitAsync();
             foreach (var id in pair.Ids)
-                pair.A.Insert(id, "Remember the guard memory " + id + ".");
-            AssertDone(await pair.A.Now());
+                pair.A.Insert(id, "Remember the guard memory " + Marker + " " + id + ".");
+            AssertDone(await pair.A.Now(), pair.All);
             await pair.B.JoinAsync();
             pair.B.Rig.Settings = WithGuardPercent(pair.B.Rig.Settings, 100);
-            AssertDone(await pair.B.Now());
+            AssertDone(await pair.B.Now(), pair.All);
             Assert.All(pair.Ids, id => Assert.True(pair.B.Has(id), id));
 
             foreach (var id in pair.Ids)
                 Forget(pair.B, id);
             var removed = await pair.B.Now();
-            AssertDone(removed);
+            AssertDone(removed, pair.All);
             Assert.Contains(removed.Lines, l => l.StartsWith("pushed ", StringComparison.Ordinal) && l.EndsWith(": 11 removed", StringComparison.Ordinal));
             return pair;
         }
@@ -182,23 +189,23 @@ public sealed class SyncNowServiceCycleTests
         using var pair = new Pair();
         var (a, b) = (pair.A, pair.B);
         await a.InitAsync();
-        a.Insert("a1000001", "Remember the first machine's memory.");
+        a.Insert("a1000001", "Remember the first machine's memory " + Marker + ".");
         await b.JoinAsync();
-        b.Insert("b2000002", "Remember the second machine's memory.");
+        b.Insert("b2000002", "Remember the second machine's memory " + Marker + ".");
 
         var first = await a.Now();
-        AssertDone(first);
+        AssertDone(first, pair.All);
         Assert.Contains(first.Lines, l => l.StartsWith("pushed ", StringComparison.Ordinal) && l.EndsWith(": 1 new", StringComparison.Ordinal));
         Assert.Contains($"syncing with {a.Remote.Url} (branch main)...", a.Rig.Reported);
 
         var second = await b.Now();
-        AssertDone(second);
+        AssertDone(second, pair.All);
         Assert.Contains("pulled: 1 new", second.Lines);
         Assert.Contains(second.Lines, l => l.StartsWith("pushed ", StringComparison.Ordinal) && l.EndsWith(": 1 new", StringComparison.Ordinal));
         Assert.Contains($"syncing with {b.Remote.Url} (branch main)...", b.Rig.Reported);
 
         var third = await a.Now();
-        AssertDone(third);
+        AssertDone(third, pair.All);
         Assert.Contains("pulled: 1 new", third.Lines);
 
         foreach (var machine in new[] { a, b })
@@ -208,7 +215,6 @@ public sealed class SyncNowServiceCycleTests
             Assert.Equal(1, Count(machine, "a1000001"));
             Assert.Equal(1, Count(machine, "b2000002"));
             Assert.Equal(2, Memories(machine));
-            AssertClean(third, machine);
         }
     }
 
@@ -219,25 +225,25 @@ public sealed class SyncNowServiceCycleTests
     {
         using var now = new NowRig();
         await now.InitAsync();
-        now.Insert("c3000003", "Remember the newer format test.");
-        now.Insert("c3000013", "Remember the untouched memory of the newer format test.");
-        AssertDone(await now.Now());
+        now.Insert("c3000003", "Remember the newer format test " + Marker + ".");
+        now.Insert("c3000013", "Remember the untouched memory of the newer format test " + Marker + ".");
+        AssertDone(await now.Now(), [now]);
         var repoId = now.Meta(SyncIdentity.MetaKeys.RepoId)!;
         now.ReplaceManifestOnRemote(PullRig.ManifestBytes(repoId: repoId, format: "total-recall/v999"));
-        Edit(now, "c3000003", "Remember the newer format test, edited here.");
+        Edit(now, "c3000003", "Remember the newer format test " + Marker + ", edited here.");
         var head = now.Remote.Head();
         var lastOk = now.Meta(SyncIdentity.MetaKeys.LastOk);
         var rows = Rows(now);
 
         var result = await now.Now();
 
-        AssertRefused(result, 4, "format-too-new");
+        AssertRefused(result, [now], 4, "format-too-new");
         Assert.Contains("update total-recall", result.RefusalText, StringComparison.Ordinal);
         // the scan before the fetch may stamp the edited row (spec D4); nothing was applied, pushed or recorded as a success
         Assert.Equal(head, now.Remote.Head());
         Assert.Equal(lastOk, now.Meta(SyncIdentity.MetaKeys.LastOk));
         Assert.Equal(2, Memories(now));
-        Assert.Equal("Remember the newer format test, edited here.", Content(now, "c3000003"));
+        Assert.Equal("Remember the newer format test " + Marker + ", edited here.", Content(now, "c3000003"));
         var after = Rows(now);
         Assert.Equal(rows.Keys.Order(StringComparer.Ordinal), after.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(rows["c3000013"], after["c3000013"]); // an untouched row is unchanged
@@ -263,13 +269,13 @@ public sealed class SyncNowServiceCycleTests
     {
         using var now = new NowRig();
         await now.InitAsync();
-        now.Insert("d4000004", "Remember the recreated repository test.");
-        AssertDone(await now.Now());
+        now.Insert("d4000004", "Remember the recreated repository test " + Marker + ".");
+        AssertDone(await now.Now(), [now]);
         now.ReplaceManifestOnRemote(PullRig.ManifestBytes(repoId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
 
         var result = await now.Now();
 
-        AssertRefused(result, 5, "not-joined", SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.RepositoryReplaced));
+        AssertRefused(result, [now], 5, "not-joined", SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.RepositoryReplaced));
     }
 
     // ---- a damaged clone (AC 10) ----
@@ -281,13 +287,13 @@ public sealed class SyncNowServiceCycleTests
         await now.InitAsync();
         var ids = Ids("dadada", 3);
         foreach (var id in ids)
-            now.Insert(id, "Remember the damaged clone memory " + id + ".");
-        AssertDone(await now.Now());
+            now.Insert(id, "Remember the damaged clone memory " + Marker + " " + id + ".");
+        AssertDone(await now.Now(), [now]);
         now.CorruptClone();
 
         var result = await now.Now();
 
-        AssertDone(result);
+        AssertDone(result, [now]);
         var parent = Path.GetDirectoryName(now.ClonePath)!;
         var moved = Assert.Single(Directory.GetDirectories(parent, Path.GetFileName(now.ClonePath) + ".broken-*"));
         Assert.Contains(
@@ -309,7 +315,7 @@ public sealed class SyncNowServiceCycleTests
 
         var held = await a.Now();
 
-        AssertDone(held, 3);
+        AssertDone(held, pair.All, 3);
         Assert.Equal([HeldNote], held.Notes);
         Assert.Contains(HeldLine, held.Lines);
         Assert.Equal(WaitingLine, held.Lines[^1]);
@@ -326,7 +332,7 @@ public sealed class SyncNowServiceCycleTests
 
         var after = await a.Now();
 
-        AssertDone(after);
+        AssertDone(after, pair.All);
         Assert.Empty(after.Notes);
         Assert.DoesNotContain(after.Lines, l => l.StartsWith("waiting for you", StringComparison.Ordinal));
         Assert.All(pair.Ids, id => Assert.False(a.Has(id), id));
@@ -340,8 +346,8 @@ public sealed class SyncNowServiceCycleTests
     {
         using var pair = await GuardTripped();
         var a = pair.A;
-        AssertDone(await a.Now(), 3); // the 11 held deletions are open on A
-        a.Insert("f6000006", "Remember the O1 test."); // a change, so the cycle has something to do
+        AssertDone(await a.Now(), pair.All, 3); // the 11 held deletions are open on A
+        a.Insert("f6000006", "Remember the O1 test " + Marker + "."); // a change, so the cycle has something to do
 
         SetupResult result;
         switch (which)
@@ -356,13 +362,13 @@ public sealed class SyncNowServiceCycleTests
                 {
                     a.RestoreRemote();
                 }
-                AssertRefused(result, 1, "failed");
+                AssertRefused(result, pair.All, 1, "failed");
                 Assert.Equal(WaitingLine, result.Lines[^1]);
                 break;
             case "refused":
                 a.ReplaceManifestOnRemote(null);
                 result = await a.Now();
-                AssertRefused(result, 1, "failed", "the repository has no manifest.json");
+                AssertRefused(result, pair.All, 1, "failed", "the repository has no manifest.json");
                 Assert.Equal(WaitingLine, result.Lines[^1]);
                 break;
             case "busy":
@@ -371,7 +377,7 @@ public sealed class SyncNowServiceCycleTests
                     Assert.NotNull(lockHeld);
                     result = await a.Now();
                 }
-                AssertRefused(result, 1, "busy");
+                AssertRefused(result, pair.All, 1, "busy");
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(which), which, null);
@@ -388,8 +394,8 @@ public sealed class SyncNowServiceCycleTests
         using var pair = new Pair();
         var (a, b) = (pair.A, pair.B);
         await a.InitAsync();
-        a.Insert("c4000007", "Remember the cancel test.");
-        AssertDone(await a.Now());
+        a.Insert("c4000007", "Remember the cancel test " + Marker + ".");
+        AssertDone(await a.Now(), pair.All);
         await b.JoinAsync();
         var lastOk = b.Meta(SyncIdentity.MetaKeys.LastOk);
         var lastError = b.Meta(SyncIdentity.MetaKeys.LastError);
@@ -398,14 +404,14 @@ public sealed class SyncNowServiceCycleTests
 
         var result = await new SyncNowService(b.Env(embedder)).RunAsync(cts.Token);
 
-        AssertRefused(result, 1, "cancelled", SyncNowService.CancelText);
+        AssertRefused(result, pair.All, 1, "cancelled", SyncNowService.CancelText);
         Assert.Equal(1, embedder.Calls);
         Assert.Equal(lastOk, b.Meta(SyncIdentity.MetaKeys.LastOk));
         Assert.Equal(lastError, b.Meta(SyncIdentity.MetaKeys.LastError));
 
         var again = await b.Now();
         Assert.NotEqual("busy", again.Refusal is null ? null : SyncSetup.refusalName(again.Refusal));
-        AssertDone(again);
+        AssertDone(again, pair.All);
         Assert.True(b.Has("c4000007"));
     }
 
@@ -434,7 +440,7 @@ public sealed class SyncNowServiceCycleTests
 
         var result = await pair.A.Now(configure: s => s.ReadStatus = (_, _) => SyncReport.unreadable(null, null, "disk I/O error"));
 
-        AssertDone(result);
+        AssertDone(result, pair.All);
         Assert.Equal(["note: the waiting counts could not be read: disk I/O error"], result.Notes);
         Assert.Contains(HeldLine, result.Lines);
         Assert.DoesNotContain(result.Lines, l => l.StartsWith("waiting for you", StringComparison.Ordinal));
@@ -448,15 +454,16 @@ public sealed class SyncNowServiceCycleTests
         using var pair = new Pair();
         var (a, b) = (pair.A, pair.B);
         await a.InitAsync();
-        var text = "Remember the hot limit test: " + new string('h', 80 - 29);
+        var head = "Remember the hot limit test " + Marker + ": ";
+        var text = head + new string('h', 80 - head.Length);
         Assert.Equal(80, text.Length);
         a.Insert("a8000008", text, Tier.Hot);
-        AssertDone(await a.Now());
+        AssertDone(await a.Now(), pair.All);
         await b.JoinAsync();
 
         var result = await new SyncNowService(b.Env(hotMax: 50)).RunAsync();
 
-        AssertDone(result);
+        AssertDone(result, pair.All);
         Assert.Contains("pulled: 1 new, 1 moved to a colder tier", result.Lines);
         Assert.Equal(Tier.Warm, TierOf(b, "a8000008"));
     }
@@ -471,11 +478,12 @@ public sealed class SyncNowServiceCycleTests
         now.SeedJoinedIdentity(remote);
         now.Rig.Mode = "git";
         now.Rig.Settings = GuardSettings.For(remote);
-        now.Insert("c9000009", "Remember the credentials test.");
+        now.Insert("c9000009", "Remember the credentials test " + Marker + ".");
 
         var result = await now.Now();
 
-        Assert.NotEqual(0, result.ExitCode);
-        AssertClean(result, now);
+        // the clone fails (nothing listens on port 1) after the start line, so the redacting path ran
+        AssertRefused(result, [now], 1, "failed");
+        Assert.Contains("syncing with https://***@127.0.0.1:1/o/r (branch main)...", now.Rig.Reported);
     }
 }

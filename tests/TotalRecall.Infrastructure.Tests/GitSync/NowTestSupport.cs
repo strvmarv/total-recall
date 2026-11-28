@@ -76,8 +76,12 @@ internal class NowRig : IDisposable
     }
 
     /// <summary>Adds a memory through a borrowed store over the migrated database file (warm unless told).</summary>
+    /// <summary>Every id <see cref="Insert"/> wrote, so a test can check that none reaches a report (spec D3).</summary>
+    public List<string> Inserted { get; } = [];
+
     public void Insert(string id, string text, Tier? tier = null)
     {
+        Inserted.Add(id);
         using var conn = SyncDb.OpenMigrated(DbPath);
         new SqliteStore(conn).Insert(tier ?? Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: text, Id: id));
     }
