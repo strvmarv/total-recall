@@ -6,7 +6,10 @@ namespace TotalRecall.Server.Tests;
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Threading;
 using TotalRecall.Infrastructure.Config;
+using TotalRecall.Infrastructure.GitSync;
 using Xunit;
 
 [CollectionDefinition("process-environment-console", DisableParallelization = true)]
@@ -48,8 +51,23 @@ public sealed class ServerCompositionGitTests : IDisposable
         return new ConfigLoader().LoadEffectiveConfig(path);
     }
 
-    private ServerCompositionHandles Open(string toml, string? pathVariable = null) =>
-        ServerComposition.OpenConfigured(Config(toml), Db(Guid.NewGuid().ToString("N")), "assistant", pathVariable ?? _gitDir);
+    private ServerCompositionHandles Open(string toml, string? pathVariable = null, string? dbPath = null) =>
+        ServerComposition.OpenConfigured(Config(toml), dbPath ?? Db(Guid.NewGuid().ToString("N")), "assistant", pathVariable ?? _gitDir);
+
+    private static JsonElement CallStatus(ServerCompositionHandles handles)
+    {
+        Assert.True(handles.Registry.TryGet("status", out var handler));
+        var result = handler!.ExecuteAsync(null, CancellationToken.None).GetAwaiter().GetResult();
+        Assert.False(result.IsError ?? false);
+        return JsonDocument.Parse(result.Content[0].Text).RootElement.Clone();
+    }
+
+    private static void Exec(Microsoft.Data.Sqlite.SqliteConnection c, string sql)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
 
     private const string GitMode = "[storage]\nmode = \"git\"\n";
 
@@ -119,5 +137,72 @@ public sealed class ServerCompositionGitTests : IDisposable
         using var handles = Open("[storage]\nmode = \"local\"\n");
 
         Assert.Equal("sqlite", handles.StorageMode);
+    }
+
+    [Fact]
+    public void GitMode_WiresTheSyncBlock_AndTheFallbackDoesNot()
+    {
+        const string remote = "git@github.com:o/r.git";
+        var dbPath = Db("git-status");
+        using (var git = Open(GitMode + "[git_sync]\nremote = \"" + remote + "\"\n", dbPath: dbPath))
+        {
+            // one row of each counted kind, seeded on a second connection to the server's own database
+            using (var seed = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + dbPath + ";Pooling=False"))
+            {
+                seed.Open();
+                Exec(seed, "INSERT INTO git_sync_entry (entry_id, state, blocked_reason) VALUES ('b1', 'active', 'secret')");
+                Exec(seed, "INSERT INTO git_sync_issue (entry_id, kind, attempts) VALUES ('i1', 'rejected-record', 1)");
+                Exec(seed, "INSERT INTO git_sync_issue (entry_id, kind, attempts) VALUES ('i2', 'ineligible-id', 1)");
+                Exec(seed, "INSERT INTO git_sync_issue (entry_id, kind, attempts) VALUES ('i3', 'apply-failed', 2)");
+                Exec(seed, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ('r1', 'new-pin', 'open', 1)");
+                Exec(seed, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ('r2', 'conflict', 'open', 1)");
+                Exec(seed, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ('r3', 'held-delete', 'open', 1)");
+                Exec(seed, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ('r4', 'held-delete', 'approved', 1)");
+            }
+
+            var root = CallStatus(git);
+            Assert.Equal("git", root.GetProperty("storage").GetString());
+            var sync = root.GetProperty("sync");
+            Assert.Equal(JsonValueKind.Object, sync.ValueKind);
+            Assert.Equal(remote, sync.GetProperty("remote").GetString());
+            Assert.Equal("main", sync.GetProperty("branch").GetString());
+            Assert.Equal(JsonValueKind.Null, sync.GetProperty("error").ValueKind);
+
+            // one reader: the MCP counts equal those of the reader on a read-only connection to the same database
+            var open = ReadOnlyDatabase.Open(dbPath);
+            Assert.Null(open.Unknown);
+            Core.SyncReport.Block expected;
+            using (var ro = open.Connection!)
+                expected = GitSyncStatusReader.Read(ro, new SyncStatusSource(remote, "main", null));
+            Assert.Null(expected.Unreadable);
+            var pairs = new (string Name, int Value)[]
+            {
+                ("blocked", expected.Blocked), ("rejected", expected.Rejected), ("ineligible", expected.Ineligible),
+                ("applyFailed", expected.ApplyFailed), ("applyFailedMaxAttempts", expected.ApplyFailedMaxAttempts),
+                ("pinsAwaitingReview", expected.PinsAwaitingReview), ("conflicts", expected.Conflicts),
+                ("heldDeletions", expected.HeldDeletions), ("heldDeletionsAccepted", expected.HeldDeletionsAccepted),
+            };
+            foreach (var (name, value) in pairs)
+            {
+                Assert.Equal(name == "applyFailedMaxAttempts" ? 2 : 1, value);
+                Assert.Equal(value, sync.GetProperty(name).GetInt32());
+            }
+        }
+
+        var emptyDir = Path.Combine(_root, "empty");
+        Directory.CreateDirectory(emptyDir);
+        using (var fallback = Open(GitMode + "[git_sync]\nremote = \"" + remote + "\"\n", pathVariable: emptyDir))
+        {
+            var root = CallStatus(fallback);
+            Assert.Equal("sqlite (git failed)", root.GetProperty("storage").GetString());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("sync").ValueKind);
+        }
+
+        using (var local = Open("[storage]\nmode = \"local\"\n"))
+        {
+            var root = CallStatus(local);
+            Assert.Equal("sqlite", root.GetProperty("storage").GetString());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("sync").ValueKind);
+        }
     }
 }

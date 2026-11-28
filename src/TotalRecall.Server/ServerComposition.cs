@@ -159,7 +159,8 @@ public static class ServerComposition
         string querySource = "assistant",
         Infrastructure.Eval.SessionConfigSnapshot? configSnapshot = null,
         Infrastructure.WhatsNew.WhatsNewService? whatsNew = null,
-        Infrastructure.Transcripts.IArchivePass? archivePass = null)
+        Infrastructure.Transcripts.IArchivePass? archivePass = null,
+        Func<Core.SyncReport.Block>? gitSyncStatus = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(vectors);
@@ -231,7 +232,7 @@ public static class ServerComposition
         registry.Register(new ConfigSetHandler());
 
         // ---- Misc (4) ----
-        registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress));
+        registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress, gitSyncStatus));
         registry.Register(new ImportHostHandler()); // self-bootstraps the 7 importers
         registry.Register(new CompactNowHandler());
         registry.Register(new MigrateToRemoteHandler()); // self-bootstraps source+target stores
@@ -636,7 +637,25 @@ public static class ServerComposition
             var statusOptions = new StatusOptions(
                 DbPath: resolvedDbPath,
                 EmbeddingModel: cfg.Embedding.Model,
-                EmbeddingDimensions: cfg.Embedding.Dimensions);
+                EmbeddingDimensions: cfg.Embedding.Dimensions,
+                StorageMode: storageMode);
+
+            // The git sync block of the status tool (D7, O2): only when the engine really runs in the git mode
+            // (OpenGit passes exactly "git"; its fallback passes "sqlite (git failed)" and gets none). It reads the
+            // server's own connection through the one status reader, so it never disagrees with the CLI.
+            Func<Core.SyncReport.Block>? gitSyncStatus = null;
+            if (string.Equals(storageMode, "git", StringComparison.Ordinal))
+            {
+                var gitSettings = FSharpOption<Core.Config.GitSyncConfig>.get_IsSome(cfg.GitSync)
+                    ? cfg.GitSync.Value
+                    : Core.Config.GitSyncSettings.defaults;
+                var gitRemote = gitSettings.Remote.Value; // OpenGit refused a configuration without one
+                var gitBranch = FSharpOption<string>.get_IsSome(gitSettings.Branch) ? gitSettings.Branch.Value : null;
+                var gitClone = Infrastructure.GitSync.GitSyncPaths.For(
+                    resolvedDbPath, gitRemote, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).CloneDirectory;
+                var gitSource = new Infrastructure.GitSync.SyncStatusSource(gitRemote, gitBranch, gitClone);
+                gitSyncStatus = () => Infrastructure.GitSync.GitSyncStatusReader.Read(conn, gitSource);
+            }
 
             // Opt-in transcript archive (off by default; the gate reads the sentinel on every call so the answer
             // follows `transcripts enable|disable` without a restart). sqlite and cortex only. The pass is built here,
@@ -657,7 +676,8 @@ public static class ServerComposition
                 querySource: querySource,
                 configSnapshot: configSnapshot,
                 whatsNew: BuildWhatsNew(),
-                archivePass: archivePass);
+                archivePass: archivePass,
+                gitSyncStatus: gitSyncStatus);
 
             registry.Register(new UsageStatusHandler(usageQuery));
 
@@ -859,7 +879,8 @@ public static class ServerComposition
             var statusOptions = new StatusOptions(
                 DbPath: connStr,
                 EmbeddingModel: cfg.Embedding.Model,
-                EmbeddingDimensions: dims);
+                EmbeddingDimensions: dims,
+                StorageMode: storageMode);
 
             var registry = BuildRegistry(
                 store, vec, embedder, hybrid,
@@ -1082,7 +1103,8 @@ public static class ServerComposition
             var statusOptions = new StatusOptions(
                 DbPath: resolvedDbPath,
                 EmbeddingModel: cfg.Embedding.Model,
-                EmbeddingDimensions: cfg.Embedding.Dimensions);
+                EmbeddingDimensions: cfg.Embedding.Dimensions,
+                StorageMode: storageMode);
 
             // Opt-in transcript archive (see OpenSqlite): the sentinel and the pass come before BuildRegistry.
             var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());

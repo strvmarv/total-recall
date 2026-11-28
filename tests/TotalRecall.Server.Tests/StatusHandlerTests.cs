@@ -34,10 +34,17 @@ public sealed class StatusHandlerTests
     private static StatusOptions Options(
         string? dbPath = null,
         string? model = null,
-        int? dims = null) => new(
-            DbPath: dbPath ?? DefaultDbPath,
-            EmbeddingModel: model ?? DefaultModel,
-            EmbeddingDimensions: dims ?? DefaultDims);
+        int? dims = null,
+        string? storageMode = null) => storageMode is null
+            ? new(
+                DbPath: dbPath ?? DefaultDbPath,
+                EmbeddingModel: model ?? DefaultModel,
+                EmbeddingDimensions: dims ?? DefaultDims)
+            : new(
+                DbPath: dbPath ?? DefaultDbPath,
+                EmbeddingModel: model ?? DefaultModel,
+                EmbeddingDimensions: dims ?? DefaultDims,
+                StorageMode: storageMode);
 
     private static Entry MakeCollectionEntry(string id, string name)
     {
@@ -90,6 +97,18 @@ public sealed class StatusHandlerTests
         var result = await handler.ExecuteAsync(null, CancellationToken.None);
         Assert.False(result.IsError ?? false);
         return JsonDocument.Parse(result.Content[0].Text).RootElement.Clone();
+    }
+
+    private static async Task<(JsonElement Root, string Text)> RunAsync(
+        StatusOptions options,
+        Func<SyncReport.Block>? gitSyncStatus)
+    {
+        var handler = new StatusHandler(
+            new FakeStore(), new FakeSessionLifecycle(), options, gitSyncStatus: gitSyncStatus);
+        var result = await handler.ExecuteAsync(null, CancellationToken.None);
+        Assert.False(result.IsError ?? false);
+        var text = result.Content[0].Text;
+        return (JsonDocument.Parse(text).RootElement.Clone(), text);
     }
 
     [Fact]
@@ -449,5 +468,144 @@ public sealed class StatusHandlerTests
 
         var reindex = root.GetProperty("backgroundTasks").GetProperty("reindex");
         Assert.Equal("failed", reindex.GetProperty("state").GetString());
+    }
+
+    // ---------- git sync part 6, D7: storage and the git sync block ----------
+
+    private static readonly string[] SyncPropertyNames =
+    {
+        "remote", "branch", "lastSuccess", "lastError", "formatTooNew", "blocked", "rejected", "ineligible",
+        "applyFailed", "applyFailedMaxAttempts", "pinsAwaitingReview", "conflicts", "heldDeletions",
+        "heldDeletionsAccepted", "clockWarnings", "sidelinedClones", "error",
+    };
+
+    private const string SidelinePath = "/home/me/.total-recall/sync/3f/9a/repo.broken-20261128094501";
+
+    private static SyncReport.Block FullBlock() => new(
+        FSharpOption<string>.Some("git@github.com:me/memories.git"),
+        FSharpOption<string>.Some("trunk"),
+        FSharpOption<DateTimeOffset>.Some(new DateTimeOffset(2026, 11, 28, 10, 15, 2, 123, TimeSpan.Zero)),
+        FSharpOption<string>.Some("push refused"),
+        true,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        ListModule.OfSeq(new[] { "clock-reset", "far-future" }),
+        10,
+        FSharpOption<string>.Some(SidelinePath),
+        FSharpOption<string>.None);
+
+    [Fact]
+    public async Task Storage_EchoesTheOption()
+    {
+        var (plain, _) = await RunAsync(Options(), null);
+        Assert.Equal("sqlite", plain.GetProperty("storage").GetString());
+
+        var (fallback, _) = await RunAsync(Options(storageMode: "sqlite (git failed)"), null);
+        Assert.Equal("sqlite (git failed)", fallback.GetProperty("storage").GetString());
+    }
+
+    [Fact]
+    public async Task Sync_IsLiteralNull_WithoutAReader()
+    {
+        var (root, _) = await RunAsync(Options(), null);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("sync").ValueKind);
+    }
+
+    [Fact]
+    public async Task Sync_CarriesEveryField_WithAReader()
+    {
+        var (root, text) = await RunAsync(Options(storageMode: "git"), FullBlock);
+
+        Assert.Equal("git", root.GetProperty("storage").GetString());
+        var sync = root.GetProperty("sync");
+        Assert.Equal(JsonValueKind.Object, sync.ValueKind);
+        var names = new List<string>();
+        foreach (var p in sync.EnumerateObject()) names.Add(p.Name);
+        Assert.Equal(SyncPropertyNames, names);
+
+        Assert.Equal("git@github.com:me/memories.git", sync.GetProperty("remote").GetString());
+        Assert.Equal("trunk", sync.GetProperty("branch").GetString());
+        Assert.Equal("2026-11-28T10:15:02.123Z", sync.GetProperty("lastSuccess").GetString());
+        Assert.Equal("push refused", sync.GetProperty("lastError").GetString());
+        Assert.True(sync.GetProperty("formatTooNew").GetBoolean());
+        Assert.Equal(1, sync.GetProperty("blocked").GetInt32());
+        Assert.Equal(2, sync.GetProperty("rejected").GetInt32());
+        Assert.Equal(3, sync.GetProperty("ineligible").GetInt32());
+        Assert.Equal(4, sync.GetProperty("applyFailed").GetInt32());
+        Assert.Equal(5, sync.GetProperty("applyFailedMaxAttempts").GetInt32());
+        Assert.Equal(6, sync.GetProperty("pinsAwaitingReview").GetInt32());
+        Assert.Equal(7, sync.GetProperty("conflicts").GetInt32());
+        Assert.Equal(8, sync.GetProperty("heldDeletions").GetInt32());
+        Assert.Equal(9, sync.GetProperty("heldDeletionsAccepted").GetInt32());
+        var clock = new List<string?>();
+        foreach (var k in sync.GetProperty("clockWarnings").EnumerateArray()) clock.Add(k.GetString());
+        Assert.Equal(new[] { "clock-reset", "far-future" }, clock);
+        Assert.Equal(10, sync.GetProperty("sidelinedClones").GetInt32());
+        Assert.Equal(JsonValueKind.Null, sync.GetProperty("error").ValueKind);
+
+        Assert.DoesNotContain("repo.broken", text);
+        Assert.DoesNotContain(JsonSerializer.Serialize(SidelinePath), text);
+    }
+
+    [Fact]
+    public async Task AnUnreadableBlock_SetsError()
+    {
+        var block = SyncReport.unreadable(
+            FSharpOption<string>.Some("https://host/o/r"), FSharpOption<string>.Some("main"), "no such table");
+
+        var (root, _) = await RunAsync(Options(storageMode: "git"), () => block);
+
+        var sync = root.GetProperty("sync");
+        Assert.Equal("no such table", sync.GetProperty("error").GetString());
+        Assert.Equal("https://host/o/r", sync.GetProperty("remote").GetString());
+        foreach (var name in new[] { "blocked", "rejected", "ineligible", "applyFailed", "applyFailedMaxAttempts",
+                     "pinsAwaitingReview", "conflicts", "heldDeletions", "heldDeletionsAccepted", "sidelinedClones" })
+            Assert.Equal(0, sync.GetProperty(name).GetInt32());
+        Assert.Equal(0, sync.GetProperty("clockWarnings").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task AThrowingReader_SetsError_AndTheToolSucceeds()
+    {
+        var (root, _) = await RunAsync(
+            Options(storageMode: "git"),
+            () => throw new InvalidOperationException("boom\u202E\nsecond\u2028 line"));
+
+        var sync = root.GetProperty("sync");
+        Assert.Equal("boom second line", sync.GetProperty("error").GetString());
+        Assert.Equal(JsonValueKind.Null, sync.GetProperty("remote").ValueKind);
+        Assert.Equal(JsonValueKind.Null, sync.GetProperty("branch").ValueKind);
+        Assert.Equal(JsonValueKind.Null, sync.GetProperty("lastSuccess").ValueKind);
+        Assert.Equal(JsonValueKind.Null, sync.GetProperty("lastError").ValueKind);
+        Assert.False(sync.GetProperty("formatTooNew").GetBoolean());
+        foreach (var name in new[] { "blocked", "rejected", "ineligible", "applyFailed", "applyFailedMaxAttempts",
+                     "pinsAwaitingReview", "conflicts", "heldDeletions", "heldDeletionsAccepted", "sidelinedClones" })
+            Assert.Equal(0, sync.GetProperty(name).GetInt32());
+        Assert.Equal(0, sync.GetProperty("clockWarnings").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task TheSyncBlock_NeverCarriesACredentialOfTheRemote()
+    {
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(":memory:");
+        TotalRecall.Infrastructure.Storage.MigrationRunner.RunMigrations(conn);
+        var source = new TotalRecall.Infrastructure.GitSync.SyncStatusSource(
+            "https://user:tokenSECRET@host/o/r", "main", null);
+
+        var (root, text) = await RunAsync(
+            Options(storageMode: "git"),
+            () => TotalRecall.Infrastructure.GitSync.GitSyncStatusReader.Read(conn, source));
+
+        Assert.DoesNotContain("tokenSECRET", text);
+        var sync = root.GetProperty("sync");
+        Assert.Equal("https://***@host/o/r", sync.GetProperty("remote").GetString());
+        Assert.Equal(JsonValueKind.Null, sync.GetProperty("error").ValueKind);
     }
 }
