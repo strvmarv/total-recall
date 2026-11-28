@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
+using static TotalRecall.Infrastructure.Transcripts.TranscriptFileIo;
 
 namespace TotalRecall.Infrastructure.Transcripts;
 
@@ -18,7 +19,6 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
     public const int HeadLines = 200;
 
     private const string Extension = ".jsonl";
-    private const int MaxIdLength = 128;
 
     private const int MaxJsonDepth = 64;
 
@@ -44,6 +44,19 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
     public string Host => HostName;
 
     public string Root { get; }
+
+    public int SessionPathDepth => 2;
+
+    /// <summary>The folder is the encoded cwd, so a head with no cwd still has a project.</summary>
+    public bool UsesProjectFolderFallback => true;
+
+    public bool IsValidSessionId(string id) => TranscriptSessionId.IsValid(id);
+
+    public bool IsSessionFileName(string fileName, string id) =>
+        string.Equals(fileName, id + Extension, StringComparison.Ordinal);
+
+    /// <summary>Claude Code's files carry no parent link: its session kind keeps its own rule.</summary>
+    public bool? IsChild(SessionHead head) => null;
 
     /// <summary>
     /// <c>&lt;dir&gt;/projects</c> when <paramref name="claudeConfigDir"/> is non-empty after trimming, else
@@ -75,7 +88,7 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
                 if (IsLink(file) || (file.Attributes & FileAttributes.Directory) != 0) continue;
 
                 var id = file.Name[..^Extension.Length];
-                if (!IsValidId(id))
+                if (!TranscriptSessionId.IsValid(id))
                 {
                     skipped++;
                     continue;
@@ -183,16 +196,6 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
         catch (InvalidOperationException) { return null; }   // not a record, or a string that does not decode
     }
 
-    /// <summary>Empty, or only the ASCII white space a line can carry (a CR from CRLF, indentation).</summary>
-    private static bool IsBlank(ReadOnlySpan<byte> bytes)
-    {
-        foreach (var b in bytes)
-        {
-            if (b is not (0x20 or 0x09 or 0x0D or 0x0B or 0x0C)) return false;
-        }
-        return true;
-    }
-
     private static void ReadHeadFields(ReadOnlyMemory<byte> bytes, ref string? cwd, ref string? entrypoint, ref DateTimeOffset? first)
     {
         if (bytes.IsEmpty) return;
@@ -222,31 +225,4 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
     /// </summary>
     private static bool IsEmpty(SessionSource source) => source.Size <= 0;
 
-    private static FileStream OpenRead(string path) =>
-        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
-
-    private static bool IsLink(FileSystemInfo info) =>
-        info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
-
-    /// <summary>A character loop, not a regex: <c>$</c> would accept a trailing newline.</summary>
-    internal static bool IsValidId(string id)
-    {
-        if (id.Length is < 1 or > MaxIdLength) return false;
-        foreach (var c in id)
-        {
-            var ok = c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or '_' or '-';
-            if (!ok) return false;
-        }
-        return true;
-    }
-
-    private static IEnumerable<T> SafeList<T>(Func<IEnumerable<T>> list)
-    {
-        try
-        {
-            return new List<T>(list());
-        }
-        catch (IOException) { return Array.Empty<T>(); }
-        catch (UnauthorizedAccessException) { return Array.Empty<T>(); }
-    }
 }

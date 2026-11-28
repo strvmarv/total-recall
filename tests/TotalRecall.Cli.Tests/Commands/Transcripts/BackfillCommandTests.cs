@@ -580,6 +580,11 @@ public sealed class BackfillCommandTests : IDisposable
 
         public string Host => throw Boom();
         public string Root => throw Boom();
+        public int SessionPathDepth => throw Boom();
+        public bool UsesProjectFolderFallback => throw Boom();
+        public bool IsValidSessionId(string id) => throw Boom();
+        public bool IsSessionFileName(string fileName, string id) => throw Boom();
+        public bool? IsChild(SessionHead head) => throw Boom();
         public bool Detect() => throw Boom();
         public SessionEnumeration EnumerateSessions() => throw Boom();
         public SessionHead ReadHead(SessionSource source) => throw Boom();

@@ -130,6 +130,11 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     {
         public string Host => inner.Host;
         public string Root => inner.Root;
+        public int SessionPathDepth => inner.SessionPathDepth;
+        public bool UsesProjectFolderFallback => inner.UsesProjectFolderFallback;
+        public bool IsValidSessionId(string id) => inner.IsValidSessionId(id);
+        public bool IsSessionFileName(string fileName, string id) => inner.IsSessionFileName(fileName, id);
+        public bool? IsChild(SessionHead head) => inner.IsChild(head);
         public bool Detect() => inner.Detect();
         public SessionEnumeration EnumerateSessions() => inner.EnumerateSessions();
 
@@ -458,6 +463,22 @@ public sealed class TranscriptSyncServiceTests : IDisposable
         Assert.True(result.Complete);
         Assert.Null(result.Note);
         Assert.Equal("proj", result.ProjectKey);   // no row: derived from the head of the file
+        Assert.False(File.Exists(missing));
+    }
+
+    [Fact]
+    public void Sync_KeyOf_NoFolderFallback_IsUnknown()
+    {
+        var s = Home.Place("decision", _h.Cwd, "nocwd-sync");
+        IngestHarness.StripCwd(s);
+        Marker(s);
+        var missing = Path.Combine(Home.Root, "no-archive", "archive.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(missing)!);
+        var location = new TranscriptLocation(missing, IsMainDatabase: false);
+
+        var noFallback = new HookAdapter(new ClaudeCodeAdapter(Home.ProjectsDir), usesProjectFolderFallback: false);
+        Assert.Equal(ProjectIdentityRule.Unknown, Sync(Service(noFallback, location: location)).ProjectKey);
+        Assert.Equal("proj", Sync(Service(Adapter(), location: location)).ProjectKey);   // the folder name
         Assert.False(File.Exists(missing));
     }
 

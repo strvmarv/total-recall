@@ -12,7 +12,7 @@ namespace TotalRecall.Infrastructure.Transcripts;
 /// engine walks its own ancestor pids, nearest first, and reads <c>&lt;dataDir&gt;/live/&lt;host&gt;-&lt;pid&gt;.json</c>
 /// for each pid and each adapter. A marker is trusted only after every check below passes; a refused or
 /// unreadable one is skipped (the walk goes on) and logged once per file to stderr. The finder opens no
-/// archive and reads nothing but the marker files and the two path components below the transcript root.
+/// archive and reads nothing but the marker files and the path components below the transcript root.
 /// </summary>
 public sealed class LiveSessionFinder
 {
@@ -119,7 +119,7 @@ public sealed class LiveSessionFinder
             { refusal = "host_pid does not match the file name"; return null; }
 
             var id = Str(root, "session_id");
-            if (id is null || !ClaudeCodeAdapter.IsValidId(id)) { refusal = "session_id is not a valid session id"; return null; }
+            if (id is null || !adapter.IsValidSessionId(id)) { refusal = "session_id is not a valid session id"; return null; }
 
             var cwd = Str(root, "cwd");
             if (cwd is null || !IsAbsolute(cwd)) { refusal = "cwd is not an absolute path"; return null; }
@@ -127,7 +127,7 @@ public sealed class LiveSessionFinder
             var transcriptPath = Str(root, "transcript_path");
             if (transcriptPath is null || !IsAbsolute(transcriptPath)) { refusal = "transcript_path is not an absolute path"; return null; }
 
-            var pathRefusal = CheckTranscriptPath(transcriptPath, id, adapter.Root);
+            var pathRefusal = CheckTranscriptPath(transcriptPath, id, adapter);
             if (pathRefusal is not null) { refusal = pathRefusal; return null; }
 
             var start = SafeProcessStart(pid);
@@ -146,32 +146,54 @@ public sealed class LiveSessionFinder
     }
 
     /// <summary>
-    /// The path rule: lexically clean (no <c>.</c> or <c>..</c> component), the root's components first, exactly two
-    /// components below it, the second named <c>&lt;id&gt;.jsonl</c>; the first an existing directory and the second an
-    /// existing regular file, neither a link. A clean path like that cannot leave the root.
+    /// The path rule: lexically clean (no <c>.</c> or <c>..</c> component), the root's components first, exactly the
+    /// adapter's <see cref="ITranscriptAdapter.SessionPathDepth"/> components below it, the last a session file name of
+    /// <paramref name="id"/> by the adapter's rule; every component below the root but the last an existing directory
+    /// and the last an existing regular file, none a link. A clean path like that cannot leave the root.
     /// </summary>
-    private static string? CheckTranscriptPath(string path, string id, string root)
+    private static string? CheckTranscriptPath(string path, string id, ITranscriptAdapter adapter)
     {
         var parts = Components(path);
         if (parts is null) return "transcript_path has a . or .. component";
-        var rootParts = Components(root);
+        var rootParts = Components(adapter.Root);
         if (rootParts is null || rootParts.Length == 0) return "the transcript root is unusable";
+        var depth = adapter.SessionPathDepth;
+        if (depth < 1) return "the transcript root is unusable";
 
         var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (parts.Length != rootParts.Length + 2) return "transcript_path is not <root>/<project>/<session>.jsonl";
+        if (parts.Length != rootParts.Length + depth) return "transcript_path is not " + PathShape(depth);
         for (var i = 0; i < rootParts.Length; i++)
             if (!string.Equals(parts[i], rootParts[i], comparison)) return "transcript_path is not under the transcript root";
-        if (!string.Equals(parts[^1], id + ".jsonl", StringComparison.Ordinal)) return "the file is not named <session_id>.jsonl";
+        if (!adapter.IsSessionFileName(parts[^1], id)) return "the file is not named <session_id>.jsonl";
 
-        var dir = new DirectoryInfo(Path.GetDirectoryName(path)!);
-        if (!dir.Exists) return "the project directory does not exist";
-        if (IsLink(dir)) return "the project directory is a link";
+        // The directories below the root, from the root down (none for depth 1).
+        var dirs = new string[depth - 1];
+        var at = path;
+        for (var i = dirs.Length - 1; i >= 0; i--)
+        {
+            at = Path.GetDirectoryName(at)!;
+            dirs[i] = at;
+        }
+        foreach (var d in dirs)
+        {
+            var dir = new DirectoryInfo(d);
+            if (!dir.Exists) return "the project directory does not exist";
+            if (IsLink(dir)) return "the project directory is a link";
+        }
 
         var file = new FileInfo(path);
         if (!file.Exists) return "the session file does not exist";
         if (IsLink(file)) return "the session file is a link";
         return null;
     }
+
+    /// <summary>The refusal text's shape of a session path; depth 2 keeps the text the Claude Code tests pin.</summary>
+    private static string PathShape(int depth) => depth switch
+    {
+        1 => "<root>/<session file>",
+        2 => "<root>/<project>/<session>.jsonl",
+        _ => "<root>/" + depth.ToString(CultureInfo.InvariantCulture) + " components",
+    };
 
     /// <summary>The non-empty components of an absolute path, or null when one is <c>.</c> or <c>..</c>.</summary>
     private static string[]? Components(string path)
@@ -185,8 +207,7 @@ public sealed class LiveSessionFinder
     private static bool IsAbsolute(string path) =>
         path.Length > 0 && path.Length <= 4096 && path.IndexOf('\0') < 0 && Path.IsPathFullyQualified(path);
 
-    private static bool IsLink(FileSystemInfo info) =>
-        info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
+    private static bool IsLink(FileSystemInfo info) => TranscriptFileIo.IsLink(info);
 
     private static string? Str(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;

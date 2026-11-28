@@ -36,8 +36,9 @@ public sealed class LiveMarkerSharedCasesTests
         Assert.NotEmpty(accepted);
         Assert.NotEmpty(refused);
 
-        foreach (var id in accepted) Assert.True(ClaudeCodeAdapter.IsValidId(id), "accepted: " + id);
-        foreach (var id in refused) Assert.False(ClaudeCodeAdapter.IsValidId(id), "refused: " + id);
+        var adapter = new ClaudeCodeAdapter("/r");
+        foreach (var id in accepted) Assert.True(adapter.IsValidSessionId(id), "accepted: " + id);
+        foreach (var id in refused) Assert.False(adapter.IsValidSessionId(id), "refused: " + id);
     }
 
     public static IEnumerable<object[]> DataDirRows()

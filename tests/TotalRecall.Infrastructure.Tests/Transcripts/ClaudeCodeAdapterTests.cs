@@ -550,6 +550,23 @@ public sealed class ClaudeCodeAdapterTests : IDisposable
         }
     }
 
+    [Fact]
+    public void ClaudeCodeAdapter_SecondHostMembers()
+    {
+        var a = Adapter();
+        Assert.Equal(2, a.SessionPathDepth);
+        Assert.True(a.UsesProjectFolderFallback);
+        Assert.Null(a.IsChild(new SessionHead(null, null, null, null)));
+        Assert.Null(a.IsChild(new SessionHead(Cwd, "cli", DateTimeOffset.UnixEpoch, "f", ParentSession: "/p.jsonl", CopiedHistory: false)));
+        Assert.Null(a.IsChild(new SessionHead(Cwd, "cli", DateTimeOffset.UnixEpoch, "f", ParentSession: "/p.jsonl", CopiedHistory: true)));
+        Assert.True(a.IsSessionFileName("a.jsonl", "a"));
+        Assert.False(a.IsSessionFileName("a.jsonl.bak", "a"));
+        Assert.False(a.IsSessionFileName("b.jsonl", "a"));
+        Assert.True(a.IsValidSessionId("aaaaaaaa-1111-4222-8333-444444444444"));
+        Assert.False(a.IsValidSessionId("a/b"));
+        Assert.False(a.IsValidSessionId(new string('a', 129)));
+    }
+
     /// <summary>Byte offset of every line start, plus the offset after the last line.</summary>
     private static long[] LineStarts(byte[] bytes)
     {

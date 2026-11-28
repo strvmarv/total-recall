@@ -139,6 +139,11 @@ public sealed class ArchivePassTests : IDisposable
 
         public string Host => _inner.Host;
         public string Root => _inner.Root;
+        public int SessionPathDepth => _inner.SessionPathDepth;
+        public bool UsesProjectFolderFallback => _inner.UsesProjectFolderFallback;
+        public bool IsValidSessionId(string id) => _inner.IsValidSessionId(id);
+        public bool IsSessionFileName(string fileName, string id) => _inner.IsSessionFileName(fileName, id);
+        public bool? IsChild(SessionHead head) => _inner.IsChild(head);
 
         public bool Detect()
         {

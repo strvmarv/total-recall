@@ -467,7 +467,7 @@ public sealed class TranscriptSyncService : ITranscriptSync
             var head = adapter.ReadHead(source);
             if (head.Fingerprint is null) return null;   // the head cannot be read: no project
             var derived = ProjectIdentityRule.Derive(
-                head.Cwd, TranscriptIngester.ProjectDirName(source.Path), new ProjectResolver(), UserHome());
+                head.Cwd, TranscriptIngester.FolderNameFor(adapter, source.Path), new ProjectResolver(), UserHome());
             if (store is not null && store.IsExcluded(adapter.Host, id, derived.Key, derived.Cwd)) return null;
             return derived.Key;
         }

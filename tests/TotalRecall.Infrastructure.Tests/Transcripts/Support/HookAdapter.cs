@@ -8,21 +8,28 @@ namespace TotalRecall.TestSupport.Transcripts;
 /// <summary>
 /// Wraps an <see cref="ITranscriptAdapter"/>, counts the calls to each member and runs a hook when a
 /// <see cref="ReadRecords"/> enumeration starts, before its first record is read or yielded: once (the first read only)
-/// or on every read. This is how a test makes something happen "during a pass".
+/// or on every read. This is how a test makes something happen "during a pass". <c>usesProjectFolderFallback</c>, when
+/// given, overrides the inner adapter's <see cref="ITranscriptAdapter.UsesProjectFolderFallback"/>.
 /// </summary>
 public sealed class HookAdapter : ITranscriptAdapter
 {
     private readonly ITranscriptAdapter _inner;
     private readonly Action<SessionSource>? _hook;
     private readonly bool _everyTime;
+    private readonly bool? _usesProjectFolderFallback;
     private readonly List<long> _readOffsets = new();
 
-    public HookAdapter(ITranscriptAdapter inner, Action<SessionSource>? hook = null, bool everyTime = false)
+    public HookAdapter(
+        ITranscriptAdapter inner,
+        Action<SessionSource>? hook = null,
+        bool everyTime = false,
+        bool? usesProjectFolderFallback = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         _inner = inner;
         _hook = hook;
         _everyTime = everyTime;
+        _usesProjectFolderFallback = usesProjectFolderFallback;
     }
 
     public int DetectCalls { get; private set; }
@@ -40,6 +47,16 @@ public sealed class HookAdapter : ITranscriptAdapter
     public string Host => _inner.Host;
 
     public string Root => _inner.Root;
+
+    public int SessionPathDepth => _inner.SessionPathDepth;
+
+    public bool UsesProjectFolderFallback => _usesProjectFolderFallback ?? _inner.UsesProjectFolderFallback;
+
+    public bool IsValidSessionId(string id) => _inner.IsValidSessionId(id);
+
+    public bool IsSessionFileName(string fileName, string id) => _inner.IsSessionFileName(fileName, id);
+
+    public bool? IsChild(SessionHead head) => _inner.IsChild(head);
 
     public bool Detect()
     {

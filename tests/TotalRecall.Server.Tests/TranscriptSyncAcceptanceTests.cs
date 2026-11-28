@@ -308,6 +308,11 @@ public sealed class TranscriptSyncAcceptanceTests : IDisposable
 
         public string Host => inner.Host;
         public string Root => inner.Root;
+        public int SessionPathDepth => inner.SessionPathDepth;
+        public bool UsesProjectFolderFallback => inner.UsesProjectFolderFallback;
+        public bool IsValidSessionId(string id) => inner.IsValidSessionId(id);
+        public bool IsSessionFileName(string fileName, string id) => inner.IsSessionFileName(fileName, id);
+        public bool? IsChild(SessionHead head) => inner.IsChild(head);
         public bool Detect() => inner.Detect();
 
         public SessionEnumeration EnumerateSessions()

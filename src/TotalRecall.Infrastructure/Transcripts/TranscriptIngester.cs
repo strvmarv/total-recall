@@ -128,7 +128,7 @@ internal sealed class TranscriptIngester
         if (head.Fingerprint is null)
             return Done(SessionIngestStatus.Skipped);
 
-        var derived = ProjectIdentityRule.Derive(head.Cwd, ProjectDirName(source.Path), _resolver, _userHome);
+        var derived = ProjectIdentityRule.Derive(head.Cwd, FolderNameFor(_adapter, source.Path), _resolver, _userHome);
         string key = derived.Key, keySource = derived.KeySource;
         var root = derived.Root;
         if (state is not null
@@ -270,6 +270,13 @@ internal sealed class TranscriptIngester
     /// <summary>The encoded project directory: the name of the file's parent directory.</summary>
     internal static string ProjectDirName(string path) =>
         Path.GetFileName(Path.GetDirectoryName(path) ?? string.Empty) ?? string.Empty;
+
+    /// <summary>
+    /// The folder name the project falls back to when the head has no cwd: <see cref="ProjectDirName"/> when the adapter
+    /// uses that fallback, else empty, so <see cref="ProjectIdentityRule.Derive"/> gives <see cref="ProjectIdentityRule.Unknown"/>.
+    /// </summary>
+    internal static string FolderNameFor(ITranscriptAdapter adapter, string path) =>
+        adapter.UsesProjectFolderFallback ? ProjectDirName(path) : string.Empty;
 
     private static string? IsoOrNull(DateTimeOffset? t) => t is { } v ? TranscriptTime.Iso(v) : null;
 
