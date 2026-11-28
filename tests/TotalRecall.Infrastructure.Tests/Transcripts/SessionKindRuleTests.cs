@@ -81,6 +81,68 @@ public sealed class SessionKindRuleTests
     public void OneSettledTurn_SdkEntrypointStillWins() =>
         Assert.Equal("automated", SessionKindRule.Decide("sdk-py", 1, 0, null, "interactive"));
 
+    // ------------------------------------------------------------------
+    // isChild (pi): the flag and the turn count decide alone
+    // ------------------------------------------------------------------
+
+    public static TheoryData<string?, int, int, string?, string?, string> ClaudeCases() => new()
+    {
+        { "sdk-py", 0, 5, "hello there", null, "automated" },
+        { "SDK-ts", 3, 2, "hello there", "interactive", "automated" },
+        { "cli", 0, 1, "Scope: the parser only", null, "automated" },
+        { null, 0, 1, "Round 3 of the review", null, "automated" },
+        { "cli", 0, 1, "fix the build please", null, "interactive" },
+        { "cli", 0, 1, "Round the corners of the box", null, "interactive" },
+        { "cli", 0, 1, null, null, "interactive" },
+        { "cli", 0, 1, new string('a', 1501), null, "automated" },
+        { "cli", 0, 1, new string('a', 1500), null, "interactive" },
+        { "cli", 0, 2, "Scope: the parser only", null, "interactive" },
+        { "cli", 1, 1, "Scope: the parser only", null, "interactive" },
+        { "cli", 0, 2, new string('a', 5000), "automated", "interactive" },
+        { "cli", 0, 0, null, null, "interactive" },
+        { "cli", 1, 0, "Scope: x", "automated", "automated" },
+        { "cli", 1, 0, null, "interactive", "interactive" },
+        { "cli", 1, 0, null, null, "interactive" },
+        { "sdk-py", 1, 0, null, "interactive", "automated" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ClaudeCases))]
+    public void IsChildNull_KeepsEveryClaudeCase(
+        string? entrypoint, int settled, int pass, string? text, string? stored, string expected)
+    {
+        Assert.Equal(expected, SessionKindRule.Decide(entrypoint, settled, pass, text, stored, isChild: null));
+        Assert.Equal(expected, SessionKindRule.Decide(entrypoint, settled, pass, text, stored));
+    }
+
+    [Fact]
+    public void IsChildTrue_OneAndTwoTurnsAutomated_ThreeInteractive()
+    {
+        Assert.Equal("automated", SessionKindRule.Decide(null, 0, 1, "plain", null, isChild: true));
+        Assert.Equal("automated", SessionKindRule.Decide(null, 0, 2, "plain", null, isChild: true));
+        Assert.Equal("automated", SessionKindRule.Decide(null, 1, 1, null, "automated", isChild: true));
+        Assert.Equal("automated", SessionKindRule.Decide(null, 2, 0, null, "interactive", isChild: true));
+        Assert.Equal("interactive", SessionKindRule.Decide(null, 0, 3, "plain", null, isChild: true));
+        Assert.Equal("interactive", SessionKindRule.Decide(null, 2, 1, null, "automated", isChild: true));
+        // No wording rule and no sdk entrypoint for a host with the signal.
+        Assert.Equal("interactive", SessionKindRule.Decide("sdk-py", 0, 3, "Scope: x", "automated", isChild: true));
+    }
+
+    [Fact]
+    public void IsChildTrue_ZeroTurns_Automated() =>
+        Assert.Equal("automated", SessionKindRule.Decide(null, 0, 0, null, null, isChild: true));
+
+    [Fact]
+    public void IsChildFalse_LongFirstPromptOrOpening_StaysInteractive()
+    {
+        Assert.Equal("interactive", SessionKindRule.Decide(null, 0, 1, new string('a', 5000), null, isChild: false));
+        Assert.Equal("interactive", SessionKindRule.Decide(null, 0, 1, "Scope: the parser only", null, isChild: false));
+        Assert.Equal("interactive", SessionKindRule.Decide(null, 0, 1, "Round 3 of the review", null, isChild: false));
+        Assert.Equal("interactive", SessionKindRule.Decide(null, 1, 0, null, "automated", isChild: false));
+        Assert.Equal("interactive", SessionKindRule.Decide("sdk-py", 0, 1, "plain", null, isChild: false));
+        Assert.Equal("interactive", SessionKindRule.Decide(null, 0, 0, null, null, isChild: false));
+    }
+
     [Fact]
     public void Openings_ListsTheKnownPrefixes()
     {

@@ -177,7 +177,8 @@ internal sealed class TranscriptIngester
                 return Apply(Reset(source, head, state, key, keySource, root, cwd, cutoffRaw), SessionIngestStatus.Empty, stats);
             }
 
-            var kind = SessionKindRule.Decide(head.Entrypoint, settledBefore, build.UserTurns, build.FirstUserText, state?.Kind);
+            var kind = SessionKindRule.Decide(head.Entrypoint, settledBefore, build.UserTurns, build.FirstUserText, state?.Kind,
+                _adapter.IsChild(head));
             if (resume && !string.Equals(kind, state!.Kind, StringComparison.Ordinal))
             {
                 // The earlier units' headers carry the old kind: redo once from the start (a whole-file read is final).

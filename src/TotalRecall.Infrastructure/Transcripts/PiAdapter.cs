@@ -197,6 +197,7 @@ public sealed class PiAdapter : ITranscriptAdapter
             if (!TryReadHeader(first.Bytes, out var cwd, out var time, out var parent)) return none;
 
             var fingerprint = Convert.ToHexString(SHA256.HashData(first.Bytes.Span)).ToLowerInvariant();
+            // A header without a parseable timestamp gives CopiedHistory false (an accepted limit: pi always writes one).
             var copied = time is { } headerTime
                          && lines.MoveNext()
                          && !lines.Current.TooLong
