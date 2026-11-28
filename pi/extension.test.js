@@ -804,6 +804,15 @@ test('breadcrumb: after session_compact the next hidden message carries it once'
   assert.equal(count(contentOf(r2), NOTE_MARK), 0);
 });
 
+test('breadcrumb: two compactions before any prompt give one note, not two', async () => {
+  const { fire } = archiveBoot();
+  const c = ctx({ branch: [msg, compaction, msg, compaction] });
+  await fire('session_compact', { reason: 'manual' }, c);
+  await fire('session_compact', { reason: 'threshold' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.equal(count(contentOf(r), NOTE_MARK), 1);
+});
+
 test('breadcrumb: two prompts awaited concurrently deliver it once', async () => {
   const { fire } = archiveBoot();
   const c = ctx({ branch: [msg, compaction] });
