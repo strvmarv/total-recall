@@ -164,7 +164,7 @@ public sealed class LiveSessionFinder
         if (parts.Length != rootParts.Length + depth) return "transcript_path is not " + PathShape(depth);
         for (var i = 0; i < rootParts.Length; i++)
             if (!string.Equals(parts[i], rootParts[i], comparison)) return "transcript_path is not under the transcript root";
-        if (!adapter.IsSessionFileName(parts[^1], id)) return "the file is not named <session_id>.jsonl";
+        if (!adapter.IsSessionFileName(parts[^1], id)) return FileNameRefusal(adapter.Host);
 
         // The directories below the root, from the root down (none for depth 1).
         var dirs = new string[depth - 1];
@@ -186,6 +186,11 @@ public sealed class LiveSessionFinder
         if (IsLink(file)) return "the session file is a link";
         return null;
     }
+
+    /// <summary>Claude Code keeps the text its tests pin; other hosts name their files differently.</summary>
+    private static string FileNameRefusal(string host) => host == ClaudeCodeAdapter.HostName
+        ? "the file is not named <session_id>.jsonl"
+        : "the file is not the session file of <session_id>";
 
     /// <summary>The refusal text's shape of a session path; depth 2 keeps the text the Claude Code tests pin.</summary>
     private static string PathShape(int depth) => depth switch

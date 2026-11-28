@@ -41,6 +41,43 @@ public sealed class LiveMarkerSharedCasesTests
         foreach (var id in refused) Assert.False(adapter.IsValidSessionId(id), "refused: " + id);
     }
 
+    [Fact]
+    public void SessionIdCases_ThroughBothAdapters()
+    {
+        using var doc = Load("session-id-cases.json");
+        var adapters = new ITranscriptAdapter[] { new ClaudeCodeAdapter("/r"), new PiAdapter("/r", 2) };
+        foreach (var adapter in adapters)
+        {
+            foreach (var e in doc.RootElement.GetProperty("accepted").EnumerateArray())
+                Assert.True(adapter.IsValidSessionId(e.GetString()!), adapter.Host + " accepted: " + e.GetString());
+            foreach (var e in doc.RootElement.GetProperty("refused").EnumerateArray())
+                Assert.False(adapter.IsValidSessionId(e.GetString()!), adapter.Host + " refused: " + e.GetString());
+        }
+    }
+
+    /// <summary>pi's session file names (pi/fixtures/, also read by the extension's node tests).</summary>
+    [Fact]
+    public void PiFileNameCases_ThroughTryParseFileName()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "pi", "fixtures", "session-file-name-cases.json")));
+        var accepted = doc.RootElement.GetProperty("accepted").EnumerateArray().ToList();
+        var refused = doc.RootElement.GetProperty("refused").EnumerateArray().Select(e => e.GetString()!).ToList();
+        Assert.NotEmpty(accepted);
+        Assert.NotEmpty(refused);
+
+        var adapter = new PiAdapter("/r", 1);
+        foreach (var row in accepted)
+        {
+            var name = row.GetProperty("name").GetString()!;
+            var id = row.GetProperty("id").GetString()!;
+            Assert.True(PiAdapter.TryParseFileName(name, out var parsed), "accepted: " + name);
+            Assert.Equal(id, parsed);
+            Assert.True(adapter.IsSessionFileName(name, id), "accepted: " + name);
+        }
+        foreach (var name in refused)
+            Assert.False(PiAdapter.TryParseFileName(name, out _), "refused: " + name);
+    }
+
     public static IEnumerable<object[]> DataDirRows()
     {
         // Name only: xunit serialises it; the row is looked up again in the test.

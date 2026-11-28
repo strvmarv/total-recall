@@ -223,6 +223,28 @@ public sealed class LiveSessionFinderTests : IDisposable
         Assert.Null(Finder(new[] { 100 }).Find(Adapters));      // Claude Code's rule refuses the stamped name
     }
 
+    [Fact]
+    public void Find_PiAdapter_FlatMarkerAccepted_WrongNameRefusedInItsOwnWords()
+    {
+        const string pi = PiAdapter.HostName;
+        var flat = Path.Combine(_tmp, "pi-flat");
+        Directory.CreateDirectory(flat);
+        var good = Path.Combine(flat, PiStamp + "_" + Id + ".jsonl");
+        var plain = Path.Combine(flat, OuterId + ".jsonl");
+        File.WriteAllText(good, "{}\n");
+        File.WriteAllText(plain, "{}\n");
+        var adapters = new ITranscriptAdapter[] { new PiAdapter(flat, 1) };
+        Put(100, Marker(100, Id, good, host: pi), pi);
+        Put(200, Marker(200, OuterId, plain, host: pi), pi);
+
+        Assert.Equal(pi + ":" + Id, Finder(new[] { 100 }).Find(adapters)!.Ref);
+        Assert.Empty(_log);
+
+        Assert.Null(Finder(new[] { 200 }).Find(adapters));
+        Assert.Contains(_log, l => l.Contains("the file is not the session file of <session_id>", StringComparison.Ordinal));
+        Assert.DoesNotContain(_log, l => l.Contains("is not named", StringComparison.Ordinal));
+    }
+
     // --- refusals ----------------------------------------------------------------------------------------
 
     /// <summary>Each refusal and a substring of the reason it must log.</summary>

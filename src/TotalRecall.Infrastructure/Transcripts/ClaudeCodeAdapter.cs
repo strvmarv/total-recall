@@ -20,10 +20,6 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
 
     private const string Extension = ".jsonl";
 
-    private const int MaxJsonDepth = 64;
-
-    private static readonly JsonDocumentOptions LineOptions = new() { MaxDepth = MaxJsonDepth };
-
     private readonly int _maxLineBytes;
 
     public ClaudeCodeAdapter(string? projectsRoot = null)
@@ -138,63 +134,10 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
         return new SessionHead(cwd, entrypoint, first, fingerprint);
     }
 
-    public bool IsLineStart(SessionSource source, long offset)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        if (offset == 0) return true;
-        if (offset < 0 || IsEmpty(source)) return false;
-        try
-        {
-            using var fs = OpenRead(source.Path);
-            if (offset > fs.Length) return false;
-            fs.Seek(offset - 1, SeekOrigin.Begin);
-            return fs.ReadByte() == 0x0A;
-        }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-    }
+    public bool IsLineStart(SessionSource source, long offset) => TranscriptLineRecords.IsLineStart(source, offset);
 
-    public IEnumerable<TranscriptRecord> ReadRecords(SessionSource source, long startOffset, ReadStats stats, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(stats);
-        return ReadRecordsCore(source, startOffset, stats, ct);
-    }
-
-    private IEnumerable<TranscriptRecord> ReadRecordsCore(SessionSource source, long startOffset, ReadStats stats, CancellationToken ct)
-    {
-        if (IsEmpty(source)) yield break;
-        using var fs = OpenRead(source.Path);
-        foreach (var line in JsonlLineReader.Read(fs, startOffset, _maxLineBytes, ct))
-        {
-            if (line.TooLong)
-            {
-                stats.SkippedLines++;
-                continue;
-            }
-            if (IsBlank(line.Bytes.Span)) continue;       // not a record and not a bad line: not counted
-
-            var records = ParseLine(line);
-            if (records is null)
-            {
-                stats.SkippedLines++;
-                continue;
-            }
-            foreach (var record in records) yield return record;
-        }
-    }
-
-    /// <summary>The records of one line, or null when the line cannot be read (it is then counted by the caller).</summary>
-    private static IReadOnlyList<TranscriptRecord>? ParseLine(JsonlLine line)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(line.Bytes, LineOptions);
-            return ClaudeRecordMapper.Map(doc.RootElement, line.Start, line.End);
-        }
-        catch (JsonException) { return null; }               // not JSON, invalid UTF-8, nested deeper than the limit
-        catch (InvalidOperationException) { return null; }   // not a record, or a string that does not decode
-    }
+    public IEnumerable<TranscriptRecord> ReadRecords(SessionSource source, long startOffset, ReadStats stats, CancellationToken ct) =>
+        TranscriptLineRecords.Read(source, startOffset, _maxLineBytes, stats, ClaudeRecordMapper.Map, ct);
 
     private static void ReadHeadFields(ReadOnlyMemory<byte> bytes, ref string? cwd, ref string? entrypoint, ref DateTimeOffset? first)
     {
@@ -217,12 +160,6 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
     private static string? StringProperty(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    /// <summary>
-    /// A source of size 0 has no complete line, so it is answered without opening it. This is what keeps a FIFO or a
-    /// device node named <c>&lt;id&gt;.jsonl</c> from hanging the backup: .NET cannot tell the file type, but such a
-    /// file always stats with size 0, and opening one without a writer blocks in open(2). An empty regular file gives
-    /// the same answers as before.
-    /// </summary>
-    private static bool IsEmpty(SessionSource source) => source.Size <= 0;
+    private static bool IsEmpty(SessionSource source) => TranscriptLineRecords.IsEmpty(source);
 
 }
