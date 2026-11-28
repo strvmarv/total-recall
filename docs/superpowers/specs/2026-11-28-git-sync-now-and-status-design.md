@@ -294,10 +294,10 @@ and the record's other fields vary), so the rule checks the record itself, in `S
 write a text, `ReviewService.Conflicts.cs:260-300`): after the fresh stamp is issued (`:294`), the record the push would write is built **with the push's own code**: `SyncPush.planChanged`
 over the row's parsed base (`ParsedRecord`: `ConflictFacts` carries `parsed.Parsed` instead of only its `Record`, so the unknown content
 and the stored tier stay in), the entry as it stands after `ApplyText` (the scan's local view) and the row's stamps with the fresh content
-stamp (`GroupStamps(fresh, row.StickyStamp, row.TierStamp)`), so the source change and any pending pin or tier stamp are in it too; the plan
+stamp (`GroupStamps(fresh, row.StickyStamp, row.TierStamp)`, the row as it is written, after `DropBeatenTierStamp`), so the source change and any pending pin or tier stamp are in it too; the plan
 is mapped to a `RecordPatch` by the pusher's `ToPatch` (non-repush branch), which moves unchanged into an internal helper
 `PushPatch.cs` (it names neither the cycle nor the pusher, D9) that the pusher and the answer both call, and applied by
-`RecordPatcher.Patch`; `SyncValidation.checkWritable(result.Record, result.Bytes.Length)` runs on what the patcher returns (the push's
+`RecordPatcher.Patch`; a stale sticky or tier group is left out as the push leaves it (not a refusal), and `nothingToWrite` cannot occur because the fresh stamp is above the base's; `SyncValidation.checkWritable(result.Record, result.Bytes.Length)` runs on what the patcher returns (the push's
 check at `GitSyncPusher.Plan.cs:271-275`, no separate `RecordWriter.Write`). `TooLarge` refuses with the existing `bad-merge-text`
 (`the chosen text would make the memory's record <n> bytes, over the 262144-byte limit; nothing changed`), exit 1, rolled back with the
 stamp. A patch failure (`MissingTierStamp`, `NotEncodable`) is `failed`, nothing changed. A row flagged for a repush after a reset is outside the
@@ -452,7 +452,7 @@ None.
 - [ ] Given any other mode or a failed git mode, when the `status` tool runs, then `sync` is null and `storage` names the mode.
 - [ ] Given a last error that quotes repository text, when either status form shows it, then it is one sanitised line of at most 500 characters, and no memory text appears in either form or in the `sync now` report.
 - [ ] Given a conflict loser longer than the review cap, when `sync review show <id> --loser <n>` runs, then the whole text prints between the data delimiters, and its shown hash answers `keep`, `swap` and `merge` as before.
-- [ ] Given a merged or swapped text that would make the memory's record exceed the size limit, when `sync review merge` or `swap` runs, then it refuses with `bad-merge-text` and changes nothing; a text it accepts is never blocked as too large by the next `sync now` while the memory's tags, project, scope, pin and tier are unchanged.
+- [ ] Given a merged or swapped text that would make the memory's record exceed the size limit, when `sync review merge` or `swap` runs, then it refuses with `bad-merge-text` and changes nothing; a text it accepts is never blocked as too large by the next `sync now` while the memory's tags, project, scope, source, pin and tier are unchanged.
 - [ ] Given the top-level help, when it is printed, then the `sync` group appears, and `sync --help` lists `init`, `join`, `leave`, `now`, `status`, `unblock` and `review`.
 - [ ] Given the source tree, when the automated checks run, then exactly one place in the product can run a sync cycle: the `sync now` command.
 - [ ] Given the existing automated checks, the shim tests, the tool catalog check and the release build, when they run, then they pass and the release build shows no new warning.
