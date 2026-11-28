@@ -832,6 +832,16 @@ test('breadcrumb: session_tree adds it while owed, not after a context message f
   assert.equal(await paid.fire('before_agent_start', PROMPT, c2), undefined);
 });
 
+test('breadcrumb: session_tree onto a branch that holds the context message drops a queued note', async () => {
+  const { fire } = archiveBoot();
+  await fire('session_compact', { reason: 'manual' }, ctx({ branch: [msg, delivered, compaction] }));
+  const other = ctx({ branch: [msg, delivered, msg] });
+  await fire('session_tree', { newLeafId: 'x', oldLeafId: 'y' }, other);
+  const r = await fire('before_agent_start', PROMPT, other);
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  assert.equal(r, undefined);
+});
+
 test('breadcrumb: a reload adds it while owed, not when delivered', async () => {
   const owed = archiveBoot();
   const c = ctx({ branch: [msg, delivered, compaction] });

@@ -286,7 +286,13 @@ export function createExtension({
     // /tree can move the active branch to a point before the instructions were delivered (or past a
     // compaction that dropped them) without emitting session_start or session_compact.
     pi.on('session_tree', (_event, ctx) => {
-      if (!hookable(ctx) || deliveredInContext(ctx)) return undefined;
+      if (!hookable(ctx)) return undefined;
+      // A branch that holds the context message is owed nothing, not even a note an earlier
+      // session_compact queued for another branch.
+      if (deliveredInContext(ctx)) {
+        pending = undefined;
+        return undefined;
+      }
       pending = queuedText(ctx);
       return undefined;
     });
