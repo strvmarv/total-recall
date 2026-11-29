@@ -285,6 +285,27 @@ items moved to 1b-iii, see that section):
 - [ ] Given the other record reappears after convergence, when it is pulled, then it is skipped as a group member and no memory is inserted under its id.
 - [ ] Given the existing automated checks, the shim tests, the tool catalog check and the release build, when they run, then they pass and the release build shows no new warning, and nothing but the cycle and its tests runs a cycle.
 
+### 1b-iii part 6. sync now, the sync block and the verbs (#166)
+- [ ] Given a joined machine with local changes and a reachable repository, when `sync now` runs, then the changes are pushed, other machines' memories are applied, the report names the counts, and it exits 0.
+- [ ] Given a second machine on the same repository, when both run `sync now`, then each ends with the other's memories and no duplicate.
+- [ ] Given a pull that holds a deletion (guard or unproven), when `sync now` ends, then it exits 3 and says how many deletions wait; after the deletion is answered and `sync now` runs again, it exits 0.
+- [ ] Given a repository whose manifest has a newer format, when `sync now` runs, then it exits 4 with "update total-recall", nothing is applied or pushed, no memory changes, the repository is unchanged and the last success is kept.
+- [ ] Given a machine that never joined, has no remote or no database, or whose repository was recreated, when `sync now` runs, then it exits 5, and where nothing was joined (and the database has no pending write-ahead log) it creates, migrates and locks nothing.
+- [ ] Given `storage.mode` is not `git` (also after `sync leave`), when `sync now` runs, then it refuses with `wrong-mode`, exits 1 and creates or locks nothing.
+- [ ] Given another process holds the sync lock, when `sync now` runs, then it exits 1 with `busy` and records nothing.
+- [ ] Given a public GitHub repository, when `sync now` runs, then it refuses with `public-repo` before any cycle.
+- [ ] Given Ctrl-C during `sync now`, when the cycle stops, then nothing is recorded as a success or an error and it exits 1 with `cancelled`.
+- [ ] Given a damaged clone, when `sync now` runs, then the clone is moved aside (nothing deleted), cloned again, the report names where it went.
+- [ ] Given any state, when `sync status` runs, then it shows last success, last error, rejected records, ineligible ids, apply failures, pins awaiting review, conflicts, held deletions, clock warnings and damaged clones kept, after the existing setup lines, and creates nothing.
+- [ ] Given git mode, when the `status` tool runs, then its `sync` field carries the same counts as `sync status`, and its `storage` field says `git`.
+- [ ] Given any other mode or a failed git mode, when the `status` tool runs, then `sync` is null and `storage` names the mode.
+- [ ] Given a last error that quotes repository text, when either status form shows it, then it is one sanitised line of at most 500 characters, and no memory text appears in either form or in the `sync now` report.
+- [ ] Given a conflict loser longer than the review cap, when `sync review show <id> --loser <n>` runs, then the whole text prints between the data delimiters, and its shown hash answers `keep`, `swap` and `merge` as before.
+- [ ] Given a merged or swapped text that would make the memory's record exceed the size limit, when `sync review merge` or `swap` runs, then it refuses with `bad-merge-text` and changes nothing; a text it accepts is never blocked as too large by the next `sync now` while the memory's tags, project, scope, source, pin and tier are unchanged.
+- [ ] Given the top-level help, when it is printed, then the `sync` group appears, and `sync --help` lists `init`, `join`, `leave`, `now`, `status`, `unblock` and `review`.
+- [ ] Given the source tree, when the automated checks run, then exactly one place in the product can run a sync cycle: the `sync now` command.
+- [ ] Given the existing automated checks, the shim tests, the tool catalog check and the release build, when they run, then they pass and the release build shows no new warning.
+
 ## 2. Automatic sync
 - [ ] Only the MCP server runs the timer; the CLI and web UI never start one.
 - [ ] A remote whose head equals `L` costs one `ls-remote` and no fetch.
