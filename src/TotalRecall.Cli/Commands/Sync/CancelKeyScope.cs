@@ -11,6 +11,10 @@ namespace TotalRecall.Cli.Commands.Sync;
 /// <summary>
 /// Runs an async operation with a Ctrl-C handler that lives exactly as long as the awaited run: the first press cancels the
 /// token and keeps the process, a second press ends it (<see cref="TranscriptsCommandBase.KeepProcessOnCancelKey"/>).
+/// Known limit: through the npm launcher (<c>bin/shim/direct.js</c>) the terminal's SIGINT reaches the whole process group
+/// and node forwards a second SIGINT to the engine, so one Ctrl-C may count as the second press and end the process at once
+/// instead of printing <c>refused: cancelled</c>. This is safe by design: the lock is released by the operating system and
+/// SQLite rolls back.
 /// </summary>
 public static class CancelKeyScope
 {

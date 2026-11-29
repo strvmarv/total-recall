@@ -75,7 +75,7 @@ public sealed class HiddenCommandTests : IDisposable
         var group = await Capture("sync", "--help");
         Assert.Equal(0, group.Code);
         foreach (var verb in SyncVerbs)
-            Assert.Contains(verb, group.Out);
+            Assert.Matches($@"(?m)^[ \t]+{verb}\b", group.Out);
 
         foreach (var verb in SyncVerbs)
         {

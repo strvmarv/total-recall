@@ -19,7 +19,7 @@ module MetaKeys =
     let Host = "git_sync_host"
     [<Literal>]
     let PublicCheck = "git_sync_public_check"
-    /// The commit this machine last synced (written by the sync cycle, milestone 1b).
+    /// The commit this machine last synced (written by the sync cycle).
     [<Literal>]
     let LastSha = "git_sync_last_sha"
     [<Literal>]
