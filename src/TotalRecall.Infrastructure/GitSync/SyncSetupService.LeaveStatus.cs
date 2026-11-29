@@ -54,18 +54,18 @@ public sealed partial class SyncSetupService
     {
         var loadError = env.LoadError;
         var remote = FSharpOption<string>.get_IsSome(env.Settings.Remote) ? env.Settings.Remote.Value : null;
+        var branch = FSharpOption<string>.get_IsSome(env.Settings.Branch) ? env.Settings.Branch.Value : null;
 
         var mode = loadError is null ? env.EffectiveMode : $"unknown ({loadError})";
         var configuredRemote = loadError is null ? Opt(remote) : SyncSetup.Fact.NewUnknown(loadError);
         var configuredBranch = loadError is null
-            ? Opt(FSharpOption<string>.get_IsSome(env.Settings.Branch) ? env.Settings.Branch.Value : null)
+            ? Opt(branch)
             : SyncSetup.Fact.NewUnknown(loadError);
         SyncSetup.Fact storedRemote = Unknown(loadError), repoId = Unknown(loadError), machineId = Unknown(loadError);
         var host = loadError is null ? SyncSetup.HostCheck.NotRecorded : SyncSetup.HostCheck.NewHostUnknown(loadError);
         var blocked = loadError is null ? SyncSetup.BlockedFact.NoDatabase : SyncSetup.BlockedFact.NewBlockedUnreadable(loadError);
         var join = loadError is null ? "unknown" : $"unknown ({loadError})";
         var clone = loadError is null ? "unknown" : $"unknown ({loadError})";
-        var branch = FSharpOption<string>.get_IsSome(env.Settings.Branch) ? env.Settings.Branch.Value : null;
         var shownRemote = remote is null ? null : FSharpOption<string>.Some(SyncSetup.displayRemote(remote));
         var shownBranch = branch is null ? null : FSharpOption<string>.Some(branch);
         var block = SyncReport.unreadable(shownRemote, shownBranch, loadError ?? "no database");

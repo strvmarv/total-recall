@@ -452,11 +452,13 @@ public sealed class ReviewServiceConflictTests : IDisposable
     public async Task APendingUnpinATierMoveAndAChangedSource_CountInTheSize(string state)
     {
         string shown;
-        int? plain = null;
+        int plain;
         switch (state)
         {
             case "unpin":
                 shown = PinnedFc4();
+                // still pinned: a pin cap over the probe's size lets it reach the size check
+                plain = Overhead(await Service(pinnedMax: 300000).MergeAsync(Id, shown, new string('y', 262144)), 262144);
                 _rig.Scan.Store.SetSticky(ContentType.Memory, Id, false);
                 _rig.RunScan();
                 Assert.False(_rig.Scan.Store.IsSticky(ContentType.Memory, Id));
@@ -464,6 +466,7 @@ public sealed class ReviewServiceConflictTests : IDisposable
                 break;
             case "tier":
                 shown = Fc4();
+                plain = Overhead(await Service().MergeAsync(Id, shown, new string('y', 262144)), 262144);
                 // a promotion: the scan stamps only a move to a warmer tier than the base's
                 _rig.Scan.Store.Move(Tier.Warm, ContentType.Memory, Tier.Hot, ContentType.Memory, Id);
                 _rig.RunScan();
@@ -486,8 +489,12 @@ public sealed class ReviewServiceConflictTests : IDisposable
         AssertRefused(probe, SyncSetup.Refusal.BadMergeText);
         Assert.Equal(before, NonReview());
         var o = Overhead(probe, 262144);
-        if (plain is { } p)
-            Assert.True(o > p, $"with the source {o}, without {p}");
+        // the record without the state's group would be the plain one: here the tier move to hot makes it shorter
+        // (`warm` to `hot`), the unpin and the source longer
+        if (state == "tier")
+            Assert.NotEqual(plain, o);
+        else
+            Assert.True(o > plain, $"with the {state} {o}, without {plain}");
 
         var text = new string('y', 262144 - o);
         var accepted = await Service().MergeAsync(Id, shown, text);
@@ -512,7 +519,7 @@ public sealed class ReviewServiceConflictTests : IDisposable
         var result = await Service().MergeAsync(Id, shown, "Merged.");
 
         AssertRefused(result, SyncSetup.Refusal.Failed);
-        Assert.Contains("MissingTierStamp", result.RefusalText);
+        Assert.Contains("(missing-stamp)", result.RefusalText);
         Assert.Equal(before, _rig.Full());
     }
 

@@ -17,7 +17,8 @@ public static class CancelKeyScope
     /// <summary>
     /// Subscribes the handler (by default to <see cref="Console.CancelKeyPress"/>; a test passes both
     /// <paramref name="subscribe"/> and <paramref name="unsubscribe"/>, which receive the press decision), awaits
-    /// <paramref name="run"/>, then removes the handler and disposes the token source, also when the run throws.
+    /// <paramref name="run"/>, then removes the handler and disposes the token source, also when the run throws. Passing
+    /// only one of <paramref name="subscribe"/> and <paramref name="unsubscribe"/> is an <see cref="ArgumentException"/>.
     /// </summary>
     public static async Task<T> RunAsync<T>(
         Func<CancellationToken, Task<T>> run,
@@ -25,6 +26,8 @@ public static class CancelKeyScope
         Action<Func<bool>>? unsubscribe = null)
     {
         ArgumentNullException.ThrowIfNull(run);
+        if ((subscribe is null) != (unsubscribe is null))
+            throw new ArgumentException("pass both subscribe and unsubscribe, or neither", subscribe is null ? nameof(subscribe) : nameof(unsubscribe));
         var cts = new CancellationTokenSource();
         Func<bool> press = () => TranscriptsCommandBase.KeepProcessOnCancelKey(cts);
         Action remove;

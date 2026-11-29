@@ -9,7 +9,11 @@ namespace TotalRecall.Infrastructure.GitSync;
 // Git sync, milestone 1b-iii part 6 (#166), D4 and D5: the one reader of the `sync` block that `sync status`,
 // `sync now` and the MCP `status` tool show, so the three never disagree.
 
-/// <summary>Where the block's configuration comes from: the configured remote and branch, and the clone directory.</summary>
+/// <summary>
+/// Where the block's configuration comes from: the configured remote and branch, and the clone directory.
+/// <c>CloneDirectory</c> must be an absolute path: a relative one is resolved against the process's current
+/// directory, which is not where the clone lives.
+/// </summary>
 public sealed record SyncStatusSource(string? Remote, string? Branch, string? CloneDirectory);
 
 /// <summary>

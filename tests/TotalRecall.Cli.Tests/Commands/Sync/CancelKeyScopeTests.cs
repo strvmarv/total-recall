@@ -28,6 +28,17 @@ public sealed class CancelKeyScopeTests
     }
 
     [Fact]
+    public async Task OnlyOneOfSubscribeAndUnsubscribe_IsAnArgumentException_AndRunsNothing()
+    {
+        var ran = false;
+        Func<CancellationToken, Task<int>> run = _ => { ran = true; return Task.FromResult(1); };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => CancelKeyScope.RunAsync(run, _ => { }, null));
+        await Assert.ThrowsAsync<ArgumentException>(() => CancelKeyScope.RunAsync(run, null, _ => { }));
+        Assert.False(ran);
+    }
+
+    [Fact]
     public async Task TheHandler_IsRemovedWhenTheRunThrows()
     {
         var unsubscribed = false;

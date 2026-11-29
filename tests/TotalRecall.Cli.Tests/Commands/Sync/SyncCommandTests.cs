@@ -1365,6 +1365,18 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal("", Err);
     }
 
+    [Fact]
+    public async Task Review_Show_ALoserOfAnIdWithNothing_SaysSo()
+    {
+        SeedConflicts(TwoLoserConflict());
+
+        var code = await Run("review", "show", ConflictB, "--loser", "1");
+
+        Assert.Equal(0, code);
+        Assert.Equal(["nothing to review for this id"], OutLines);
+        Assert.Equal("", Err);
+    }
+
     [Theory]
     [InlineData("keep")]
     [InlineData("swap")]

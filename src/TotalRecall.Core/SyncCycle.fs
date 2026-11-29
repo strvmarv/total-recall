@@ -118,9 +118,29 @@ let parseKind (name: string) : SyncGit.FailureKind =
     | "OutputTooLarge" -> SyncGit.FailureKind.OutputTooLarge
     | _ -> SyncGit.FailureKind.Other
 
+/// The `okValue` format: UTC, `yyyy-MM-ddTHH:mm:ss.fffZ` (24 characters).
+let private okValueFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'"
+
 /// `git_sync_last_ok`: UTC, `yyyy-MM-ddTHH:mm:ss.fffZ`, invariant culture (24 characters).
 let okValue (now: DateTimeOffset) : string =
-    now.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)
+    now.UtcDateTime.ToString(okValueFormat, CultureInfo.InvariantCulture)
+
+/// Parses text in the exact `okValue` format (invariant, UTC) to a UTC time; anything else, null included, is `None`.
+let tryParseOkValue (text: string) : DateTimeOffset option =
+    if isNull text then
+        None
+    else
+        let mutable parsed = DateTimeOffset.MinValue
+        if DateTimeOffset.TryParseExact(
+               text,
+               okValueFormat,
+               CultureInfo.InvariantCulture,
+               DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal,
+               &parsed
+           ) then
+            Some(parsed.ToUniversalTime())
+        else
+            None
 
 /// The longest line `git_sync_last_error` holds, in UTF-16 code units.
 let maxErrorLineChars = 500
@@ -172,15 +192,7 @@ let isNewerFormatError (line: string) : bool =
     if isNull line || line.Length < 24 then
         false
     else
-        let mutable parsed = DateTimeOffset.MinValue
-        let timeOk =
-            DateTimeOffset.TryParseExact(
-                line.Substring(0, 24),
-                "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal,
-                &parsed
-            )
+        let timeOk = (tryParseOkValue (line.Substring(0, 24))).IsSome
         let rest = line.Substring 24
         timeOk
         && rest.StartsWith(fetchRefused, StringComparison.Ordinal)

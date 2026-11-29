@@ -197,6 +197,23 @@ public sealed class GitSyncStatusReaderTests : IDisposable
     }
 
     [Fact]
+    public void ACloneDirectoryWithAMissingOrInvalidParent_GivesNoDamagedClones_AndTheCountsStayReadable()
+    {
+        using var c = Open();
+        SeedFull(c);
+        var missing = Path.Combine(_root, "no-such-dir", "x", "repo");
+        var invalid = Path.Combine(_root, "bad\0dir", "repo");
+        foreach (var clone in new[] { missing, invalid })
+        {
+            var b = GitSyncStatusReader.Read(c, new SyncStatusSource("https://host/o/r", "main", clone));
+            Assert.Null(b.Unreadable);
+            AssertFullCounts(b);
+            Assert.Equal(0, b.SidelinedClones);
+            Assert.Null(b.NewestSidelinedClone);
+        }
+    }
+
+    [Fact]
     public void ADatabaseWithoutTheSyncTables_IsUnreadable_AndDoesNotThrow()
     {
         var path = Path.Combine(_root, "plain", "total-recall.db");

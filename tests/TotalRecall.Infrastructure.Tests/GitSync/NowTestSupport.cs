@@ -75,10 +75,10 @@ internal class NowRig : IDisposable
         return service.RunAsync(ct);
     }
 
-    /// <summary>Adds a memory through a borrowed store over the migrated database file (warm unless told).</summary>
     /// <summary>Every id <see cref="Insert"/> wrote, so a test can check that none reaches a report (spec D3).</summary>
     public List<string> Inserted { get; } = [];
 
+    /// <summary>Adds a memory through a borrowed store over the migrated database file (warm unless told).</summary>
     public void Insert(string id, string text, Tier? tier = null)
     {
         Inserted.Add(id);

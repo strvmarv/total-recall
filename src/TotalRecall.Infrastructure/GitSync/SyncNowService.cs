@@ -14,7 +14,8 @@ namespace TotalRecall.Infrastructure.GitSync;
 /// git, takes the sync lock, migrates the database and runs the public-repository check, releases the lock (the cycle
 /// takes it itself), makes the embedder and runs the cycle once. The outcome, the cycle's counts and the <c>sync</c>
 /// block read after it are reduced to <see cref="SyncReport.NowFacts"/>, which Core renders and maps to the exit code
-/// (D2, D3). The sync lock is released on every path, and the connection and the embedder are disposed.
+/// (D2, D3). The sync lock is released on every path, and the connection and the embedder are disposed. An instance
+/// is single-use: call <see cref="RunAsync"/> once (it keeps the current phase in instance state for its failure text).
 /// </summary>
 public sealed class SyncNowService(ReviewEnvironment env, string? machineLabel = null)
 {
@@ -42,7 +43,7 @@ public sealed class SyncNowService(ReviewEnvironment env, string? machineLabel =
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain(Console.Error, $"sync now ({_phase})", ex);
-            facts = Stop(SyncSetup.Refusal.Failed, $"{_phase}: {ex.Message}");
+            facts = Stop(SyncSetup.Refusal.Failed, GitSyncStatusReader.Sanitise($"{_phase}: {ex.Message}"));
         }
 
         var refusal = SyncReport.nowRefusal(facts);

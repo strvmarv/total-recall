@@ -167,6 +167,8 @@ public sealed class ServerCompositionGitTests : IDisposable
             Assert.Equal(remote, sync.GetProperty("remote").GetString());
             Assert.Equal("main", sync.GetProperty("branch").GetString());
             Assert.Equal(JsonValueKind.Null, sync.GetProperty("error").ValueKind);
+            // count-only: the seeded blocked_reason text never reaches the status JSON
+            Assert.DoesNotContain("secret", root.GetRawText(), StringComparison.OrdinalIgnoreCase);
 
             // one reader: the MCP counts equal those of the reader on a read-only connection to the same database
             var open = ReadOnlyDatabase.Open(dbPath);

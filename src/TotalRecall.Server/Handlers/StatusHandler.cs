@@ -44,6 +44,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
@@ -292,7 +293,7 @@ public sealed class StatusHandler : IToolHandler
         return new SyncStatusDto(
             Remote: OrNull(block.Remote),
             Branch: OrNull(block.Branch),
-            LastSuccess: Microsoft.FSharp.Core.FSharpOption<DateTimeOffset>.get_IsSome(block.LastSuccess)
+            LastSuccess: FSharpOption<DateTimeOffset>.get_IsSome(block.LastSuccess)
                 ? SyncCycle.okValue(block.LastSuccess.Value)
                 : null,
             LastError: OrNull(block.LastError),
@@ -311,8 +312,8 @@ public sealed class StatusHandler : IToolHandler
             Error: OrNull(block.Unreadable));
     }
 
-    private static string? OrNull(Microsoft.FSharp.Core.FSharpOption<string>? option) =>
-        Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(option) ? option!.Value : null;
+    private static string? OrNull(FSharpOption<string>? option) =>
+        FSharpOption<string>.get_IsSome(option) ? option!.Value : null;
 
     /// <summary>
     /// Extracts the <c>name</c> field from a collection metadata JSON blob.

@@ -60,19 +60,8 @@ let unreadable (remote: string option) (branch: string option) (reason: string) 
 /// `git_sync_last_ok` in the exact `SyncCycle.okValue` format (invariant, UTC); anything else is `None`.
 let parseLastOk (value: string option) : DateTimeOffset option =
     match value with
-    | Some text when not (isNull text) ->
-        let mutable parsed = DateTimeOffset.MinValue
-        if DateTimeOffset.TryParseExact(
-               text,
-               "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
-               CultureInfo.InvariantCulture,
-               DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal,
-               &parsed
-           ) then
-            Some(parsed.ToUniversalTime())
-        else
-            None
-    | _ -> None
+    | Some text -> SyncCycle.tryParseOkValue text
+    | None -> None
 
 let private knownClockKinds =
     [ SyncScan.ClockWarning.ClockReset

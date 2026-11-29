@@ -311,7 +311,7 @@ public sealed partial class ReviewService
         var plan = SyncPush.planChanged(parsed.Record, parsed.UnknownSource is not null, applied, pushStamps);
         var patched = RecordPatcher.Patch(parsed, PushPatch.ToPatch(plan, applied, null, parsed));
         if (patched.Failure != PatchFailure.None || patched.Record is null || patched.Bytes is null)
-            return Failed("the record for the chosen text could not be written (" + patched.Failure + "); nothing changed");
+            return Failed("the record for the chosen text could not be written (" + PatchFailureName(patched.Failure) + "); nothing changed");
         if (SyncValidation.checkWritable(patched.Record, patched.Bytes.Length) is { } block && block.Value.IsTooLarge)
             return Refuse(SyncSetup.Refusal.BadMergeText,
                 $"the chosen text would make the memory's record {patched.Bytes.Length} bytes, over the 262144-byte limit; nothing changed");
@@ -323,4 +323,8 @@ public sealed partial class ReviewService
         var what = op == ReviewOperation.Swap ? "the chosen text" : "the merged text";
         return SetupResult.Done($"{verb} {entryId}: {what} is now the memory's text here; the next sync pushes it", RevertWarning);
     }
+
+    /// <summary>A patch failure as the short name the push uses for the same skip (no record or bytes is <c>not-encodable</c> there too).</summary>
+    private static string PatchFailureName(PatchFailure failure) =>
+        failure == PatchFailure.MissingTierStamp ? "missing-stamp" : "not-encodable";
 }

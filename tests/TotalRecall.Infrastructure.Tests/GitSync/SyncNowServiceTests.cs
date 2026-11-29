@@ -332,4 +332,21 @@ public sealed class SyncNowServiceTests
         Assert.Null(now.Meta(SyncIdentity.MetaKeys.LastError));
         await AssertLockFree(now);
     }
+
+    // ---- an unexpected error ----
+
+    [GitFact]
+    public async Task AnUnexpectedMultiLineError_IsFailed_WithItsTextOnOneLine()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        var env = now.Env();
+        env = env with { Setup = env.Setup with { Report = _ => throw new IOException("first line\nsecond line\r\nthird") } };
+
+        var result = await new SyncNowService(env).RunAsync();
+
+        AssertRefused(
+            result, 1, "failed", "checking whether the repository is public: first line second line third", now);
+        await AssertLockFree(now);
+    }
 }
