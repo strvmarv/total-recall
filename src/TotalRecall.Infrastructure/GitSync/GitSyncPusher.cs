@@ -57,8 +57,7 @@ public abstract record PushOutcome
 /// without force, and makes the rows and <c>L</c> say what was pushed. Milestone 1b-ii (D14) adds removals: the record
 /// of each local deletion the apply proved (<see cref="ApplySummary.PushDeletions"/>) is removed in the same commit, and
 /// after the push the row says the memory is <c>forgotten</c>. The caller holds the sync lock, has just run the
-/// scan and a complete pull, and passes both summaries. Nothing calls it yet: the cycle (1b-i-4) will, after the secret
-/// scan of 1b-iii has merged.
+/// scan and a complete pull, and passes both summaries. It is run by the sync cycle.
 /// </summary>
 public sealed partial class GitSyncPusher
 {
