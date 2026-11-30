@@ -106,7 +106,7 @@ public sealed class SyncSetupJoinTests
         Assert.Single(rig.Config.Writes);
         Assert.True(await IsJoinedAsync(rig, remote.Url));
         Assert.Equal("", ProtectiveRef(rig, Clone(rig, remote.Url)));
-        Assert.Contains(result.Lines, l => l.Contains("not part of this build yet"));
+        Assert.Contains(result.Lines, l => l.Contains("run `total-recall sync now` to sync your memories"));
         AssertNoCleanAndNoForce(rig);
     }
 

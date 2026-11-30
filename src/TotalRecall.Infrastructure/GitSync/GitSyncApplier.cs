@@ -93,7 +93,7 @@ public abstract record ApplyOutcome
 /// record's origin hash maps in <c>import_log</c> to a different existing memory is skipped and recorded in
 /// <c>git_sync_alias</c> (alias D1). A memory whose record disappeared under an open alias converges onto the canonical
 /// record in one transaction (alias D3): it is re-keyed and the canonical record is applied as a first sync; it is never
-/// read as a deletion. Nothing calls it yet.
+/// read as a deletion. It is run by the sync cycle.
 /// </summary>
 public sealed partial class GitSyncApplier
 {

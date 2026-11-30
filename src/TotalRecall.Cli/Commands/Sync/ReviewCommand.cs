@@ -1,7 +1,7 @@
-// Git sync, milestone 1b-iii parts 2 to 4 (held deletions, pin review and conflict review), D7 and D8: the hidden
+// Git sync, milestone 1b-iii parts 2 to 4 (held deletions, pin review and conflict review), D7 and D8: the
 // `sync review` verbs, a thin command over the review service. `list` prints every item (a held deletion, a new pin, a held
 // pin edit, a conflict) with its kind and the memory's text as data between fixed delimiter lines, every text line behind
-// `| ` so no line of it can end the block; `accept` and `restore` answer the held deletion of an id, `approve` and
+// `| ` so no line of it can end the block; `show` prints one id's items the same way with no text cut (D10 of sync now); `accept` and `restore` answer the held deletion of an id, `approve` and
 // `decline` its pin item, `keep`, `swap` and `merge` its conflict item (these need the shown hash); the bulk forms loop
 // over the held deletions only and run only on an interactive terminal. Results and refusals follow SyncCommandBase.Print
 // (exit 0 or 1); a usage error exits 2.
@@ -18,16 +18,16 @@ using TotalRecall.Infrastructure.GitSync;
 namespace TotalRecall.Cli.Commands.Sync;
 
 /// <summary>
-/// <c>total-recall sync review list | accept &lt;id&gt; [--shown &lt;hash&gt;] | restore &lt;id&gt; [--shown &lt;hash&gt;] |
+/// <c>total-recall sync review list | show &lt;id&gt; [--loser &lt;n&gt;] | accept &lt;id&gt; [--shown &lt;hash&gt;] | restore &lt;id&gt; [--shown &lt;hash&gt;] |
 /// approve &lt;id&gt; --shown &lt;hash&gt; | decline &lt;id&gt; --shown &lt;hash&gt; | keep &lt;id&gt; --shown &lt;hash&gt; |
 /// swap &lt;id&gt; --shown &lt;hash&gt; [--loser &lt;n&gt;] | merge &lt;id&gt; --shown &lt;hash&gt; --text-file &lt;path|-&gt; |
-/// accept-deletions --all | restore-deletions --all</c> (hidden; spec decisions D7 and D8): lists and answers the held
-/// deletions, the pin review items and the conflict items of git sync.
+/// accept-deletions --all | restore-deletions --all</c> (spec decisions D7 and D8, and D10 of sync now for
+/// <c>show</c>): lists, shows in full and answers the held deletions, the pin review items and the conflict items of git sync.
 /// </summary>
 public sealed class ReviewCommand : ICliCommand
 {
     private const string Usage =
-        "Usage: total-recall sync review list | accept <id> [--shown <hash>] | restore <id> [--shown <hash>] | "
+        "Usage: total-recall sync review list | show <id> [--loser <n>] | accept <id> [--shown <hash>] | restore <id> [--shown <hash>] | "
         + "approve <id> --shown <hash> | decline <id> --shown <hash> | "
         + "keep <id> --shown <hash> | swap <id> --shown <hash> [--loser <n>] | merge <id> --shown <hash> --text-file <path|-> | "
         + "accept-deletions --all | restore-deletions --all";
@@ -68,13 +68,10 @@ public sealed class ReviewCommand : ICliCommand
     public string Name => "review";
     public string? Group => "sync";
     public string Description =>
-        "Answer what git sync holds back for review: sync review list | accept <id> | restore <id> | "
+        "Answer what git sync holds back for review: sync review list | show <id> [--loser <n>] | accept <id> | restore <id> | "
         + "approve <id> --shown <hash> | decline <id> --shown <hash> | keep <id> --shown <hash> | "
         + "swap <id> --shown <hash> [--loser <n>] | merge <id> --shown <hash> --text-file <path|-> | "
         + "accept-deletions --all | restore-deletions --all";
-
-    // Hidden until milestone 1b-iii advertises the feature.
-    public bool Hidden => true;
 
     public async Task<int> RunAsync(string[] args)
     {
@@ -87,6 +84,15 @@ public sealed class ReviewCommand : ICliCommand
                 if (rest.Length > 0)
                     return UsageError("unexpected extra argument");
                 return RunWithService(List);
+
+            case "show":
+            {
+                var parsed = ParseShow(rest);
+                if (parsed is null)
+                    return 2;
+                var (id, loser) = parsed.Value;
+                return RunWithService(service => Show(service, id, loser));
+            }
 
             case "accept":
             case "restore":
@@ -233,11 +239,14 @@ public sealed class ReviewCommand : ICliCommand
         {
             var loser = item.Losers[i];
             var n = i + 1;
-            yield return $"loser {n}  {loser.Side}  machine {loser.Machine ?? "-"}  stamp {loser.Stamp ?? "-"}";
+            yield return LoserHeader(n, loser);
             foreach (var line in TextBlock($"loser {n}", loser.Text, loser.TextCut))
                 yield return line;
         }
     }
+
+    private static string LoserHeader(int n, ConflictLoser loser) =>
+        $"loser {n}  {loser.Side}  machine {loser.Machine ?? "-"}  stamp {loser.Stamp ?? "-"}";
 
     /// <summary>The arrival time (Unix milliseconds) as UTC ISO-8601 to the second; <c>-</c> for a value outside the range of a date.</summary>
     private static string ArrivedText(long unixMs) =>
@@ -260,6 +269,97 @@ public sealed class ReviewCommand : ICliCommand
                 yield return $"| [cut at {text.Length} characters]";
         }
         yield return EndDelimiter;
+    }
+
+    // ---- show ------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Reads <c>&lt;id&gt; [--loser &lt;n&gt;]</c> (D10): <c>--loser</c> a whole number of 1 or more. Null (after printing
+    /// usage) on a missing id, a missing or bad loser number, an unknown option or an extra argument; no value is echoed.
+    /// </summary>
+    private static (string Id, int? Loser)? ParseShow(string[] args)
+    {
+        string? id = null;
+        string? loserText = null;
+        for (var i = 0; i < args.Length; i++)
+        {
+            var a = args[i];
+            if (a == "--loser")
+            {
+                if (i + 1 >= args.Length || loserText is not null) { UsageError("--loser needs one value"); return null; }
+                loserText = args[++i];
+            }
+            else if (a.StartsWith('-') && a.Length > 1)
+            {
+                var eq = a.IndexOf('=');
+                UsageError($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
+                return null;
+            }
+            else if (id is null)
+            {
+                id = a;
+            }
+            else
+            {
+                // never echo the value: it may be something pasted by mistake
+                UsageError("unexpected extra argument");
+                return null;
+            }
+        }
+        if (id is null) { UsageError("a memory id is required"); return null; }
+        int? loser = null;
+        if (loserText is not null)
+        {
+            if (!int.TryParse(loserText, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1)
+            {
+                UsageError("--loser needs a positive whole number");
+                return null;
+            }
+            loser = n;
+        }
+        return (id, loser);
+    }
+
+    /// <summary>
+    /// <c>show</c> (D10): the items of <paramref name="id"/> uncut, each as <see cref="ItemLines"/> prints it. With
+    /// <paramref name="loser"/>: the conflict header and only that loser's line and block; no conflict item is
+    /// <c>no-conflict-item</c>, a number over the loser count <c>unknown-loser</c> (exit 1). Read-only like <c>list</c>.
+    /// </summary>
+    private static int Show(ReviewService service, string id, int? loser)
+    {
+        var listing = service.Show(id);
+        if (listing.Failed is not null)
+            return PrintFailed(listing.Failed);
+        if (listing.Items.Count == 0)
+        {
+            WriteOut("nothing to review for this id");
+            return 0;
+        }
+        if (loser is null)
+        {
+            foreach (var item in listing.Items)
+            {
+                foreach (var line in ItemLines(item))
+                    WriteOut(line);
+            }
+            return 0;
+        }
+        var conflict = listing.Items.FirstOrDefault(i => i.Kind == "conflict");
+        if (conflict is null)
+            return PrintRefused(SyncSetup.Refusal.NoConflictItem, ReviewService.NoConflictItemText);
+        var n = loser.Value;
+        if (n > conflict.Losers.Count)
+        {
+            return PrintRefused(
+                SyncSetup.Refusal.UnknownLoser,
+                $"loser {n} does not exist: this review has {conflict.Losers.Count} (1 is the newest)");
+        }
+        var chosen = conflict.Losers[n - 1];
+        WriteOut(ConflictLines(conflict).First());
+        WriteOut(LoserHeader(n, chosen));
+        foreach (var line in TextBlock($"loser {n}", chosen.Text, chosen.TextCut))
+            WriteOut(line);
+        return 0;
     }
 
     // ---- one item -------------------------------------------------------------------------------------------------

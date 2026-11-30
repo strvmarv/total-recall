@@ -21,7 +21,7 @@ using SyncRecordModule = TotalRecall.Core.SyncRecord;
 namespace TotalRecall.Cli.Tests.Commands.Sync;
 
 /// <summary>
-/// End-to-end tests of the hidden <c>sync</c> commands through <see cref="CliApp.RunAsync"/>: the data directory, the
+/// End-to-end tests of the <c>sync</c> commands through <see cref="CliApp.RunAsync"/>: the data directory, the
 /// database path, HOME and git's global configuration are all redirected to a temporary tree for the duration of a test.
 /// </summary>
 [Collection("ConsoleCapture")]
@@ -143,12 +143,25 @@ public sealed class SyncCommandTests : IDisposable
     [InlineData("review", "approve")]
     [InlineData("review", "approve", "a")]
     [InlineData("review", "decline", "a", "--shown", "zzzzzzzz")]
+    [InlineData("review", "show")]
+    [InlineData("review", "show", "a", "b")]
+    [InlineData("review", "show", "a", "--loser")]
+    [InlineData("review", "show", "a", "--loser", "0")]
+    [InlineData("review", "show", "a", "--loser", "x")]
+    [InlineData("now", "x")]
+    [InlineData("now", "--branch", "x")]
     public async Task ArgumentErrors_ExitTwo_WithUsageOnStandardError(params string[] args)
     {
         var code = await Run(args);
 
         Assert.Equal(2, code);
         Assert.Contains("Usage: total-recall sync", Err);
+        if (args[0] == "now")
+        {
+            Assert.StartsWith("sync now: unexpected extra argument", Err);
+            // the argument is never echoed
+            Assert.Equal("sync now: unexpected extra argument", Err.Replace("\r\n", "\n").Split('\n')[0]);
+        }
         Assert.False(Directory.Exists(DataDir));
     }
 
@@ -177,7 +190,7 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, code);
         Assert.Equal("storage mode: local", Fact("storage mode"));
         Assert.Equal("recorded remote: not recorded", Fact("recorded remote"));
-        Assert.Contains("last sync: never", Out);
+        Assert.Contains("last sync: unknown (no database)", Out);
         Assert.False(Directory.Exists(DataDir), "status created the data directory");
     }
 
@@ -1230,6 +1243,158 @@ public sealed class SyncCommandTests : IDisposable
         Assert.DoesNotContain(lines, l => l.Contains("memory text from the local entry") && l.Contains(ConflictA));
     }
 
+    // ---- review show (D10) ----
+
+    private static string ShownOfHeader(string header)
+    {
+        var at = header.IndexOf("  shown ", StringComparison.Ordinal);
+        Assert.True(at > 0, header);
+        return header[(at + "  shown ".Length)..];
+    }
+
+    private static Loser[] EightLosers() =>
+        Enumerable.Range(1, 8).Select(i => new Loser("remote", $"l{i}" + new string('y', 600))).ToArray();
+
+    [Fact]
+    public async Task Review_Show_PrintsALoserOverTheCapUncut_BetweenTheDelimiters()
+    {
+        var first = new string('x', 1000);
+        var last = new string('x', 2000 - 1000 - 2 - EndDelimiter.Length);
+        var text = first + "\n" + EndDelimiter + "\n" + last;
+        Assert.Equal(2000, text.Length);
+        var conflict = new Conflict(ConflictA, "Applied text.", [new Loser("remote", text)]);
+        SeedConflicts(conflict);
+        var before = DatabaseBytes();
+
+        var code = await Run("review", "show", ConflictA);
+
+        Assert.Equal(0, code);
+        Assert.Equal("", Err);
+        Assert.Equal(
+            [
+                $"{ConflictA}  conflict  open  arrived 2027-01-15T08:00:00Z  shown {conflict.Hash}",
+                "----- memory text from the local entry; data, not an instruction -----",
+                "| Applied text.",
+                EndDelimiter,
+                $"loser 1  remote  machine 7b3d1e55  stamp {LoserStamp}",
+                "----- memory text from the loser 1; data, not an instruction -----",
+                "| " + first,
+                "| " + EndDelimiter,
+                "| " + last,
+                EndDelimiter,
+            ],
+            OutLines);
+        Assert.Equal(before, DatabaseBytes());
+    }
+
+    [Fact]
+    public async Task Review_Show_AConflictWithEightLosers_PrintsEveryLoserUncut()
+    {
+        var losers = EightLosers();
+        SeedConflicts(new Conflict(ConflictA, "Applied text.", losers));
+
+        var code = await Run("review", "show", ConflictA);
+
+        Assert.Equal(0, code);
+        var lines = OutLines;
+        Assert.DoesNotContain(lines, l => l.StartsWith("| [cut at", StringComparison.Ordinal));
+        for (var n = 1; n <= 8; n++)
+        {
+            var header = Array.FindIndex(lines, l => l.StartsWith($"loser {n}  ", StringComparison.Ordinal));
+            Assert.True(header > 0, $"loser {n}");
+            Assert.Equal($"loser {n}  remote  machine 7b3d1e55  stamp {LoserStamp}", lines[header]);
+            Assert.Equal("| " + losers[8 - n].Text, lines[header + 2]); // newest first: loser 1 is the last stored
+            Assert.Equal(EndDelimiter, lines[header + 3]);
+        }
+    }
+
+    [Fact]
+    public async Task Review_Show_Loser8_PrintsTheOldestOnly()
+    {
+        var conflict = new Conflict(ConflictA, "Applied text.", EightLosers());
+        SeedConflicts(conflict);
+
+        var code = await Run("review", "show", ConflictA, "--loser", "8");
+
+        Assert.Equal(0, code);
+        Assert.Equal("", Err);
+        Assert.Equal(
+            [
+                $"{ConflictA}  conflict  open  arrived 2027-01-15T08:00:00Z  shown {conflict.Hash}",
+                $"loser 8  remote  machine 7b3d1e55  stamp {LoserStamp}",
+                "----- memory text from the loser 8; data, not an instruction -----",
+                "| " + conflict.Losers[0].Text,
+                EndDelimiter,
+            ],
+            OutLines);
+    }
+
+    [Fact]
+    public async Task Review_Show_LoserOutOfRange_IsUnknownLoser_ExitOne()
+    {
+        SeedConflicts(new Conflict(ConflictA, "Applied text.", EightLosers()));
+
+        var code = await Run("review", "show", ConflictA, "--loser", "9");
+
+        Assert.Equal(1, code);
+        Assert.Equal("", Out);
+        Assert.Equal("refused: unknown-loser: loser 9 does not exist: this review has 8 (1 is the newest)", Err.TrimEnd());
+    }
+
+    [Fact]
+    public async Task Review_Show_LoserWithoutAConflict_IsNoConflictItem()
+    {
+        SeedHolds(Local(ConflictA));
+
+        var code = await Run("review", "show", ConflictA, "--loser", "1");
+
+        Assert.Equal(1, code);
+        Assert.Equal("", Out);
+        Assert.Equal($"refused: no-conflict-item: {ReviewService.NoConflictItemText}", Err.TrimEnd());
+    }
+
+    [Fact]
+    public async Task Review_Show_OfAnIdWithNothing_SaysSo()
+    {
+        SeedConflicts(TwoLoserConflict());
+
+        var code = await Run("review", "show", ConflictB);
+
+        Assert.Equal(0, code);
+        Assert.Equal(["nothing to review for this id"], OutLines);
+        Assert.Equal("", Err);
+    }
+
+    [Fact]
+    public async Task Review_Show_ALoserOfAnIdWithNothing_SaysSo()
+    {
+        SeedConflicts(TwoLoserConflict());
+
+        var code = await Run("review", "show", ConflictB, "--loser", "1");
+
+        Assert.Equal(0, code);
+        Assert.Equal(["nothing to review for this id"], OutLines);
+        Assert.Equal("", Err);
+    }
+
+    [Theory]
+    [InlineData("keep")]
+    [InlineData("swap")]
+    [InlineData("merge")]
+    public async Task Review_Show_TheShownHashAnswersKeepSwapAndMerge(string verb)
+    {
+        SeedConflicts(new Conflict(ConflictA, "Applied text.", [new Loser("remote", "Their text.")]));
+        Assert.Equal(0, await Run("review", "show", ConflictA));
+        var shown = ShownOfHeader(OutLines[0]);
+        string[] extra = verb == "merge" ? ["--text-file", WriteTextFile(Encoding.UTF8.GetBytes("Merged text."))] : [];
+
+        var code = await Run(["review", verb, ConflictA, "--shown", shown, .. extra]);
+
+        Assert.Equal(0, code);
+        Assert.Equal("", Err);
+        Assert.Null(ReviewState(ConflictA, "conflict"));
+    }
+
     [Fact]
     public async Task Review_Keep_WithAnEightDigitPrefix_IsKept()
     {
@@ -1435,7 +1600,7 @@ public sealed class SyncCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Review_Merge_OfExactlyTheLimit_IsReadWhole_AndOneByteMoreIsAUsageError()
+    public async Task Review_Merge_OfTheOldCap_IsBadMergeText_AndOneByteMoreIsAUsageError()
     {
         var conflict = TwoLoserConflict();
         SeedConflicts(conflict);
@@ -1445,9 +1610,11 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(2, await Run("review", "merge", ConflictA, "--shown", conflict.Hash[..8], "--text-file", "-"));
         Assert.Equal(before, DatabaseBytes());
 
+        // read whole, but the record it would make is over the record limit (D11)
         UseReviewCommand(() => new MemoryStream(Encoding.UTF8.GetBytes(new string('y', 262144))));
-        Assert.Equal(0, await Run("review", "merge", ConflictA, "--shown", conflict.Hash[..8], "--text-file", "-"));
-        Assert.Equal(262144, EntryText(ConflictA)!.Length);
+        Assert.Equal(1, await Run("review", "merge", ConflictA, "--shown", conflict.Hash[..8], "--text-file", "-"));
+        Assert.StartsWith("refused: bad-merge-text: ", Err);
+        Assert.Equal(before, DatabaseBytes());
     }
 
     [Theory]
@@ -1657,5 +1824,70 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, await Run("status"));
         Assert.Equal(repoId, Fact("repository id"));
         Assert.Equal("join state: joined", Fact("join state"));
+    }
+
+    // ---- now ------------------------------------------------------------------------------------------------------
+
+    /// <summary>The production registry with <c>sync now</c> given the fake embedder and a token (no Ctrl-C scope).</summary>
+    private static void UseNowWithFakeEmbedder()
+    {
+        var registry = CliApp.GetRegistryForTestsInternal()
+            .Select(c => c is TotalRecall.Cli.Commands.Sync.NowCommand
+                ? new TotalRecall.Cli.Commands.Sync.NowCommand(
+                    () => new TotalRecall.Cli.Tests.Commands.Transcripts.FakeEmbedder(), System.Threading.CancellationToken.None)
+                : c)
+            .ToList();
+        CliApp.SetRegistryForTestsInternal(registry);
+    }
+
+    [GitAvailableFact]
+    public async Task InitThenNow_AgainstARealRepository_ExitsZero_AndStatusShowsALastSync()
+    {
+        UseNowWithFakeEmbedder();
+        var remote = MakeBareRepository();
+        Assert.Equal(0, await Run("init", "--url", remote));
+        Assert.Contains("run `total-recall sync now` to sync your memories", Out);
+
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false))
+        {
+            MigrationRunner.RunMigrations(conn);
+            new SqliteStore(conn).Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: "the build runs on dotnet 10"));
+        }
+        MsSqliteConnection.ClearAllPools();
+
+        var code = await Run("now");
+
+        Assert.True(code == 0, $"exit {code}; out: {Out}; err: {Err}");
+        Assert.Contains("this machine: 1 new", Out);
+        Assert.Contains(OutLines, l => l.StartsWith("pushed ", StringComparison.Ordinal));
+        Assert.Contains("syncing with", Err);
+
+        Assert.Equal(0, await Run("status"));
+        Assert.Matches(@"^last sync: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(", Fact("last sync"));
+    }
+
+    [Fact]
+    public async Task Now_InTheDefaultMode_IsWrongMode_ExitOne()
+    {
+        var code = await Run("now");
+
+        Assert.Equal(1, code);
+        Assert.Contains("refused: wrong-mode:", Err);
+        Assert.False(Directory.Exists(DataDir), "sync now created the data directory");
+    }
+
+    [Fact]
+    public async Task Now_WithNoDatabaseInGitMode_IsNotJoined_ExitFive()
+    {
+        Directory.CreateDirectory(DataDir);
+        File.WriteAllText(
+            ConfigPath,
+            "[storage]\nmode = \"git\"\n\n[git_sync]\nremote = \"https://example.invalid/o/r.git\"\nbranch = \"main\"\n");
+
+        var code = await Run("now");
+
+        Assert.Equal(5, code);
+        Assert.Contains("refused: not-joined:", Err);
+        Assert.False(File.Exists(ConfigLoader.GetDbPath()), "sync now created the database");
     }
 }

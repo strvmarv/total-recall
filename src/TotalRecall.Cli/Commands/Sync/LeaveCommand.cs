@@ -3,7 +3,7 @@ using TotalRecall.Infrastructure.GitSync;
 
 namespace TotalRecall.Cli.Commands.Sync;
 
-/// <summary><c>total-recall sync leave</c> (hidden): turns git mode off; changes nothing else.</summary>
+/// <summary><c>total-recall sync leave</c>: turns git mode off; changes nothing else.</summary>
 public sealed class LeaveCommand : SyncCommandBase
 {
     public override string Name => "leave";

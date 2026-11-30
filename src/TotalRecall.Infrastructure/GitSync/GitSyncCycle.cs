@@ -56,8 +56,8 @@ public abstract record CycleOutcome
 /// The sync cycle (milestone 1b-i-4): takes the sync lock, checks that this machine may sync, then runs the scan, the
 /// fetch, the apply and the push in the umbrella's order and returns one <see cref="CycleOutcome"/>. It never prints
 /// (the one exception is the exception log line of decision 12) and never needs a person. It reads no configuration: the
-/// caller passes <see cref="CycleSettings"/>. Nothing calls it until milestone 1b-iii has merged, because it calls the
-/// push. One instance is meant to live as long as the process: it keeps the damaged-clone state (decision 9).
+/// caller passes <see cref="CycleSettings"/>. Its one caller is the `sync now` service, which builds the settings and runs
+/// one cycle by hand; nothing runs it automatically yet. One instance is meant to live as long as the process: it keeps the damaged-clone state (decision 9).
 /// </summary>
 public sealed partial class GitSyncCycle
 {

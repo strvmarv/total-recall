@@ -231,6 +231,37 @@ public sealed class ConflictReviewCycleTests : IDisposable
     }
 
     /// <summary>
+    /// D11: the answer checks the record the push writes, so a merge at the limit it computes is pushed whole: the probe at
+    /// 262144 bytes is refused with the record's size, the text that much shorter is accepted, and B's push writes a record of
+    /// exactly 262144 bytes and blocks nothing.
+    /// </summary>
+    [GitFact]
+    public async Task AMergeAtTheComputedLimit_IsPushedWhole_NotBlockedAsTooLarge()
+    {
+        await SyncedOnBoth();
+        await BsLaterEditMeetsAs();
+        var hash = Item(_rig.B)!.RecordHash;
+        var service = Service(_rig.B);
+
+        var probe = await service.MergeAsync(Id, hash, new string('y', 262144));
+        Assert.Equal(1, probe.ExitCode);
+        Assert.Equal("bad-merge-text", SyncSetup.refusalName(probe.Refusal!));
+        var match = System.Text.RegularExpressions.Regex.Match(probe.RefusalText!, @"record (\d+) bytes");
+        Assert.True(match.Success, probe.RefusalText);
+        var o = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) - 262144;
+        var text = new string('y', 262144 - o);
+
+        Assert.Equal(0, (await service.MergeAsync(Id, hash, text)).ExitCode);
+        _rig.B.Push.Now += 60_000;
+        var push = Pushed(Done(await _rig.RunB()));
+
+        Assert.Empty(push.Blocked);
+        Assert.Equal([Id], push.Written);
+        Assert.Equal(262144, Encoding.UTF8.GetByteCount(_rig.A.Push.RemoteFile(SyncValidation.recordPath(Id))));
+        Assert.Equal(text, RemoteRecord().Content);
+    }
+
+    /// <summary>
     /// Criterion 7's parenthetical: on a machine where the memory is pinned, a swapped text arrives as an ordinary remote edit
     /// and is held as a <c>pin-edit</c> item. A pins the memory and later writes a newer text; B's earlier edit loses on B
     /// (filed as a local loser beside the <c>new-pin</c> item the pin raises there), B swaps it back and pushes it, and A's

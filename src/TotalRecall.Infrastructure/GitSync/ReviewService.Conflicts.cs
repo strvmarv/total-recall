@@ -18,12 +18,12 @@ namespace TotalRecall.Infrastructure.GitSync;
 /// <summary>
 /// What the checks of a conflict answer read inside its transaction: the item, its losers (oldest first, as stored), the
 /// local entry, the row (<c>swap</c> and <c>merge</c>: active with a base; <c>keep</c>: not read, null), the row's parsed
-/// base (<c>swap</c> and <c>merge</c>; <c>keep</c>: null) and the chosen text (<c>swap</c>: the named loser's; <c>merge</c>:
+/// base with its unknown content and stored tier (<c>swap</c> and <c>merge</c>; <c>keep</c>: null) and the chosen text (<c>swap</c>: the named loser's; <c>merge</c>:
 /// the given one; <c>keep</c>: null).
 /// </summary>
 internal sealed record ConflictFacts(
     ConflictItem Item, FSharpList<SyncConflict.Loser> Losers, LocalRead.Present Entry, GitSyncRow? Row,
-    SyncRecord? Base, string? Text);
+    ParsedRecord? Base, string? Text);
 
 public sealed partial class ReviewService
 {
@@ -159,7 +159,7 @@ public sealed partial class ReviewService
         }
 
         GitSyncRow? row = null;
-        SyncRecord? baseRecord = null;
+        ParsedRecord? baseRecord = null;
         if (op != ReviewOperation.Keep)
         {
             try
@@ -177,7 +177,7 @@ public sealed partial class ReviewService
             var parsed = ApplyPlanning.ParseBase(entryId, row.BaseJson);
             if (parsed.Parsed is null)
                 return No(UnreadableBase(parsed));
-            baseRecord = parsed.Parsed.Record;
+            baseRecord = parsed.Parsed;
         }
 
         var losers = GitSyncReviews.ReadConflictLosers(item.PayloadJson);
@@ -254,6 +254,8 @@ public sealed partial class ReviewService
         return new Embedded(text, Embedder().Embed(text));
     }
 
+    private static FSharpOption<T>? Opt<T>(T? value) where T : class => value is null ? null : FSharpOption<T>.Some(value);
+
     /// <summary>Removes the conflict item (the <c>resolve</c> step) and returns <paramref name="line"/>.</summary>
     private SetupResult CloseConflict(SqliteStoreTransaction tx, string entryId, string line)
     {
@@ -267,7 +269,9 @@ public sealed partial class ReviewService
     /// <see cref="ApplyPlanning.ApplyText"/> with the vector computed before the transaction (none, or of another text:
     /// <c>stale-item</c>, nothing written), a content stamp issued above the greater of the base's content stamp and the
     /// row's pending one (none to issue: <c>failed</c>, nothing committed) and left pending, the row's comparison columns
-    /// from the stored entry (a pending tier stamp the hot limit beat dropped), and the item removed. The lines carry the
+    /// from the stored entry (a pending tier stamp the hot limit beat dropped), and the item removed. Before the row is written
+    /// the record the next push would write (its plan and patch over the parsed base, D11) is built: one the push would block
+    /// as too large is <c>bad-merge-text</c> and a patch failure <c>failed</c>, both rolled back. The lines carry the
     /// revert warning (where the memory is pinned on another machine the text is held there as an edit).
     /// </summary>
     private SetupResult SetConflictText(SqliteStoreTransaction tx, string entryId, ReviewOperation op, ConflictFacts facts, Embedded? embedded)
@@ -284,13 +288,13 @@ public sealed partial class ReviewService
             return Refuse(SyncSetup.Refusal.StaleItem, "the memory changed while the text was prepared; nothing changed");
 
         var row = facts.Row ?? throw new InvalidOperationException("a swap or merge needs the row");
-        var baseRecord = facts.Base ?? throw new InvalidOperationException("a swap or merge needs the parsed base");
+        var parsed = facts.Base ?? throw new InvalidOperationException("a swap or merge needs the parsed base");
 
         var conn = tx.Connection;
         var dbTx = tx.Transaction;
-        var floor = row.ContentStamp is { } pending && SyncStamp.StampModule.compare(pending, baseRecord.ContentStamp) > 0
+        var floor = row.ContentStamp is { } pending && SyncStamp.StampModule.compare(pending, parsed.Record.ContentStamp) > 0
             ? pending
-            : baseRecord.ContentStamp;
+            : parsed.Record.ContentStamp;
         var stamp = ApplyPlanning.IssueStamp(conn, dbTx, NowMs(), FSharpOption<SyncStamp.Stamp>.Some(floor));
         if (stamp is null)
             return Failed(NoStampText); // not committed: a clock the issue moved is rolled back
@@ -298,15 +302,29 @@ public sealed partial class ReviewService
         tx.BeforeStep = BeforeStep;
         var applied = ApplyPlanning.ApplyText(tx, entryId, current, text, embedded.Vector, env.HotMaxContentChars);
         var appliedColder = !applied.Tier.Equals(current.Tier);
+        var written = ApplyPlanning.DropBeatenTierStamp(
+            ApplyPlanning.WithComparison(row, applied) with { ContentStamp = stamp.Value }, applied.Tier, parsed.Record, appliedColder);
+
+        // D11: the record the next push would write, built with the push's own plan and patch, must not be too large
+        var pushStamps = new SyncMerge.GroupStamps(
+            FSharpOption<SyncStamp.Stamp>.Some(stamp.Value), Opt(written.StickyStamp), Opt(written.TierStamp));
+        var plan = SyncPush.planChanged(parsed.Record, parsed.UnknownSource is not null, applied, pushStamps);
+        var patched = RecordPatcher.Patch(parsed, PushPatch.ToPatch(plan, applied, null, parsed));
+        if (patched.Failure != PatchFailure.None || patched.Record is null || patched.Bytes is null)
+            return Failed("the record for the chosen text could not be written (" + PatchFailureName(patched.Failure) + "); nothing changed");
+        if (SyncValidation.checkWritable(patched.Record, patched.Bytes.Length) is { } block && block.Value.IsTooLarge)
+            return Refuse(SyncSetup.Refusal.BadMergeText,
+                $"the chosen text would make the memory's record {patched.Bytes.Length} bytes, over the 262144-byte limit; nothing changed");
+
         BeforeStep?.Invoke("row");
-        GitSyncRows.Write(
-            conn,
-            ApplyPlanning.DropBeatenTierStamp(
-                ApplyPlanning.WithComparison(row, applied) with { ContentStamp = stamp.Value }, applied.Tier, baseRecord, appliedColder),
-            dbTx);
+        GitSyncRows.Write(conn, written, dbTx);
         BeforeStep?.Invoke("resolve");
         GitSyncReviews.DeleteConflictItem(conn, entryId, dbTx);
         var what = op == ReviewOperation.Swap ? "the chosen text" : "the merged text";
         return SetupResult.Done($"{verb} {entryId}: {what} is now the memory's text here; the next sync pushes it", RevertWarning);
     }
+
+    /// <summary>A patch failure as the short name the push uses for the same skip (no record or bytes is <c>not-encodable</c> there too).</summary>
+    private static string PatchFailureName(PatchFailure failure) =>
+        failure == PatchFailure.MissingTierStamp ? "missing-stamp" : "not-encodable";
 }

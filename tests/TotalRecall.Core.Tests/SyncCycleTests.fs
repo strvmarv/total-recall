@@ -147,3 +147,26 @@ let textTests =
                 Expect.isFalse (line |> Seq.exists Char.IsControl) "no control character"
                 Expect.isFalse (line.Contains '\u2028' || line.Contains '\u2029') "no separators"
     ]
+
+[<Tests>]
+let newerFormatTests =
+    testList "SyncCycle.newerFormat" [
+        testCase "newerFormatReason is the fetcher's text" <| fun () ->
+            Expect.equal (newerFormatReason 2) "the repository uses a newer format (version 2): update total-recall" "text"
+        testCase "isNewerFormatReason accepts the text for any version" <| fun () ->
+            for v in [ 2; 999; -1 ] do
+                Expect.isTrue (isNewerFormatReason (newerFormatReason v)) (string v)
+        testCase "isNewerFormatReason refuses other texts" <| fun () ->
+            for r in [ ""; null; "the repository uses a newer format (version x): update total-recall"; "the repository has no manifest.json"
+                       "the repository uses a newer format (version ): update total-recall"
+                       "the repository uses a newer format (version -): update total-recall" ] do
+                Expect.isFalse (isNewerFormatReason r) (sprintf "%A" r)
+        testCase "isNewerFormatError recognises the recorded fetch refusal" <| fun () ->
+            let t = DateTimeOffset(2026, 11, 28, 10, 0, 0, TimeSpan.Zero)
+            Expect.isTrue (isNewerFormatError (errorLine t "fetch" "Refused" (newerFormatReason 3))) "fetch"
+            Expect.isFalse (isNewerFormatError (errorLine t "identity" "Refused" (newerFormatReason 3))) "identity"
+            Expect.isFalse (isNewerFormatError (errorLine t "fetch" "Failed" (newerFormatReason 3))) "Failed"
+            Expect.isFalse (isNewerFormatError "2026-11-28T10:00:00") "short"
+            Expect.isFalse (isNewerFormatError null) "null"
+            Expect.isFalse (isNewerFormatError ("2026-11-28 10:00:00.000Z fetch Refused: " + newerFormatReason 3)) "not an okValue"
+    ]

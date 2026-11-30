@@ -334,7 +334,32 @@ public sealed record StatusResultDto(
     [property: JsonPropertyName("activity")] ActivityStatusDto Activity,
     [property: JsonPropertyName("lastCompaction")] LastCompactionDto? LastCompaction,
     [property: JsonPropertyName("syncBacklog")] SyncBacklogDto? SyncBacklog,
-    [property: JsonPropertyName("backgroundTasks")] BackgroundTasksDto? BackgroundTasks = null);
+    [property: JsonPropertyName("backgroundTasks")] BackgroundTasksDto? BackgroundTasks = null,
+    [property: JsonPropertyName("storage")] string Storage = "sqlite",
+    [property: JsonPropertyName("sync")] SyncStatusDto? Sync = null);
+
+// Git sync part 6 (D7): the git sync block of the status tool, present only when the engine runs in the `git` storage
+// mode (null in every other mode, a literal null under DefaultIgnoreCondition = Never). Counts plus one sanitised
+// line; the damaged clone's path is deliberately not carried. `lastSuccess` is the SyncCycle.okValue form of the
+// instant; `error` says why the counts could not be read (they are then zero).
+public sealed record SyncStatusDto(
+    [property: JsonPropertyName("remote")] string? Remote,
+    [property: JsonPropertyName("branch")] string? Branch,
+    [property: JsonPropertyName("lastSuccess")] string? LastSuccess,
+    [property: JsonPropertyName("lastError")] string? LastError,
+    [property: JsonPropertyName("formatTooNew")] bool FormatTooNew,
+    [property: JsonPropertyName("blocked")] int Blocked,
+    [property: JsonPropertyName("rejected")] int Rejected,
+    [property: JsonPropertyName("ineligible")] int Ineligible,
+    [property: JsonPropertyName("applyFailed")] int ApplyFailed,
+    [property: JsonPropertyName("applyFailedMaxAttempts")] int ApplyFailedMaxAttempts,
+    [property: JsonPropertyName("pinsAwaitingReview")] int PinsAwaitingReview,
+    [property: JsonPropertyName("conflicts")] int Conflicts,
+    [property: JsonPropertyName("heldDeletions")] int HeldDeletions,
+    [property: JsonPropertyName("heldDeletionsAccepted")] int HeldDeletionsAccepted,
+    [property: JsonPropertyName("clockWarnings")] string[] ClockWarnings,
+    [property: JsonPropertyName("sidelinedClones")] int SidelinedClones,
+    [property: JsonPropertyName("error")] string? Error);
 
 // Outbound sync queue + skill_usage_events backlog visibility. Null when the
 // handler doesn't have a SQLite connection (e.g. tests, cortex-only modes).
@@ -989,6 +1014,7 @@ public sealed record InsightsResultDto(
 [JsonSerializable(typeof(SessionContextResultDto))]
 // ---- Task 4.11: status DTOs ----
 [JsonSerializable(typeof(StatusResultDto))]
+[JsonSerializable(typeof(SyncStatusDto))]
 [JsonSerializable(typeof(SyncBacklogDto))]
 [JsonSerializable(typeof(TierSizesDto))]
 [JsonSerializable(typeof(KbStatusDto))]

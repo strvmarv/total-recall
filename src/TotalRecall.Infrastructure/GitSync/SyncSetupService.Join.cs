@@ -87,7 +87,7 @@ public sealed partial class SyncSetupService
         var lines = new List<string>
         {
             $"joined the sync repository at {SyncSetup.displayRemote(p.Address)} (branch {p.Branch})",
-            "this machine is set up for git sync (storage.mode = \"git\"), but syncing memories is not part of this build yet",
+            "this machine is set up for git sync (storage.mode = \"git\"); run `total-recall sync now` to sync your memories",
         };
         lines.AddRange(notes);
         lines.AddRange(SidelineNotes(lines));

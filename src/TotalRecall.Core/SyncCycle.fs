@@ -118,9 +118,29 @@ let parseKind (name: string) : SyncGit.FailureKind =
     | "OutputTooLarge" -> SyncGit.FailureKind.OutputTooLarge
     | _ -> SyncGit.FailureKind.Other
 
+/// The `okValue` format: UTC, `yyyy-MM-ddTHH:mm:ss.fffZ` (24 characters).
+let private okValueFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'"
+
 /// `git_sync_last_ok`: UTC, `yyyy-MM-ddTHH:mm:ss.fffZ`, invariant culture (24 characters).
 let okValue (now: DateTimeOffset) : string =
-    now.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)
+    now.UtcDateTime.ToString(okValueFormat, CultureInfo.InvariantCulture)
+
+/// Parses text in the exact `okValue` format (invariant, UTC) to a UTC time; anything else, null included, is `None`.
+let tryParseOkValue (text: string) : DateTimeOffset option =
+    if isNull text then
+        None
+    else
+        let mutable parsed = DateTimeOffset.MinValue
+        if DateTimeOffset.TryParseExact(
+               text,
+               okValueFormat,
+               CultureInfo.InvariantCulture,
+               DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal,
+               &parsed
+           ) then
+            Some(parsed.ToUniversalTime())
+        else
+            None
 
 /// The longest line `git_sync_last_error` holds, in UTF-16 code units.
 let maxErrorLineChars = 500
@@ -142,3 +162,38 @@ let errorLine (now: DateTimeOffset) (step: string) (kind: string) (message: stri
     else
         let cut = if Char.IsHighSurrogate line.[maxErrorLineChars - 1] then maxErrorLineChars - 1 else maxErrorLineChars
         line.Substring(0, cut)
+
+/// The reason the fetch gives when the repository's manifest names a newer format (`GitSyncFetcher` builds it with this
+/// function, so the text has one owner).
+let newerFormatReason (version: int) : string =
+    sprintf "the repository uses a newer format (version %d): update total-recall" version
+
+let private newerPrefix = "the repository uses a newer format (version "
+let private newerSuffix = "): update total-recall"
+
+/// Whether a reason is a `newerFormatReason` text: the fixed prefix and suffix around an optional `-` and one or more
+/// ASCII digits. Null-safe.
+let isNewerFormatReason (reason: string) : bool =
+    if isNull reason
+       || reason.Length < newerPrefix.Length + newerSuffix.Length + 1
+       || not (reason.StartsWith(newerPrefix, StringComparison.Ordinal))
+       || not (reason.EndsWith(newerSuffix, StringComparison.Ordinal)) then
+        false
+    else
+        let middle = reason.Substring(newerPrefix.Length, reason.Length - newerPrefix.Length - newerSuffix.Length)
+        let digits = if middle.StartsWith('-') then middle.Substring 1 else middle
+        digits.Length > 0 && digits |> Seq.forall (fun c -> c >= '0' && c <= '9')
+
+let private fetchRefused = " fetch Refused: "
+
+/// Whether a stored `git_sync_last_error` line is the newer-format stop: an `okValue` time (24 characters), then
+/// ` fetch Refused: ` and a reason `isNewerFormatReason` accepts. Null-safe.
+let isNewerFormatError (line: string) : bool =
+    if isNull line || line.Length < 24 then
+        false
+    else
+        let timeOk = (tryParseOkValue (line.Substring(0, 24))).IsSome
+        let rest = line.Substring 24
+        timeOk
+        && rest.StartsWith(fetchRefused, StringComparison.Ordinal)
+        && isNewerFormatReason (rest.Substring fetchRefused.Length)

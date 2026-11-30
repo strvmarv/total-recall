@@ -48,10 +48,11 @@ The embedding model (`bge-small-en-v1.5`, ~133 MB) is fetched and sha256-verifie
 
 ### 4. Configurations you opt in to
 
-Three optional configurations send data off your machine, to a system you choose and configure:
+Four optional configurations send data off your machine, to a system you choose and configure:
 
 - **A Postgres backend** (`[storage] connection_string`): memories and knowledge are stored in that database instead of the local SQLite file.
 - **Cortex** (`[storage] mode = "cortex"`): memories and the knowledge base entries you ingest (including the project docs ingested at session start) are synced to the Cortex instance you configure, telemetry (usage, skill usage, retrieval events, the compaction log) is pushed to it, team knowledge base queries go to it, and your skills are uploaded only when `[skills] auto_import` is on.
+- **Git sync** (`[storage] mode = "git"`, set up with `total-recall sync init` or `sync join`, run by hand with `sync now`): your memories and pins, and this machine's name in the commit messages, are pushed to the git repository you choose, and other machines' memories are pulled from it. Your memories and pins are sent only when you run `sync now` (nothing syncs automatically), and they are stored in the repository as unencrypted plain text, visible to anyone with access to it. For a GitHub remote, `sync init`, `sync join` and every `sync now` also send an unauthenticated request to `api.github.com/repos/<owner>/<repo>` (the public-repository check: the owner and repository name only, no credentials; a "private" answer is remembered for 24 hours). `sync init` and `sync join` contact the repository; `init` pushes a first commit with a small `manifest.json` (a random repository id, the total-recall version and the creation time) and a `.gitattributes` file, but no memories.
 - **A remote embedder** (`[embedding] provider = "openai"` or `"bedrock"`): the text to embed is sent to that service.
 
 Separately, the opt-in transcript archive (off by default) is never sent to a remote embedding service unless you set `[transcripts] allow_remote_embedding = true` by hand while a remote provider is configured; archive text is otherwise embedded only by the local model, and with a remote provider configured and the setting off the archive is not embedded at all and is searched by words only (the search query is not sent either). With the opt-in, the text of each chunk and the search queries go to that provider, and so does one fixed probe sentence that is never archive text, sent before the first batch and again after a chunk fails on its own; the archive keeps only the 384-number vectors the provider returns and refuses any other length. See [Transcript archive](docs/transcripts.md#the-remote-embedding-rule).
@@ -110,7 +111,7 @@ By default there is no remote copy to request deletion of. The commands above do
 
 ## Cross-device sync
 
-By default total-recall does not provide cloud sync (Cortex, above, is the opt-in exception). If you point `TOTAL_RECALL_DB_PATH` at a folder managed by a third-party sync service (Dropbox, iCloud Drive, OneDrive, etc.), that service's own privacy policy governs the data in transit and at rest on their infrastructure.
+By default total-recall does not provide cloud sync (Cortex and git sync, above, are the two opt-in exceptions). If you point `TOTAL_RECALL_DB_PATH` at a folder managed by a third-party sync service (Dropbox, iCloud Drive, OneDrive, etc.), that service's own privacy policy governs the data in transit and at rest on their infrastructure.
 
 ---
 

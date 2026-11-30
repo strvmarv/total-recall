@@ -2,8 +2,8 @@ module TotalRecall.Core.SyncMerge
 
 // Git sync, milestone 0b-2: the pure merge decisions. For one entry in one sync cycle, `decide`
 // says what to do to the local entry, to the row's base and pending stamps, which reviews to
-// open and what is implied for the push. It performs nothing and calls nothing; the cycle
-// (milestone 1b) carries the decision out. Pure, total and deterministic.
+// open and what is implied for the push. It performs nothing and calls nothing; the sync cycle
+// carries the decision out. Pure, total and deterministic.
 
 open TotalRecall.Core.SyncStamp
 open TotalRecall.Core.SyncRecord

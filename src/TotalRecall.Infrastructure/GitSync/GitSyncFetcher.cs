@@ -235,7 +235,7 @@ public sealed class GitSyncFetcher(GitClient client, RepoGuard guard, IMetaStore
             ManifestReadKind.Ok => null,
             ManifestReadKind.NoClone => "the local copy of the repository is missing",
             ManifestReadKind.NoManifest => "the repository has no manifest.json",
-            ManifestReadKind.Newer => $"the repository uses a newer format (version {manifest.NewerVersion}): update total-recall",
+            ManifestReadKind.Newer => SyncCycle.newerFormatReason(manifest.NewerVersion),
             ManifestReadKind.Invalid => "the repository's manifest.json is not valid: " + (manifest.Reason ?? "unreadable"),
             _ => "the repository's manifest.json could not be read: " + (manifest.Reason ?? "unreadable"),
         };

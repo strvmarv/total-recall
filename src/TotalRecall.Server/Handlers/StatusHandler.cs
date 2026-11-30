@@ -44,8 +44,10 @@ using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
+using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Sync;
 
@@ -59,7 +61,8 @@ namespace TotalRecall.Server.Handlers;
 public sealed record StatusOptions(
     string DbPath,
     string EmbeddingModel,
-    int EmbeddingDimensions);
+    int EmbeddingDimensions,
+    string StorageMode = "sqlite");
 
 /// <summary>
 /// MCP handler for the <c>status</c> tool. Returns a structured view of
@@ -83,13 +86,17 @@ public sealed class StatusHandler : IToolHandler
     private readonly StatusOptions _options;
     private readonly SyncBacklogReader? _syncBacklog;
     private readonly ReindexProgress? _reindexProgress;
+    private readonly Func<SyncReport.Block>? _gitSyncStatus;
 
+    /// <param name="gitSyncStatus">The git sync block reader; given only when the engine runs in the <c>git</c>
+    /// storage mode (owner decision O2). Null leaves <c>sync</c> a literal null.</param>
     public StatusHandler(
         IStore store,
         ISessionLifecycle sessionLifecycle,
         StatusOptions options,
         SyncBacklogReader? syncBacklog = null,
-        ReindexProgress? reindexProgress = null)
+        ReindexProgress? reindexProgress = null,
+        Func<SyncReport.Block>? gitSyncStatus = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _sessionLifecycle = sessionLifecycle
@@ -97,6 +104,7 @@ public sealed class StatusHandler : IToolHandler
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _syncBacklog = syncBacklog;
         _reindexProgress = reindexProgress;
+        _gitSyncStatus = gitSyncStatus;
     }
 
     public string Name => "status";
@@ -247,7 +255,9 @@ public sealed class StatusHandler : IToolHandler
             Activity: activity,
             LastCompaction: lastCompaction,
             SyncBacklog: syncBacklog,
-            BackgroundTasks: backgroundTasks);
+            BackgroundTasks: backgroundTasks,
+            Storage: _options.StorageMode,
+            Sync: _gitSyncStatus is null ? null : ReadGitSyncBlock(_gitSyncStatus));
 
         var jsonText = JsonSerializer.Serialize(dto, JsonContext.Default.StatusResultDto);
 
@@ -257,6 +267,53 @@ public sealed class StatusHandler : IToolHandler
             IsError = false,
         });
     }
+
+    /// <summary>
+    /// The git sync block (D7): the reader's block mapped field by field (an unreadable block sets <c>error</c>, its
+    /// counts are zero). A reader that throws gives zero counts and <c>error</c> = the exception message through the
+    /// reader's own sanitiser; the status tool never fails because of it.
+    /// </summary>
+    private static SyncStatusDto ReadGitSyncBlock(Func<SyncReport.Block> read)
+    {
+        SyncReport.Block block;
+        try
+        {
+            block = read();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new SyncStatusDto(
+                Remote: null, Branch: null, LastSuccess: null, LastError: null, FormatTooNew: false,
+                Blocked: 0, Rejected: 0, Ineligible: 0, ApplyFailed: 0, ApplyFailedMaxAttempts: 0,
+                PinsAwaitingReview: 0, Conflicts: 0, HeldDeletions: 0, HeldDeletionsAccepted: 0,
+                ClockWarnings: Array.Empty<string>(), SidelinedClones: 0,
+                Error: GitSyncStatusReader.Sanitise(ex.Message));
+        }
+
+        return new SyncStatusDto(
+            Remote: OrNull(block.Remote),
+            Branch: OrNull(block.Branch),
+            LastSuccess: FSharpOption<DateTimeOffset>.get_IsSome(block.LastSuccess)
+                ? SyncCycle.okValue(block.LastSuccess.Value)
+                : null,
+            LastError: OrNull(block.LastError),
+            FormatTooNew: block.FormatTooNew,
+            Blocked: block.Blocked,
+            Rejected: block.Rejected,
+            Ineligible: block.Ineligible,
+            ApplyFailed: block.ApplyFailed,
+            ApplyFailedMaxAttempts: block.ApplyFailedMaxAttempts,
+            PinsAwaitingReview: block.PinsAwaitingReview,
+            Conflicts: block.Conflicts,
+            HeldDeletions: block.HeldDeletions,
+            HeldDeletionsAccepted: block.HeldDeletionsAccepted,
+            ClockWarnings: block.ClockWarnings is null ? Array.Empty<string>() : System.Linq.Enumerable.ToArray(block.ClockWarnings),
+            SidelinedClones: block.SidelinedClones,
+            Error: OrNull(block.Unreadable));
+    }
+
+    private static string? OrNull(FSharpOption<string>? option) =>
+        FSharpOption<string>.get_IsSome(option) ? option!.Value : null;
 
     /// <summary>
     /// Extracts the <c>name</c> field from a collection metadata JSON blob.

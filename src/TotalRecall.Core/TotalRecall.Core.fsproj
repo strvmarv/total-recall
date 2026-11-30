@@ -28,6 +28,7 @@
     <Compile Include="SyncAlias.fs" />
     <Compile Include="SyncPush.fs" />
     <Compile Include="SyncCycle.fs" />
+    <Compile Include="SyncReport.fs" />
     <Compile Include="Tokenizer.fs" />
     <Compile Include="Decay.fs" />
     <Compile Include="Ranking.fs" />

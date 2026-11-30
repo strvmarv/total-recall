@@ -3,7 +3,7 @@ using TotalRecall.Infrastructure.GitSync;
 
 namespace TotalRecall.Cli.Commands.Sync;
 
-/// <summary><c>total-recall sync join &lt;repository&gt; [--branch &lt;name&gt;]</c> (hidden): adopts an existing sync repository.</summary>
+/// <summary><c>total-recall sync join &lt;repository&gt; [--branch &lt;name&gt;]</c>: adopts an existing sync repository.</summary>
 public sealed class JoinCommand : SyncCommandBase
 {
     public override string Name => "join";

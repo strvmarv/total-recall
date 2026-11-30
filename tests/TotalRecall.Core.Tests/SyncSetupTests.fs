@@ -9,7 +9,7 @@ let private allRefusals =
     [ NoGit; GitTooOld; WrongMode; BadRemote; BadBranch; PublicRepo; RepoExists; NotEmpty; NothingToJoin; NotASyncRepo
       InvalidManifest; FormatTooNew; HostUnverified; Busy; NeedsAuth; Unreachable; Failed; NotBlocked; UnknownEntry
       UnreadableEntry; ChangedSinceBlocked; NoHeldItem; StaleItem; EditedLocally; ShownHashRequired; NoPinItem; OverPinCap; UnshowableText
-      NoConflictItem; UnknownLoser; BadMergeText ]
+      NoConflictItem; UnknownLoser; BadMergeText; NotJoined; Cancelled ]
 
 [<Tests>]
 let refusalTests =
@@ -25,7 +25,7 @@ let refusalTests =
                   "nothing-to-join"; "not-a-sync-repo"; "invalid-manifest"; "format-too-new"; "host-unverified"; "busy"
                   "needs-auth"; "unreachable"; "failed"; "not-blocked"; "unknown-entry"; "unreadable-entry"
                   "changed-since-blocked"; "no-held-item"; "stale-item"; "edited-locally"; "shown-hash-required"; "no-pin-item"; "over-pin-cap"; "unshowable-text"
-                  "no-conflict-item"; "unknown-loser"; "bad-merge-text" ]
+                  "no-conflict-item"; "unknown-loser"; "bad-merge-text"; "not-joined"; "cancelled" ]
                 "names"
 
         testCase "effectiveMode reduces like the server does and keeps the text as written" <| fun _ ->
@@ -197,7 +197,8 @@ let statusTests =
               Host = Matches
               Join = "joined"
               Clone = "/d/repo"
-              Blocked = Listed(0, []) }
+              Blocked = Listed(0, [])
+              Sync = [ "last sync: never"; "last error: none" ] }
         testCase "every label is present, in order, and no secret is printed" <| fun _ ->
             let lines = renderStatus { facts with Blocked = Listed(1, [ "3f9c2a7e", "secret-detected" ]) }
             let labels =
@@ -205,10 +206,10 @@ let statusTests =
             Expect.equal
                 labels
                 [ "storage mode"; "git"; "configured remote"; "configured branch"; "recorded remote"; "repository id"; "machine id"
-                  "host check"; "join state"; "clone"; "blocked"; "last sync" ]
+                  "host check"; "join state"; "clone"; "blocked"; "last sync"; "last error" ]
                 "labels"
             Expect.isFalse (lines |> List.exists (fun l -> l.Contains "SECRETTOKEN")) "no secret"
-            Expect.equal (List.last lines) "last sync: never (this build does not run the sync cycle)" "last line"
+            Expect.equal (List.last lines) "last error: none" "last line"
 
         testCase "missing and unknown facts print as such" <| fun _ ->
             let lines =
@@ -231,15 +232,22 @@ let statusTests =
             for h, w in [ Matches, "matches"; Differs, "differs"; Unavailable, "unavailable"; NotRecorded, "not recorded"; HostUnknown "no such table", "unknown (no such table)" ] do
                 Expect.contains (renderStatus { facts with Host = h }) ("host check: " + w) w
 
-        // #161, D8: the blocked section, right before the last line
+        // #161, D8: the blocked section, right before the sync lines (D6)
         let blockedSection (lines: string list) =
             let start = lines |> List.findIndex (fun l -> l.StartsWith "blocked:")
-            lines.[start .. lines.Length - 2]
+            let stop = lines |> List.findIndex (fun l -> l.StartsWith "last sync:")
+            lines.[start .. stop - 1]
+
+        testCase "the sync lines follow the blocked section unchanged" <| fun _ ->
+            let lines = renderStatus { facts with Sync = [ "a"; "b" ] }
+            let n = List.length lines
+            Expect.equal lines.[n - 3] "blocked: 0" "blocked before"
+            Expect.equal lines.[n - 2 ..] [ "a"; "b" ] "the sync lines last"
 
         testCase "no blocked memory prints a count of zero and no list" <| fun _ ->
             let lines = renderStatus facts
             Expect.equal (blockedSection lines) [ "blocked: 0" ] "section"
-            Expect.equal (List.last lines) "last sync: never (this build does not run the sync cycle)" "last line"
+            Expect.equal (List.last lines) "last error: none" "last line"
 
         testCase "three blocked memories print one indented line each, in the order given" <| fun _ ->
             let shown = [ "1a2b3c4d", "secret-detected"; "2b3c4d5e", "too-large"; "3c4d5e6f", "secret-detected" ]
@@ -248,7 +256,7 @@ let statusTests =
                 (blockedSection lines)
                 [ "blocked: 3"; "  1a2b3c4d  secret-detected"; "  2b3c4d5e  too-large"; "  3c4d5e6f  secret-detected" ]
                 "section"
-            Expect.equal (List.last lines) "last sync: never (this build does not run the sync cycle)" "last line"
+            Expect.equal (List.last lines) "last error: none" "last line"
 
         testCase "more blocked memories than shown end with 'and N more'" <| fun _ ->
             let shown = [ for i in 0..19 -> sprintf "3f9c2a%02x" i, "secret-detected" ]
@@ -259,12 +267,12 @@ let statusTests =
             Expect.equal section.[1] "  3f9c2a00  secret-detected" "first shown"
             Expect.equal section.[20] "  3f9c2a13  secret-detected" "last shown"
             Expect.equal (List.last section) "  and 5 more" "the rest"
-            Expect.equal (List.last lines) "last sync: never (this build does not run the sync cycle)" "last line"
+            Expect.equal (List.last lines) "last error: none" "last line"
 
         testCase "an unreadable list and a missing database print as unknown" <| fun _ ->
             let unreadable = renderStatus { facts with Blocked = BlockedUnreadable "no such table" }
             Expect.equal (blockedSection unreadable) [ "blocked: unknown (no such table)" ] "unreadable"
             let none = renderStatus { facts with Blocked = NoDatabase }
             Expect.equal (blockedSection none) [ "blocked: unknown (no database)" ] "no database"
-            Expect.equal (List.last none) "last sync: never (this build does not run the sync cycle)" "last line"
+            Expect.equal (List.last none) "last error: none" "last line"
     ]
