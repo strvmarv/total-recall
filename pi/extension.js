@@ -8,6 +8,10 @@
 //   SessionStart (inject skills/commands/SKILL.md)    session_start / session_compact -> queued, delivered
 //                                                     with the next user prompt
 //   UserPromptSubmit (pinned-directive floor)         before_agent_start -> engine `pinned-floor`
+//   SessionStart / UserPromptSubmit (live marker)     session_start, before_agent_start, tool_call,
+//                                                     turn_end -> pi/liveMarker.js (archive on only)
+//   SessionStart, matcher compact (breadcrumb)        appended to the queued text while a compaction is
+//                                                     unanswered -> pi/breadcrumb.js (archive on only)
 //
 // Both pieces ride one hidden message returned from before_agent_start. Every hook
 // degrades to "said nothing": a failure here must never delay or break a prompt.
@@ -26,6 +30,8 @@ import {
   isDisplayableNotice, runWhatsNew as realRunWhatsNew, writeDirectStamp as realWriteDirectStamp,
 } from './whatsNew.js';
 import { resolveDataDir as realResolveDataDir } from '../scripts/fetch-binary.js';
+import { archiveEnabled, createLiveMarker } from './liveMarker.js';
+import { BREADCRUMB_TEXT, noteOwed } from './breadcrumb.js';
 
 export const MCP_SERVER_NAME = 'total-recall';
 export const CONTEXT_MESSAGE_TYPE = 'total-recall-context';
@@ -105,6 +111,10 @@ export function createExtension({
   // The session files that have started and not yet shut down in this process. A fresh set by default,
   // so one extension instance (and every test) stands alone; the default export shares one per process.
   liveSessions = new Set(),
+  // Whether the transcript archive is on for a data directory (`<dataDir>/live/enabled`).
+  archiveOn = archiveEnabled,
+  // The live-session marker writer; built from the shared writer and this extension's deps by default.
+  liveMarker = createLiveMarker({ env, resolveUserServer, resolveDataDir, archiveOn }),
 }) {
   const skillPath = path.join(rootDir, 'skills', 'commands', 'SKILL.md');
   const developSkillPath = path.join(rootDir, 'skills', 'develop', 'SKILL.md');
@@ -126,9 +136,26 @@ export function createExtension({
     `\`node "${path.join(rootDir, 'bin', 'start.js')}" <args>\` (for example \`compact --run\` or \`ui\`), never a bare \`total-recall\`.`,
   ].join('\n');
 
-  const queuedText = () => {
+  // The compaction note, when the active branch owes one and the archive is on for the store the MCP
+  // tools use. The branch is read first, so a queue that owes nothing resolves no data directory. Any
+  // failure, or a followed server that cannot be followed, means no note.
+  const breadcrumb = (ctx) => {
+    try {
+      if (!noteOwed(ctx.sessionManager.getBranch(), CONTEXT_MESSAGE_TYPE)) return undefined;
+      const user = resolveUserServer ? resolveUserServer(ctx.cwd) : { skip: false, env: {} };
+      if (!user || user.skip) return undefined;
+      const dataDir = resolveDataDir({ ...env, ...user.env });
+      if (typeof dataDir !== 'string' || dataDir === '' || !archiveOn(dataDir)) return undefined;
+      return BREADCRUMB_TEXT;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const queuedText = (ctx) => {
     const text = loadSkillText();
-    return text ? `${text}\n${cliNote()}` : undefined;
+    const parts = [text ? `${text}\n${cliNote()}` : undefined, breadcrumb(ctx)].filter((t) => t !== undefined);
+    return parts.length === 0 ? undefined : parts.join('\n\n');
   };
 
   return (pi) => {
@@ -221,6 +248,16 @@ export function createExtension({
     // The session-start text, waiting for the next user prompt to carry it.
     let pending;
 
+    // The live marker, for the user's session only. update() is synchronous and guarded itself; the
+    // try here also covers a stale ctx (hookable reads the session manager) and a broken stand-in.
+    const updateMarker = (ctx, opts) => {
+      try {
+        if (hookable(ctx)) liveMarker.update(ctx, opts);
+      } catch {
+        // Nothing here may throw into pi.
+      }
+    };
+
     // pi shuts a session down before it builds its replacement (/new, /resume, /fork, /reload), so a
     // session is a child only while its parent is between its own session_start and this event. The file
     // recorded at session_start is removed, not one read from a ctx that may be stale by now.
@@ -237,9 +274,11 @@ export function createExtension({
       noteSessionStart(ctx);
       pending = undefined;
       if (!hookable(ctx)) return undefined;
+      // Every reason: /new, /resume and /fork name a new session (its file may not exist yet).
+      updateMarker(ctx, { removeWhenNoFile: true, prune: true });
       // A reload rebuilds this instance (the queue is lost) but keeps the transcript: skip only when
       // the earlier message is still in context.
-      if (!(event.reason === 'reload' && deliveredInContext(ctx))) pending = queuedText();
+      if (!(event.reason === 'reload' && deliveredInContext(ctx))) pending = queuedText(ctx);
       showNotice(event, ctx);
       return undefined;
     });
@@ -247,20 +286,29 @@ export function createExtension({
     // /tree can move the active branch to a point before the instructions were delivered (or past a
     // compaction that dropped them) without emitting session_start or session_compact.
     pi.on('session_tree', (_event, ctx) => {
-      if (!hookable(ctx) || deliveredInContext(ctx)) return undefined;
-      pending = queuedText();
+      if (!hookable(ctx)) return undefined;
+      // A branch that holds the context message is owed nothing, not even a note an earlier
+      // session_compact queued for another branch.
+      if (deliveredInContext(ctx)) {
+        pending = undefined;
+        return undefined;
+      }
+      pending = queuedText(ctx);
       return undefined;
     });
 
-    // After a compaction the injected text is gone from the transcript.
+    // After a compaction the injected text is gone from the transcript. A failed or cancelled compaction
+    // fires no session_compact, so it queues nothing and owes no note.
     pi.on('session_compact', (_event, ctx) => {
       if (!hookable(ctx)) return undefined;
-      pending = queuedText();
+      pending = queuedText(ctx);
       return undefined;
     });
 
     pi.on('before_agent_start', async (event, ctx) => {
       if (event.messageType !== 'user' || !hookable(ctx)) return undefined;
+      // Before the first await. A new session's file appears only once its first message is persisted.
+      updateMarker(ctx, { removeWhenNoFile: true });
       // Take the queue synchronously, before the first await: concurrent prompts deliver it once.
       const queued = pending;
       pending = undefined;
@@ -285,6 +333,19 @@ export function createExtension({
       const parts = [queued, floor].filter((t) => typeof t === 'string' && t !== '');
       if (parts.length === 0) return undefined;
       return { message: { customType: CONTEXT_MESSAGE_TYPE, content: parts.join('\n\n'), display: false } };
+    });
+
+    // pi runs tool_call after the assistant message that makes the call is persisted (so the session file
+    // exists) and before the tool runs: the marker is there for the first transcript tool call of a new
+    // session. turn_end keeps it current. Neither blocks or changes anything.
+    pi.on('tool_call', (_event, ctx) => {
+      updateMarker(ctx, {});
+      return undefined;
+    });
+
+    pi.on('turn_end', (_event, ctx) => {
+      updateMarker(ctx, {});
+      return undefined;
     });
   };
 }

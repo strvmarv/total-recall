@@ -13,8 +13,9 @@ namespace TotalRecall.Infrastructure.Transcripts;
 /// <summary>
 /// The current session as a search sees it (spec 2026-11-24, section 4). <paramref name="Kind"/> is <c>marker</c>,
 /// <c>guessed</c> or <c>none</c>; <paramref name="Ref"/> is <c>&lt;host&gt;:&lt;host_session_id&gt;</c> (null for
-/// <c>none</c>); <paramref name="ProjectKey"/> is the key the archive stored for the session (null when unknown).
-/// Only a <c>marker</c> changes the search's scope defaults.
+/// <c>none</c>); <paramref name="ProjectKey"/> is the current project: for a <c>marker</c> the key the archive stored for
+/// the session, otherwise the working directory's key under pi (spec 2026-11-27, section 5), null when unknown. A set
+/// key changes the project defaults whatever the kind; only a <c>marker</c> changes the session default.
 /// </summary>
 public sealed record CurrentSessionInfo(string Kind, string? Ref, string? ProjectKey);
 
@@ -399,11 +400,12 @@ public sealed class TranscriptSearchService
 
     /// <summary>
     /// The effective scope (spec section 5, and 2026-11-24 section 4): an explicit scope wins; otherwise a session
-    /// argument means session, a project argument project, and with neither a <c>marker</c> current session with a known
-    /// project means that project (with a note), else all. <c>scope=project</c> with no project is the marker's project,
-    /// else all with a note; <c>scope=session</c> with no session is the marker's session, else an argument error;
-    /// <c>scope=all</c> ignores the project (and the session); a session scope ignores the project (the named session
-    /// decides it). A guessed or absent current session never chooses anything.
+    /// argument means session, a project argument project, and with neither a known current project (the marker's, or
+    /// the working directory's under pi, 2026-11-27 section 5) means that project (with a note), else all.
+    /// <c>scope=project</c> with no project is the current project, else all with a note; <c>scope=session</c> with no
+    /// session is the marker's session, else an argument error; <c>scope=all</c> ignores the project (and the session); a
+    /// session scope ignores the project (the named session decides it). A guessed or absent current session never
+    /// chooses the session.
     /// </summary>
     private static ScopePlan Plan(TranscriptSearchRequest r)
     {
@@ -413,7 +415,7 @@ public sealed class TranscriptSearchService
         (string Host, string Id)? named = session is null ? null : SplitSession(session);
 
         var marker = r.Current is { Kind: "marker" } m ? m : null;
-        var markerProject = string.IsNullOrWhiteSpace(marker?.ProjectKey) ? null : marker!.ProjectKey;
+        var currentProject = string.IsNullOrWhiteSpace(r.Current?.ProjectKey) ? null : r.Current!.ProjectKey;
         (string Host, string Id)? markerSession = null;
         if (marker is { Ref: { } markerRef } && !string.IsNullOrWhiteSpace(markerRef))
         {
@@ -432,8 +434,8 @@ public sealed class TranscriptSearchService
         {
             if (named is not null) scope = "session";
             else if (project is not null) scope = "project";
-            else if (markerProject is not null)
-                return new ScopePlan("project", $"defaulted to the current project ({markerProject})", null, markerProject);
+            else if (currentProject is not null)
+                return new ScopePlan("project", $"defaulted to the current project ({currentProject})", null, currentProject);
             else scope = "all";
         }
 
@@ -449,8 +451,8 @@ public sealed class TranscriptSearchService
             case "project":
                 if (project is not null)
                     return new ScopePlan("project", null, null, project);
-                if (markerProject is not null)
-                    return new ScopePlan("project", null, null, markerProject);
+                if (currentProject is not null)
+                    return new ScopePlan("project", null, null, currentProject);
                 return new ScopePlan("all", "scope project was asked without a project argument (the current project could not be determined), so every project was searched", null, null);
             default: // "all"
                 return new ScopePlan("all", null, null, null);

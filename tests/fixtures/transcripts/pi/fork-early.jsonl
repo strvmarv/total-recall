@@ -1,0 +1,5 @@
+{"type":"session","version":3,"id":"{{ID}}","timestamp":"{{T+1000}}","cwd":"{{CWD}}","parentSession":"{{PARENT}}"}
+{"type":"model_change","id":"p0000001","parentId":null,"timestamp":"{{T+1}}","provider":"fixture","modelId":"fixture-model"}
+{"type":"thinking_level_change","id":"p0000001b","parentId":"p0000001","timestamp":"{{T+1}}","thinkingLevel":"medium"}
+{"type":"message","id":"g0000002","parentId":"p0000001b","timestamp":"{{T+1001}}","message":{"role":"user","content":"Start over: sketch the colour tokens for a high-contrast theme first. zqpforkearly","timestamp":1767226601000}}
+{"type":"message","id":"g0000003","parentId":"g0000002","timestamp":"{{T+1002}}","message":{"role":"assistant","content":[{"type":"text","text":"Here are foreground, background and accent tokens with a contrast ratio above seven."}],"api":"fixture-api","provider":"fixture","model":"fixture-model","stopReason":"stop","timestamp":1767226602000}}

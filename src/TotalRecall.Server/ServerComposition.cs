@@ -160,6 +160,7 @@ public static class ServerComposition
         Infrastructure.Eval.SessionConfigSnapshot? configSnapshot = null,
         Infrastructure.WhatsNew.WhatsNewService? whatsNew = null,
         Infrastructure.Transcripts.IArchivePass? archivePass = null,
+        Infrastructure.Transcripts.CurrentHost? currentHost = null,
         Func<Core.SyncReport.Block>? gitSyncStatus = null)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -215,7 +216,7 @@ public static class ServerComposition
         registry.Register(new KbResolveHandler(store));
 
         // ---- Session (4) ----
-        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, syncService, whatsNew, archivePass: archivePass));
+        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, syncService, whatsNew, archivePass: archivePass, currentHost: currentHost));
         registry.Register(new SessionEndHandler(sessionLifecycle, store, compactionLogWriter, syncService: syncService, hotMaxContentChars: hotMaxChars, configSnapshot: configSnapshot));
         registry.Register(new SessionContextHandler(store));
         registry.Register(new SessionRefreshHandler(sessionLifecycle));
@@ -662,6 +663,7 @@ public static class ServerComposition
             // before BuildRegistry (which stays pure), and only session_start starts it.
             var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());
             var archivePass = BuildArchivePass(cfg, resolvedDbPath, storageMode, reindexProgress, transcriptSentinel.IsEnabled, archivePassOptions);
+            var currentHost = NewCurrentHost();
 
             var registry = BuildRegistry(
                 store, vec, embedder, hybrid,
@@ -677,6 +679,7 @@ public static class ServerComposition
                 configSnapshot: configSnapshot,
                 whatsNew: BuildWhatsNew(),
                 archivePass: archivePass,
+                currentHost: currentHost,
                 gitSyncStatus: gitSyncStatus);
 
             registry.Register(new UsageStatusHandler(usageQuery));
@@ -698,7 +701,7 @@ public static class ServerComposition
             // The transcript archive tools (the sentinel and the pass are built before BuildRegistry, above), with the
             // one sync-on-read they share (built lazily: nothing is read until a transcript tool is called).
             var transcriptEmbedder = archivePassOptions?.Sync?.Embedder ?? embedder;
-            var transcriptSync = BuildTranscriptSync(resolvedDbPath, archivePassOptions);
+            var transcriptSync = BuildTranscriptSync(resolvedDbPath, archivePassOptions, currentHost);
             registry.Register(new TranscriptSearchHandler(
                 transcriptSentinel.IsEnabled,
                 new Infrastructure.Transcripts.TranscriptSearchService(
@@ -742,13 +745,24 @@ public static class ServerComposition
     /// real ancestors, data directory and host adapters).
     /// </summary>
     private static Infrastructure.Transcripts.TranscriptSyncService BuildTranscriptSync(
-        string resolvedDbPath, Infrastructure.Transcripts.ArchivePassOptions? options) =>
-        new(() =>
+        string resolvedDbPath, Infrastructure.Transcripts.ArchivePassOptions? options,
+        Infrastructure.Transcripts.CurrentHost currentHost)
+    {
+        var sync = options?.Sync ?? new Infrastructure.Transcripts.TranscriptSyncOptions();
+        return new(() =>
             {
                 var settings = ConfigLoader.LoadTranscriptsSettings();
                 return new Infrastructure.Transcripts.SyncContext(TranscriptLocationFor(settings, resolvedDbPath), settings);
             },
-            options?.Sync);
+            sync with { Host = sync.Host ?? currentHost.Get });
+    }
+
+    /// <summary>
+    /// The host the transcript tools see (spec 2026-11-27, call 7): <c>TOTAL_RECALL_HOST</c> until <c>session_start</c>
+    /// records it. One per composition, shared by the <c>session_start</c> handler and the sync.
+    /// </summary>
+    private static Infrastructure.Transcripts.CurrentHost NewCurrentHost() =>
+        new(() => Environment.GetEnvironmentVariable("TOTAL_RECALL_HOST"));
 
     /// <summary>
     /// The embed plan of a <c>transcript_search</c> sync, built per call: the search's embedder, the
@@ -1109,6 +1123,7 @@ public static class ServerComposition
             // Opt-in transcript archive (see OpenSqlite): the sentinel and the pass come before BuildRegistry.
             var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());
             var archivePass = BuildArchivePass(cfg, resolvedDbPath, storageMode, reindexProgress, transcriptSentinel.IsEnabled, archivePassOptions);
+            var currentHost = NewCurrentHost();
 
             var registry = BuildRegistry(
                 routingStore, vec, embedder, hybrid,
@@ -1126,7 +1141,8 @@ public static class ServerComposition
                 querySource: querySource,
                 configSnapshot: configSnapshot,
                 whatsNew: BuildWhatsNew(),
-                archivePass: archivePass);
+                archivePass: archivePass,
+                currentHost: currentHost);
 
             registry.Register(new UsageStatusHandler(usageQuery));
 
@@ -1146,7 +1162,7 @@ public static class ServerComposition
             // The transcript archive tools (the sentinel and the pass are built before BuildRegistry, above), with the
             // one sync-on-read they share (built lazily: nothing is read until a transcript tool is called).
             var transcriptEmbedder = archivePassOptions?.Sync?.Embedder ?? embedder;
-            var transcriptSync = BuildTranscriptSync(resolvedDbPath, archivePassOptions);
+            var transcriptSync = BuildTranscriptSync(resolvedDbPath, archivePassOptions, currentHost);
             registry.Register(new TranscriptSearchHandler(
                 transcriptSentinel.IsEnabled,
                 new Infrastructure.Transcripts.TranscriptSearchService(

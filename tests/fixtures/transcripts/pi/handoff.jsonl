@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"{{ID}}","timestamp":"{{T+1000}}","cwd":"{{CWD}}","parentSession":"{{PARENT}}"}
+{"type":"model_change","id":"n0000001","parentId":null,"timestamp":"{{T+1000}}","provider":"fixture","modelId":"fixture-model"}
+{"type":"message","id":"n0000002","parentId":"n0000001","timestamp":"{{T+1001}}","message":{"role":"user","content":"Continue the release checklist from the previous session: tag, publish and announce. zqphandoff","timestamp":1767226601000}}
+{"type":"message","id":"n0000003","parentId":"n0000002","timestamp":"{{T+1002}}","message":{"role":"assistant","content":[{"type":"text","text":"Starting with the tag; the checklist has three steps left."}],"api":"fixture-api","provider":"fixture","model":"fixture-model","stopReason":"stop","timestamp":1767226602000}}

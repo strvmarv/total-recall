@@ -4,7 +4,10 @@
 // the current session; without a marker it guesses from the real Claude Code directory and could ingest a live
 // session into a test's archive. Source scan: in every Server test file that builds a composition and names a transcript
 // tool, each composition call must pass HermeticSync.Options (or an ArchivePassOptions carrying its own Sync). The Part 5 acceptance tests
-// (TranscriptSyncAcceptanceTests.cs) use real seams on purpose and are exempt; this file is excluded (it names both).
+// (TranscriptSyncAcceptanceTests.cs) and the pi acceptance tests (PiTranscriptAcceptanceTests.cs) use real seams on
+// purpose and are exempt; this file is excluded (it names both).
+// A second scan, over every test project: a file that sets CLAUDE_CONFIG_DIR also sets PI_CODING_AGENT_DIR and
+// PI_CODING_AGENT_SESSION_DIR, so no test reads the developer's real pi sessions.
 
 namespace TotalRecall.Server.Tests;
 
@@ -18,7 +21,8 @@ using Xunit;
 public sealed class TranscriptToolHermeticGuardTests
 {
     private const string OwnFile = "TranscriptToolHermeticGuardTests.cs";
-    private const string Exempt = "TranscriptSyncAcceptanceTests.cs";
+    /// <summary>Acceptance tests that pass real sync seams (a fake ancestor chain and fixture adapters) on purpose.</summary>
+    private static readonly string[] Exempt = { "TranscriptSyncAcceptanceTests.cs", "PiTranscriptAcceptanceTests.cs" };
 
     private static readonly string[] CompositionCalls =
     {
@@ -46,7 +50,7 @@ public sealed class TranscriptToolHermeticGuardTests
         var sep = Path.DirectorySeparatorChar;
         var files = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(sep + "bin" + sep, StringComparison.Ordinal) && !f.Contains(sep + "obj" + sep, StringComparison.Ordinal))
-            .Where(f => Path.GetFileName(f) is not OwnFile and not Exempt)
+            .Where(f => Path.GetFileName(f) != OwnFile && !Exempt.Contains(Path.GetFileName(f)))
             .ToArray();
 
         var callers = files
@@ -68,6 +72,54 @@ public sealed class TranscriptToolHermeticGuardTests
         Assert.True(offenders.Length == 0,
             "these composition calls in files that call a transcript tool pass no hermetic sync: " + string.Join("; ", offenders));
     }
+
+    /// <summary>The test files that redirect Claude Code's directory today (each must redirect pi's too).</summary>
+    private static readonly string[] KnownClaudeDirSetters =
+    {
+        "SessionStartArchivePassTests.cs", "SessionStartArchiveSpeedTests.cs", "TranscriptReadAcceptanceTests.cs",
+        "TranscriptSearchSessionStartAcceptanceTests.cs", "TranscriptSyncAcceptanceTests.cs", "TranscriptSyncHandlerTests.cs",
+    };
+
+    [Fact]
+    public void TestFiles_SettingClaudeConfigDir_AlsoSetPiAgentDirs()
+    {
+        // With pi registered, a test that isolates Claude Code's directory but not pi's would read the developer's real
+        // pi sessions. Every test project is scanned, not only this one.
+        var root = Path.GetDirectoryName(TestsDir())!;
+        var sep = Path.DirectorySeparatorChar;
+        var files = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(sep + "bin" + sep, StringComparison.Ordinal) && !f.Contains(sep + "obj" + sep, StringComparison.Ordinal))
+            .Where(f => Path.GetFileName(f) != OwnFile)
+            .Select(f => (Name: Path.GetFileName(f), Text: File.ReadAllText(f)))
+            .ToArray();
+
+        var setters = files.Where(f => SetsClaudeConfigDir(f.Text)).Select(f => f.Name).ToArray();
+        foreach (var known in KnownClaudeDirSetters)
+            Assert.Contains(known, setters);
+
+        var offenders = files.Where(f => MissesPiDirs(f.Text)).Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        Assert.True(offenders.Length == 0,
+            "these test files set CLAUDE_CONFIG_DIR without PI_CODING_AGENT_DIR and PI_CODING_AGENT_SESSION_DIR: " +
+            string.Join("; ", offenders));
+    }
+
+    [Fact]
+    public void TestFiles_Scan_FindsAnOffender()
+    {
+        const string claudeOnly = "Set(\"CLAUDE_CONFIG_DIR\", _home.Root);\n";
+        Assert.True(MissesPiDirs(claudeOnly));
+        Assert.True(MissesPiDirs(claudeOnly + "Set(\"PI_CODING_AGENT_DIR\", a);\n"));
+        Assert.True(MissesPiDirs(claudeOnly + "Set(\"PI_CODING_AGENT_SESSION_DIR\", b);\n"));
+        Assert.False(MissesPiDirs(claudeOnly + "Set(\"PI_CODING_AGENT_DIR\", a);\nSet(\"PI_CODING_AGENT_SESSION_DIR\", b);\n"));
+        Assert.False(MissesPiDirs("// a comment naming CLAUDE_CONFIG_DIR without quotes\n"));
+    }
+
+    private static bool SetsClaudeConfigDir(string text) => text.Contains("\"CLAUDE_CONFIG_DIR\"", StringComparison.Ordinal);
+
+    private static bool MissesPiDirs(string text) =>
+        SetsClaudeConfigDir(text)
+        && !(text.Contains("\"PI_CODING_AGENT_DIR\"", StringComparison.Ordinal)
+             && text.Contains("\"PI_CODING_AGENT_SESSION_DIR\"", StringComparison.Ordinal));
 
     [Fact]
     public void UnguardedCalls_FindsAnUnguardedCallInAGuardedFile()

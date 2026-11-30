@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
+using static TotalRecall.Infrastructure.Transcripts.TranscriptFileIo;
 
 namespace TotalRecall.Infrastructure.Transcripts;
 
@@ -18,11 +19,6 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
     public const int HeadLines = 200;
 
     private const string Extension = ".jsonl";
-    private const int MaxIdLength = 128;
-
-    private const int MaxJsonDepth = 64;
-
-    private static readonly JsonDocumentOptions LineOptions = new() { MaxDepth = MaxJsonDepth };
 
     private readonly int _maxLineBytes;
 
@@ -44,6 +40,19 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
     public string Host => HostName;
 
     public string Root { get; }
+
+    public int SessionPathDepth => 2;
+
+    /// <summary>The folder is the encoded cwd, so a head with no cwd still has a project.</summary>
+    public bool UsesProjectFolderFallback => true;
+
+    public bool IsValidSessionId(string id) => TranscriptSessionId.IsValid(id);
+
+    public bool IsSessionFileName(string fileName, string id) =>
+        string.Equals(fileName, id + Extension, StringComparison.Ordinal);
+
+    /// <summary>Claude Code's files carry no parent link: its session kind keeps its own rule.</summary>
+    public bool? IsChild(SessionHead head) => null;
 
     /// <summary>
     /// <c>&lt;dir&gt;/projects</c> when <paramref name="claudeConfigDir"/> is non-empty after trimming, else
@@ -75,7 +84,7 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
                 if (IsLink(file) || (file.Attributes & FileAttributes.Directory) != 0) continue;
 
                 var id = file.Name[..^Extension.Length];
-                if (!IsValidId(id))
+                if (!TranscriptSessionId.IsValid(id))
                 {
                     skipped++;
                     continue;
@@ -125,73 +134,10 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
         return new SessionHead(cwd, entrypoint, first, fingerprint);
     }
 
-    public bool IsLineStart(SessionSource source, long offset)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        if (offset == 0) return true;
-        if (offset < 0 || IsEmpty(source)) return false;
-        try
-        {
-            using var fs = OpenRead(source.Path);
-            if (offset > fs.Length) return false;
-            fs.Seek(offset - 1, SeekOrigin.Begin);
-            return fs.ReadByte() == 0x0A;
-        }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-    }
+    public bool IsLineStart(SessionSource source, long offset) => TranscriptLineRecords.IsLineStart(source, offset);
 
-    public IEnumerable<TranscriptRecord> ReadRecords(SessionSource source, long startOffset, ReadStats stats, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(stats);
-        return ReadRecordsCore(source, startOffset, stats, ct);
-    }
-
-    private IEnumerable<TranscriptRecord> ReadRecordsCore(SessionSource source, long startOffset, ReadStats stats, CancellationToken ct)
-    {
-        if (IsEmpty(source)) yield break;
-        using var fs = OpenRead(source.Path);
-        foreach (var line in JsonlLineReader.Read(fs, startOffset, _maxLineBytes, ct))
-        {
-            if (line.TooLong)
-            {
-                stats.SkippedLines++;
-                continue;
-            }
-            if (IsBlank(line.Bytes.Span)) continue;       // not a record and not a bad line: not counted
-
-            var records = ParseLine(line);
-            if (records is null)
-            {
-                stats.SkippedLines++;
-                continue;
-            }
-            foreach (var record in records) yield return record;
-        }
-    }
-
-    /// <summary>The records of one line, or null when the line cannot be read (it is then counted by the caller).</summary>
-    private static IReadOnlyList<TranscriptRecord>? ParseLine(JsonlLine line)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(line.Bytes, LineOptions);
-            return ClaudeRecordMapper.Map(doc.RootElement, line.Start, line.End);
-        }
-        catch (JsonException) { return null; }               // not JSON, invalid UTF-8, nested deeper than the limit
-        catch (InvalidOperationException) { return null; }   // not a record, or a string that does not decode
-    }
-
-    /// <summary>Empty, or only the ASCII white space a line can carry (a CR from CRLF, indentation).</summary>
-    private static bool IsBlank(ReadOnlySpan<byte> bytes)
-    {
-        foreach (var b in bytes)
-        {
-            if (b is not (0x20 or 0x09 or 0x0D or 0x0B or 0x0C)) return false;
-        }
-        return true;
-    }
+    public IEnumerable<TranscriptRecord> ReadRecords(SessionSource source, long startOffset, ReadStats stats, CancellationToken ct) =>
+        TranscriptLineRecords.Read(source, startOffset, _maxLineBytes, stats, ClaudeRecordMapper.Map, ct);
 
     private static void ReadHeadFields(ReadOnlyMemory<byte> bytes, ref string? cwd, ref string? entrypoint, ref DateTimeOffset? first)
     {
@@ -214,39 +160,6 @@ public sealed class ClaudeCodeAdapter : ITranscriptAdapter
     private static string? StringProperty(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    /// <summary>
-    /// A source of size 0 has no complete line, so it is answered without opening it. This is what keeps a FIFO or a
-    /// device node named <c>&lt;id&gt;.jsonl</c> from hanging the backup: .NET cannot tell the file type, but such a
-    /// file always stats with size 0, and opening one without a writer blocks in open(2). An empty regular file gives
-    /// the same answers as before.
-    /// </summary>
-    private static bool IsEmpty(SessionSource source) => source.Size <= 0;
+    private static bool IsEmpty(SessionSource source) => TranscriptLineRecords.IsEmpty(source);
 
-    private static FileStream OpenRead(string path) =>
-        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
-
-    private static bool IsLink(FileSystemInfo info) =>
-        info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0;
-
-    /// <summary>A character loop, not a regex: <c>$</c> would accept a trailing newline.</summary>
-    internal static bool IsValidId(string id)
-    {
-        if (id.Length is < 1 or > MaxIdLength) return false;
-        foreach (var c in id)
-        {
-            var ok = c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or '_' or '-';
-            if (!ok) return false;
-        }
-        return true;
-    }
-
-    private static IEnumerable<T> SafeList<T>(Func<IEnumerable<T>> list)
-    {
-        try
-        {
-            return new List<T>(list());
-        }
-        catch (IOException) { return Array.Empty<T>(); }
-        catch (UnauthorizedAccessException) { return Array.Empty<T>(); }
-    }
 }

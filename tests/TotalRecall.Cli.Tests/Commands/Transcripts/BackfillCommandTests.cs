@@ -16,6 +16,7 @@ public sealed class BackfillCommandTests : IDisposable
 {
     private readonly TranscriptsHarness _h = new();
     private readonly ClaudeFixtureHome _home = new();
+    private readonly PiFixtureHome _pi = new();
     private readonly List<string> _factoryCalls = [];
 
     public BackfillCommandTests() => _h.Interactive = false; // backfill needs no terminal
@@ -24,6 +25,7 @@ public sealed class BackfillCommandTests : IDisposable
     {
         _h.Dispose();
         _home.Dispose();
+        _pi.Dispose();
     }
 
     private string Cwd => Path.Combine(_home.Root, "work", "proj"); // never created: key "proj"
@@ -36,14 +38,42 @@ public sealed class BackfillCommandTests : IDisposable
         _h.CreateArchive();
     }
 
-    /// <summary>A factory that records its calls and hands back <paramref name="adapter"/> (default: the real adapter over the fixture tree).</summary>
-    private Func<string, ITranscriptAdapter> Factory(ITranscriptAdapter? adapter = null) => host =>
+    /// <summary>A pi sessions directory that does not exist: pi is not detected unless a test asks for its fixtures.</summary>
+    private string MissingPi => Path.Combine(_home.Root, "no-pi-sessions");
+
+    /// <summary>
+    /// A host-aware factory that records its calls: <c>claude-code</c> gets <paramref name="adapter"/> (default: the
+    /// real adapter over the Claude fixture tree), <c>pi</c> gets <paramref name="pi"/> (default: a pi adapter over a
+    /// directory that does not exist).
+    /// </summary>
+    private Func<string, ITranscriptAdapter> Factory(ITranscriptAdapter? adapter = null, ITranscriptAdapter? pi = null) => host =>
     {
         _factoryCalls.Add(host);
-        return adapter ?? new ClaudeCodeAdapter(_home.ProjectsDir);
+        return host == BackfillCommand.Pi
+            ? pi ?? new PiAdapter(MissingPi, 2)
+            : adapter ?? new ClaudeCodeAdapter(_home.ProjectsDir);
     };
 
-    private Func<string, ITranscriptAdapter> ThrowingFactory() => Factory(new ThrowingAdapter());
+    /// <summary>Both hosts get their real adapters over the fixture trees.</summary>
+    private Func<string, ITranscriptAdapter> BothHosts() => Factory(pi: new PiAdapter(_pi.SessionsDir, 2));
+
+    private Func<string, ITranscriptAdapter> ThrowingFactory() => Factory(new ThrowingAdapter(), new ThrowingAdapter());
+
+    private string PiCwd(string name) => Path.Combine(_pi.Root, "work", name); // never created: key <name>
+
+    private void PlacePi(params string[] fixtures)
+    {
+        foreach (var fixture in fixtures)
+            _pi.Place(fixture, PiCwd(fixture), "pi-" + fixture);
+    }
+
+    private static int Occurrences(string text, string part)
+    {
+        var n = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal))
+            n++;
+        return n;
+    }
 
     private int Backfill(Func<string, ITranscriptAdapter> factory, CancellationToken ct = default, params string[] args) =>
         _h.Run(h => h.Backfill(factory, ct), args);
@@ -122,15 +152,16 @@ public sealed class BackfillCommandTests : IDisposable
     // ---- arguments -------------------------------------------------------------------------------------------------
 
     [Fact]
-    public void UnknownHost_Exit2()
+    public void Backfill_UnknownHost_UsageErrorNamesBothHosts()
     {
         EnableArchive();
 
-        var code = Backfill(ThrowingFactory(), default, "--host", "pi");
+        var code = Backfill(ThrowingFactory(), default, "--host", "cursor");
 
         Assert.Equal(2, code);
         Assert.Empty(_factoryCalls);
-        Assert.Contains("Usage: total-recall transcripts backfill [--host claude-code] [--no-embed]", _h.Err.ToString());
+        Assert.Contains("unknown host 'cursor'; the hosts are claude-code and pi", _h.Err.ToString());
+        Assert.Contains("Usage: total-recall transcripts backfill [--host claude-code|pi] [--no-embed]", _h.Err.ToString());
     }
 
     [Fact]
@@ -562,6 +593,165 @@ public sealed class BackfillCommandTests : IDisposable
         Assert.Contains("wait for embedding: embedding failed: the disk went away", _h.Out.ToString());
     }
 
+    // ---- every host ------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void Backfill_NoHost_ArchivesEveryDetectedHost_OneReportEach()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        _home.Place("compaction", Cwd);
+        PlacePi("compaction", "error", "fork-parent");
+
+        var code = Backfill(BothHosts());
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        Assert.Contains("backfill claude-code: 2 sessions seen", output);
+        Assert.Contains("backfill pi: 3 sessions seen", output);
+        Assert.True(output.IndexOf("backfill claude-code:", StringComparison.Ordinal) < output.IndexOf("backfill pi:", StringComparison.Ordinal));
+        Assert.Equal(["claude-code", "pi"], _factoryCalls);
+        Assert.Equal(2, _h.Scalar("SELECT count(*) FROM tx_session WHERE host = 'claude-code'"));
+        Assert.Equal(3, _h.Scalar("SELECT count(*) FROM tx_session WHERE host = 'pi'"));
+    }
+
+    [Fact]
+    public void Backfill_NoHost_EachFixtureUnderItsOwnReportOnly()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        PlacePi("compaction", "error", "fork-parent");
+
+        var code = Backfill(BothHosts());
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString().Replace("\r", "");
+        Assert.Equal(1, Occurrences(output, "backfill claude-code:"));
+        Assert.Equal(1, Occurrences(output, "backfill pi:"));
+        Assert.Contains("backfill claude-code: 1 sessions seen\n  new 1, updated 0, unchanged 0,", output);
+        Assert.Contains("backfill pi: 3 sessions seen\n  new 3, updated 0, unchanged 0,", output);
+    }
+
+    [Fact]
+    public void Backfill_HostPi_OnlyPi()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        PlacePi("compaction", "error");
+
+        var code = Backfill(BothHosts(), default, "--host", "pi");
+
+        Assert.Equal(0, code);
+        Assert.Equal(["pi"], _factoryCalls);
+        var output = _h.Out.ToString();
+        Assert.Contains("backfill pi: 2 sessions seen", output);
+        Assert.DoesNotContain("claude-code", output);
+        Assert.DoesNotContain("Claude Code", output);
+        Assert.Equal(0, _h.Scalar("SELECT count(*) FROM tx_session WHERE host = 'claude-code'"));
+        Assert.Equal(2, _h.Scalar("SELECT count(*) FROM tx_session WHERE host = 'pi'"));
+    }
+
+    [Fact]
+    public void Backfill_HostClaudeCode_OnlyClaude()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        PlacePi("compaction", "error");
+
+        var code = Backfill(BothHosts(), default, "--host", "claude-code");
+
+        Assert.Equal(0, code);
+        Assert.Equal(["claude-code"], _factoryCalls);
+        var output = _h.Out.ToString();
+        Assert.Contains("backfill claude-code: 1 sessions seen", output);
+        Assert.DoesNotContain("backfill pi", output);
+        Assert.DoesNotContain("no pi sessions", output);
+        Assert.Equal(0, _h.Scalar("SELECT count(*) FROM tx_session WHERE host = 'pi'"));
+    }
+
+    [Fact]
+    public void Backfill_HostWithNoSessions_SaysSoForThatHost()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+
+        var code = Backfill();
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        Assert.Contains("backfill claude-code: 1 sessions seen", output);
+        Assert.Contains($"no pi sessions found at {MissingPi}", output);
+        Assert.DoesNotContain("no Claude Code sessions found", output);
+        Assert.DoesNotContain("backfill pi", output);
+    }
+
+    [Fact]
+    public void Backfill_HostNotLocated_SaysSoWithoutALocation()
+    {
+        EnableArchive();
+
+        var code = Backfill(Factory(pi: new PiAdapter("", 2)), default, "--host", "pi");
+
+        Assert.Equal(0, code);
+        Assert.Contains("no pi sessions found" + Environment.NewLine, _h.Out.ToString());
+        Assert.DoesNotContain("found at", _h.Out.ToString());
+    }
+
+    [Fact]
+    public void Backfill_EmbedStepRunsOnceAfterBothHosts()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        PlacePi("compaction");
+
+        var code = Backfill(BothHosts());
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        var chunks = ChunkCount;
+        Assert.True(_h.Scalar("SELECT count(*) FROM tx_chunk c JOIN tx_session s ON s.id = c.session_id WHERE s.host = 'pi'") > 0);
+        Assert.Equal(chunks, Embedded);
+        var summary = $"  embedded {chunks} chunks";
+        Assert.Equal(1, Occurrences(output, summary));
+        Assert.Equal(1, Occurrences(output, " of " + chunks + " (")); // one progress line: one worker run
+        Assert.True(output.IndexOf("  embedded ", StringComparison.Ordinal) > output.IndexOf("backfill pi:", StringComparison.Ordinal));
+        Assert.Single(_h.Inspections);
+        Assert.Equal(1, _h.Embedder.Disposed);
+    }
+
+    [Fact]
+    public void Backfill_FailedFileInOneHost_OtherHostStillRuns_Exit1()
+    {
+        EnableArchive();
+        var bad = _home.Place("decision", Cwd);
+        PlacePi("compaction");
+        var adapter = new HookAdapter(new ClaudeCodeAdapter(_home.ProjectsDir),
+            s => { if (s.HostSessionId == bad.Id) throw new IOException("disk error"); }, everyTime: true);
+
+        var code = WithSilentStderr(() => Backfill(Factory(adapter, new PiAdapter(_pi.SessionsDir, 2))));
+
+        Assert.Equal(1, code);
+        Assert.Contains("backfill pi: 1 sessions seen", _h.Out.ToString());
+        Assert.Equal(1, _h.Scalar("SELECT count(*) FROM tx_session WHERE host = 'pi'"));
+    }
+
+    [Fact]
+    public void Backfill_Cancelled_StopsBeforeTheNextHost()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        PlacePi("compaction");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var code = Backfill(BothHosts(), cts.Token);
+
+        Assert.Equal(0, code);
+        Assert.Equal(["claude-code"], _factoryCalls);
+        Assert.Contains("  interrupted: the remaining sessions were not processed", _h.Out.ToString());
+        Assert.DoesNotContain("backfill pi", _h.Out.ToString());
+    }
+
     [Fact]
     public void TheCommand_IsInTheTranscriptsGroup_AndVisible()
     {
@@ -580,6 +770,11 @@ public sealed class BackfillCommandTests : IDisposable
 
         public string Host => throw Boom();
         public string Root => throw Boom();
+        public int SessionPathDepth => throw Boom();
+        public bool UsesProjectFolderFallback => throw Boom();
+        public bool IsValidSessionId(string id) => throw Boom();
+        public bool IsSessionFileName(string fileName, string id) => throw Boom();
+        public bool? IsChild(SessionHead head) => throw Boom();
         public bool Detect() => throw Boom();
         public SessionEnumeration EnumerateSessions() => throw Boom();
         public SessionHead ReadHead(SessionSource source) => throw Boom();

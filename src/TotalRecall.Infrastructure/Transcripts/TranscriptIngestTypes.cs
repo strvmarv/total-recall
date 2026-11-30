@@ -94,3 +94,6 @@ public sealed record IngestOutcome(
 
 /// <summary>The sessions and chunks of one project key and session kind, for <c>transcripts status</c>.</summary>
 public sealed record ProjectKindCount(string ProjectKey, string Kind, long Sessions, long Chunks);
+
+/// <summary>The sessions and chunks of one host, for <c>transcripts status</c>.</summary>
+public sealed record HostCount(string Host, long Sessions, long Chunks);

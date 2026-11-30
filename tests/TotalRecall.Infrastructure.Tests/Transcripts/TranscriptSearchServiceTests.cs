@@ -256,7 +256,7 @@ public sealed class TranscriptSearchServiceTests : IDisposable
     private static CurrentSessionInfo Marker(string? projectKey = "owner/repo", string @ref = "claude-code:sess-1") =>
         new("marker", @ref, projectKey);
 
-    private static CurrentSessionInfo Guessed() => new("guessed", "claude-code:sess-1", "owner/repo");
+    private static CurrentSessionInfo Guessed() => new("guessed", "claude-code:sess-1", null);
 
     [Fact]
     public void Plan_NoScopeNothingGiven_Marker_DefaultsToCurrentProject_WithNote()
@@ -285,7 +285,7 @@ public sealed class TranscriptSearchServiceTests : IDisposable
     public void Plan_ScopeProjectNoProject_NoMarker_AllWithNewNote(string? kind)
     {
         var seed = Populate();
-        CurrentSessionInfo? current = kind is null ? null : new(kind, kind == "none" ? null : "claude-code:sess-1", kind == "none" ? null : "owner/repo");
+        CurrentSessionInfo? current = kind is null ? null : new(kind, kind == "none" ? null : "claude-code:sess-1", null);
         var r = Service(new QueryEmbedder()).Search(Req("database locked", scope: "project", current: current), default);
         Assert.Equal("all", r.Scope);
         Assert.Contains("the current project could not be determined", r.ScopeNote);
@@ -328,7 +328,7 @@ public sealed class TranscriptSearchServiceTests : IDisposable
     public void Plan_ScopeSessionNoSession_NoMarker_ErrorMentionsCurrentSessionUnknown(string? kind)
     {
         Populate();
-        CurrentSessionInfo? current = kind is null ? null : new(kind, kind == "none" ? null : "claude-code:sess-1", kind == "none" ? null : "owner/repo");
+        CurrentSessionInfo? current = kind is null ? null : new(kind, kind == "none" ? null : "claude-code:sess-1", null);
         var ex = Assert.Throws<ArgumentException>(
             () => Service(new QueryEmbedder()).Search(Req("database locked", scope: "session", current: current), default));
         Assert.Contains("scope session needs a session argument (<host>:<host_session_id>)", ex.Message);
@@ -379,6 +379,61 @@ public sealed class TranscriptSearchServiceTests : IDisposable
         var project = svc.Search(Req("database locked", scope: "project", current: Guessed()), default);
         Assert.Equal("all", project.Scope);
         Assert.Contains("the current project could not be determined", project.ScopeNote);
+    }
+
+    // ---- the working-directory default (spec 2026-11-27, section 5) ------------------------------------------------
+
+    [Theory]
+    [InlineData("guessed")]
+    [InlineData("none")]
+    public void Plan_GuessedOrNone_WithProjectKey_DefaultsToThatProject(string kind)
+    {
+        var seed = Populate();
+        var svc = Service(new QueryEmbedder());
+        var current = new CurrentSessionInfo(kind, kind == "none" ? null : "claude-code:sess-3", "owner/repo");
+
+        var none = svc.Search(Req("database locked", current: current), default);
+        Assert.Equal("project", none.Scope);
+        Assert.Equal("defaulted to the current project (owner/repo)", none.ScopeNote);
+        Assert.Equal(new[] { seed.C1a, seed.C1b }.OrderBy(x => x), Ids(none).OrderBy(x => x));
+
+        var project = svc.Search(Req("database locked", scope: "project", current: current), default);
+        Assert.Equal("project", project.Scope);
+        Assert.Null(project.ScopeNote);
+        Assert.Equal(new[] { seed.C1a, seed.C1b }.OrderBy(x => x), Ids(project).OrderBy(x => x));
+
+        // Only a marker names the session.
+        var ex = Assert.Throws<ArgumentException>(
+            () => svc.Search(Req("database locked", scope: "session", current: current), default));
+        Assert.Contains("the current session is not known here", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("guessed")]
+    [InlineData("none")]
+    public void Plan_ExplicitArgumentsWin_OverTheWorkingDirectoryDefault(string kind)
+    {
+        var seed = Populate();
+        var svc = Service(new QueryEmbedder());
+        var current = new CurrentSessionInfo(kind, kind == "none" ? null : "claude-code:sess-1", "owner/repo");
+
+        var project = svc.Search(Req("database locked", project: "other/proj", current: current), default);
+        Assert.Equal("project", project.Scope);
+        Assert.Null(project.ScopeNote);
+        Assert.Equal(new[] { seed.C3, seed.C3Unembedded }.OrderBy(x => x), Ids(project).OrderBy(x => x));
+
+        var session = svc.Search(Req("database locked", session: "pi:sess-3", current: current), default);
+        Assert.Equal("session", session.Scope);
+        Assert.Equal(new[] { seed.C3, seed.C3Unembedded }.OrderBy(x => x), Ids(session).OrderBy(x => x));
+
+        var all = svc.Search(Req("database locked", scope: "all", current: current), default);
+        Assert.Equal("all", all.Scope);
+        Assert.Null(all.ScopeNote);
+        Assert.Contains(seed.C3, Ids(all));
+        Assert.Contains(seed.C1a, Ids(all));
+
+        var projectArg = svc.Search(Req("database locked", scope: "project", project: "other/proj", current: current), default);
+        Assert.Equal(new[] { seed.C3, seed.C3Unembedded }.OrderBy(x => x), Ids(projectArg).OrderBy(x => x));
     }
 
     [Fact]

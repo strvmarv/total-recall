@@ -117,12 +117,34 @@ public sealed class StatusCommandTests : IDisposable
     }
 
     [Fact]
+    public void Status_CountsSessionsAndChunksPerHost()
+    {
+        _h.CreateArchive();
+        var a = _h.AddSession("claude-code", "s1");
+        var b = _h.AddSession("pi", "s2", kind: "automated");
+        _h.AddSession("pi", "s3");
+        _h.AddChunk(a, "one");
+        _h.AddChunk(a, "two", exchangeStart: 1);
+        _h.AddChunk(b, "three");
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        var lines = _h.Out.ToString().Replace("\r", "").Split('\n');
+        var at = Array.IndexOf(lines, "by host:");
+        Assert.True(at > Array.IndexOf(lines, "by project and kind:"));
+        Assert.Equal("  claude-code: 1 sessions, 2 chunks", lines[at + 1]);
+        Assert.Equal("  pi: 2 sessions, 1 chunks", lines[at + 2]);
+    }
+
+    [Fact]
     public void Status_NoRows_PrintsNoProjectSection()
     {
         _h.CreateArchive();
 
         Assert.Equal(0, Status());
         Assert.DoesNotContain("by project and kind:", _h.Out.ToString());
+        Assert.DoesNotContain("by host:", _h.Out.ToString());
     }
 
     [Fact]

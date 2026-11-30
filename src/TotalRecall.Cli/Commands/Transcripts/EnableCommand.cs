@@ -66,8 +66,8 @@ public sealed class EnableCommand : TranscriptsCommandBase
 
         var where = Describe(location);
         var prompt =
-            "Enable the transcript archive? Once it is on, total-recall reads your agent host's session files in the " +
-            "background at each session start and archives their dialogue (your prompts and the assistant's replies) in " +
+            "Enable the transcript archive? Once it is on, total-recall reads the session files of your Claude Code and pi " +
+            "sessions in the background at each session start and archives their dialogue (your prompts and the assistant's replies) in " +
             The(location) + ", locally on this machine, with known secret shapes redacted, and never synced. It turns " +
             "the archived text into vectors on this machine, so it can be searched by meaning; a remote embedding " +
             "service is used only if you set allow_remote_embedding by hand. " +
@@ -118,7 +118,7 @@ public sealed class EnableCommand : TranscriptsCommandBase
 
         Out.WriteLine("the transcript archive is enabled");
         Out.WriteLine($"location: {where}");
-        Out.WriteLine("From now on each session start archives your Claude Code sessions in the background. Run 'total-recall transcripts backfill' to archive the existing ones now.");
+        Out.WriteLine("From now on each session start archives your Claude Code and pi sessions in the background. Run 'total-recall transcripts backfill' to archive the existing ones now.");
         return 0;
     }
 }

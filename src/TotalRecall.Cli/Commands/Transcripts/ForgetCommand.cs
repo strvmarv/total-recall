@@ -69,6 +69,10 @@ public sealed class ForgetCommand : TranscriptsCommandBase
                 };
                 var keepOut = selector.Kind switch
                 {
+                    // A pi fork or clone stored the copied text under its own session (pi sessions, call 3).
+                    SelectorKind.Session when selector.Host == PiAdapter.HostName =>
+                        "and records the session so it is not archived again; " +
+                        "a pi fork or clone of this session keeps its own copy of the text it copied",
                     SelectorKind.Session => "and records the session so it is not archived again",
                     SelectorKind.Project => "and records the project (and its directories) so it is not archived again",
                     _ => "and sets a cutoff so nothing from before now is archived again",

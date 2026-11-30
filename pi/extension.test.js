@@ -9,6 +9,10 @@ import {
   CONTEXT_MESSAGE_TYPE, DIRECT_TOOLS, MCP_SERVER_NAME,
   createExtension, mcpServerConfig, nodeCommand,
 } from './extension.js';
+import { createLiveMarker } from './liveMarker.js';
+import { BREADCRUMB_TEXT } from './breadcrumb.js';
+import * as realWriter from '../hooks/live-marker/write-marker.js';
+import { resolveDataDir as realResolveDataDir } from '../scripts/fetch-binary.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readFile = (p) => fs.readFileSync(p, 'utf8');
@@ -46,7 +50,7 @@ function boot(over = {}) {
     registerCommand: (name, def) => { pi.commands.set(name, def); },
     sendUserMessage: (t, o) => pi.sent.push([t, o]),
   };
-  const calls = { readFile: [], resolveEngine: 0, runFloor: [], runWhatsNew: [], stamps: [], order: [], dataDirEnvs: [] };
+  const calls = { readFile: [], resolveEngine: 0, runFloor: [], runWhatsNew: [], stamps: [], order: [], dataDirEnvs: [], marker: [] };
   const deps = {
     rootDir: root,
     env: {},
@@ -58,6 +62,9 @@ function boot(over = {}) {
     resolveDataDir: (e) => { calls.dataDirEnvs.push(e); return '/data'; },
     resolveUserServer: () => ({ skip: false, env: {} }),
     execPath: process.execPath,
+    // A recording stand-in: the marker tests inject the real module.
+    liveMarker: { update: (c, opts) => { calls.marker.push([c, opts]); } },
+    archiveOn: () => false,
     ...over,
   };
   createExtension(deps)(pi);
@@ -542,7 +549,31 @@ test('child: PI_SUBAGENT_ID and a missing session file are still skipped when th
   assert.deepEqual([...liveSessions].sort(), ['/m.jsonl', '/p.jsonl']); // an ephemeral session has no file to record
 });
 
-test('default export: every instance in a process shares one live-session set, so a child of the first is skipped by the second', async () => {
+/**
+ * Runs `fn` with the variables that pick a data directory or a pi agent directory pointed into a temporary
+ * directory: the default export reads process.env at every hook, and no test may touch the real stores.
+ */
+async function withScrubbedProcessEnv(fn) {
+  const keys = ['TOTAL_RECALL_HOME', 'HOME', 'USERPROFILE', 'PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR'];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-pi-env-'));
+  try {
+    process.env.TOTAL_RECALL_HOME = path.join(tmp, 'data');
+    process.env.HOME = tmp;
+    process.env.USERPROFILE = tmp;
+    process.env.PI_CODING_AGENT_DIR = path.join(tmp, 'agent');
+    delete process.env.PI_CODING_AGENT_SESSION_DIR;
+    return await fn(tmp);
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test('default export: every instance in a process shares one live-session set, so a child of the first is skipped by the second', () => withScrubbedProcessEnv(async () => {
   const mod = await import('./extension.js');
   const piFor = () => {
     const handlers = new Map();
@@ -568,13 +599,344 @@ test('default export: every instance in a process shares one live-session set, s
     await childPi.handlers.get('session_shutdown')({ reason: 'quit' }, ctx({ file }));
   }
   assert.equal(shared.has(file), false);
-});
+}));
 
 test('LIVE_SESSIONS_KEY is versioned and the set is created once and reused', async () => {
   const mod = await import('./extension.js');
   assert.match(String(mod.LIVE_SESSIONS_KEY.description), /total-recall.*live-sessions.*v1/);
   assert.equal(mod.processLiveSessions(), mod.processLiveSessions());
   assert.equal(globalThis[mod.LIVE_SESSIONS_KEY], mod.processLiveSessions());
+});
+
+// ---- the live-session marker ----
+
+const MARKER_PID = 5151;
+const MARKER_ID = '01a1f222-0391-72be-9b34-3529b517bd7a';
+
+/** A temporary data directory with the archive on and a sessions folder; the real marker module for one pid. */
+function markerHome() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-pi-marker-'));
+  const dataDir = path.join(dir, 'data');
+  const sessions = path.join(dir, 'sessions', '--proj--');
+  fs.mkdirSync(path.join(dataDir, 'live'), { recursive: true });
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'live', 'enabled'), '');
+  const env = { TOTAL_RECALL_HOME: dataDir, HOME: dir, USERPROFILE: dir };
+  const liveMarker = () => createLiveMarker({
+    env,
+    resolveUserServer: () => ({ skip: false, env: {} }),
+    resolveDataDir: realResolveDataDir,
+    platform: 'linux',
+    pid: MARKER_PID,
+    processStartMs: Date.now() - 60_000,
+    writer: realWriter,
+  });
+  const markerPath = path.join(dataDir, 'live', `pi-${MARKER_PID}.json`);
+  const read = () => { try { return JSON.parse(fs.readFileSync(markerPath, 'utf8')); } catch { return null; } };
+  const file = (name) => path.join(sessions, name);
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  return { dir, dataDir, env, liveMarker, markerPath, read, file, cleanup };
+}
+
+test('marker: events in pi\'s real order', async () => {
+  const h = markerHome();
+  try {
+    const { fire } = boot({ env: h.env, liveMarker: h.liveMarker() });
+    const file = h.file(`2026-11-19T04-47-57-842Z_${MARKER_ID}.jsonl`);
+    const c = ctx({ file });
+    // pi creates the session file when the first message is persisted, after before_agent_start
+    await fire('session_start', { reason: 'startup' }, c);
+    assert.equal(h.read(), null);
+    await fire('before_agent_start', PROMPT, c);
+    assert.equal(h.read(), null);
+    fs.writeFileSync(file, '{"type":"session","version":3}\n');
+    // tool_call runs after the assistant message that makes the call is persisted, before the tool runs
+    assert.equal(await fire('tool_call', { toolName: 'transcript_search', input: {} }, c), undefined);
+    const m = h.read();
+    assert.equal(m.host, 'pi');
+    assert.equal(m.session_id, MARKER_ID);
+    assert.equal(m.transcript_path, file);
+    assert.equal(m.cwd, '/proj');
+    const past = new Date(Date.now() - 1000);
+    fs.utimesSync(h.markerPath, past, past);
+    const before = [fs.readFileSync(h.markerPath, 'utf8'), fs.statSync(h.markerPath).mtimeMs];
+    assert.equal(await fire('turn_end', {}, c), undefined);
+    assert.deepEqual([fs.readFileSync(h.markerPath, 'utf8'), fs.statSync(h.markerPath).mtimeMs], before);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('marker: session_start of every reason calls update with removeWhenNoFile and prune', async () => {
+  for (const reason of ['startup', 'new', 'resume', 'fork', 'reload']) {
+    const { fire, calls } = boot();
+    const c = ctx();
+    await fire('session_start', { reason }, c);
+    assert.deepEqual(calls.marker.map(([x, o]) => [x === c, o]), [[true, { removeWhenNoFile: true, prune: true }]], reason);
+  }
+});
+
+test('marker: before_agent_start removes a stale marker, tool_call and turn_end refresh it, each returning undefined', async () => {
+  const { fire, calls } = boot({ runFloor: async () => undefined });
+  const c = ctx();
+  await fire('session_start', { reason: 'startup' }, c);
+  calls.marker.length = 0;
+  const r = fire('before_agent_start', PROMPT, c);
+  // before its first await
+  assert.deepEqual(calls.marker.map(([, o]) => o), [{ removeWhenNoFile: true }]);
+  await r;
+  assert.equal(await fire('tool_call', { toolName: 'bash', input: {} }, c), undefined);
+  assert.equal(await fire('turn_end', {}, c), undefined);
+  assert.deepEqual(calls.marker.map(([, o]) => o), [{ removeWhenNoFile: true }, {}, {}]);
+});
+
+test('marker: absent for a child, PI_SUBAGENT_ID and a session with no file', async () => {
+  const { parent, child } = family();
+  await parent.fire('session_start', { reason: 'startup' }, ctx({ file: '/p.jsonl' }));
+  const cc = ctx({ file: '/c.jsonl', parent: '/p.jsonl' });
+  const marked = boot({ env: { PI_SUBAGENT_ID: 'x' } });
+  const mc = ctx({ file: '/m.jsonl' });
+  const ephemeral = boot();
+  const ec = ctx({ file: undefined });
+  for (const [inst, c] of [[child, cc], [marked, mc], [ephemeral, ec]]) {
+    await inst.fire('session_start', { reason: 'startup' }, c);
+    await inst.fire('before_agent_start', PROMPT, c);
+    assert.equal(await inst.fire('tool_call', { toolName: 'bash', input: {} }, c), undefined);
+    assert.equal(await inst.fire('turn_end', {}, c), undefined);
+    assert.deepEqual(inst.calls.marker, []);
+  }
+});
+
+test('marker: two instances in one process (a user session and its child) leave one marker naming the user\'s session', async () => {
+  const h = markerHome();
+  try {
+    const liveSessions = new Set();
+    const user = boot({ liveSessions, env: h.env, liveMarker: h.liveMarker() });
+    const child = boot({ liveSessions, env: h.env, liveMarker: h.liveMarker() });
+    const userFile = h.file(`2026-11-19T04-47-57-842Z_${MARKER_ID}.jsonl`);
+    const childFile = h.file('2026-11-19T04-50-00-000Z_child-session.jsonl');
+    fs.writeFileSync(userFile, '{}\n');
+    fs.writeFileSync(childFile, '{}\n');
+    const uc = ctx({ file: userFile });
+    const cc = ctx({ file: childFile, parent: userFile });
+    await user.fire('session_start', { reason: 'startup' }, uc);
+    await child.fire('session_start', { reason: 'startup' }, cc);
+    await child.fire('before_agent_start', PROMPT, cc);
+    await child.fire('tool_call', { toolName: 'bash', input: {} }, cc);
+    await child.fire('turn_end', {}, cc);
+    assert.deepEqual(fs.readdirSync(path.join(h.dataDir, 'live')).sort(), ['enabled', `pi-${MARKER_PID}.json`]);
+    assert.equal(h.read().session_id, MARKER_ID);
+    assert.equal(h.read().transcript_path, userFile);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('marker: a throwing update never breaks a hook', async () => {
+  const { fire } = boot({ liveMarker: { update: () => { throw new Error('boom'); } } });
+  const c = ctx();
+  assert.equal(await fire('session_start', { reason: 'startup' }, c), undefined);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(r.message.content.includes(SKILL_BODY_MARK));
+  assert.equal(await fire('tool_call', { toolName: 'bash', input: {} }, c), undefined);
+  assert.equal(await fire('turn_end', {}, c), undefined);
+  // a missing liveMarker (or one with no update) is harmless too
+  const bare = boot({ liveMarker: {} });
+  assert.equal(await bare.fire('tool_call', { toolName: 'bash', input: {} }, c), undefined);
+  // and a stale ctx whose session manager throws
+  const stale = { cwd: '/proj', get sessionManager() { throw new Error('stale'); } };
+  assert.equal(await fire('tool_call', { toolName: 'bash', input: {} }, stale), undefined);
+  assert.equal(await fire('turn_end', {}, stale), undefined);
+});
+
+test('marker: the default liveMarker writes through the real module (archive sentinel, followed server env)', async () => {
+  const h = markerHome();
+  try {
+    const seen = [];
+    const { fire } = boot({
+      env: { HOME: h.dir, USERPROFILE: h.dir },
+      liveMarker: undefined,
+      archiveOn: undefined,
+      resolveDataDir: realResolveDataDir,
+      resolveUserServer: (cwd) => { seen.push(cwd); return { skip: false, env: { TOTAL_RECALL_HOME: h.dataDir } }; },
+    });
+    const file = h.file(`2026-11-19T04-47-57-842Z_${MARKER_ID}.jsonl`);
+    fs.writeFileSync(file, '{}\n');
+    await fire('tool_call', { toolName: 'bash', input: {} }, ctx({ file }));
+    const own = path.join(h.dataDir, 'live', `pi-${process.pid}.json`);
+    if (process.platform === 'win32') {
+      assert.equal(fs.existsSync(own), false);
+    } else {
+      assert.equal(JSON.parse(fs.readFileSync(own, 'utf8')).session_id, MARKER_ID);
+      assert.ok(seen.includes('/proj'));
+    }
+  } finally {
+    h.cleanup();
+  }
+});
+
+// ---- the compaction breadcrumb (pi/breadcrumb.js) ----
+
+const NOTE_MARK = 'this conversation was just compacted';
+
+/** An instance with the archive on and no floor, recording the data directories asked about. */
+function archiveBoot(over = {}) {
+  const archiveDirs = [];
+  const b = boot({
+    runFloor: async () => undefined,
+    archiveOn: (d) => { archiveDirs.push(d); return true; },
+    ...over,
+  });
+  return { ...b, archiveDirs };
+}
+const contentOf = (r) => r?.message.content ?? '';
+
+test('breadcrumb: after session_compact the next hidden message carries it once', async () => {
+  const { fire, archiveDirs } = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, compaction] });
+  await fire('session_compact', { reason: 'manual' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.ok(contentOf(r).endsWith(`\n\n${BREADCRUMB_TEXT}`));
+  assert.equal(count(contentOf(r), NOTE_MARK), 1);
+  assert.deepEqual(archiveDirs, ['/data']);
+  const r2 = await fire('before_agent_start', PROMPT, c);
+  assert.equal(count(contentOf(r2), NOTE_MARK), 0);
+});
+
+test('breadcrumb: two compactions before any prompt give one note, not two', async () => {
+  const { fire } = archiveBoot();
+  const c = ctx({ branch: [msg, compaction, msg, compaction] });
+  await fire('session_compact', { reason: 'manual' }, c);
+  await fire('session_compact', { reason: 'threshold' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.equal(count(contentOf(r), NOTE_MARK), 1);
+});
+
+test('breadcrumb: two prompts awaited concurrently deliver it once', async () => {
+  const { fire } = archiveBoot();
+  const c = ctx({ branch: [msg, compaction] });
+  await fire('session_compact', { reason: 'threshold' }, c);
+  const [a, b] = await Promise.all([fire('before_agent_start', PROMPT, c), fire('before_agent_start', PROMPT, c)]);
+  assert.equal(count(contentOf(a) + contentOf(b), NOTE_MARK), 1);
+});
+
+test('breadcrumb: session_tree adds it while owed, not after a context message followed the last compaction', async () => {
+  const owed = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, compaction, msg] });
+  await owed.fire('session_tree', {}, c);
+  assert.equal(count(contentOf(await owed.fire('before_agent_start', PROMPT, c)), NOTE_MARK), 1);
+  const paid = archiveBoot();
+  const c2 = ctx({ branch: [compaction, delivered, msg] });
+  await paid.fire('session_tree', {}, c2);
+  assert.equal(await paid.fire('before_agent_start', PROMPT, c2), undefined);
+});
+
+test('breadcrumb: session_tree onto a branch that holds the context message drops a queued note', async () => {
+  const { fire } = archiveBoot();
+  await fire('session_compact', { reason: 'manual' }, ctx({ branch: [msg, delivered, compaction] }));
+  const other = ctx({ branch: [msg, delivered, msg] });
+  await fire('session_tree', { newLeafId: 'x', oldLeafId: 'y' }, other);
+  const r = await fire('before_agent_start', PROMPT, other);
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  assert.equal(r, undefined);
+});
+
+test('breadcrumb: a reload adds it while owed, not when delivered', async () => {
+  const owed = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, compaction] });
+  await owed.fire('session_start', { reason: 'reload' }, c);
+  assert.equal(count(contentOf(await owed.fire('before_agent_start', PROMPT, c)), NOTE_MARK), 1);
+  const paid = archiveBoot();
+  const c2 = ctx({ branch: [msg, compaction, delivered] });
+  await paid.fire('session_start', { reason: 'reload' }, c2);
+  assert.equal(await paid.fire('before_agent_start', PROMPT, c2), undefined);
+});
+
+test('breadcrumb: a resume of a session whose last compaction is unanswered adds it', async () => {
+  const { fire } = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, compaction, msg] });
+  await fire('session_start', { reason: 'resume' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 1);
+  // a resume whose compaction was answered gets the instructions alone
+  const other = archiveBoot();
+  const c2 = ctx({ branch: [compaction, delivered] });
+  await other.fire('session_start', { reason: 'resume' }, c2);
+  const r2 = await other.fire('before_agent_start', PROMPT, c2);
+  assert.ok(contentOf(r2).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r2), NOTE_MARK), 0);
+});
+
+test('breadcrumb: absent with the archive off', async () => {
+  const archiveDirs = [];
+  const { fire } = boot({ runFloor: async () => undefined, archiveOn: (d) => { archiveDirs.push(d); return false; } });
+  const c = ctx({ branch: [msg, compaction] });
+  await fire('session_compact', { reason: 'manual' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  assert.deepEqual(archiveDirs, ['/data']);
+});
+
+test('breadcrumb: absent after a failed compaction (no session_compact)', async () => {
+  const { fire, calls } = archiveBoot();
+  const c = ctx({ branch: [msg, delivered, msg] });
+  await fire('session_start', { reason: 'startup' }, c);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  // a failed compaction appends no entry and fires no event: the next prompt carries nothing
+  assert.equal(await fire('before_agent_start', PROMPT, c), undefined);
+  // and a queue that owes no note asks for no data directory (no UI here, so the notice asks none either)
+  assert.equal(calls.dataDirEnvs.length, 0);
+});
+
+test('breadcrumb: absent for a child and for an unfollowable server', async () => {
+  const liveSessions = new Set();
+  const parent = archiveBoot({ liveSessions });
+  const child = archiveBoot({ liveSessions });
+  await parent.fire('session_start', { reason: 'startup' }, ctx({ file: '/p.jsonl' }));
+  const cc = ctx({ file: '/c.jsonl', parent: '/p.jsonl', branch: [msg, compaction] });
+  await child.fire('session_start', { reason: 'startup' }, cc);
+  await child.fire('session_compact', { reason: 'manual' }, cc);
+  assert.equal(await child.fire('before_agent_start', PROMPT, cc), undefined);
+  assert.deepEqual(child.archiveDirs, []);
+
+  const skipped = archiveBoot({ resolveUserServer: () => ({ skip: true }) });
+  const c = ctx({ branch: [msg, compaction] });
+  await skipped.fire('session_compact', { reason: 'manual' }, c);
+  const r = await skipped.fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  assert.deepEqual(skipped.archiveDirs, []);
+});
+
+test('breadcrumb: a throwing getBranch leaves the instructions and adds no note', async () => {
+  const { fire } = archiveBoot();
+  const c = ctx();
+  c.sessionManager.getBranch = () => { throw new Error('boom'); };
+  assert.equal(await fire('session_compact', { reason: 'manual' }, c), undefined);
+  const r = await fire('before_agent_start', PROMPT, c);
+  assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+  assert.equal(count(contentOf(r), NOTE_MARK), 0);
+});
+
+test('breadcrumb: a throwing archive test or data directory leaves the instructions alone', async () => {
+  for (const over of [
+    { archiveOn: () => { throw new Error('boom'); } },
+    { resolveDataDir: () => { throw new Error('boom'); } },
+    { resolveDataDir: () => undefined },
+    { resolveUserServer: () => { throw new Error('boom'); } },
+  ]) {
+    const { fire } = archiveBoot(over);
+    const c = ctx({ branch: [compaction] });
+    assert.equal(await fire('session_compact', { reason: 'manual' }, c), undefined);
+    const r = await fire('before_agent_start', PROMPT, c);
+    assert.ok(contentOf(r).includes(SKILL_BODY_MARK));
+    assert.equal(count(contentOf(r), NOTE_MARK), 0);
+  }
 });
 
 // ---- RF2: engine availability ----

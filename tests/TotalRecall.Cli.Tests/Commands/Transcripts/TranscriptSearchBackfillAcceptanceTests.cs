@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using TotalRecall.Cli.Commands.Transcripts;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Transcripts;
 using TotalRecall.TestSupport.Transcripts;
@@ -71,7 +72,13 @@ public sealed class TranscriptSearchBackfillAcceptanceTests : IDisposable
     }
 
     private int Backfill(params string[] args) =>
-        _h.Run(h => h.Backfill(_ => new ClaudeCodeAdapter(_home.ProjectsDir)), args);
+        _h.Run(h => h.Backfill(Adapter), args);
+
+    /// <summary>Claude Code over the fixture tree; pi over a directory that does not exist (so it is not detected).</summary>
+    private ITranscriptAdapter Adapter(string host) =>
+        host == BackfillCommand.Pi
+            ? new PiAdapter(Path.Combine(_home.Root, "no-pi-sessions"), 2)
+            : new ClaudeCodeAdapter(_home.ProjectsDir);
 
     private TranscriptSearchService Service()
     {

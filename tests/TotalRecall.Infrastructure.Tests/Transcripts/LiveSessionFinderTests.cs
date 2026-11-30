@@ -44,10 +44,21 @@ public sealed class LiveSessionFinderTests : IDisposable
         try { Directory.Delete(_tmp, recursive: true); } catch { /* best effort */ }
     }
 
-    private sealed class FakeAdapter(string host, string root) : ITranscriptAdapter
+    /// <summary>Claude Code's path, id and name rules unless a test gives its own.</summary>
+    private sealed class FakeAdapter(
+        string host,
+        string root,
+        int depth = 2,
+        Func<string, bool>? validId = null,
+        Func<string, string, bool>? fileName = null) : ITranscriptAdapter
     {
         public string Host { get; } = host;
         public string Root { get; } = root;
+        public int SessionPathDepth { get; } = depth;
+        public bool UsesProjectFolderFallback => true;
+        public bool IsValidSessionId(string id) => validId?.Invoke(id) ?? TranscriptSessionId.IsValid(id);
+        public bool IsSessionFileName(string name, string id) => fileName?.Invoke(name, id) ?? name == id + ".jsonl";
+        public bool? IsChild(SessionHead head) => null;
         public bool Detect() => throw new NotSupportedException();
         public SessionEnumeration EnumerateSessions() => throw new NotSupportedException();
         public SessionHead ReadHead(SessionSource source) => throw new NotSupportedException();
@@ -148,6 +159,90 @@ public sealed class LiveSessionFinderTests : IDisposable
     {
         Put(777, Marker(777, Id, Session("-p", Id)));   // a valid marker of some other host process
         Assert.Null(Finder(new[] { 100, 200 }).Find(Adapters));
+    }
+
+    // --- the adapter's rules -----------------------------------------------------------------------------
+
+    private const string PiStamp = "2026-01-01T00-16-40-000Z";
+
+    /// <summary>A pi-like name rule: a 24-character stamp, <c>_</c>, the id, <c>.jsonl</c>.</summary>
+    private static bool StampedName(string name, string id) =>
+        name.Length == 24 + 1 + id.Length + 6 && name[24] == '_' && name.EndsWith("_" + id + ".jsonl", StringComparison.Ordinal);
+
+    [Fact]
+    public void Find_DepthOneAdapter_AcceptsAFileDirectlyUnderTheRoot_AndRefusesANestedOne()
+    {
+        const string pi = "pi";
+        var flat = Path.Combine(_tmp, "flat");
+        Directory.CreateDirectory(Path.Combine(flat, "proj"));
+        var direct = Path.Combine(flat, PiStamp + "_" + Id + ".jsonl");
+        var nested = Path.Combine(flat, "proj", PiStamp + "_" + OuterId + ".jsonl");
+        File.WriteAllText(direct, "{}\n");
+        File.WriteAllText(nested, "{}\n");
+        var adapters = new ITranscriptAdapter[] { new FakeAdapter(pi, flat, depth: 1, fileName: StampedName) };
+        Put(100, Marker(100, Id, direct, host: pi), pi);
+        Put(200, Marker(200, OuterId, nested, host: pi), pi);
+
+        var found = Finder(new[] { 100 }).Find(adapters);
+        Assert.NotNull(found);
+        Assert.Equal(pi + ":" + Id, found!.Ref);
+        Assert.Equal(direct, found.TranscriptPath);
+        Assert.Empty(_log);
+
+        Assert.Null(Finder(new[] { 200 }).Find(adapters));
+        Assert.Contains(_log, l => l.Contains("transcript_path is not <root>/<session file>", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Find_UsesTheAdaptersIdRule()
+    {
+        var file = Session("-p", "abc");
+        Put(100, Marker(100, "abc", file));
+        Assert.NotNull(Finder(new[] { 100 }).Find(Adapters));   // Claude Code's rule accepts it
+
+        var refusing = new ITranscriptAdapter[] { new FakeAdapter(Host, _root, validId: id => id != "abc") };
+        Assert.Null(Finder(new[] { 100 }).Find(refusing));
+        Assert.Contains(_log, l => l.Contains("session_id is not a valid session id", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Find_UsesTheAdaptersFileNameRule()
+    {
+        var dir = Path.Combine(_root, "-p");
+        Directory.CreateDirectory(dir);
+        var stamped = Path.Combine(dir, PiStamp + "_" + Id + ".jsonl");
+        File.WriteAllText(stamped, "{}\n");
+        var plain = Session("-p", OuterId);
+        var adapters = new ITranscriptAdapter[] { new FakeAdapter(Host, _root, fileName: StampedName) };
+        Put(100, Marker(100, Id, stamped));
+        Put(200, Marker(200, OuterId, plain));
+
+        Assert.Equal(stamped, Finder(new[] { 100 }).Find(adapters)!.TranscriptPath);
+        Assert.Null(Finder(new[] { 200 }).Find(adapters));
+        Assert.Contains(_log, l => l.Contains("is not named <session_id>.jsonl", StringComparison.Ordinal));
+        Assert.Null(Finder(new[] { 100 }).Find(Adapters));      // Claude Code's rule refuses the stamped name
+    }
+
+    [Fact]
+    public void Find_PiAdapter_FlatMarkerAccepted_WrongNameRefusedInItsOwnWords()
+    {
+        const string pi = PiAdapter.HostName;
+        var flat = Path.Combine(_tmp, "pi-flat");
+        Directory.CreateDirectory(flat);
+        var good = Path.Combine(flat, PiStamp + "_" + Id + ".jsonl");
+        var plain = Path.Combine(flat, OuterId + ".jsonl");
+        File.WriteAllText(good, "{}\n");
+        File.WriteAllText(plain, "{}\n");
+        var adapters = new ITranscriptAdapter[] { new PiAdapter(flat, 1) };
+        Put(100, Marker(100, Id, good, host: pi), pi);
+        Put(200, Marker(200, OuterId, plain, host: pi), pi);
+
+        Assert.Equal(pi + ":" + Id, Finder(new[] { 100 }).Find(adapters)!.Ref);
+        Assert.Empty(_log);
+
+        Assert.Null(Finder(new[] { 200 }).Find(adapters));
+        Assert.Contains(_log, l => l.Contains("the file is not the session file of <session_id>", StringComparison.Ordinal));
+        Assert.DoesNotContain(_log, l => l.Contains("is not named", StringComparison.Ordinal));
     }
 
     // --- refusals ----------------------------------------------------------------------------------------

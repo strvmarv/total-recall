@@ -241,6 +241,13 @@ public sealed class StatusCommand : TranscriptsCommandBase
                 Out.WriteLine($"  and {N(s.ByProjectAndKind.Count - MaxProjectRows)} more");
         }
 
+        if (s.ByHost.Count > 0)
+        {
+            Out.WriteLine("by host:");
+            foreach (var row in s.ByHost)
+                Out.WriteLine($"  {row.Host}: {N(row.Sessions)} sessions, {N(row.Chunks)} chunks");
+        }
+
         if (s.ForgottenSessions.Count == 0)
         {
             Out.WriteLine("forgotten sessions: none");

@@ -18,7 +18,8 @@ test('pi manifest declares no skills (a skill would be advertised to subagent ch
 });
 
 test('files ships what the extension reads at runtime', () => {
-  for (const dir of ['pi/', 'skills/', 'scripts/', 'bin/']) assert.ok(pkg.files.includes(dir), dir);
+  // hooks/: the extension imports hooks/live-marker/write-marker.js.
+  for (const dir of ['pi/', 'skills/', 'scripts/', 'bin/', 'hooks/']) assert.ok(pkg.files.includes(dir), dir);
 });
 
 test('files ships the develop skill and the reviewer agents it dispatches', () => {

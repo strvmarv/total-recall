@@ -97,6 +97,22 @@ internal sealed class IngestHarness : IDisposable
         return lf + 1;
     }
 
+    /// <summary>
+    /// Rewrites <paramref name="s"/> with no <c>cwd</c> on any line (the Claude head reads it from any of its first lines),
+    /// so the project can only come from the folder name, or not at all.
+    /// </summary>
+    public static void StripCwd(PlacedSession s)
+    {
+        var lines = File.ReadAllText(s.Path).Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (lines[i].Length == 0) continue;
+            if (System.Text.Json.Nodes.JsonNode.Parse(lines[i]) is System.Text.Json.Nodes.JsonObject obj && obj.Remove("cwd"))
+                lines[i] = obj.ToJsonString();
+        }
+        File.WriteAllText(s.Path, string.Join('\n', lines));
+    }
+
     public long Sessions(TranscriptTestDb db) => db.Scalar("SELECT count(*) FROM tx_session");
     public long Chunks(TranscriptTestDb db) => db.Scalar("SELECT count(*) FROM tx_chunk");
 
@@ -196,6 +212,23 @@ public sealed class TranscriptIngesterTests : IDisposable
         Assert.StartsWith($"claude-code session fresh-1 | project proj | 2026-01-01 | interactive | dialogue | exchanges 0-0\n\nUser: Please look",
             contents[0]);
         Assert.Contains(contents, c => c.Contains("| exchanges 3-3") && c.Contains("zqxqueued"));
+    }
+
+    [Fact]
+    public void Ingest_NoFolderFallback_NoCwd_ProjectIsUnknown()
+    {
+        var s = Home.Place("decision", _h.Cwd, "nocwd-1");
+        IngestHarness.StripCwd(s);
+        Assert.DoesNotContain("\"cwd\"", File.ReadAllText(s.Path));
+
+        var noFallback = new HookAdapter(new ClaudeCodeAdapter(Home.ProjectsDir), usesProjectFolderFallback: false);
+        Assert.Equal(SessionIngestStatus.New, _h.Ingest(Db, s, noFallback).Status);
+        Assert.Equal(ProjectIdentityRule.Unknown, Col("project_key", s.Id));
+
+        // The same file through the plain adapter keeps the decoded folder name.
+        var plain = _h.NewDb();
+        Assert.Equal(SessionIngestStatus.New, _h.Ingest(plain, s).Status);
+        Assert.Equal("proj", plain.Text($"SELECT project_key FROM tx_session WHERE host_session_id = '{s.Id}'"));
     }
 
     [Fact]

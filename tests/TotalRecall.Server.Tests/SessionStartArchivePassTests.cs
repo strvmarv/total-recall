@@ -211,6 +211,8 @@ public sealed class SessionStartArchivePassTests
             Set("TOTAL_RECALL_HOME", Dir);
             Set("TOTAL_RECALL_DB_PATH", null);
             Set("CLAUDE_CONFIG_DIR", Path.Combine(Dir, "claude"));
+            Set("PI_CODING_AGENT_DIR", Path.Combine(Dir, "pi-agent"));
+            Set("PI_CODING_AGENT_SESSION_DIR", Path.Combine(Dir, "pi-sessions"));
             File.WriteAllText(Path.Combine(Dir, "config.toml"), "[transcripts]\nenabled = true\n");
             if (sentinel) new TranscriptSentinel(Dir).Write();
 

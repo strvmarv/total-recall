@@ -26,6 +26,7 @@ public sealed class SessionStartHandler : IToolHandler
     private readonly WhatsNewService? _whatsNew;
     private readonly TimeProvider _time;
     private readonly IArchivePass? _archivePass;
+    private readonly CurrentHost? _currentHost;
 
     /// <summary>A call that took longer than this gets no notice: the model's
     /// own tool timeout is near, and a notice that is not shown must not be recorded.</summary>
@@ -37,7 +38,8 @@ public sealed class SessionStartHandler : IToolHandler
         TotalRecall.Infrastructure.Sync.SyncService? syncService = null,
         WhatsNewService? whatsNew = null,
         TimeProvider? timeProvider = null,
-        IArchivePass? archivePass = null)
+        IArchivePass? archivePass = null,
+        CurrentHost? currentHost = null)
     {
         _sessionLifecycle = sessionLifecycle
             ?? throw new ArgumentNullException(nameof(sessionLifecycle));
@@ -46,6 +48,7 @@ public sealed class SessionStartHandler : IToolHandler
         _whatsNew = whatsNew;
         _time = timeProvider ?? TimeProvider.System;
         _archivePass = archivePass;
+        _currentHost = currentHost;
     }
 
     public string Name => "session_start";
@@ -57,6 +60,16 @@ public sealed class SessionStartHandler : IToolHandler
 
     public async Task<ToolCallResult> ExecuteAsync(JsonElement? arguments, CancellationToken ct)
     {
+        // First, so the transcript tools know the host even when the rest of session_start fails; never fails it.
+        if (_currentHost is not null)
+        {
+            try { _currentHost.Record(ReadHost(arguments)); }
+            catch (Exception ex)
+            {
+                try { ExceptionLogger.LogChain("[total-recall] session_start: recording the host", ex); } catch { /* logging must not throw */ }
+            }
+        }
+
         var started = _time.GetTimestamp();
         var result = await _sessionLifecycle.EnsureInitializedAsync(ct).ConfigureAwait(false);
 

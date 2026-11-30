@@ -139,6 +139,11 @@ public sealed class ArchivePassTests : IDisposable
 
         public string Host => _inner.Host;
         public string Root => _inner.Root;
+        public int SessionPathDepth => _inner.SessionPathDepth;
+        public bool UsesProjectFolderFallback => _inner.UsesProjectFolderFallback;
+        public bool IsValidSessionId(string id) => _inner.IsValidSessionId(id);
+        public bool IsSessionFileName(string fileName, string id) => _inner.IsSessionFileName(fileName, id);
+        public bool? IsChild(SessionHead head) => _inner.IsChild(head);
 
         public bool Detect()
         {
@@ -798,11 +803,42 @@ public sealed class ArchivePassTests : IDisposable
     }
 
     [Fact]
-    public void TranscriptAdapters_All_IsClaudeCodeOnly()
+    public void TranscriptAdapters_All_IsClaudeCodeThenPi()
     {
         var all = TranscriptAdapters.All();
-        var only = Assert.Single(all);
-        Assert.IsType<ClaudeCodeAdapter>(only);
-        Assert.Equal("claude-code", only.Host);
+        Assert.Equal(2, all.Count);
+        Assert.IsType<ClaudeCodeAdapter>(all[0]);
+        Assert.Equal("claude-code", all[0].Host);
+        Assert.IsType<PiAdapter>(all[1]);
+        Assert.Equal("pi", all[1].Host);
+        Assert.Equal(new[] { "claude-code", "pi" }, TranscriptAdapters.Hosts);
+    }
+
+    [Fact]
+    public void TranscriptAdapters_CreateAndDisplayName_PerHost()
+    {
+        Assert.IsType<ClaudeCodeAdapter>(TranscriptAdapters.Create("claude-code"));
+        Assert.IsType<PiAdapter>(TranscriptAdapters.Create("pi"));
+        Assert.Throws<ArgumentException>(() => TranscriptAdapters.Create("cursor"));
+        Assert.Equal("Claude Code", TranscriptAdapters.DisplayName("claude-code"));
+        Assert.Equal("pi", TranscriptAdapters.DisplayName("pi"));
+    }
+
+    [Fact]
+    public async Task ArchivePass_ArchivesBothHosts()
+    {
+        using var pi = new PiFixtureHome();
+        var claudeSession = Home.Place("decision", _h.Cwd, "both-hosts-claude");
+        var piSession = pi.Place("compaction", Path.Combine(pi.Root, "work", "pi-proj"), "both-hosts-pi");
+        var e = new TestEmbedder();
+        var p = Pass(() => Context(new RecordingInspect(e).Inspect,
+            new ITranscriptAdapter[] { Claude(), new PiAdapter(pi.SessionsDir, 2) }));
+
+        var result = await Run(p);
+
+        Assert.Equal(2, result.SessionsIngested);
+        Assert.Equal(1, Db.Scalar($"SELECT count(*) FROM tx_session WHERE host = 'claude-code' AND host_session_id = '{claudeSession.Id}'"));
+        Assert.Equal(1, Db.Scalar($"SELECT count(*) FROM tx_session WHERE host = 'pi' AND host_session_id = '{piSession.Id}'"));
+        Assert.True(Db.Scalar("SELECT count(*) FROM tx_chunk c JOIN tx_session s ON s.id = c.session_id WHERE s.host = 'pi'") > 0);
     }
 }

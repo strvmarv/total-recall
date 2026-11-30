@@ -1,26 +1,25 @@
 using System;
-using System.Globalization;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 
 namespace TotalRecall.TestSupport.Transcripts;
 
-/// <summary>One session file placed in a <see cref="ClaudeFixtureHome"/>.</summary>
+/// <summary>One session file placed in a <see cref="ClaudeFixtureHome"/> or a <see cref="PiFixtureHome"/>.</summary>
 public sealed record PlacedSession(string Id, string Path, string Cwd);
 
 /// <summary>
 /// A temporary Claude Code <c>projects/</c> tree built from the synthetic fixtures under
 /// <c>tests/fixtures/transcripts/claude-code</c>. Fixtures hold placeholders (<c>{{SECRET:name}}</c>, <c>{{CWD}}</c>,
-/// <c>{{ID}}</c>, <c>{{T+n}}</c>, <c>{{PADTO:n}}</c>) that are substituted after JSON-escaping the value, so a fake
-/// secret is never a literal in any committed file. Uses only public API so that it also compiles in the CLI tests.
+/// <c>{{ID}}</c>, <c>{{T+n}}</c>, <c>{{PADTO:n}}</c>) that are substituted after JSON-escaping the value (see
+/// <see cref="FixtureTemplate"/>), so a fake secret is never a literal in any committed file. Uses only public API so
+/// that it also compiles in the CLI tests.
 /// </summary>
 public sealed class ClaudeFixtureHome : IDisposable
 {
-    private const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
+    private static readonly UTF8Encoding Utf8 = FixtureTemplate.Utf8;
 
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+    private readonly FixtureTemplate _template;
 
     public string Root { get; }
     public string ProjectsDir { get; }
@@ -35,26 +34,14 @@ public sealed class ClaudeFixtureHome : IDisposable
         ProjectsDir = System.IO.Path.Combine(Root, "projects");
         Directory.CreateDirectory(ProjectsDir);
         Secrets = new FakeSecrets(seed);
+        _template = new FixtureTemplate(Secrets, BaseTime);
     }
 
     /// <summary>The committed fixtures, found by walking up from the test output directory.</summary>
-    public static string FixturesDir => FindFixtures("claude-code");
+    public static string FixturesDir => FixtureTemplate.FindFixturesDir("claude-code");
 
     /// <summary>The hand-written query-set sessions and <c>queries.json</c> of the archive search (found the same way).</summary>
-    public static string SearchFixturesDir => FindFixtures("search");
-
-    private static string FindFixtures(string name)
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            var candidate = System.IO.Path.Combine(dir.FullName, "tests", "fixtures", "transcripts", name);
-            if (Directory.Exists(candidate)) return candidate;
-            dir = dir.Parent;
-        }
-        throw new DirectoryNotFoundException(
-            "tests/fixtures/transcripts/" + name + " was not found walking up from " + AppContext.BaseDirectory);
-    }
+    public static string SearchFixturesDir => FixtureTemplate.FindFixturesDir("search");
 
     /// <summary>Claude Code's directory name for a working directory: every non-alphanumeric character becomes <c>-</c>.</summary>
     public static string EncodeDir(string cwd)
@@ -85,17 +72,8 @@ public sealed class ClaudeFixtureHome : IDisposable
     /// The bytes of fixture text with every placeholder substituted. A trailing CR on a line is dropped, so a checkout
     /// with CRLF line ends renders the same bytes as one with LF.
     /// </summary>
-    public byte[] RenderText(string raw, string cwd, string id)
-    {
-        var sb = new StringBuilder(raw.Length + 256);
-        foreach (var rawLine in raw.Split('\n'))
-        {
-            var line = rawLine.EndsWith('\r') ? rawLine[..^1] : rawLine;
-            if (line.Length == 0) continue;
-            sb.Append(RenderLine(line, cwd, id)).Append('\n');
-        }
-        return Utf8.GetBytes(sb.ToString());
-    }
+    public byte[] RenderText(string raw, string cwd, string id) =>
+        _template.RenderText(raw, new Dictionary<string, string> { ["CWD"] = cwd, ["ID"] = id });
 
     public void Write(PlacedSession s, byte[] content) => File.WriteAllBytes(s.Path, content);
 
@@ -144,80 +122,10 @@ public sealed class ClaudeFixtureHome : IDisposable
         return "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"" + role + "\"," +
                "\"message\":{\"role\":\"" + role + "\",\"content\":" + content + "}," +
                (role == "user" ? "\"origin\":{\"kind\":\"human\"}," : "") +
-               "\"uuid\":\"" + Guid.NewGuid() + "\",\"timestamp\":\"" + Stamp(seconds) + "\"," +
+               "\"uuid\":\"" + Guid.NewGuid() + "\",\"timestamp\":\"" + _template.Stamp(seconds) + "\"," +
                "\"userType\":\"external\",\"entrypoint\":\"cli\",\"cwd\":" + Json(s.Cwd) +
                ",\"sessionId\":" + Json(s.Id) + ",\"version\":\"2.1.0\",\"gitBranch\":\"main\"}";
     }
 
-    private string Stamp(int seconds) =>
-        BaseTime.AddSeconds(seconds).UtcDateTime.ToString(TimeFormat, CultureInfo.InvariantCulture);
-
-    /// <summary>A JSON string literal, quotes included.</summary>
-    private static string Json(string value) =>
-        "\"" + JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString() + "\"";
-
-    private static string Escaped(string value) =>
-        JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString();
-
-    private string RenderLine(string line, string cwd, string id)
-    {
-        var sb = new StringBuilder(line.Length + 64);
-        var pos = 0;
-        while (pos < line.Length)
-        {
-            var open = line.IndexOf("{{", pos, StringComparison.Ordinal);
-            if (open < 0) { sb.Append(line, pos, line.Length - pos); break; }
-            var close = line.IndexOf("}}", open + 2, StringComparison.Ordinal);
-            if (close < 0) throw new FormatException("unterminated placeholder in a fixture line");
-            sb.Append(line, pos, open - pos);
-            var name = line.Substring(open + 2, close - open - 2);
-            sb.Append(Substitute(name, sb, cwd, id));
-            pos = close + 2;
-        }
-        return sb.ToString();
-    }
-
-    private string Substitute(string name, StringBuilder before, string cwd, string id)
-    {
-        if (name == "CWD") return Escaped(cwd);
-        if (name == "ID") return Escaped(id);
-        if (name.StartsWith("SECRET:", StringComparison.Ordinal)) return Escaped(Secrets.Get(name["SECRET:".Length..]));
-        if (name.StartsWith("T+", StringComparison.Ordinal))
-            return BaseTime.AddSeconds(int.Parse(name.AsSpan(2), CultureInfo.InvariantCulture))
-                .UtcDateTime.ToString(TimeFormat, CultureInfo.InvariantCulture);
-        if (name.StartsWith("PADTO:", StringComparison.Ordinal))
-        {
-            var target = int.Parse(name.AsSpan("PADTO:".Length), CultureInfo.InvariantCulture);
-            var pad = target - DecodedLengthInOpenString(before);
-            if (pad < 1) throw new FormatException($"{{{{{name}}}}}: the text before it is already {target - pad} characters");
-            return new string('x', pad - 1) + " ";
-        }
-        throw new FormatException("unknown fixture placeholder: {{" + name + "}}");
-    }
-
-    /// <summary>The number of characters of the JSON string literal that is still open at the end of <paramref name="text"/>, as decoded.</summary>
-    private static int DecodedLengthInOpenString(StringBuilder text)
-    {
-        var inString = false;
-        var decoded = 0;
-        for (var i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (!inString)
-            {
-                if (c == '"') { inString = true; decoded = 0; }
-                continue;
-            }
-            if (c == '"') { inString = false; continue; }
-            if (c == '\\')
-            {
-                i += i + 1 < text.Length && text[i + 1] == 'u' ? 5 : 1;
-                decoded++;
-                continue;
-            }
-            decoded++;
-        }
-        if (!inString) throw new FormatException("{{PADTO:n}} must sit inside a JSON string");
-        return decoded;
-    }
+    private static string Json(string value) => FixtureTemplate.Json(value);
 }
