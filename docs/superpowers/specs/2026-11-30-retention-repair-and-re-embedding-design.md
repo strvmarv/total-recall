@@ -81,10 +81,12 @@ Read from the code on `main` (2676cc3b):
     running and can proceed.
 11. **Known residual risks** (stated in the documentation): two binaries of different model revisions that start in turn against one data
     directory restamp the memories and rebuild the archive each in turn (as the memories' own re-embed does today), and a large archive
-    may then never finish; and a forgotten project whose stored roots no longer exist and whose sessions had no acceptable root is
+    may then never finish; a pre-Part-8 binary started against an archive in the middle of a rebuild ignores the `reembed.*` markers and may stamp and embed with its own
+    model (the next current binary's pass then rebuilds again); and a forgotten project whose stored roots no longer exist and whose sessions had no acceptable root is
     excluded by key only, so a key-rule change can let a clone elsewhere back in (the parent's "stays forgotten" holds while a stored
     root exists). **Rescan:** a secret that an earlier pass cut through, by the title limit
-    (120), a stub (160) or an error text (500) or by splitting between the parts of one exchange, is not recognisable afterwards, so a
+    (120), a stub (160), an error text (500), the 300-character repeat of the user text at the start of a continuation part, or by splitting
+    between the parts of one exchange, is not recognisable afterwards, so a
     later detector cannot find it; and a detector set that gets weaker is not undone.
 
 ## 1. Schema: migration 4 of the archive
@@ -104,14 +106,14 @@ interactive), prints `would remove N sessions (M chunks) whose last activity is 
 Continue?` (`Confirm`, default no), runs the prune, prints `removed N sessions (M chunks)` and warns and exits 1 when the WAL could not
 be truncated, exactly as `forget` does. Nothing older: `nothing to prune` (exit 0). A missing archive: the message `forget` prints.
 
-`ITranscriptStore.PruneOlderThan(DateTimeOffset olderThan, int maxSessions, TimeSpan? budget)` (the retention pass passes 50 and 3
-seconds; the command passes `int.MaxValue` and no budget): in one transaction per batch of at most 50 sessions it selects the sessions whose
+`ITranscriptStore.PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget)` (the retention pass passes 3 seconds; the command passes
+null and loops until nothing is left): in one transaction per batch of 50 sessions (the batch size is fixed) it selects the sessions whose
 last activity (call 2) is before `olderThan`, deletes their chunks and rows (vectors go through the existing trigger), upserts for each
 `INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at, pruned) VALUES ('session', $h, $s, NULL, NULL, $olderThan, 1)
 ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 1 WHERE tx_forgotten.pruned = 1` (an existing forgotten
 row, `pruned = 0`, is kept: a session cannot be both in the archive and forgotten, but a race is resolved to the stronger record), and
 ends with the truncating checkpoint (`Finish`) only when rows were removed (a retention pass with nothing to prune runs no
-checkpoint). It returns the counts, the number left over and whether the WAL was truncated.
+checkpoint). It returns the counts, the number left over (the sessions still older than `olderThan`, which a budget stopped short of) and whether the WAL was truncated.
 
 **What the cutoff does to ingestion.** A new `ITranscriptStore.SessionCutoff(host, hostSessionId)` returns the `at` of a pruned row (or
 null). `TranscriptIngester.Pass` computes the **effective cutoff** as the later of the global cutoff and the session's (the raw text of
@@ -129,7 +131,7 @@ mtime rule (nothing is stored, no row). `unforget --session` deletes the pruned 
 (`ArchivePass`), by `transcripts backfill` and by the sync-on-read; the caller computes `retentionFloor = now - RetentionDays days`
 (clamped, null when off) and hands it to `TranscriptIngester`, which returns `Excluded` for a source whose `MtimeMs` is before the floor
 (before it reads the head). At the start of an archive pass, before ingestion, when retention is on the pass calls
-`PruneOlderThan(retentionFloor, maxSessions: 50, timeBudget: 3 s, batchSize: 50)`, which loops over batches inside the call until nothing is left or the budget has passed and checkpoints once at the end (and only when rows were removed); sessions beyond that wait for the next
+`PruneOlderThan(retentionFloor, 3 s)`, which loops over batches of 50 inside the call until nothing is left or the budget has passed (the batch in progress finishes) and checkpoints once at the end (and only when rows were removed); sessions beyond that wait for the next
 pass; a failure is logged to stderr and never fails the pass. The retention prune writes the same pruned rows as the command. A session
 that is being written but was last archived before the floor is pruned with the cutoff `floor`, so the records written since the floor
 are kept and ingested by the next pass (the case a cutoff at the time of the prune would lose). `docs/transcripts.md` states that
@@ -144,14 +146,16 @@ transaction per batch). **It redacts only the spans that ingestion redacted**, n
 line, role labels, a stub's `[name: ...]` brackets), and a redaction of the assembled text could treat structure as a secret (a tool
 named `read_secret` makes `[read_secret: ...]` look like an assignment). `TranscriptChunker` therefore exposes the layout it writes
 (`ChunkLayout.Spans(content)`), one place that knows it, and rescan applies `SensitiveContentScanner.Redact` to each span and rebuilds
-the text around the untouched structure. The layout, stated here so the parser is not guessed: the first line is the header (the only
-thing that can make a chunk unparsable); the body is paragraphs separated by one blank line; a paragraph may start with the structural
-prefix `User: `, `Assistant: ` or `User (continued): ` / `Assistant (continued): `, which is not a span; a paragraph that is a
-single line of the form `[<name>: <detail>]` is a stub (the name and the detail are separate spans, the brackets are not); a paragraph
-that starts with `[error: ` runs to its closing `]` at the end of a line or of the part, whatever blank lines it holds, and the text
-after the prefix is one span; **every other paragraph is a span, unlabelled continuation parts and compaction summaries included**.
-Splitting at blank lines is safe because redaction is applied to each paragraph and the detectors never match across a blank line
-(a test pins this). A chunk without a header line is left as it is and counted; nothing else is skipped, so the long pasted outputs
+the text around the untouched structure. The layout, stated here so the parser is not guessed: the first line is the header (the only thing that can make a chunk unparsable); the
+body is paragraphs separated by one blank line. Three kinds of paragraph are structural: one that starts with `User: ` or `Assistant: ` (or
+`User (continued): `, the only continuation label the chunker writes), whose prefix is not a span; one that is a single line of the form
+`[<name>: <detail>]`, a stub (the name and the detail are separate spans, the brackets are not); and one that starts with `[error: `, which
+runs to its closing `]` at the end of a line or of the part, whatever blank lines it holds (the text after the prefix is one span).
+**A span is the text of a labelled paragraph together with every unlabelled paragraph that follows it, up to the next structural
+paragraph, joined with their blank lines, and is redacted as one text** (compaction summaries and unlabelled continuation parts are such
+runs; a private key that holds a blank line, which `SensitiveContentScanner` recognises from its BEGIN line to its END line, is therefore
+seen whole). A test pins this with a PGP armoured key and an encrypted PEM key planted at `redaction_version = 0` in the middle of a
+long message: both end as one `[redacted:private-key]` marker. A chunk without a header line is left as it is and counted; nothing else is skipped, so the long pasted outputs
 that are most likely to hold a secret are rescanned. When the text differs it updates `content` (the existing triggers re-index the full-text entry with the old
 text scrubbed, drop the vector and mark the chunk for embedding), and in every case it sets `redaction_version` to the current value (a
 column update, which fires none of the content triggers). `SensitiveContentScanner.Redact` is made idempotent for what it wrote: a value
@@ -173,11 +177,13 @@ removes text), and the residual risk of call 11 applies.
 (batches of 100 sessions, one transaction per batch):
 
 0. **Exclusions first** (so the moves see them). For each `tx_forgotten` project row, each stored root is run through the same
-   derivation (`Derive(root, "", ...)`); a derived key is **added** to the table (a row created with the row's `at` and the root, or
-   the root joined to the existing row) only when it is different from the row's key, its source is `remote`, the directory exists
-   and `ProjectResolver.ResolveRoot(root)` equals the stored root: only a repository identity that really lives at the stored root
-   is added. A `path` key (a folder name) is never added, because it would exclude every unrelated project of that name (the stored
-   root already excludes that location). A row, a root or a key is never removed or emptied. Session rows are untouched.
+   derivation (`Derive(root, "", ...)`). A derived key is **added** (a row created with the row's `at` and the root, or the root joined
+   to the existing row) only when it is the same repository as the row's key under a normalisation that the key rule may have changed:
+   `SameRepository(a, b)` compares the keys lowercased, with a trailing `.git` and every character that is not a letter or a digit
+   removed, and the derived key's source must be `remote`. The identity of whatever repository now sits at a stored root is never added
+   (a different repository in a reused directory adds nothing: the root already excludes that location, and the other repository's
+   sessions elsewhere stay archived), and a `path` key (a folder name) is never added. A row, a root or a key is never removed or
+   emptied. Session rows are untouched.
 1. **Recompute.** `ProjectIdentityRule.Derive(cwd, FolderNameFor(adapter, source_path), resolver, userHome)` with the session's stored
    `cwd`, the adapter of its host (`TranscriptAdapters.Create(host)`: its `UsesProjectFolderFallback` decides whether the folder name of
    the stored `source_path` is used) and the live `ProjectResolver`. The ingester's rule is kept: a derived `path` key never replaces a
@@ -253,12 +259,13 @@ recording fake provider that fails the test on any call without the opt-in.
 in `JsonContext.cs` for NativeAOT, omitted when null, which needs its own ignore-when-null attribute because the context's default for
 nulls is `Never`). `State` is `waiting` exactly when `DecideArchive` says `WaitForMemories` (so never under `warn` or `block`, with a model that is not ready or
 with a stale configuration, and not after the memory re-embed failed: a failed `auto` re-embed leaves the stamp, and the next start
-retries it, so `waiting` then means the retry), and `reembedding` while the markers `reembed.target` and `reembed.maxid` exist and chunks
-with `id <= reembed.maxid` are waiting; `Done` and `Total` count those chunks (embedded, and all). The report is given only while the
+retries it, so `waiting` then means the retry), and `reembedding` only while the markers `reembed.target` and `reembed.maxid` exist, `reembed.target` equals the configured fingerprint
+and chunks with `id <= reembed.maxid` are waiting (markers for another target are stale and report nothing, or `waiting` when `DecideArchive`
+says so); `Done` and `Total` count those chunks (embedded, and all). The report is given only while the
 embedding can proceed (the archive active, the provider local or opted in, the dimension 384); a switch to a remote provider without the
 opt-in suspends it, leaving the markers. `SessionLifecycle` (which builds `backgroundTasks` for `session_start`) and `StatusHandler` read
-it through a small provider built by the composition (an `ITranscriptTasks` that opens the archive read-only, looks up the keys first
-and counts only when they exist; a missing or unreadable archive is null; it follows `[transcripts] db_path`). With nothing
+it through a small provider built by the composition (an `ITranscriptTasks` that opens the archive read-only, computes `waiting` from gate rules 1 to 3, `CheckFingerprint` and `DecideArchive` using the same side-effect-free inspection of the main store's `_meta`
+stamp and the configuration (no model load, no embedder built), and looks up the `reembed.*` keys first, counting only when they exist; a missing or unreadable archive is null; it follows `[transcripts] db_path`). With nothing
 re-embedding, `transcripts` is absent and `backgroundTasks` is unchanged from today. `transcripts status` prints the same state in its
 embedding block (`re-embedding after a model change: D of T chunks` or `waiting for the memories to finish re-embedding`) and the new
 counts: `forgotten sessions` excludes pruned rows, and a `pruned sessions: N` line is added.
@@ -270,7 +277,7 @@ counts: `forgotten sessions` excludes pruned rows, and a `pruned sessions: N` li
 2. **Prune, store:** exactly the sessions with last activity before `olderThan` go, with their chunks, FTS entries and vectors
    (`ArchiveSnapshot` before and after for the sessions that stay: unchanged); the boundary (equal stays); a session with no `ended_at`
    uses `started_at`, then `source_mtime`; a huge age and `retention_days = int.MaxValue` prune nothing and do not throw; pruned rows carry
-   `pruned = 1` and `at` = `olderThan`; a forgotten row is not downgraded; `maxSessions` leaves the rest and reports it; the WAL is truncated.
+   `pruned = 1` and `at` = `olderThan`; a forgotten row is not downgraded; a budget of zero leaves the rest after one batch and reports it; the WAL is truncated.
 3. **Prune, ingestion:** after a prune with the host file still present, `backfill`, the pass and the sync-on-read store nothing; a session
    resumed after the prune (a record after the cutoff appended) stores only the records after it (and equals a fresh ingest of that tail);
    **a session last archived before `olderThan` that was resumed and not yet ingested keeps its records after `olderThan`**; a record with no
@@ -279,21 +286,21 @@ counts: `forgotten sessions` excludes pruned rows, and a `pruned sessions: N` li
    stored chunk at or before the cutoff.
 4. **Prune, command:** needs a terminal; declining removes nothing; the counts and messages; an invalid age is a usage error; `nothing to
    prune`; the WAL warning exit.
-5. **Retention:** `retention_days` 0 prunes and skips nothing; a pass with nothing to prune runs no checkpoint; with N, the pass prunes the sessions older than N days in batches of 50 within
-   3 seconds and the rest next pass; a file older than the floor is not ingested by backfill, the pass or the sync; a recent session is
+5. **Retention:** `retention_days` 0 prunes and skips nothing; a pass with nothing to prune runs no checkpoint; with N, a backlog of 120 old sessions is pruned in one pass (batches of 50, one checkpoint), and a budget that runs out leaves the rest
+   to the next pass; a file older than the floor is not ingested by backfill, the pass or the sync; a recent session is
    untouched; a session last archived before the floor but written since keeps the records after the floor; a retention prune writes pruned
    rows; a failure in the prune does not fail the pass.
 6. **Rescan:** **`Redact` applied to every span of every chunk built from the fixture sessions changes nothing under the current version, including tools named `get_token`, `read_secret`, `set_api_key`; a chunk of such a session rescanned from `redaction_version = 0` stays byte-identical**; a chunk stored with `redaction_version = 0` and a planted token that the detectors catch is redacted (content, FTS, vector
    dropped, `embedded = 0`), the version is bumped; a title with a planted token is redacted; a second run changes nothing and touches no
    content; text with no secret keeps its vector; the WAL is truncated (a scan of the database and WAL file bytes for the planted token
-   finds none) and a blocked checkpoint warns and exits 1; `Redact` is idempotent (`Redact(Redact(x)) == Redact(x)` over the corpus, including `GITHUB_TOKEN=[redacted:token]`); a chunk without a header line is left as it is and counted; **every chunk of the fixture corpus parses (a split long message, a continuation part, a compaction summary, an error text with blank lines, a stub) with zero left unparsed**, and a planted token in each of those shapes is redacted; the command output.
+   finds none) and a blocked checkpoint warns and exits 1; `Redact` is idempotent (`Redact(Redact(x)) == Redact(x)` over the corpus, including `GITHUB_TOKEN=[redacted:token]`); a chunk without a header line is left as it is and counted; **every chunk of the fixture corpus parses (a split long message, a continuation part, a compaction summary, an error text with blank lines, a stub) with zero left unparsed**, and a planted token in each of those shapes is redacted; **a PGP armoured key and an encrypted PEM key (each holding a blank line) planted in a long message become one `[redacted:private-key]` marker**; the command output.
 7. **Reproject:** sessions whose derivation changes (a resolver seam or a stored `cwd` whose repository now exists) get the new key and
    root, their vectors' `project` column follows (`tx_chunk_vec` read back), their chunk headers say the new key, a project-scope search
    finds the moved chunks by words immediately and by meaning after the re-embed; a stored `remote` key is not replaced by a `path` key; the exclusion rows are recomputed before the moves, and a session whose unchanged key is forgotten is reported;
    a session with an unknown host or a throwing derivation is skipped and counted; a session whose new key or `cwd` falls under a
-   forgotten project is left unmoved and counted; forgotten-project rows only gain `remote` keys that live at a stored root (a forgotten repository whose directory is deleted
-   gains nothing, and **an unrelated project with the same folder name is still archived**; a directory reused by another clone adds
-   that clone's remote key only when the resolved root equals the stored root; a row with `[]` roots and a stored key are untouched; the documented limitation, a forgotten project with no existing root, is stated in `docs/transcripts.md`); a blocked checkpoint warns and exits 1; **after a project is forgotten and the key rule changes, `backfill` and
+   forgotten project is left unmoved and counted; forgotten-project rows only gain `remote` keys that are the same repository by `SameRepository` (a normalisation change adds the new spelling; a forgotten
+   repository whose directory is deleted gains nothing, and **an unrelated project with the same folder name is still archived**; **a
+   different repository cloned into a forgotten directory adds nothing and its sessions elsewhere are still archived**; a row with `[]` roots and a stored key are untouched; the documented limitation, a forgotten project with no existing root, is stated in `docs/transcripts.md`); a blocked checkpoint warns and exits 1; **after a project is forgotten and the key rule changes, `backfill` and
    `reproject` re-ingest nothing of it**.
 8. **Re-embed decision:** the `DecideArchive` table over every input combination (including a not-ready model, a stale configuration and
    memories not yet migrated).
@@ -310,11 +317,11 @@ counts: `forgotten sessions` excludes pruned rows, and a `pruned sessions: N` li
    through the pass, the sync, `embed` and `embed --rebuild`, and the vectors untouched); with the opt-in the rebuild embeds through it; the
    `ReindexCoordinator` hook runs once on success, not on failure or cancellation, and a throwing hook does not fail the coordinator; the
    forced kick starts an archive embed run within the minimum interval of the last kick, and one during a running pass runs one more.
-10. **Reporting:** with `warn` and a mismatch, a not-ready model and a stale configuration `backgroundTasks.transcripts` is absent (and `transcripts status` says why the archive is words-only), and with `auto` and unmigrated memories it is `waiting`; `backgroundTasks.transcripts` in `session_start` and `status` (JSON shape, absent when idle, `waiting` and
+10. **Reporting:** with `warn` and a mismatch, a not-ready model and a stale configuration `backgroundTasks.transcripts` is absent (and `transcripts status` says why the archive is words-only), and with `auto` and unmigrated memories it is `waiting`; markers left for another target (the policy changed to `warn` and a new model after a half-finished rebuild) report nothing; `backgroundTasks.transcripts` in `session_start` and `status` (JSON shape, absent when idle, `waiting` and
     `reembedding`, suspended on a remote provider without the opt-in, `Done <= Total`), `transcripts status` lines, `RegistryAndCatalogAgree`
     (no catalog change: `backgroundTasks` is not part of a tool's input schema).
 11. **Speed:** the Part 5 and Part 3 checks (`session_start` with the archive on, `memory_search`) pass unchanged with retention on and
-    nothing to prune, and with an archive re-embed in progress on the large fixture; a prune of 2,000 sessions and a rescan of 20,000 chunks are measured once and recorded in the PR (no bound).
+    nothing to prune, and with an archive re-embed in progress or `waiting` on the large fixture; a prune of 2,000 sessions and a rescan of 20,000 chunks are measured once and recorded in the PR (no bound).
 
 ## 9. Documentation
 
