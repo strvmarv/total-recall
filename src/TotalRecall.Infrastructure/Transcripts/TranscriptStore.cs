@@ -336,12 +336,24 @@ public sealed partial class TranscriptStore : ITranscriptStore
                 byProjectAndKind.Add(new ProjectKindCount(r.GetString(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3)));
         }
 
+        var byHost = new List<HostCount>();
+        using (var cmd = Command(tx,
+                   "SELECT s.host, count(DISTINCT s.id), count(c.id) " +
+                   "FROM tx_session s LEFT JOIN tx_chunk c ON c.session_id = s.id " +
+                   "GROUP BY s.host ORDER BY s.host"))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+                byHost.Add(new HostCount(r.GetString(0), r.GetInt64(1), r.GetInt64(2)));
+        }
+
         var cutoff = ReadCutoffText(tx);
         tx.Commit();
 
         return new TranscriptStatus(version, _location, sessions, chunks, byKind, forgottenSessions, forgottenProjects, cutoff)
         {
             ByProjectAndKind = byProjectAndKind,
+            ByHost = byHost,
         };
     }
 

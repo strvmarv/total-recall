@@ -20,7 +20,8 @@ namespace TotalRecall.Infrastructure.Tests.Transcripts;
 /// 2,000 sessions built through <see cref="ReadArchiveBuilder"/> plus one real current session file named by a marker,
 /// has a median under 100 ms over 7 runs (text only, as <c>transcript_get</c> and <c>transcript_sessions</c> run it,
 /// and with an embed plan, as <c>transcript_search</c> runs it); the guess over 5,000 session files, with no marker,
-/// takes under one second. The measured values are printed. Real files in temporary directories; the real Claude
+/// takes under one second. With pi registered (sub-spec 2026-11-27, section 7 test 11): listing 5,000 nested pi files and
+/// the guess over 5,000 files of each host also stay under one second. The measured values are printed. Real files in temporary directories; the real Claude
 /// directory and data directory are never read (explicit adapter, data directory and ancestors).
 /// </summary>
 public sealed class TranscriptSyncSpeedTests : IDisposable
@@ -202,5 +203,93 @@ public sealed class TranscriptSyncSpeedTests : IDisposable
             Assert.Equal(Host + ":g03777", r.Current.Ref);
         });
         Assert.True(median < GuessBound, $"the guess took a median {median.TotalMilliseconds:F1} ms");
+    }
+
+    private const string PiHeader =
+        "{\"type\":\"session\",\"version\":3,\"id\":\"x\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/work\"}\n";
+
+    /// <summary>
+    /// 5,000 small pi session files in 50 nested project folders (<c>--work-projectNN--/&lt;timestamp&gt;_piNNNNN.jsonl</c>),
+    /// all written two hours ago; returns their paths in creation order.
+    /// </summary>
+    private static List<string> PlacePiTree(string sessionsDir, DateTimeOffset now)
+    {
+        var paths = new List<string>(5_000);
+        for (var d = 0; d < 50; d++)
+        {
+            var dir = Path.Combine(sessionsDir, "--work-project" + d.ToString("D2", CultureInfo.InvariantCulture) + "--");
+            Directory.CreateDirectory(dir);
+            for (var f = 0; f < 100; f++)
+            {
+                var id = "pi" + (d * 100 + f).ToString("D5", CultureInfo.InvariantCulture);
+                var path = Path.Combine(dir, PiFixtureHome.FileName(now.AddHours(-2), id));
+                File.WriteAllText(path, PiHeader);
+                File.SetLastWriteTimeUtc(path, now.AddHours(-2).UtcDateTime);
+                paths.Add(path);
+            }
+        }
+        return paths;
+    }
+
+    [Fact]
+    public void PiEnumerate_5000Files_Measured()
+    {
+        var sessionsDir = Path.Combine(_home.Root, "pi", "sessions");
+        PlacePiTree(sessionsDir, DateTimeOffset.UtcNow);
+        var adapter = new PiAdapter(sessionsDir, 2);
+
+        var sw = Stopwatch.StartNew();
+        var listed = adapter.EnumerateSessions();
+        sw.Stop();
+
+        _output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"pi enumeration of 5,000 nested session files: {sw.Elapsed.TotalMilliseconds:F1} ms"));
+        Assert.Equal(5_000, listed.Sources.Count);
+        Assert.Equal(0, listed.Skipped);
+        Assert.True(sw.Elapsed < GuessBound, $"the pi enumeration took {sw.Elapsed.TotalMilliseconds:F1} ms");
+    }
+
+    [Fact]
+    public void Guess_AcrossBothHosts_5000FilesEach_Under1Second()
+    {
+        // 5,000 Claude Code files and 5,000 pi files, all written two hours ago except a few recent ones; the newest is a
+        // pi file, so the guess must look at both hosts.
+        var now = DateTimeOffset.UtcNow;
+        var line = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\"},\"timestamp\":\"2026-01-01T00:00:00.000Z\"}\n";
+        var claude = new List<string>(5_000);
+        for (var d = 0; d < 50; d++)
+        {
+            var dir = Path.Combine(_home.ProjectsDir, "-work-project" + d.ToString("D2", CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(dir);
+            for (var f = 0; f < 100; f++)
+            {
+                var path = Path.Combine(dir, "g" + (d * 100 + f).ToString("D5", CultureInfo.InvariantCulture) + ".jsonl");
+                File.WriteAllText(path, line);
+                File.SetLastWriteTimeUtc(path, now.AddHours(-2).UtcDateTime);
+                claude.Add(path);
+            }
+        }
+        var sessionsDir = Path.Combine(_home.Root, "pi", "sessions");
+        var pi = PlacePiTree(sessionsDir, now);
+        File.SetLastWriteTimeUtc(claude[1234], now.AddMinutes(-10).UtcDateTime);
+        File.SetLastWriteTimeUtc(claude[3777], now.AddMinutes(-3).UtcDateTime);
+        File.SetLastWriteTimeUtc(pi[4321], now.AddMinutes(-1).UtcDateTime);
+        File.SetLastWriteTimeUtc(pi[42], now.AddMinutes(-5).UtcDateTime);
+
+        var service = new TranscriptSyncService(
+            () => new SyncContext(new TranscriptLocation(Path.Combine(_home.Root, "absent", "archive.db"), IsMainDatabase: false), Settings()),
+            new TranscriptSyncOptions(
+                Ancestors: () => Array.Empty<int>(),
+                DataDir: _data,
+                ProcessStart: _ => null,
+                Adapters: () => new ITranscriptAdapter[] { new ClaudeCodeAdapter(_home.ProjectsDir), new PiAdapter(sessionsDir, 2) }));
+
+        var median = Median("the guess over 5,000 Claude Code and 5,000 pi session files", 5, () =>
+        {
+            var r = service.SyncCurrent(null, CancellationToken.None);
+            Assert.Equal(CurrentKind.Guessed, r.Current.Kind);
+            Assert.Equal("pi:pi04321", r.Current.Ref);
+        });
+        Assert.True(median < GuessBound, $"the guess across both hosts took a median {median.TotalMilliseconds:F1} ms");
     }
 }

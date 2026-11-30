@@ -1,4 +1,5 @@
-// hooks/live-marker/write-marker.js — the live-session marker writer (Claude Code).
+// hooks/live-marker/write-marker.js — the live-session marker writer (Claude Code, and pi through
+// pi/liveMarker.js, which calls the exported functions with host `pi`).
 //
 // Run by hooks/live-marker/run.sh as `node write-marker.js <hostPid>` with the hook payload on
 // stdin (SessionStart and UserPromptSubmit). It writes `<dataDir>/live/claude-code-<hostPid>.json`
@@ -15,6 +16,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const HOST = 'claude-code';
+/** The hosts a marker may name. File-name patterns are built from this list, never from input. */
+export const HOSTS = ['claude-code', 'pi'];
 export const DEADLINE_MS = 3000;
 export const STDIN_CAP_MS = 500;
 export const STDIN_CAP_BYTES = 64 * 1024;
@@ -23,14 +26,22 @@ export const MAX_PID = 2147483647;
 export const PRUNE_MAX_NAMES = 200;
 export const MARKER_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
 export const TMP_MAX_AGE_MS = 3600 * 1000;
+export const MARKER_MAX_BYTES = 16 * 1024;
 
 const SESSION_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const PID_ARG = /^[1-9][0-9]{0,9}$/;
-// The pid in a name follows PID_ARG (no 0, no leading zero), so only names this writer can produce
-// are ever pruned. The engine looks only for `<host>-<pid>.json` with a pid of its ancestor chain
-// (never 0 or 1, printed without leading zeros), so the two sides agree.
-const MARKER_NAME = /^claude-code-([1-9][0-9]{0,9})\.json$/;
-const TMP_NAME = /^claude-code-[1-9][0-9]{0,9}\.json\.[A-Za-z0-9._-]+\.tmp$/;
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// One pair of name patterns per host of HOSTS. The pid in a name follows PID_ARG (no 0, no leading
+// zero), so only names this writer can produce are ever pruned. The engine looks only for
+// `<host>-<pid>.json` with a pid of its ancestor chain (never 0 or 1, printed without leading zeros),
+// so the two sides agree.
+const NAME_PATTERNS = new Map(HOSTS.map((h) => [h, {
+  marker: new RegExp(`^${escapeRegex(h)}-([1-9][0-9]{0,9})\\.json$`),
+  tmp: new RegExp(`^${escapeRegex(h)}-[1-9][0-9]{0,9}\\.json\\.[A-Za-z0-9._-]+\\.tmp$`),
+}]));
+
+const isKnownHost = (host) => typeof host === 'string' && HOSTS.includes(host);
+const isValidPid = (pid) => Number.isInteger(pid) && pid >= 1 && pid <= MAX_PID;
 
 /** The same rule as ClaudeCodeAdapter.IsValidId: 1 to 128 of A-Za-z0-9._- . */
 export function isValidSessionId(id) {
@@ -67,10 +78,14 @@ export function parsePid(arg) {
   return n >= 1 && n <= MAX_PID ? n : null;
 }
 
-/** The marker object for a hook payload, or null when the payload may not be recorded. `now`: Date or ms. */
-export function buildMarker(payload, pid, now) {
+/**
+ * The marker object for a hook payload, or null when the payload may not be recorded (or `host` is not
+ * one of HOSTS). `now`: Date or ms.
+ */
+export function buildMarker(payload, pid, now, host = HOST) {
+  if (!isKnownHost(host)) return null;
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null;
-  if (!Number.isInteger(pid) || pid < 1 || pid > MAX_PID) return null;
+  if (!isValidPid(pid)) return null;
   if (!isValidSessionId(payload.session_id)) return null;
   if (!isAbsolutePathText(payload.transcript_path)) return null;
   if (!isAbsolutePathText(payload.cwd)) return null;
@@ -78,7 +93,7 @@ export function buildMarker(payload, pid, now) {
   if (Number.isNaN(at.getTime())) return null;
   return {
     v: 1,
-    host: HOST,
+    host,
     host_pid: pid,
     session_id: payload.session_id,
     transcript_path: payload.transcript_path,
@@ -87,14 +102,18 @@ export function buildMarker(payload, pid, now) {
   };
 }
 
-/** Writes the marker atomically (temp file mode 0600 in live/, then rename). Returns the file name. Throws on failure. */
+/**
+ * Writes the marker atomically (temp file mode 0600 in live/, then rename) as `<marker.host>-<pid>.json`.
+ * Returns the file name. Throws on failure, and for a host outside HOSTS or an invalid pid.
+ */
 export function writeMarker({ dataDir, marker }) {
+  if (!isKnownHost(marker?.host) || !isValidPid(marker?.host_pid)) throw new Error('not a marker this writer may write');
   const liveDir = path.join(dataDir, 'live');
   // The mode applies only when `live/` (or a missing parent) is created here: an existing directory
   // keeps its permissions (the engine's `transcripts enable` creates it first). The marker files
   // themselves are always 0600.
   fs.mkdirSync(liveDir, { recursive: true, mode: 0o700 });
-  const name = `${HOST}-${marker.host_pid}.json`;
+  const name = `${marker.host}-${marker.host_pid}.json`;
   const tmp = path.join(liveDir, `${name}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   try {
     fs.writeFileSync(tmp, JSON.stringify(marker), { flag: 'wx', mode: 0o600 });
@@ -118,11 +137,14 @@ function pidIsDead(pid) {
 }
 
 /**
- * Deletes stale entries of `liveDir`, looking at no more than 200 names: a `claude-code-<pid>.json`
- * whose pid is gone or that is more than 30 days old, and a `claude-code-*.tmp` of the same family
- * more than an hour old. Never `enabled`, `selfName` or any other name. Returns the number removed.
+ * Deletes stale entries of `liveDir`, looking at no more than 200 names: a `<host>-<pid>.json`
+ * whose pid is gone or that is more than 30 days old, and a `<host>-*.tmp` of the same family
+ * more than an hour old. Only names of `host` (default claude-code); never `enabled`, `selfName`
+ * or any other name. An unknown host removes nothing. Returns the number removed.
  */
-export function prune({ liveDir, now, selfName }) {
+export function prune({ liveDir, now, selfName, host = HOST }) {
+  const patterns = isKnownHost(host) ? NAME_PATTERNS.get(host) : null;
+  if (patterns === null) return 0;
   let removed = 0;
   let names;
   try {
@@ -133,8 +155,8 @@ export function prune({ liveDir, now, selfName }) {
   for (const name of names) {
     try {
       if (name === 'enabled' || name === selfName) continue;
-      const marker = MARKER_NAME.exec(name);
-      const isTmp = !marker && TMP_NAME.test(name);
+      const marker = patterns.marker.exec(name);
+      const isTmp = !marker && patterns.tmp.test(name);
       if (!marker && !isTmp) continue;
       const file = path.join(liveDir, name);
       const st = fs.lstatSync(file);
@@ -151,6 +173,62 @@ export function prune({ liveDir, now, selfName }) {
     }
   }
   return removed;
+}
+
+/** `<dataDir>/live/<host>-<pid>.json`, or null for a host outside HOSTS, an invalid pid or no data directory. */
+function markerPath(dataDir, host, pid) {
+  if (!isKnownHost(host) || !isValidPid(pid) || typeof dataDir !== 'string' || dataDir === '') return null;
+  return path.join(dataDir, 'live', `${host}-${pid}.json`);
+}
+
+/**
+ * Removes `<dataDir>/live/<host>-<pid>.json` when lstat says it is a regular file (a symlink or a
+ * directory is left alone). True when removed; false when there was nothing to remove. Throws on
+ * any other error.
+ */
+export function removeMarker({ dataDir, host, pid }) {
+  const file = markerPath(dataDir, host, pid);
+  if (file === null) return false;
+  let st;
+  try {
+    st = fs.lstatSync(file);
+  } catch (e) {
+    if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return false;
+    throw e;
+  }
+  if (!st.isFile()) return false;
+  try {
+    fs.unlinkSync(file);
+  } catch (e) {
+    if (e?.code === 'ENOENT') return false; // removed by someone else meanwhile
+    throw e;
+  }
+  return true;
+}
+
+/** The parsed object of `<dataDir>/live/<host>-<pid>.json` when it is a regular file of at most 16 KiB, else null. Never throws. */
+export function readMarkerFile({ dataDir, host, pid }) {
+  try {
+    const file = markerPath(dataDir, host, pid);
+    if (file === null) return null;
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > MARKER_MAX_BYTES) return null;
+    // O_NOFOLLOW where the platform has it: the name cannot turn into a link between lstat and open.
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    let text;
+    try {
+      const buf = Buffer.alloc(MARKER_MAX_BYTES + 1);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      if (n > MARKER_MAX_BYTES) return null;
+      text = buf.subarray(0, n).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+    const parsed = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

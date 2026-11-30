@@ -53,6 +53,28 @@ public sealed class TranscriptStoreTests : IDisposable
     }
 
     [Fact]
+    public void Status_ByHost_CountsSessionsAndChunks()
+    {
+        var a = _db.AddSession("pi", "s1");
+        var b = _db.AddSession("pi", "s2", kind: "automated");
+        var c = _db.AddSession("claude-code", "s3");
+        _db.AddChunk(a, "one");
+        _db.AddChunk(a, "two", exchangeStart: 1);
+        _db.AddChunk(b, "three");
+        _db.AddChunk(c, "four");
+        _db.AddSession("claude-code", "s4");
+
+        var s = Store.Status();
+
+        Assert.Equal(
+            new[] { new HostCount("claude-code", 2, 1), new HostCount("pi", 2, 3) },
+            s.ByHost);
+    }
+
+    [Fact]
+    public void Status_ByHost_EmptyArchive_IsEmpty() => Assert.Empty(Store.Status().ByHost);
+
+    [Fact]
     public void Status_ListsForgottenRecordsAndCutoff()
     {
         _db.AddSession("pi", "s1", projectKey: "owner/repo", cwd: "/w/repo", projectRoot: "/w/repo");

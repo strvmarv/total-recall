@@ -84,6 +84,32 @@ public sealed class ForgetCommandTests : IDisposable
         Assert.Equal("a:b", forgotten.HostSessionId);
     }
 
+    private const string ForkNote = "; a pi fork or clone of this session keeps its own copy of the text it copied";
+
+    [Fact]
+    public void Forget_PiSession_SaysForksKeepTheirCopy()
+    {
+        Seed();
+        _h.Answer = false;
+
+        var code = Forget("--session", "pi:s3");
+
+        Assert.Equal(0, code);
+        var shown = Assert.Single(_h.OutputAtPrompt);
+        Assert.Contains("and records the session so it is not archived again" + ForkNote, shown);
+        Assert.Equal(3, _h.Scalar("SELECT count(*) FROM tx_session"));
+    }
+
+    [Fact]
+    public void Forget_ClaudeSession_SaysNothingAboutForks()
+    {
+        Seed();
+        _h.Answer = false;
+
+        Assert.Equal(0, Forget("--session", "claude-code:s1"));
+        Assert.DoesNotContain("fork", Assert.Single(_h.OutputAtPrompt));
+    }
+
     [Fact]
     public void ShowsTheCountsBeforeItAsks_AndADeclineChangesNothing()
     {

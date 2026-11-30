@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"{{ID}}","timestamp":"{{T+1000}}","cwd":"{{CWD}}","parentSession":"{{PARENT}}"}
+{"type":"model_change","id":"r0000001","parentId":null,"timestamp":"{{T+1}}","provider":"fixture","modelId":"fixture-model"}
+{"type":"message","id":"r0000002","parentId":"r0000001","timestamp":"{{T+2}}","message":{"role":"user","content":"Summarise the open pull requests that touch the importer. zqpreopened","timestamp":1767225602000}}
+{"type":"message","id":"r0000003","parentId":"r0000002","timestamp":"{{T+3}}","message":{"role":"assistant","content":[{"type":"text","text":"Three pull requests touch the importer; one is ready to merge."}],"api":"fixture-api","provider":"fixture","model":"fixture-model","stopReason":"stop","timestamp":1767225603000}}
+{"type":"message","id":"r0000004","parentId":"r0000003","timestamp":"{{T+1001}}","message":{"role":"user","content":"Which one is ready, and what does it change?","timestamp":1767226601000}}
+{"type":"message","id":"r0000005","parentId":"r0000004","timestamp":"{{T+1002}}","message":{"role":"assistant","content":[{"type":"text","text":"The duplicate-check pull request is ready; it changes how hashes are compared."}],"api":"fixture-api","provider":"fixture","model":"fixture-model","stopReason":"stop","timestamp":1767226602000}}

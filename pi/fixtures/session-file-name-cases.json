@@ -1,0 +1,31 @@
+{
+  "accepted": [
+    {
+      "name": "2026-11-19T04-47-57-842Z_01a1f222-0391-72be-9b34-3529b517bd7a.jsonl",
+      "id": "01a1f222-0391-72be-9b34-3529b517bd7a"
+    },
+    {
+      "name": "2026-01-01T00-00-00-000Z_work.jsonl",
+      "id": "work"
+    },
+    {
+      "name": "2026-01-01T00-00-00-000Z_01a1f222-0391-72be-9b34-3529b517bd7a-1.jsonl",
+      "id": "01a1f222-0391-72be-9b34-3529b517bd7a-1"
+    },
+    {
+      "name": "2026-01-01T00-00-00-000Z_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabcdefghi.jsonl",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabcdefghi"
+    }
+  ],
+  "refused": [
+    "2026-01-01T00-00-00-000Z_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabcdefghi.jsonl",
+    "2026-01-01T00-00-00-000Zx.jsonl",
+    "2026-01-01T00-00-00-00Z_x.jsonl",
+    "2026-01-01T00:00:00.000Z_x.jsonl",
+    "2026-01-01T00-00-00-000Z_.jsonl",
+    "2026-01-01T00-00-00-000Z_a b.jsonl",
+    "2026-01-01T00-00-00-000Z_a.jsonl.tmp",
+    "2026-01-01T00-00-00-000Z_a\n.jsonl",
+    "2026-01-01T00-00-00-000z_x.jsonl"
+  ]
+}

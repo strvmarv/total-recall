@@ -1,0 +1,16 @@
+{"type":"session","version":3,"id":"{{ID}}","timestamp":"{{T+1000}}","cwd":"{{CWD}}"}
+{"type":"model_change","id":"i0000001","parentId":null,"timestamp":"{{T+1000}}","provider":"fixture","modelId":"fixture-model"}
+{"type":"message","id":"i0000002","parentId":"i0000001","timestamp":"{{T+1000}}","message":{"role":"system","content":"","sections":{"preamble":"You are a coding assistant. zqpsystemprompt"},"toolsAdded":[{"name":"bash","description":"Run a command","parameters":{}}],"timestamp":1767226600000}}
+{"type":"message","id":"i0000003","parentId":"i0000002","timestamp":"{{T+1001}}","message":{"role":"user","content":[{"type":"text","text":"Rename the config loader module and update its imports. zqpinjected"},{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}],"timestamp":1767226601000}}
+{"type":"custom_message","id":"i0000004","parentId":"i0000003","timestamp":"{{T+1001}}","customType":"total-recall-context","content":"Call session_start before answering. zqphiddencontext","display":false}
+{"type":"message","id":"i0000005","parentId":"i0000004","timestamp":"{{T+1002}}","message":{"role":"assistant","content":[{"type":"thinking","thinking":"The loader is imported in four files. zqpthinking"},{"type":"text","text":"I renamed the loader to settings-loader and updated four imports."}],"api":"fixture-api","provider":"fixture","model":"fixture-model","stopReason":"stop","timestamp":1767226602000}}
+{"type":"custom_message","id":"i0000006","parentId":"i0000005","timestamp":"{{T+1003}}","customType":"subagent-notification","content":"Subagent finished: 4 files changed. zqpnotification","display":true}
+{"type":"custom_message","id":"i0000007","parentId":"i0000006","timestamp":"{{T+1003}}","customType":"other-extension","content":[{"type":"text","text":"Visible note from another extension. zqpotherext"}],"display":true}
+{"type":"usage","id":"i0000008","parentId":"i0000007","timestamp":"{{T+1004}}","kind":"cache_warm","provider":"fixture","model":"fixture-model","usage":{"input":0,"output":0,"cacheRead":100,"cacheWrite":0,"totalTokens":100}}
+{"type":"custom","id":"i0000009","parentId":"i0000008","timestamp":"{{T+1004}}","customType":"my-extension","data":{"note":"zqpcustomdata"}}
+{"type":"session_info","id":"i000000a","parentId":"i0000009","timestamp":"{{T+1005}}","name":"Loader rename zqpsessionname"}
+{"type":"thinking_level_change","id":"i000000b","parentId":"i000000a","timestamp":"{{T+1005}}","thinkingLevel":"medium"}
+{"type":"message","id":"i000000c","parentId":"i000000b","timestamp":"{{T+1006}}","message":{"role":"bashExecution","command":"git mv src/loader.ts src/settings-loader.ts","output":"renamed without errors zqpbashoutput","exitCode":0,"cancelled":false,"truncated":false,"timestamp":1767226606000}}
+{"type":"context_edit","id":"i000000d","parentId":"i000000c","timestamp":"{{T+1007}}","targetId":"i0000005","replacement":null}
+{"type":"label","id":"i000000e","parentId":"i000000d","timestamp":"{{T+1007}}","targetId":"i0000003","label":"checkpoint zqplabel"}
+{"type":"zz-future-entry","id":"i000000f","parentId":"i000000e","timestamp":"{{T+1008}}","text":"An entry type from a later pi. zqpunknowntype"}

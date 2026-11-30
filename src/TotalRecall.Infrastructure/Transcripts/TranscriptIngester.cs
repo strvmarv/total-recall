@@ -128,7 +128,7 @@ internal sealed class TranscriptIngester
         if (head.Fingerprint is null)
             return Done(SessionIngestStatus.Skipped);
 
-        var derived = ProjectIdentityRule.Derive(head.Cwd, ProjectDirName(source.Path), _resolver, _userHome);
+        var derived = ProjectIdentityRule.Derive(head.Cwd, FolderNameFor(_adapter, source.Path), _resolver, _userHome);
         string key = derived.Key, keySource = derived.KeySource;
         var root = derived.Root;
         if (state is not null
@@ -177,7 +177,16 @@ internal sealed class TranscriptIngester
                 return Apply(Reset(source, head, state, key, keySource, root, cwd, cutoffRaw), SessionIngestStatus.Empty, stats);
             }
 
-            var kind = SessionKindRule.Decide(head.Entrypoint, settledBefore, build.UserTurns, build.FirstUserText, state?.Kind);
+            // The head and the records are two reads of a file the host may still be appending to: a fork's header can
+            // be read alone and its copied entries (user turns included) by the record read, which would make a fork
+            // look like a child. The file only grows, so a head read now sees the copied line whenever the records
+            // include it; a child is decided by that fresh head (used for nothing else). A host without the child rule
+            // (IsChild null) reads the head once.
+            var isChild = _adapter.IsChild(head);
+            if (isChild == true)
+                isChild = _adapter.IsChild(_adapter.ReadHead(source));
+            var kind = SessionKindRule.Decide(head.Entrypoint, settledBefore, build.UserTurns, build.FirstUserText, state?.Kind,
+                isChild);
             if (resume && !string.Equals(kind, state!.Kind, StringComparison.Ordinal))
             {
                 // The earlier units' headers carry the old kind: redo once from the start (a whole-file read is final).
@@ -270,6 +279,13 @@ internal sealed class TranscriptIngester
     /// <summary>The encoded project directory: the name of the file's parent directory.</summary>
     internal static string ProjectDirName(string path) =>
         Path.GetFileName(Path.GetDirectoryName(path) ?? string.Empty) ?? string.Empty;
+
+    /// <summary>
+    /// The folder name the project falls back to when the head has no cwd: <see cref="ProjectDirName"/> when the adapter
+    /// uses that fallback, else empty, so <see cref="ProjectIdentityRule.Derive"/> gives <see cref="ProjectIdentityRule.Unknown"/>.
+    /// </summary>
+    internal static string FolderNameFor(ITranscriptAdapter adapter, string path) =>
+        adapter.UsesProjectFolderFallback ? ProjectDirName(path) : string.Empty;
 
     private static string? IsoOrNull(DateTimeOffset? t) => t is { } v ? TranscriptTime.Iso(v) : null;
 

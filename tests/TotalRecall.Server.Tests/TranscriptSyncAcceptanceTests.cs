@@ -104,6 +104,9 @@ public sealed class TranscriptSyncAcceptanceTests : IDisposable
         Set("HOME", UserHome);
         Set("USERPROFILE", UserHome);
         Set("CLAUDE_CONFIG_DIR", _home.Root);
+        Set("PI_CODING_AGENT_DIR", Path.Combine(_dir, "pi-agent"));
+        Set("PI_CODING_AGENT_SESSION_DIR", Path.Combine(_dir, "pi-sessions"));
+        Set("TOTAL_RECALL_HOST", null); // an inherited host of pi would switch on the working-directory default
         Set("XDG_CONFIG_HOME", Path.Combine(_dir, "xdg-config"));
         Set("XDG_DATA_HOME", Path.Combine(_dir, "xdg-data"));
         Set("HERMES_HOME", Path.Combine(_dir, "hermes"));
@@ -308,6 +311,11 @@ public sealed class TranscriptSyncAcceptanceTests : IDisposable
 
         public string Host => inner.Host;
         public string Root => inner.Root;
+        public int SessionPathDepth => inner.SessionPathDepth;
+        public bool UsesProjectFolderFallback => inner.UsesProjectFolderFallback;
+        public bool IsValidSessionId(string id) => inner.IsValidSessionId(id);
+        public bool IsSessionFileName(string fileName, string id) => inner.IsSessionFileName(fileName, id);
+        public bool? IsChild(SessionHead head) => inner.IsChild(head);
         public bool Detect() => inner.Detect();
 
         public SessionEnumeration EnumerateSessions()
