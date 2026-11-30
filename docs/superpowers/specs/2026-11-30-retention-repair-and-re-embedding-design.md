@@ -86,8 +86,8 @@ Read from the code on `main` (2676cc3b):
 ## 1. Schema: migration 4 of the archive
 
 `TranscriptMigrationRunner.Migrations` gains a fourth entry (`tx_schema_version` 4): `ALTER TABLE tx_forgotten ADD COLUMN pruned
-INTEGER NOT NULL DEFAULT 0`, and two `tx_state` keys that need no DDL: `reembed.started` (ISO time, written when the vectors were
-reset) and `reembed.total` (the chunk count at that moment). Existing rows read `pruned = 0`. An archive that is already at version 4 or
+INTEGER NOT NULL DEFAULT 0`, and two `tx_state` keys that need no DDL: `reembed.target` (the fingerprint the vectors are being rebuilt for) and `reembed.maxid` (the
+largest chunk id when they were reset), described in section 6. Existing rows read `pruned = 0`. An archive that is already at version 4 or
 higher on a newer binary is left alone, as the runner does today. `TranscriptSchemaTests` gain the pre and post state of migration 4
 in a file without the `Integration` trait.
 
@@ -106,7 +106,8 @@ last activity (call 2) is before `olderThan`, deletes their chunks and rows (vec
 `INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at, pruned) VALUES ('session', $h, $s, NULL, NULL, $olderThan, 1)
 ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 1 WHERE tx_forgotten.pruned = 1` (an existing forgotten
 row, `pruned = 0`, is kept: a session cannot be both in the archive and forgotten, but a race is resolved to the stronger record), and
-ends with the truncating checkpoint (`Finish`). It returns the counts, the number left over and whether the WAL was truncated.
+ends with the truncating checkpoint (`Finish`) only when rows were removed (a retention pass with nothing to prune runs no
+checkpoint). It returns the counts, the number left over and whether the WAL was truncated.
 
 **What the cutoff does to ingestion.** A new `ITranscriptStore.SessionCutoff(host, hostSessionId)` returns the `at` of a pruned row (or
 null). `TranscriptIngester.Pass` computes the **effective cutoff** as the later of the global cutoff and the session's (the raw text of
@@ -134,16 +135,22 @@ retention counts a session's last activity, not each message's age.
 
 `RescanCommand`: usage `total-recall transcripts rescan`; opens the existing archive; no terminal needed. `ITranscriptStore.Rescan(...)`
 walks `tx_chunk` rows whose `redaction_version` is below `SensitiveContentScanner.RedactionVersion` in batches of 200 by id (one
-transaction per batch): for each it computes `SensitiveContentScanner.Redact(content)`; when the text differs it updates `content` (the
-existing triggers re-index the full-text entry with the old text scrubbed, drop the vector and mark the chunk for embedding), and in
-every case it sets `redaction_version` to the current value (a column update, which fires none of the content triggers). `SensitiveContentScanner.Redact` is made idempotent for what it wrote: a value that already is a `[redacted:<category>]` marker is
-exempt in the assignment, bearer and URL detectors (today `GITHUB_TOKEN=[redacted:token]` is rewritten to
-`[redacted:secret-assignment]` by a second pass), with a test that `Redact(Redact(x).Text).Text == Redact(x).Text` over the redaction
-corpus, so a rescan counts only real changes and re-embeds nothing needlessly. It then redacts every `tx_session.title` (at most 120 characters; no version
-column is needed, the scan is cheap and idempotent) and updates the ones that differ. It ends with the truncating checkpoint, so the old
-text does not survive in the WAL; a checkpoint that is blocked (a reader holds the database) is reported as `forget` reports it: the
-warning, and exit 1. Output: `rescanned N chunks (M changed), K titles changed` and, when M > 0, `M chunks will be embedded
-again in the background`. Re-running with nothing below the current version rescans no chunk and still checks the titles.
+transaction per batch). **It redacts only the spans that ingestion redacted**, never the assembled chunk: ingestion redacts each piece
+(user and assistant prose, a stub's tool name and detail, an error text, a summary) on its own and then adds structure (the header
+line, role labels, a stub's `[name: ...]` brackets), and a redaction of the assembled text could treat structure as a secret (a tool
+named `read_secret` makes `[read_secret: ...]` look like an assignment). `TranscriptChunker` therefore exposes the layout it writes
+(`ChunkLayout.Spans(content)`: the redactable spans, in order), one place that knows it, and rescan applies
+`SensitiveContentScanner.Redact` to each span and rebuilds the text around the untouched structure; a chunk whose layout does not parse
+is left as it is and counted. When the text differs it updates `content` (the existing triggers re-index the full-text entry with the old
+text scrubbed, drop the vector and mark the chunk for embedding), and in every case it sets `redaction_version` to the current value (a
+column update, which fires none of the content triggers). `SensitiveContentScanner.Redact` is made idempotent for what it wrote: a value
+that already is a `[redacted:<category>]` marker is exempt in the assignment, bearer and URL detectors (today
+`GITHUB_TOKEN=[redacted:token]` is rewritten to `[redacted:secret-assignment]` by a second pass), so a rescan counts only real changes
+and re-embeds nothing needlessly. It then redacts every `tx_session.title` (at most 120 characters; no version column is needed, the
+scan is cheap and idempotent) and updates the ones that differ. It ends with the truncating checkpoint, so the old text does not survive
+in the WAL; a checkpoint that is blocked (a reader holds the database) is reported as `forget` reports it: the warning, and exit 1.
+Output: `rescanned N chunks (M changed), K titles changed` and, when M > 0, `M chunks will be embedded again in the background`.
+Re-running with nothing below the current version rescans no chunk and still checks the titles.
 
 The next ingestion of a changed session rebuilds exchanges with the current detectors anyway; a rescan only brings stored text that is
 never rebuilt (the host's file is gone or unchanged) up to date. A detector set that gets weaker is not handled (a rescan only ever
@@ -154,25 +161,26 @@ removes text), and the residual risk of call 11 applies.
 `ReprojectCommand`: usage `total-recall transcripts reproject`; no terminal needed. `ITranscriptStore.Reproject(...)`, per session
 (batches of 100 sessions, one transaction per batch):
 
+0. **Exclusions first** (so the moves see them). For each `tx_forgotten` project row, each stored root is run through the same
+   derivation (`Derive(root, "", ...)`); a derived key is **added** to the table (a row created with the row's `at` and the root, or
+   the root joined to the existing row) only when it is different from the row's key, its source is `remote`, the directory exists
+   and `ProjectResolver.ResolveRoot(root)` equals the stored root: only a repository identity that really lives at the stored root
+   is added. A `path` key (a folder name) is never added, because it would exclude every unrelated project of that name (the stored
+   root already excludes that location). A row, a root or a key is never removed or emptied. Session rows are untouched.
 1. **Recompute.** `ProjectIdentityRule.Derive(cwd, FolderNameFor(adapter, source_path), resolver, userHome)` with the session's stored
    `cwd`, the adapter of its host (`TranscriptAdapters.Create(host)`: its `UsesProjectFolderFallback` decides whether the folder name of
    the stored `source_path` is used) and the live `ProjectResolver`. The ingester's rule is kept: a derived `path` key never replaces a
-   stored `remote` key (the stored key, source and root stay). Titles are not touched. A host with no adapter, or a derivation that throws, leaves the session
-   alone and is counted as skipped.
-2. **Move.** When key, source or root changed, `UPDATE tx_session SET project_key, project_key_source, project_root` (the trigger
-   `tx_session_vec_ku` rewrites `tx_chunk_vec.project` for the session's vectors) and every chunk's header line is rewritten: the first
-   line of `content` with `project <old key>` replaced by `project <new key>` through the header's own format (`TranscriptChunker`
-   exposes the replacement so there is one place that knows the layout; a chunk whose first line does not parse as a header is left
-   as it is and counted). The content update drops those chunks' vectors and marks them for embedding again.
-3. **Exclusions, additive only.** For each `tx_forgotten` project row, every stored root is run through the same derivation
-   (`Derive(root, "", ...)`); a root whose key is another one is **added** to the row of that key (created with the row's `at` when
-   missing, roots joined without duplicates). A row, a root or a key is never removed or emptied, and a derived `path` key never
-   shadows a `remote` key (a forgotten repository whose directory is gone keeps its `remote` key row; the `path` key row is added next to
-   it). Session rows are untouched.
-
-   Before a session is moved (step 2), its new key and `cwd` are checked with `IsExcludedCore`; a session that would land under a
-   forgotten project is **left unmoved** and counted (`N sessions belong to a forgotten project and were left; forget them with
-   'transcripts forget --session'`), so reproject never moves archived text under a key that ingestion would refuse.
+   stored `remote` key (the stored key, source and root stay). A host with no adapter, or a derivation that throws, leaves the session
+   alone and is counted as skipped. Titles are not touched.
+2. **Move.** Before a session is moved, its new key and `cwd` are checked with `IsExcludedCore`; every session whose key (new or
+   unchanged) or `cwd` falls under a forgotten project, after step 0, is **left unmoved** and counted (`N sessions belong to a forgotten
+   project and were left; forget them with 'transcripts forget --session'`), so reproject never moves archived text under a key that
+   ingestion would refuse and reports what is still there. Otherwise, when key, source or root changed, `UPDATE tx_session SET
+   project_key, project_key_source, project_root` (the trigger `tx_session_vec_ku` rewrites `tx_chunk_vec.project` for the session's
+   vectors) and every chunk's header line is rewritten: the first line of `content` with `project <old key>` replaced by `project <new
+   key>` through the header's own format (`TranscriptChunker` exposes the replacement, as for the layout of rescan; a chunk whose first
+   line does not parse as a header is left as it is and counted). The content update drops those chunks' vectors and marks them for
+   embedding again.
 
 The batches end with the truncating checkpoint (a blocked one warns and exits 1, as `forget` does: the old header text must not stay in the
 WAL either). Output: `reprojected N sessions (M moved, L left), K chunks will be embedded again in the background, E exclusions added`. Because every
@@ -182,23 +190,27 @@ out both before and after `reproject` when the key rule changes; `reproject` its
 ## 6. Re-embedding after an embedder change
 
 **The decision.** `EmbedderMigration` gains a pure decision for the archive, `DecideArchive(FingerprintState state, OnModelChange mode,
-bool modelReady, bool configCurrent, bool memoryReindexRunning)`, called only after rules 1 to 3 of the gate (archive active, the remote
-rule, the dimension) hold, returning `NotNeeded` (state is not `Mismatch`), `WaitForMemories` (mismatch while the memory re-embed
-runs), `WordsOnly` (mismatch, but the policy is `warn` or `block`, the model is not ready, or the server's configuration is stale: the
-embedding table of `config.toml` as it is now differs from the one the running server loaded) or `Rebuild`. The server's pass reads
-`memoryReindexRunning` from `ReindexProgress`; `transcripts embed` treats a live `embed.reindex.lock` in the main database's `_meta`
-(the coordinator's advisory lock) as running.
+bool modelReady, bool configCurrent, bool memoriesMigrated)`, called only after rules 1 to 3 of the gate (archive active, the remote
+rule, the dimension) hold, returning `NotNeeded` (state is not `Mismatch`), `WaitForMemories` (mismatch while the memories are not yet
+migrated to this embedder), `WordsOnly` (mismatch, but the policy is `warn` or `block`, the model is not ready, or the server's configuration is stale: the
+embedding table of `config.toml` as it is now differs from the one the running server loaded) or `Rebuild`. `memoriesMigrated` is true when the main store's stamped fingerprint (`_meta` `embed.provider/model/revision/dimensions`, read with
+`EmbedderFingerprint.Check`) equals the running embedder's: it does not depend on one process's `ReindexProgress`, so a second server that
+skipped its coordinator because another holds the lock, a process between creating its progress and starting it, `transcripts embed`
+and a server of another binary version (another model revision) all read the same truth, and only the embedder the memories were
+migrated to ever rebuilds the archive (two binaries with different revisions cannot take turns deleting each other's vectors).
 
 **The reset.** `ITranscriptStore.ResetVectorsForRebuild(ArchiveFingerprint current)` in one `BEGIN IMMEDIATE` transaction, only while
 the stored fingerprint still differs from `current` and the embed lease carries no other live holder: deletes every row of
 `tx_chunk_vec`, sets `embedded = 0` and `embed_attempts = 0` on every chunk, deletes the `embed.provider/model/revision/dimensions`
 keys and writes `reembed.target` (the fingerprint of `current`, as text) and `reembed.maxid` (the largest chunk id at that moment). A
 second caller finds the markers already present with the same target and does nothing (a resume). While `reembed.target` exists
-`CheckFingerprint` treats it as the stored fingerprint, so a batch from an embedder with another fingerprint is refused
+`CheckFingerprint` and `StoreEmbeddings` treat it as the stored fingerprint, whether or not any vector exists (today both are gated on
+the vectors existing), so a batch from an embedder with another fingerprint is refused
 (`FingerprintMismatch`), and the reset refuses when markers exist for another target and the lease is held or fresh, which ends the
 ping-pong two differently configured servers would otherwise start (the stale-configuration rule of `DecideArchive` is the second guard).
-The markers are deleted, in the transaction of the batch that stores the last chunk, when no chunk with `id <= reembed.maxid` is
-waiting (a chunk that gave up after 3 tries counts as finished).
+The markers are deleted when no chunk with `id <= reembed.maxid` is waiting (a chunk that gave up after 3 tries counts as finished):
+at the end of every embed worker run, in the transaction of a batch that stores the last chunk, and in `forget` of everything and
+`prune` when they empty the range.
 
 **Where it runs.** In `ArchivePass.EmbedHere` and in `transcripts embed`, after the full gate evaluation says `FingerprintMismatch`
 (rules 1 to 3 of the gate come first, so a remote provider without the opt-in never gets here): the caller asks `DecideArchive`;
@@ -210,8 +222,8 @@ regardless of the policy: this is the way for `warn` and `block` users, as `rein
 256 chunks and at most 30 seconds per archive pass and a pass starts at most every 10 minutes at session start, so a large archive
 needs many starts; `transcripts embed` runs the rest in the foreground and the status line says so.
 
-**Ordering and promptness.** The memory re-embed keeps its place: while it runs the server's gate says `WaitingForReindex` or (on a
-mismatch) the decision says `WaitForMemories`, and the archive embeds nothing. `ReindexCoordinator.Run` gains an optional
+**Ordering and promptness.** The memory re-embed keeps its place: until the memories carry this embedder's stamp the decision says
+`WaitForMemories` (and while the server's own re-embed runs its gate says `WaitingForReindex`), and the archive embeds nothing. `ReindexCoordinator.Run` gains an optional
 `Action? onCompleted` (called after a successful full pass, never throwing into the coordinator, not on failure or cancellation);
 `ServerComposition.MaybeStartBackgroundReindex` passes a closure that calls `ArchivePass.Kick(force: true)` (late bound, because the
 pass is built after the reindex starts). A forced kick bypasses the minimum interval (not the single-flight rule: when a pass is
@@ -227,8 +239,8 @@ recording fake provider that fails the test on any call without the opt-in.
 
 `BackgroundTasksDto` gains `Transcripts` (`TranscriptTasksDto(string State, long Done, long Total)`, JSON `"transcripts"`, source-generated
 in `JsonContext.cs` for NativeAOT, omitted when null, which needs its own ignore-when-null attribute because the context's default for
-nulls is `Never`). `State` is `waiting` when the archive's stored fingerprint differs from the configured one and the memory re-embed
-is running (read from `ReindexProgress`), and `reembedding` while the markers `reembed.target` and `reembed.maxid` exist and chunks
+nulls is `Never`). `State` is `waiting` when the archive's stored fingerprint differs from the configured one and the memories
+has not the running embedder's stamp (`memoriesMigrated` is false, section 6), and `reembedding` while the markers `reembed.target` and `reembed.maxid` exist and chunks
 with `id <= reembed.maxid` are waiting; `Done` and `Total` count those chunks (embedded, and all). The report is given only while the
 embedding can proceed (the archive active, the provider local or opted in, the dimension 384); a switch to a remote provider without the
 opt-in suspends it, leaving the markers. `SessionLifecycle` (which builds `backgroundTasks` for `session_start`) and `StatusHandler` read
@@ -254,30 +266,33 @@ counts: `forgotten sessions` excludes pruned rows, and a `pruned sessions: N` li
    stored chunk at or before the cutoff.
 4. **Prune, command:** needs a terminal; declining removes nothing; the counts and messages; an invalid age is a usage error; `nothing to
    prune`; the WAL warning exit.
-5. **Retention:** `retention_days` 0 prunes and skips nothing; with N, the pass prunes the sessions older than N days in batches of 50 within
+5. **Retention:** `retention_days` 0 prunes and skips nothing; a pass with nothing to prune runs no checkpoint; with N, the pass prunes the sessions older than N days in batches of 50 within
    3 seconds and the rest next pass; a file older than the floor is not ingested by backfill, the pass or the sync; a recent session is
    untouched; a session last archived before the floor but written since keeps the records after the floor; a retention prune writes pruned
    rows; a failure in the prune does not fail the pass.
-6. **Rescan:** a chunk stored with `redaction_version = 0` and a planted token that the detectors catch is redacted (content, FTS, vector
+6. **Rescan:** **`Redact` applied to every span of every chunk built from the fixture sessions changes nothing under the current version, including tools named `get_token`, `read_secret`, `set_api_key`; a chunk of such a session rescanned from `redaction_version = 0` stays byte-identical**; a chunk stored with `redaction_version = 0` and a planted token that the detectors catch is redacted (content, FTS, vector
    dropped, `embedded = 0`), the version is bumped; a title with a planted token is redacted; a second run changes nothing and touches no
    content; text with no secret keeps its vector; the WAL is truncated (a scan of the database and WAL file bytes for the planted token
-   finds none) and a blocked checkpoint warns and exits 1; `Redact` is idempotent (`Redact(Redact(x)) == Redact(x)` over the corpus,
-   including `GITHUB_TOKEN=[redacted:token]`); the command output.
+   finds none) and a blocked checkpoint warns and exits 1; `Redact` is idempotent (`Redact(Redact(x)) == Redact(x)` over the corpus, including `GITHUB_TOKEN=[redacted:token]`); a chunk whose layout does not parse is left as it is and counted; the command output.
 7. **Reproject:** sessions whose derivation changes (a resolver seam or a stored `cwd` whose repository now exists) get the new key and
    root, their vectors' `project` column follows (`tx_chunk_vec` read back), their chunk headers say the new key, a project-scope search
-   finds the moved chunks by words immediately and by meaning after the re-embed; a stored `remote` key is not replaced by a `path` key;
+   finds the moved chunks by words immediately and by meaning after the re-embed; a stored `remote` key is not replaced by a `path` key; the exclusion rows are recomputed before the moves, and a session whose unchanged key is forgotten is reported;
    a session with an unknown host or a throwing derivation is skipped and counted; a session whose new key or `cwd` falls under a
-   forgotten project is left unmoved and counted; forgotten-project rows only gain roots and keys (a forgotten repository whose directory is
-   deleted keeps its `remote` row and gains a `path` row; a row with `[]` roots and a stored key are untouched; a clone elsewhere stays
-   excluded by key); a blocked checkpoint warns and exits 1; **after a project is forgotten and the key rule changes, `backfill` and
+   forgotten project is left unmoved and counted; forgotten-project rows only gain `remote` keys that live at a stored root (a forgotten repository whose directory is deleted
+   gains nothing, and **an unrelated project with the same folder name is still archived**; a directory reused by another clone adds
+   that clone's remote key only when the resolved root equals the stored root; a row with `[]` roots and a stored key are untouched); a blocked checkpoint warns and exits 1; **after a project is forgotten and the key rule changes, `backfill` and
    `reproject` re-ingest nothing of it**.
-8. **Re-embed decision:** the `DecideArchive` table over every input combination (including a not-ready model and a stale configuration).
+8. **Re-embed decision:** the `DecideArchive` table over every input combination (including a not-ready model, a stale configuration and
+   memories not yet migrated).
 9. **Re-embed, store and pass:** `ResetVectorsForRebuild` deletes vectors, resets flags and stamps, writes the markers, is a no-op on a
    second call and when the fingerprint matches, and refuses a second target while the first is in progress; `StoreEmbeddings` refuses a
    fingerprint other than the target while the markers exist; the markers go with the last chunk; after an embedder change (a recording
    fake local embedder with a new model name) the pass resets, embeds every chunk with the new fingerprint, clears the markers and search
    finds by meaning again; two passes with different embedders (one stale configuration) never delete each other's vectors twice; while the
-   memory re-embed runs the archive embeds nothing and search works on words; `warn` leaves the archive words-only and `embed --rebuild`
+   memories are not migrated to this embedder (two compositions on one store, one holding the coordinator lock; a composition between creating
+   and starting its progress) the archive embeds nothing and search works on words, and two server binaries with different registry
+   revisions do not delete each other's vectors; the markers are removed when the last chunks give up and when `forget` or `prune` empties
+   the range; `warn` leaves the archive words-only and `embed --rebuild`
    rebuilds it; **a switch to a remote provider without the opt-in sends no archive text** (a recording fake provider with zero calls
    through the pass, the sync, `embed` and `embed --rebuild`, and the vectors untouched); with the opt-in the rebuild embeds through it; the
    `ReindexCoordinator` hook runs once on success, not on failure or cancellation, and a throwing hook does not fail the coordinator; the
@@ -286,7 +301,7 @@ counts: `forgotten sessions` excludes pruned rows, and a `pruned sessions: N` li
     `reembedding`, suspended on a remote provider without the opt-in, `Done <= Total`), `transcripts status` lines, `RegistryAndCatalogAgree`
     (no catalog change: `backgroundTasks` is not part of a tool's input schema).
 11. **Speed:** the Part 5 and Part 3 checks (`session_start` with the archive on, `memory_search`) pass unchanged with retention on and
-    nothing to prune; a prune of 2,000 sessions and a rescan of 20,000 chunks are measured once and recorded in the PR (no bound).
+    nothing to prune, and with an archive re-embed in progress on the large fixture; a prune of 2,000 sessions and a rescan of 20,000 chunks are measured once and recorded in the PR (no bound).
 
 ## 9. Documentation
 
@@ -323,7 +338,7 @@ edits a grep for "no effect yet", "Reserved for a later release" and "reserved" 
 | 3. a pruned session stays out while the file exists; resumed, only newer records | tests 3 and 5 |
 | 4. removing the prune record brings the whole file back | test 3 |
 | 5. rescan redacts text and titles, the index and the WAL hold no copy, changed chunks re-embed | test 6 |
-| 6. reproject moves keys, headers and vectors' scope, searches find the moved chunks, exclusions recomputed, a stored repository name is not replaced by a weaker one | test 7 |
+| 6. reproject moves keys, headers and vectors' scope, searches find the moved chunks, exclusions recomputed, a stored repository name is not replaced by a weaker one, an unrelated project is not excluded | test 7 |
 | 7. a forgotten project stays forgotten after a key-rule change | test 7 |
 | 8. re-embed after an embedder change, after the memories, words meanwhile | tests 8 and 9 |
 | 9. `warn` and `block`: words only, `embed --rebuild` rebuilds | test 9 |
