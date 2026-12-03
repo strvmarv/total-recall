@@ -400,9 +400,12 @@ public static class ServerComposition
     /// <param name="embedderFactory">Seam for tests to inject a deterministic
     /// embedder; defaults to <see cref="EmbedderFactory.CreateFromConfig"/> over
     /// <paramref name="embCfg"/> (the real ONNX embedder in production).</param>
+    /// <param name="onCompleted">Run by <see cref="ReindexCoordinator.Run"/> after a full pass (the memories carry the new
+    /// stamp); the compositions pass a forced kick of the archive pass, late bound because the pass is built after this
+    /// call. Never on a failure, a cancellation or a lock held elsewhere.</param>
     internal static (ReindexProgress?, System.Threading.CancellationTokenSource?) MaybeStartBackgroundReindex(
         EmbedderCompatibility decision, string resolvedDbPath, Core.Config.EmbeddingConfig embCfg,
-        Func<IEmbedder>? embedderFactory = null)
+        Func<IEmbedder>? embedderFactory = null, Action? onCompleted = null)
     {
         if (decision != EmbedderCompatibility.ReindexInBackground) return (null, null);
 
@@ -427,7 +430,7 @@ public static class ServerComposition
                 var wstore = new SqliteStore(wconn);
                 var wvec = new VectorSearch(wconn);
                 wembedder = makeEmbedder();
-                new ReindexCoordinator().Run(wconn, wstore, wvec, wembedder, progress, ct, Console.Error);
+                new ReindexCoordinator().Run(wconn, wstore, wvec, wembedder, progress, ct, Console.Error, onCompleted);
             }
             catch (OperationCanceledException) { /* shutdown; resume next boot */ }
             catch (Exception) when (ct.IsCancellationRequested) { /* cancel race (e.g. CTS disposed mid-cancel) — clean shutdown */ }
@@ -533,7 +536,12 @@ public static class ServerComposition
             var embedder = EmbedderFactory.CreateFromConfig(cfg.Embedding);
             var onModelChange = ResolveOnModelChange(cfg);
             var decision = EmbedderMigration.EnsureCompatibleSqlite(store, embedder, onModelChange, Console.Error);
-            var (reindexProgress, reindexCts) = MaybeStartBackgroundReindex(decision, resolvedDbPath, cfg.Embedding);
+            // The memory re-embed's completion starts the archive's rebuild at once (a forced pass); the pass is built
+            // below, so the kick is late bound through the box.
+            var archivePassBox = new System.Runtime.CompilerServices.StrongBox<Infrastructure.Transcripts.ArchivePass?>();
+            var (reindexProgress, reindexCts) = MaybeStartBackgroundReindex(
+                decision, resolvedDbPath, cfg.Embedding,
+                onCompleted: () => System.Threading.Volatile.Read(ref archivePassBox.Value)?.Kick(force: true));
             var hybrid = new HybridSearch(vec, fts, store);
 
             var compactionLog = new CompactionLog(conn);
@@ -663,6 +671,7 @@ public static class ServerComposition
             // before BuildRegistry (which stays pure), and only session_start starts it.
             var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());
             var archivePass = BuildArchivePass(cfg, resolvedDbPath, storageMode, reindexProgress, transcriptSentinel.IsEnabled, archivePassOptions);
+            System.Threading.Volatile.Write(ref archivePassBox.Value, archivePass);
             var currentHost = NewCurrentHost();
 
             var registry = BuildRegistry(
@@ -800,12 +809,16 @@ public static class ServerComposition
     /// database, the storage mode, the effective <c>[embedding]</c> config, the embedder inspection, the memory
     /// re-embed state and <see cref="Infrastructure.Transcripts.TranscriptAdapters.All"/>) is built by the pass itself.
     /// <paramref name="isEnabled"/> is the sentinel check <c>Kick</c> makes. <paramref name="options"/> is a test seam.
+    /// The rebuild decision reads the <c>on_model_change</c> policy, the main store's stamp (read-only, per pass: the
+    /// memories are migrated when it equals the running embedder's fingerprint) and whether the <c>[embedding]</c>
+    /// table on disk is still the one this server loaded.
     /// </summary>
     private static Infrastructure.Transcripts.ArchivePass BuildArchivePass(
         Core.Config.TotalRecallConfig cfg, string resolvedDbPath, string storageMode, ReindexProgress? reindexProgress,
         Func<bool> isEnabled, Infrastructure.Transcripts.ArchivePassOptions? options)
     {
         var inspect = options?.Inspect ?? ((c, threads) => EmbedderInspection.Inspect(c, threads));
+        var onModelChange = ResolveOnModelChange(cfg);
         return new Infrastructure.Transcripts.ArchivePass(
             () =>
             {
@@ -820,10 +833,32 @@ public static class ServerComposition
                     cfg.Embedding,
                     inspect,
                     () => reindexProgress is { State: ReindexProgress.Phase.Running },
-                    Infrastructure.Transcripts.TranscriptAdapters.All);
+                    Infrastructure.Transcripts.TranscriptAdapters.All,
+                    onModelChange,
+                    c => EmbedderFingerprint.ReadStampReadOnly(resolvedDbPath) is { } stamp
+                         && stamp == new EmbedderDescriptor(c.Provider, c.Model, c.Revision, c.Dimensions),
+                    () => EmbeddingConfigIsCurrent(cfg));
             },
             isEnabled,
             options);
+    }
+
+    /// <summary>
+    /// True when the <c>[embedding]</c> table of the configuration as it is on disk now equals the one
+    /// <paramref name="loaded"/> carries (the server's, loaded at start); false when it changed or cannot be read. A
+    /// server with a stale configuration never rebuilds the archive (sub-spec section 6): two servers configured
+    /// differently cannot take turns deleting each other's vectors.
+    /// </summary>
+    internal static bool EmbeddingConfigIsCurrent(Core.Config.TotalRecallConfig loaded)
+    {
+        try
+        {
+            return new ConfigLoader().LoadEffectiveConfig().Embedding.Equals(loaded.Embedding);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static ServerCompositionHandles OpenPostgres(Core.Config.TotalRecallConfig cfg, string storageMode = "postgres", string querySource = "assistant")
@@ -981,7 +1016,12 @@ public static class ServerComposition
             // model swap left it unstamped-but-populated with stale local vectors.
             var onModelChange = ResolveOnModelChange(cfg);
             var decision = EmbedderMigration.EnsureCompatibleSqlite(localStore, embedder, onModelChange, Console.Error);
-            var (reindexProgress, reindexCts) = MaybeStartBackgroundReindex(decision, resolvedDbPath, cfg.Embedding);
+            // The memory re-embed's completion starts the archive's rebuild at once (a forced pass); the pass is built
+            // below, so the kick is late bound through the box.
+            var archivePassBox = new System.Runtime.CompilerServices.StrongBox<Infrastructure.Transcripts.ArchivePass?>();
+            var (reindexProgress, reindexCts) = MaybeStartBackgroundReindex(
+                decision, resolvedDbPath, cfg.Embedding,
+                onCompleted: () => System.Threading.Volatile.Read(ref archivePassBox.Value)?.Kick(force: true));
 
             var hybrid = new HybridSearch(vec, fts, localStore);
 
@@ -1123,6 +1163,7 @@ public static class ServerComposition
             // Opt-in transcript archive (see OpenSqlite): the sentinel and the pass come before BuildRegistry.
             var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());
             var archivePass = BuildArchivePass(cfg, resolvedDbPath, storageMode, reindexProgress, transcriptSentinel.IsEnabled, archivePassOptions);
+            System.Threading.Volatile.Write(ref archivePassBox.Value, archivePass);
             var currentHost = NewCurrentHost();
 
             var registry = BuildRegistry(

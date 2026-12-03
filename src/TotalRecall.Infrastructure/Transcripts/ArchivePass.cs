@@ -34,7 +34,10 @@ public sealed record ArchivePassOptions(
 /// What one pass reads, built when the pass runs (never in <see cref="ArchivePass.Kick"/>): the <c>[transcripts]</c>
 /// settings, the archive's location (null when it cannot be resolved), the storage mode, the effective
 /// <c>[embedding]</c> config, how to build and inspect an embedder (with an intra-op thread count), whether the memory
-/// store's re-embed is running, and the adapters to ingest.
+/// store's re-embed is running, and the adapters to ingest. The trailing members feed the rebuild decision after an
+/// embedder change (<see cref="EmbedderMigration.DecideArchive"/>): the <c>on_model_change</c> policy, whether the
+/// memories carry the running embedder's stamp, and whether the configuration on disk is still the one the server
+/// loaded. A null delegate reads as false, so a context built without them never rebuilds.
 /// </summary>
 public sealed record ArchivePassContext(
     TranscriptsSettings Settings,
@@ -43,7 +46,10 @@ public sealed record ArchivePassContext(
     Core.Config.EmbeddingConfig Embedding,
     Func<Core.Config.EmbeddingConfig, int?, EmbedderInspectionResult> Inspect,
     Func<bool> MemoryReindexRunning,
-    Func<IReadOnlyList<ITranscriptAdapter>> Adapters);
+    Func<IReadOnlyList<ITranscriptAdapter>> Adapters,
+    OnModelChange OnModelChange = OnModelChange.Auto,
+    Func<ArchiveFingerprint, bool>? MemoriesMigrated = null,
+    Func<bool>? ConfigCurrent = null);
 
 /// <summary>
 /// What the last pass did. <paramref name="At"/> is when it started; <paramref name="Outcome"/> is one of
@@ -71,8 +77,12 @@ public sealed record ArchivePassResult(DateTimeOffset At, string Outcome, int Se
 /// once the archive was turned off), then evaluates the
 /// <see cref="EmbedGate"/> (rules 1 and 2 from config, before any embedder is built) and runs the
 /// <see cref="TranscriptEmbedWorker"/> under the embed budget on a dedicated background thread at below-normal priority
-/// with its own embedder (2 intra-op threads), disposed when the step ends. Each step logs its failures through
-/// <see cref="ExceptionLogger"/> (stderr, never stdout) and nothing it does can fail the caller.
+/// with its own embedder (2 intra-op threads), disposed when the step ends. When the gate says the archive's vectors
+/// were made by another embedder, the pass asks <see cref="EmbedderMigration.DecideArchive"/> and, on
+/// <see cref="ArchiveRebuild.Rebuild"/>, resets the vectors (<see cref="ITranscriptStore.ResetVectorsForRebuild"/>) and
+/// embeds under the same budget. <see cref="Kick(bool)"/> with <c>force</c> (the memory re-embed's completion) skips the
+/// minimum interval and, while a pass runs, has exactly one more pass run right after it. Each step logs its failures
+/// through <see cref="ExceptionLogger"/> (stderr, never stdout) and nothing it does can fail the caller.
 /// </summary>
 public sealed class ArchivePass : IArchivePass, IDisposable
 {
@@ -108,6 +118,7 @@ public sealed class ArchivePass : IArchivePass, IDisposable
     private readonly object _gate = new();
 
     private int _running;
+    private bool _rerunRequested; // read and written only under _gate, together with _running
     private int _disposed;
     private DateTimeOffset? _lastStart;
     private Task? _current;
@@ -136,53 +147,84 @@ public sealed class ArchivePass : IArchivePass, IDisposable
     /// <summary>The result of the last finished pass; null before one finished.</summary>
     public ArchivePassResult? Last => Volatile.Read(ref _last);
 
+    /// <summary>A test seam run at the end of every pass, before it decides under the lock whether another one follows.</summary>
+    internal Action? BeforePassEndForTests { get; set; }
+
     /// <summary>Starts a pass when one is due; returns at once and never throws.</summary>
-    public void Kick()
+    public void Kick() => Kick(force: false);
+
+    /// <summary>
+    /// Starts a pass; returns at once and never throws. Without <paramref name="force"/>: only when no pass runs and the
+    /// last one started at least the minimum interval ago. With it (the memory re-embed finished): the minimum interval
+    /// is skipped, and while a pass runs one more pass is requested to run right after it (at most one, however many
+    /// forced kicks arrive). Either way nothing starts when the archive is off or the pass is disposed.
+    /// </summary>
+    public void Kick(bool force)
     {
-        var claimed = false;
         try
         {
-            if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _running) != 0)
+            if (Volatile.Read(ref _disposed) != 0)
                 return;
 
             var now = _time.GetUtcNow();
-            if (TooSoon(now))
+            if (!force && (Volatile.Read(ref _running) != 0 || TooSoon(now)))
                 return;
 
             if (!_isEnabled())
                 return;
 
-            if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
-                return;
-            claimed = true;
-
             lock (_gate)
             {
-                if (Volatile.Read(ref _disposed) != 0 || TooSoonLocked(now))
+                if (Volatile.Read(ref _disposed) != 0)
+                    return;
+                if (Volatile.Read(ref _running) != 0)
                 {
-                    Volatile.Write(ref _running, 0);
+                    // the running pass reads the flag under this lock before it clears _running: never lost
+                    if (force)
+                        _rerunRequested = true;
                     return;
                 }
+                if (!force && TooSoonLocked(now))
+                    return;
 
-                var ct = _cts.Token;
-                _current = Task.Run(() => RunAsync(now, ct));
-                _lastStart = now;
-                claimed = false; // the pass owns the flag now and clears it when it ends
+                StartLocked(now);
             }
         }
         catch (Exception ex)
         {
-            if (claimed)
-                Volatile.Write(ref _running, 0);
             Log("starting a pass", ex);
         }
     }
 
-    /// <summary>Completes when no pass is running (never faults).</summary>
-    public Task WaitIdleAsync()
+    /// <summary>Starts a pass; the caller holds <see cref="_gate"/> and found no pass running.</summary>
+    private void StartLocked(DateTimeOffset now)
     {
-        lock (_gate)
-            return _current ?? Task.CompletedTask;
+        var ct = _cts.Token;
+        // The pass cannot end before this lock is released (its end takes the lock), so the order is safe.
+        _current = Task.Run(() => RunAsync(now, ct));
+        _lastStart = now;
+        Volatile.Write(ref _running, 1);
+    }
+
+    /// <summary>Completes when no pass is running, including a pass a forced kick queued behind the one running (never faults).</summary>
+    public async Task WaitIdleAsync()
+    {
+        while (true)
+        {
+            Task? current;
+            lock (_gate)
+                current = _current;
+            if (current is null)
+                return;
+
+            await current.ConfigureAwait(false);
+
+            lock (_gate)
+            {
+                if (ReferenceEquals(_current, current))
+                    return;
+            }
+        }
     }
 
     /// <summary>Cancels a running pass (it stops between sessions or batches) and starts none again.</summary>
@@ -236,6 +278,38 @@ public sealed class ArchivePass : IArchivePass, IDisposable
         finally
         {
             Volatile.Write(ref _last, result);
+            EndPass(ct);
+        }
+    }
+
+    /// <summary>
+    /// The end of a pass: under <see cref="_gate"/>, either starts the pass a forced kick requested meanwhile (keeping
+    /// <see cref="_running"/> set) or clears <see cref="_running"/>. Never throws.
+    /// </summary>
+    private void EndPass(CancellationToken ct)
+    {
+        try { BeforePassEndForTests?.Invoke(); }
+        catch (Exception ex) { Log("the end-of-pass test seam", ex); }
+
+        lock (_gate)
+        {
+            var rerun = _rerunRequested;
+            _rerunRequested = false;
+            if (rerun && Volatile.Read(ref _disposed) == 0 && !ct.IsCancellationRequested && StillEnabled())
+            {
+                try
+                {
+                    var now = _time.GetUtcNow();
+                    _current = Task.Run(() => RunAsync(now, ct));
+                    _lastStart = now;
+                    return; // _running stays set: the follow-on pass owns it
+                }
+                catch (Exception ex)
+                {
+                    Log("starting the requested pass", ex);
+                }
+            }
+
             Volatile.Write(ref _running, 0);
         }
     }
@@ -485,18 +559,38 @@ public sealed class ArchivePass : IArchivePass, IDisposable
                 Log("reading the memory re-embed state", ex);
             }
 
-            var gate = EmbedGate.Evaluate(new EmbedGateInput(
-                ArchiveActive: true,
-                Postgres: false,
-                Provider: provider,
-                AllowRemoteEmbedding: allowRemote,
-                Dimensions: current?.Dimensions,
-                Fingerprint: state,
-                Stored: stored,
-                Current: current,
-                Readiness: inspected.Readiness,
-                MemoryReindexRunning: reindex,
-                ServerPass: true));
+            EmbedGateResult Evaluate(FingerprintState? fingerprint, ArchiveFingerprint? storedFingerprint) =>
+                EmbedGate.Evaluate(new EmbedGateInput(
+                    ArchiveActive: true,
+                    Postgres: false,
+                    Provider: provider,
+                    AllowRemoteEmbedding: allowRemote,
+                    Dimensions: current?.Dimensions,
+                    Fingerprint: fingerprint,
+                    Stored: storedFingerprint,
+                    Current: current,
+                    Readiness: inspected.Readiness,
+                    MemoryReindexRunning: reindex,
+                    ServerPass: true));
+
+            var gate = Evaluate(state, stored);
+
+            // Rules 1 to 3 held and the vectors are another embedder's: the rebuild decision (sub-spec section 6).
+            if (gate.State == EmbedState.FingerprintMismatch && current is not null
+                && TryRebuild(context, store, current, inspected))
+            {
+                try
+                {
+                    state = store.CheckFingerprint(current); // Match now: the markers name the running embedder
+                    stored = state == FingerprintState.Mismatch ? store.ReadEmbedFingerprint() : null;
+                }
+                catch (Exception ex)
+                {
+                    Log("reading the fingerprint after the reset", ex);
+                    return new EmbedRun(0, Waiting(store), 0, EmbedGate.Failed(ex.Message), EmbedStopReason.Failed);
+                }
+                gate = Evaluate(state, stored);
+            }
 
             if (!gate.CanEmbed)
                 return new EmbedRun(0, Waiting(store), 0, gate, EmbedStopReason.Gate);
@@ -509,6 +603,53 @@ public sealed class ArchivePass : IArchivePass, IDisposable
         {
             try { (inspected?.Embedder as IDisposable)?.Dispose(); }
             catch (Exception ex) { Log("disposing the embedder", ex); }
+        }
+    }
+
+    /// <summary>
+    /// The rebuild decision for a mismatched archive: <see cref="EmbedderMigration.DecideArchive"/> with the context's
+    /// policy, the inspected model's readiness, the configuration check and the memories' stamp (each delegate in
+    /// try/catch; a throw or a null delegate counts as false). On <see cref="ArchiveRebuild.Rebuild"/> it resets the
+    /// vectors; true when the reset happened now or earlier (a resume), so the caller re-evaluates the gate. Never
+    /// throws; any other outcome leaves the archive as it is (words only for this pass).
+    /// </summary>
+    private bool TryRebuild(
+        ArchivePassContext context, ITranscriptStore store, ArchiveFingerprint current, EmbedderInspectionResult inspected)
+    {
+        var modelReady = inspected.Readiness.Ready && inspected.Embedder is not null;
+        var configCurrent = Ask("checking whether the configuration is current", () => context.ConfigCurrent?.Invoke() ?? false);
+        var memoriesMigrated = Ask("reading the memories' embedder stamp", () => context.MemoriesMigrated?.Invoke(current) ?? false);
+
+        var decision = EmbedderMigration.DecideArchive(
+            FingerprintState.Mismatch, context.OnModelChange, modelReady, configCurrent, memoriesMigrated);
+        if (decision != ArchiveRebuild.Rebuild)
+            return false;
+
+        try
+        {
+            var reset = store.ResetVectorsForRebuild(
+                current, Environment.MachineName, _time.GetUtcNow(), TranscriptEmbedWorker.ProcessIsAlive);
+            if (reset == RebuildResetKind.Reset)
+                LogLine($"the embedding model changed: rebuilding the archive's vectors for {current.Provider} {current.Model}");
+            return reset is RebuildResetKind.Reset or RebuildResetKind.Resumed;
+        }
+        catch (Exception ex)
+        {
+            Log("resetting the vectors for the rebuild", ex);
+            return false;
+        }
+    }
+
+    private static bool Ask(string what, Func<bool> question)
+    {
+        try
+        {
+            return question();
+        }
+        catch (Exception ex)
+        {
+            Log(what, ex);
+            return false;
         }
     }
 

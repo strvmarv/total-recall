@@ -493,8 +493,11 @@ public sealed class TranscriptEmbedWorker
         }
     }
 
-    /// <summary>A same-machine holder is alive while a process with its pid exists (this process always is).</summary>
-    private static bool ProcessIsAlive(string machine, int pid)
+    /// <summary>
+    /// A same-machine holder is alive while a process with its pid exists (this process always is). The default
+    /// liveness check of the lease, also used by the archive's vector reset.
+    /// </summary>
+    public static bool ProcessIsAlive(string machine, int pid)
     {
         if (pid == Environment.ProcessId)
             return true;

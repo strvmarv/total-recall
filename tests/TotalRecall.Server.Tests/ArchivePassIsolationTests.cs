@@ -1,9 +1,11 @@
 // tests/TotalRecall.Server.Tests/ArchivePassIsolationTests.cs
 //
-// The archive's session_start pass is started by session_start and nowhere else (search the archive, spec section 4):
-// the pass object exists on the boot path (OpenProduction reaches OpenSqlite), but Program.RunServeAsync and
-// OpenProduction never start it, and the archive search service is built only at the two registration sites. Source
-// scans in the style of TranscriptSentinelIsolationTests.
+// The archive's session_start pass is started by session_start and nowhere else (search the archive, spec section 4),
+// except for the forced kick the memory re-embed's completion fires (sub-spec 2026-11-30, section 6, "Ordering and
+// promptness"), wired as an onCompleted closure in the sqlite and cortex compositions: the pass object exists on the
+// boot path (OpenProduction reaches OpenSqlite), but Program.RunServeAsync and OpenProduction never start it, and the
+// archive search service is built only at the two registration sites. Source scans in the style of
+// TranscriptSentinelIsolationTests.
 
 namespace TotalRecall.Server.Tests;
 
@@ -42,17 +44,31 @@ public sealed class ArchivePassIsolationTests
     }
 
     [Fact]
-    public void Kick_IsCalledOnlyFromSessionStartHandler()
+    public void Kick_IsCalledOnlyFromSessionStartHandler_AndTheReindexCompletion()
     {
         var root = RepoRoot();
         var callers = Sources(Path.Combine(root, "src"))
             .Where(f => File.ReadAllText(f).Contains(".Kick(", StringComparison.Ordinal))
             .Select(f => Rel(root, f))
+            .OrderBy(f => f, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(new[] { "src/TotalRecall.Server/Handlers/SessionStartHandler.cs" }, callers);
+        Assert.Equal(new[] { "src/TotalRecall.Server/Handlers/SessionStartHandler.cs", "src/TotalRecall.Server/ServerComposition.cs" }, callers);
         var handler = File.ReadAllText(Path.Combine(root, "src", "TotalRecall.Server", "Handlers", "SessionStartHandler.cs"));
         Assert.Single(Regex.Matches(handler, @"\.Kick\("));
+        AssertOnlyTheForcedKickOnCompletion(File.ReadAllText(Path.Combine(root, "src", "TotalRecall.Server", "ServerComposition.cs")));
+    }
+
+    /// <summary>
+    /// The composition's only kicks: one forced kick per sqlite and cortex composition, inside the <c>onCompleted</c>
+    /// closure handed to <c>MaybeStartBackgroundReindex</c> (it runs when the memory re-embed finished, never on boot).
+    /// </summary>
+    private static void AssertOnlyTheForcedKickOnCompletion(string composition)
+    {
+        var kicks = Regex.Matches(composition, @"\.Kick\(");
+        Assert.Equal(2, kicks.Count);
+        var forced = Regex.Matches(composition, @"onCompleted:\s*\(\)\s*=>\s*[^;]*\?\.Kick\(force: true\)");
+        Assert.Equal(2, forced.Count);
     }
 
     [Fact]
@@ -84,7 +100,7 @@ public sealed class ArchivePassIsolationTests
         var openProduction = Slice(composition, "public static ServerCompositionHandles OpenProduction(", "internal static ServerCompositionHandles OpenConfigured(");
         Assert.DoesNotContain("ArchivePass", openProduction);
         Assert.DoesNotContain(".Kick(", openProduction);
-        Assert.DoesNotContain(".Kick(", composition);
+        AssertOnlyTheForcedKickOnCompletion(composition);
     }
 
     [Fact]
