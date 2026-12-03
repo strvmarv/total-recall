@@ -255,8 +255,19 @@ public abstract class TranscriptsCommandBase : ICliCommand
 
         public ArchiveFingerprint? Current => Inspected?.Current;
 
+        private bool _released;
+
+        /// <summary>Hands the inspected embedder to another check (<see cref="Recheck"/>): this one no longer disposes it.</summary>
+        internal EmbedderInspectionResult? Release()
+        {
+            _released = true;
+            return Inspected;
+        }
+
         public void Dispose()
         {
+            if (_released)
+                return;
             try { (Inspected?.Embedder as IDisposable)?.Dispose(); }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -283,7 +294,27 @@ public abstract class TranscriptsCommandBase : ICliCommand
         if (!preliminary.CanEmbed)
             return new EmbedCheck(preliminary, null, null, null);
 
-        var inspected = Inspect();
+        return EvaluateOwned(store, provider, allowRemote, archiveActive, postgres, Inspect());
+    }
+
+    /// <summary>
+    /// The gate evaluated again over the embedder <paramref name="check"/> already built (after the rebuild's reset, the
+    /// fingerprint now names the running embedder). The returned check owns the embedder; <paramref name="check"/> no
+    /// longer disposes it.
+    /// </summary>
+    protected EmbedCheck Recheck(ITranscriptStore store, TranscriptsSettings settings, EmbedCheck check)
+    {
+        var cfg = ReadEmbeddingConfig();
+        var provider = FSharpOption<string>.get_IsSome(cfg.Provider) ? cfg.Provider.Value : "local";
+        var inspected = check.Release()
+            ?? throw new InvalidOperationException("the check holds no inspected embedder");
+        return EvaluateOwned(store, provider, settings.AllowRemoteEmbedding, archiveActive: true, postgres: false, inspected);
+    }
+
+    /// <summary>The gate over an inspected embedder; disposes the embedder when the evaluation throws.</summary>
+    private EmbedCheck EvaluateOwned(ITranscriptStore store, string provider, bool allowRemote, bool archiveActive,
+        bool postgres, EmbedderInspectionResult inspected)
+    {
         try
         {
             var current = inspected.Current;
@@ -321,6 +352,51 @@ public abstract class TranscriptsCommandBase : ICliCommand
             }
             throw;
         }
+    }
+
+    // ---- the archive's rebuild decision (sub-spec section 6) ------------------------------------------------------
+
+    /// <summary>The <c>on_model_change</c> policy, parsed as the server parses it (unset or unknown is <c>auto</c>).</summary>
+    protected OnModelChange ReadOnModelChange()
+    {
+        var cfg = ReadEmbeddingConfig();
+        return OnModelChangePolicy.Parse(
+            FSharpOption<string>.get_IsSome(cfg.OnModelChange) ? cfg.OnModelChange.Value : null);
+    }
+
+    /// <summary>
+    /// True when the main database's embedder stamp equals <paramref name="current"/> (the memories are migrated to the
+    /// running embedder), read without a lock or a migration; false when it differs, is absent or cannot be read.
+    /// </summary>
+    protected bool MemoriesMigratedTo(ArchiveFingerprint current)
+    {
+        try
+        {
+            return EmbedderFingerprint.ReadStampReadOnly(MainDbPath()) is { } stamp
+                && stamp == new EmbedderDescriptor(current.Provider, current.Model, current.Revision, current.Dimensions);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="EmbedderMigration.DecideArchive"/> for a command: the policy from config, the inspected model's
+    /// readiness, the configuration always current (a command reads it as it is now) and the memories' stamp.
+    /// </summary>
+    protected ArchiveRebuild DecideForCli(EmbedCheck check) => DecideForCli(check, out _);
+
+    /// <summary>As <see cref="DecideForCli(EmbedCheck)"/>, with why the archive stays words only.</summary>
+    protected ArchiveRebuild DecideForCli(EmbedCheck check, out string wordsOnlyReason)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        var mode = ReadOnModelChange();
+        var modelReady = check.Inspected is { } i && i.Readiness.Ready && i.Embedder is not null;
+        var migrated = check.Current is { } current && MemoriesMigratedTo(current);
+        wordsOnlyReason = EmbedderMigration.ArchiveWordsOnlyReason(mode, modelReady, configCurrent: true);
+        return EmbedderMigration.DecideArchive(
+            check.Fingerprint ?? FingerprintState.Unstamped, mode, modelReady, configCurrent: true, migrated);
     }
 
     /// <summary>How long the progress line waits before it is printed again.</summary>
