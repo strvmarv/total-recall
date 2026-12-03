@@ -281,16 +281,8 @@ public sealed class ArchivePass : IArchivePass, IDisposable
         using var store = open.Store;
 
         // Step 2: retention, before ingestion (sub-spec section 3): prune what is older than the floor, under a budget.
-        DateTimeOffset? floor = null;
-        try
-        {
-            floor = TranscriptRetention.Floor(at, context.Settings.RetentionDays);
-        }
-        catch (Exception ex)
-        {
-            Log("computing the retention floor", ex);
-        }
-        var prune = floor is { } f ? Prune(store, f) : null;
+        var floor = TranscriptRetention.Floor(at, context.Settings.RetentionDays);
+        var prune = floor is { } f && !ct.IsCancellationRequested ? Prune(store, f) : null;
 
         // Step 3: ingest.
         var (ingested, turnedOff) = Ingest(context, store, ct, floor);
