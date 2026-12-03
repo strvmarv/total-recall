@@ -40,7 +40,14 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
     public string? SessionCutoff(string host, string hostSessionId) => _inner.SessionCutoff(host, hostSessionId);
     public SessionIngestState? GetIngestState(string host, string hostSessionId) => _inner.GetIngestState(host, hostSessionId);
     public IngestCutoff? IngestNotBefore() => _inner.IngestNotBefore();
-    public IngestOutcome ApplyIngest(SessionIngest ingest) => _inner.ApplyIngest(ingest);
+    /// <summary>Runs before each <see cref="ApplyIngest"/> is forwarded (for example to land a prune between the read and the write).</summary>
+    public Action<SessionIngest>? BeforeApplyIngest { get; set; }
+
+    public IngestOutcome ApplyIngest(SessionIngest ingest)
+    {
+        BeforeApplyIngest?.Invoke(ingest);
+        return _inner.ApplyIngest(ingest);
+    }
     public bool IsBeforeCutoff(DateTimeOffset timestamp) => _inner.IsBeforeCutoff(timestamp);
 
     public IReadOnlyList<EmbedChunk> NextEmbedWork(
