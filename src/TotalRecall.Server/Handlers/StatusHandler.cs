@@ -87,6 +87,7 @@ public sealed class StatusHandler : IToolHandler
     private readonly SyncBacklogReader? _syncBacklog;
     private readonly ReindexProgress? _reindexProgress;
     private readonly Func<SyncReport.Block>? _gitSyncStatus;
+    private readonly Infrastructure.Transcripts.ITranscriptTasks? _transcriptTasks;
 
     /// <param name="gitSyncStatus">The git sync block reader; given only when the engine runs in the <c>git</c>
     /// storage mode (owner decision O2). Null leaves <c>sync</c> a literal null.</param>
@@ -96,7 +97,8 @@ public sealed class StatusHandler : IToolHandler
         StatusOptions options,
         SyncBacklogReader? syncBacklog = null,
         ReindexProgress? reindexProgress = null,
-        Func<SyncReport.Block>? gitSyncStatus = null)
+        Func<SyncReport.Block>? gitSyncStatus = null,
+        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _sessionLifecycle = sessionLifecycle
@@ -105,6 +107,7 @@ public sealed class StatusHandler : IToolHandler
         _syncBacklog = syncBacklog;
         _reindexProgress = reindexProgress;
         _gitSyncStatus = gitSyncStatus;
+        _transcriptTasks = transcriptTasks;
     }
 
     public string Name => "status";
@@ -229,7 +232,7 @@ public sealed class StatusHandler : IToolHandler
         // Background-task surfacing (v3.0.4). status MAY surface terminal states
         // too (running/completed/failed); only Idle (or no progress) yields null.
         // setup is null here — the provisioned notice is consumed by session_start.
-        BackgroundTasksDto? backgroundTasks = null;
+        ReindexStatusDto? reindex = null;
         if (_reindexProgress is not null)
         {
             var snap = _reindexProgress.Snapshot();
@@ -241,11 +244,14 @@ public sealed class StatusHandler : IToolHandler
                 _ => null, // Idle → not surfaced
             };
             if (state is not null)
-            {
-                var reindex = new ReindexStatusDto(state, snap.Done, snap.Total, snap.Model);
-                backgroundTasks = new BackgroundTasksDto(reindex, null);
-            }
+                reindex = new ReindexStatusDto(state, snap.Done, snap.Total, snap.Model);
         }
+
+        // transcripts — the archive's re-embed after an embedder change, read live (sub-spec 2026-11-30, section 7).
+        var transcripts = TranscriptTasksReport.Read(_transcriptTasks);
+        var backgroundTasks = reindex is null && transcripts is null
+            ? null
+            : new BackgroundTasksDto(reindex, null, transcripts);
 
         var dto = new StatusResultDto(
             TierSizes: tierSizes,

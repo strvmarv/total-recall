@@ -77,6 +77,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private readonly TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? _configSnapshot;
     private readonly Func<IReadOnlyList<TotalRecall.Infrastructure.Eval.RegressionFinding>?>? _regressionCheck;
     private readonly Func<SmokeTestResult?>? _smokeTest;
+    private readonly Infrastructure.Transcripts.ITranscriptTasks? _transcriptTasks;
 
     /// <summary>Phase 3 idea 2a — advisory thresholds for RefreshAsync recommendations.</summary>
     private const double SessionRefreshThresholdMinutes = 30;
@@ -117,7 +118,8 @@ public sealed class SessionLifecycle : ISessionLifecycle
         TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? configSnapshot = null,
         Func<IReadOnlyList<TotalRecall.Infrastructure.Eval.RegressionFinding>?>? regressionCheck = null,
         Func<SmokeTestResult?>? smokeTest = null,
-        Func<long, long?>? lastRetrievalBefore = null)
+        Func<long, long?>? lastRetrievalBefore = null,
+        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
     {
         ArgumentNullException.ThrowIfNull(importers);
         ArgumentNullException.ThrowIfNull(store);
@@ -150,6 +152,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         _configSnapshot = configSnapshot;
         _regressionCheck = regressionCheck;
         _smokeTest = smokeTest;
+        _transcriptTasks = transcriptTasks;
         _promoteMinAccess = promoteMinAccess > 0 ? promoteMinAccess : 5;
         _promoteThreshold = promoteThreshold > 0 ? promoteThreshold : 0.7;
         _compactionConfig = compactionConfig ?? new Core.Config.CompactionConfig(
@@ -435,9 +438,13 @@ public sealed class SessionLifecycle : ISessionLifecycle
             ? ProvisionNotice.ReadAndConsume(_binaryDir)
             : null;
 
-        var backgroundTasks = (reindexStatus is null && setupNotice is null)
+        // transcripts — the archive's re-embed after an embedder change (sub-spec 2026-11-30, section 7); computed
+        // with this cached result, so a second session_start in the process repeats it (status reads it live).
+        var transcriptTasks = TranscriptTasksReport.Read(_transcriptTasks);
+
+        var backgroundTasks = (reindexStatus is null && setupNotice is null && transcriptTasks is null)
             ? null
-            : new BackgroundTasksDto(reindexStatus, setupNotice);
+            : new BackgroundTasksDto(reindexStatus, setupNotice, transcriptTasks);
 
         // 7. Hints.
         var hints = GenerateHints(_store, warmPromotedIds, _compactionHintThreshold);

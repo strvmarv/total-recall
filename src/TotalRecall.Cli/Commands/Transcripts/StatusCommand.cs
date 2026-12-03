@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using Microsoft.FSharp.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Transcripts;
@@ -133,8 +134,12 @@ public sealed class StatusCommand : TranscriptsCommandBase
         return exit;
     }
 
-    /// <summary>The five embedding lines, in the layout of spec section 6.</summary>
-    private sealed record EmbeddingLines(string Counts, string Embedder, string Vectors, string LastRun, string Search);
+    /// <summary>
+    /// The five embedding lines, in the layout of spec section 6, and the archive's re-embed after a model change
+    /// (sub-spec 2026-11-30, section 7) when there is one to report.
+    /// </summary>
+    private sealed record EmbeddingLines(string Counts, string Embedder, string Vectors, string LastRun, string Search,
+        string? Task = null);
 
     private EmbeddingLines ReadEmbedding(ITranscriptStore store, TranscriptsSettings settings, string storageMode)
     {
@@ -195,7 +200,41 @@ public sealed class StatusCommand : TranscriptsCommandBase
             "embedder:  " + embedder,
             "vectors:   " + vectors,
             "last embed run: " + LastRun(record),
-            "search:    " + search);
+            "search:    " + search,
+            gate.State == EmbedState.NotApplicable ? null : TaskLine(store, settings, storageMode, check));
+    }
+
+    /// <summary>
+    /// The re-embed line: the state <c>backgroundTasks.transcripts</c> reports (<see cref="TranscriptTasks.Compute"/>,
+    /// with the configuration current as a command reads it and the memories' stamp from the main database), or, for a
+    /// mismatch nothing will rebuild, why the archive stays words only. Null when there is nothing to say.
+    /// </summary>
+    private string? TaskLine(ITranscriptStore store, TranscriptsSettings settings, string storageMode, EmbedCheck check)
+    {
+        if (check.Current is not { } current)
+            return null;
+
+        var cfg = ReadEmbeddingConfig();
+        var provider = FSharpOption<string>.get_IsSome(cfg.Provider) ? cfg.Provider.Value : "local";
+        var modelReady = check.Inspected is { } i && i.Readiness.Ready && i.Embedder is not null;
+        var task = TranscriptTasks.Compute(store, new TranscriptTaskInputs(
+            settings, storageMode, provider, current, modelReady, ReadOnModelChange(), ConfigCurrent: true,
+            MemoriesMigratedTo));
+        if (task is not null)
+        {
+            return task.State == TranscriptTaskState.Waiting
+                ? "waiting for the memories to finish re-embedding"
+                : $"re-embedding after a model change: {N(task.Done)} of {N(task.Total)} chunks";
+        }
+
+        if (check.Fingerprint == FingerprintState.Mismatch
+            && check.Gate.State == EmbedState.FingerprintMismatch
+            && DecideForCli(check, out var reason) == ArchiveRebuild.WordsOnly)
+        {
+            return $"words only after a model change: {reason}; run 'total-recall transcripts embed --rebuild'";
+        }
+
+        return null;
     }
 
     private static string LastRun(EmbedRunRecord? r)
@@ -231,6 +270,8 @@ public sealed class StatusCommand : TranscriptsCommandBase
         Out.WriteLine(embedding.Vectors);
         Out.WriteLine(embedding.LastRun);
         Out.WriteLine(embedding.Search);
+        if (embedding.Task is not null)
+            Out.WriteLine(embedding.Task);
 
         if (s.ByProjectAndKind.Count > 0)
         {

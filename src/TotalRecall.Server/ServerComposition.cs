@@ -96,7 +96,13 @@ public sealed class ServerCompositionHandles : IDisposable
     /// </summary>
     internal Infrastructure.Transcripts.ArchivePass? ArchivePass { get; }
 
-    internal ServerCompositionHandles(IDisposable resource, ToolRegistry registry, IStore store, string storageMode = "sqlite", Infrastructure.Sync.PeriodicSync? periodicSync = null, ReindexProgress? reindexProgress = null, System.Threading.CancellationTokenSource? reindexCts = null, bool skillAutoImportEnabled = false, Infrastructure.Transcripts.ArchivePass? archivePass = null)
+    /// <summary>
+    /// The provider of <c>backgroundTasks.transcripts</c> that <c>session_start</c> and <c>status</c> read (sqlite and
+    /// cortex; null on Postgres). Exposed for tests that build their own <see cref="SessionLifecycle"/>.
+    /// </summary>
+    internal Infrastructure.Transcripts.ITranscriptTasks? TranscriptTasks { get; }
+
+    internal ServerCompositionHandles(IDisposable resource, ToolRegistry registry, IStore store, string storageMode = "sqlite", Infrastructure.Sync.PeriodicSync? periodicSync = null, ReindexProgress? reindexProgress = null, System.Threading.CancellationTokenSource? reindexCts = null, bool skillAutoImportEnabled = false, Infrastructure.Transcripts.ArchivePass? archivePass = null, Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
     {
         _resource = resource;
         Registry = registry;
@@ -107,6 +113,7 @@ public sealed class ServerCompositionHandles : IDisposable
         _reindexCts = reindexCts;
         SkillAutoImportEnabled = skillAutoImportEnabled;
         ArchivePass = archivePass;
+        TranscriptTasks = transcriptTasks;
     }
 
     public void Dispose()
@@ -161,7 +168,8 @@ public static class ServerComposition
         Infrastructure.WhatsNew.WhatsNewService? whatsNew = null,
         Infrastructure.Transcripts.IArchivePass? archivePass = null,
         Infrastructure.Transcripts.CurrentHost? currentHost = null,
-        Func<Core.SyncReport.Block>? gitSyncStatus = null)
+        Func<Core.SyncReport.Block>? gitSyncStatus = null,
+        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(vectors);
@@ -233,7 +241,7 @@ public static class ServerComposition
         registry.Register(new ConfigSetHandler());
 
         // ---- Misc (4) ----
-        registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress, gitSyncStatus));
+        registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress, gitSyncStatus, transcriptTasks));
         registry.Register(new ImportHostHandler()); // self-bootstraps the 7 importers
         registry.Register(new CompactNowHandler());
         registry.Register(new MigrateToRemoteHandler()); // self-bootstraps source+target stores
@@ -616,6 +624,9 @@ public static class ServerComposition
                 new Infrastructure.Eval.ConfigSnapshotStore(conn),
                 ConfigJsonSerializer.Serialize(cfg));
 
+            // backgroundTasks.transcripts for session_start and status: the archive's re-embed after a model change.
+            var transcriptTasks = BuildTranscriptTasks(cfg, resolvedDbPath, storageMode, store, archivePassOptions);
+
             var sessionLifecycle = new SessionLifecycle(
                 importers, store, compactionLog,
                 usageIndexer: usageIndexer,
@@ -641,7 +652,8 @@ public static class ServerComposition
                 compactionConfig: cfg.Compaction,
                 configSnapshot: configSnapshot,
                 regressionCheck: BuildRegressionCheck(conn, retrievalLog, configSnapshot, cfg),
-                smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: false, embedder: embedder));
+                smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
+                transcriptTasks: transcriptTasks);
 
             var statusOptions = new StatusOptions(
                 DbPath: resolvedDbPath,
@@ -689,7 +701,8 @@ public static class ServerComposition
                 whatsNew: BuildWhatsNew(),
                 archivePass: archivePass,
                 currentHost: currentHost,
-                gitSyncStatus: gitSyncStatus);
+                gitSyncStatus: gitSyncStatus,
+                transcriptTasks: transcriptTasks);
 
             registry.Register(new UsageStatusHandler(usageQuery));
 
@@ -722,7 +735,7 @@ public static class ServerComposition
             registry.Register(new TranscriptGetHandler(transcriptSentinel.IsEnabled, transcriptReads, transcriptSync));
             registry.Register(new TranscriptSessionsHandler(transcriptSentinel.IsEnabled, transcriptReads, transcriptSync));
 
-            return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass);
+            return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass, transcriptTasks: transcriptTasks);
         }
         catch
         {
@@ -859,6 +872,31 @@ public static class ServerComposition
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// The provider of <c>backgroundTasks.transcripts</c> for the sqlite and cortex compositions (sub-spec 2026-11-30,
+    /// section 7). Construction does no I/O. Each read follows the <c>[transcripts]</c> settings on disk (and so
+    /// <c>db_path</c>), inspects the server's <c>[embedding]</c> config without loading a model (or through the
+    /// archive pass's <c>Inspect</c> seam when a test sets it, so the pass and the report read the same fingerprint),
+    /// reads the memories' stamp from <paramref name="memoryStore"/> (the server's own local store) and asks whether
+    /// the configuration on disk is still the one this server loaded, as the pass does.
+    /// </summary>
+    private static Infrastructure.Transcripts.TranscriptTasks BuildTranscriptTasks(
+        Core.Config.TotalRecallConfig cfg, string resolvedDbPath, string storageMode, IMetaStore memoryStore,
+        Infrastructure.Transcripts.ArchivePassOptions? options)
+    {
+        Func<Core.Config.EmbeddingConfig, EmbedderInspectionResult>? inspect =
+            options?.Inspect is { } i ? c => i(c, null) : null;
+        return new Infrastructure.Transcripts.TranscriptTasks(
+            () => ConfigLoader.LoadTranscriptsSettings(),
+            () => Infrastructure.Transcripts.TranscriptStore.ResolveLocation(
+                ConfigLoader.LoadTranscriptsSettings(), resolvedDbPath, out _),
+            storageMode,
+            cfg.Embedding,
+            () => EmbeddingConfigIsCurrent(cfg),
+            () => EmbedderFingerprint.ReadStamp(memoryStore),
+            inspect);
     }
 
     private static ServerCompositionHandles OpenPostgres(Core.Config.TotalRecallConfig cfg, string storageMode = "postgres", string querySource = "assistant")
@@ -1126,6 +1164,9 @@ public static class ServerComposition
                 new Infrastructure.Eval.ConfigSnapshotStore(conn),
                 ConfigJsonSerializer.Serialize(cfg));
 
+            // backgroundTasks.transcripts (see OpenSqlite); the memories' stamp lives in the local SQLite store.
+            var transcriptTasks = BuildTranscriptTasks(cfg, resolvedDbPath, storageMode, localStore, archivePassOptions);
+
             var sessionLifecycle = new SessionLifecycle(
                 importers, routingStore, compactionLog,
                 usageIndexer: usageIndexer,
@@ -1152,7 +1193,8 @@ public static class ServerComposition
                 regressionCheck: BuildRegressionCheck(conn, retrievalLog, configSnapshot, cfg),
                 // The lifecycle store here is a RoutingStore (not an IMetaStore): the
                 // record lives in the local SQLite store.
-                smokeTest: BuildSmokeTest(localStore, McpServer.ResolveServerVersion(), shared: false, embedder: embedder));
+                smokeTest: BuildSmokeTest(localStore, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
+                transcriptTasks: transcriptTasks);
 
             var statusOptions = new StatusOptions(
                 DbPath: resolvedDbPath,
@@ -1183,7 +1225,8 @@ public static class ServerComposition
                 configSnapshot: configSnapshot,
                 whatsNew: BuildWhatsNew(),
                 archivePass: archivePass,
-                currentHost: currentHost);
+                currentHost: currentHost,
+                transcriptTasks: transcriptTasks);
 
             registry.Register(new UsageStatusHandler(usageQuery));
 
@@ -1215,7 +1258,7 @@ public static class ServerComposition
             registry.Register(new TranscriptGetHandler(transcriptSentinel.IsEnabled, transcriptReads, transcriptSync));
             registry.Register(new TranscriptSessionsHandler(transcriptSentinel.IsEnabled, transcriptReads, transcriptSync));
 
-            return new ServerCompositionHandles(conn, registry, routingStore, storageMode, periodicSync, reindexProgress, reindexCts, skillAutoImportEnabled: autoImportEnabled, archivePass: archivePass);
+            return new ServerCompositionHandles(conn, registry, routingStore, storageMode, periodicSync, reindexProgress, reindexCts, skillAutoImportEnabled: autoImportEnabled, archivePass: archivePass, transcriptTasks: transcriptTasks);
         }
         catch
         {

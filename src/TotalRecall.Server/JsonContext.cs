@@ -423,9 +423,20 @@ public sealed record LastCompactionDto(
 //   - reindex — in-process embedding re-index progress (ReindexProgress).
 //   - setup   — one-time "first-run binary download complete" notice, read
 //               from the Node provisioner's `.provisioned.json` marker.
+//   - transcripts — the transcript archive's re-embed after an embedder
+//               change ("waiting" | "reembedding"); left out of the JSON when
+//               null (the context's default writes nulls), so an idle archive
+//               leaves backgroundTasks as it was.
 public sealed record BackgroundTasksDto(
     [property: JsonPropertyName("reindex")] ReindexStatusDto? Reindex,
-    [property: JsonPropertyName("setup")]   SetupNoticeDto?   Setup);
+    [property: JsonPropertyName("setup")]   SetupNoticeDto?   Setup,
+    [property: JsonPropertyName("transcripts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    TranscriptTasksDto? Transcripts = null);
+
+public sealed record TranscriptTasksDto(
+    [property: JsonPropertyName("state")] string State,   // "waiting" | "reembedding"
+    [property: JsonPropertyName("done")] long Done,
+    [property: JsonPropertyName("total")] long Total);
 
 public sealed record ReindexStatusDto(
     [property: JsonPropertyName("state")] string State,   // "running" | "completed" | "failed"
@@ -1027,6 +1038,7 @@ public sealed record InsightsResultDto(
 // ---- v3.0.4: background-task surfacing ----
 [JsonSerializable(typeof(BackgroundTasksDto))]
 [JsonSerializable(typeof(ReindexStatusDto))]
+[JsonSerializable(typeof(TranscriptTasksDto))]
 [JsonSerializable(typeof(SetupNoticeDto))]
 [JsonSerializable(typeof(ProvisionMarker))]
 // ---- Task 6.0a: memory admin DTOs ----
