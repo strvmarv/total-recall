@@ -36,6 +36,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
     private readonly string? _userConfigPath;
     private readonly Func<EmbeddingConfig>? _embeddingConfig;
     private readonly Func<EmbeddingConfig, EmbedderInspectionResult>? _inspector;
+    private readonly Func<EmbeddingConfig, EmbedderInspectionResult>? _quietInspector;
 
     /// <summary>Production: every input is resolved when the command runs.</summary>
     protected TranscriptsCommandBase() { }
@@ -52,7 +53,8 @@ public abstract class TranscriptsCommandBase : ICliCommand
         TextWriter error,
         string userConfigPath,
         Func<EmbeddingConfig>? embeddingConfig = null,
-        Func<EmbeddingConfig, EmbedderInspectionResult>? inspector = null)
+        Func<EmbeddingConfig, EmbedderInspectionResult>? inspector = null,
+        Func<EmbeddingConfig, EmbedderInspectionResult>? quietInspector = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _mainDbPath = mainDbPath ?? throw new ArgumentNullException(nameof(mainDbPath));
@@ -65,6 +67,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
         _userConfigPath = userConfigPath ?? throw new ArgumentNullException(nameof(userConfigPath));
         _embeddingConfig = embeddingConfig;
         _inspector = inspector;
+        _quietInspector = quietInspector;
     }
 
     public abstract string Name { get; }
@@ -115,6 +118,27 @@ public abstract class TranscriptsCommandBase : ICliCommand
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain($"[total-recall] transcripts {Name}: building the embedder", ex);
+            return new EmbedderInspectionResult(null, null, new EmbedderReadiness(false, ex.Message), ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The same reading with no side effect (<see cref="EmbedderInspection.InspectWithoutSideEffects"/>): nothing is
+    /// created on disk and a failure is not logged, its message is in the readiness. For a look that may lead nowhere;
+    /// an embedder that will embed comes from <see cref="Inspect"/>. The test seam is the quiet one when injected, else
+    /// the inspection seam.
+    /// </summary>
+    protected EmbedderInspectionResult InspectWithoutSideEffects()
+    {
+        var cfg = ReadEmbeddingConfig();
+        try
+        {
+            return _quietInspector is not null ? _quietInspector(cfg)
+                : _inspector is not null ? _inspector(cfg)
+                : EmbedderInspection.InspectWithoutSideEffects(cfg);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
             return new EmbedderInspectionResult(null, null, new EmbedderReadiness(false, ex.Message), ex.Message);
         }
     }
@@ -279,9 +303,12 @@ public abstract class TranscriptsCommandBase : ICliCommand
     /// <summary>
     /// Evaluates the embed gate (spec section 3). Rules 1 and 2 are evaluated from config first, so an archive that is
     /// off, postgres, or a remote provider without <c>allow_remote_embedding</c> never builds (or inspects) an embedder
-    /// and no archive text can reach it. Store reads may throw; the caller handles that.
+    /// and no archive text can reach it. Store reads may throw; the caller handles that. With
+    /// <paramref name="withoutSideEffects"/> the embedder is inspected by <see cref="InspectWithoutSideEffects"/>: for a
+    /// look only, never to embed with.
     /// </summary>
-    protected EmbedCheck CheckEmbedGate(ITranscriptStore store, TranscriptsSettings settings, bool archiveActive, bool postgres)
+    protected EmbedCheck CheckEmbedGate(ITranscriptStore store, TranscriptsSettings settings, bool archiveActive, bool postgres,
+        bool withoutSideEffects = false)
     {
         var cfg = ReadEmbeddingConfig();
         var provider = FSharpOption<string>.get_IsSome(cfg.Provider) ? cfg.Provider.Value : "local";
@@ -294,7 +321,8 @@ public abstract class TranscriptsCommandBase : ICliCommand
         if (!preliminary.CanEmbed)
             return new EmbedCheck(preliminary, null, null, null);
 
-        return EvaluateOwned(store, provider, allowRemote, archiveActive, postgres, Inspect());
+        return EvaluateOwned(store, provider, allowRemote, archiveActive, postgres,
+            withoutSideEffects ? InspectWithoutSideEffects() : Inspect());
     }
 
     /// <summary>
@@ -384,10 +412,8 @@ public abstract class TranscriptsCommandBase : ICliCommand
     /// <summary>
     /// <see cref="EmbedderMigration.DecideArchive"/> for a command: the policy from config, the inspected model's
     /// readiness, the configuration always current (a command reads it as it is now) and the memories' stamp.
+    /// <paramref name="wordsOnlyReason"/> says why the archive stays words only.
     /// </summary>
-    protected ArchiveRebuild DecideForCli(EmbedCheck check) => DecideForCli(check, out _);
-
-    /// <summary>As <see cref="DecideForCli(EmbedCheck)"/>, with why the archive stays words only.</summary>
     protected ArchiveRebuild DecideForCli(EmbedCheck check, out string wordsOnlyReason)
     {
         ArgumentNullException.ThrowIfNull(check);

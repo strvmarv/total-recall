@@ -47,9 +47,10 @@ public sealed class EmbedCommand : TranscriptsCommandBase
         Func<EmbeddingConfig>? embeddingConfig,
         Func<EmbeddingConfig, EmbedderInspectionResult>? inspector,
         TimeProvider? time,
-        CancellationToken? cancellation)
+        CancellationToken? cancellation,
+        Func<EmbeddingConfig, EmbedderInspectionResult>? quietInspector = null)
         : base(settings, mainDbPath, storageMode, sentinel, isInteractive, confirm, output, error, userConfigPath,
-            embeddingConfig, inspector)
+            embeddingConfig, inspector, quietInspector)
     {
         _time = time ?? TimeProvider.System;
         _cancellation = cancellation;
@@ -140,14 +141,13 @@ public sealed class EmbedCommand : TranscriptsCommandBase
             // mismatch, which goes to the rebuild decision. The fingerprint state decides, not the stored stamp, so an
             // unreadable rebuild target (a mismatch whose stamp reads as null) is not missed. Any other result keeps
             // the answer as it was: no worker run, so the last run record stays, and a missing model is no failure.
-            if (counts.Total > 0)
+            // The look is without side effects (nothing created on disk, no stack trace); only a mismatch builds the
+            // embedder the rebuild would use.
+            if (counts.Total > 0 && MismatchWithoutSideEffects(store, settings))
             {
-                var check = CheckEmbedGate(store, settings, archiveActive: true, postgres: false);
-                using (check)
-                {
-                    if (check.Gate.State == EmbedState.FingerprintMismatch)
-                        return AfterMismatch(store, settings, check);
-                }
+                using var check = CheckEmbedGate(store, settings, archiveActive: true, postgres: false);
+                if (check.Gate.State == EmbedState.FingerprintMismatch)
+                    return AfterMismatch(store, settings, check);
             }
             Out.WriteLine(counts.GaveUp > 0
                 ? $"nothing to embed; {N(counts.GaveUp)} could not be embedded ('--retry-failed' tries them again)"
@@ -162,6 +162,13 @@ public sealed class EmbedCommand : TranscriptsCommandBase
             return Fail(gated.Gate.Text);
 
         return RunAndReport(store, gated, counts.Waiting);
+    }
+
+    /// <summary>True when the gate, read with an embedder inspected without side effects, says the vectors are another embedder's.</summary>
+    private bool MismatchWithoutSideEffects(ITranscriptStore store, TranscriptsSettings settings)
+    {
+        using var look = CheckEmbedGate(store, settings, archiveActive: true, postgres: false, withoutSideEffects: true);
+        return look.Gate.State == EmbedState.FingerprintMismatch;
     }
 
     /// <summary>
@@ -204,6 +211,13 @@ public sealed class EmbedCommand : TranscriptsCommandBase
             return Fail(EmbedGate.NotReady(inspected.Readiness.Reason ?? inspected.FactoryError ?? "no embedder").Text);
         }
 
+        // Nothing to rebuild (the reset would find nothing to do): say so without asking.
+        if (NothingToRebuild(store, check) is { } nothing)
+        {
+            Out.WriteLine(nothing);
+            return 0;
+        }
+
         if (!Confirm("This deletes the archive's vectors and embeds every chunk again. Continue?"))
         {
             Out.WriteLine("aborted; nothing was changed");
@@ -212,6 +226,19 @@ public sealed class EmbedCommand : TranscriptsCommandBase
 
         return ResetAndRun(store, settings, check);
     }
+
+    /// <summary>
+    /// Why there is nothing to rebuild, or null: as <see cref="ITranscriptStore.ResetVectorsForRebuild"/> decides
+    /// <see cref="RebuildResetKind.NotNeeded"/>, no rebuild under way and the vectors the running embedder's (a match),
+    /// or no vectors of another embedder (unstamped).
+    /// </summary>
+    private static string? NothingToRebuild(ITranscriptStore store, EmbedCheck check) => check.Fingerprint switch
+    {
+        FingerprintState.Match when store.ReadRebuildMarkers() is null =>
+            "nothing to rebuild: the vectors were made by the running embedder",
+        FingerprintState.Unstamped => "nothing to rebuild: the archive holds no vectors of another embedder",
+        _ => null,
+    };
 
     /// <summary>Resets the vectors for the running embedder (or resumes a rebuild towards it) and runs the worker.</summary>
     private int ResetAndRun(ITranscriptStore store, TranscriptsSettings settings, EmbedCheck check)

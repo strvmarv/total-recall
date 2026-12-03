@@ -560,6 +560,75 @@ public sealed class EmbedCommandTests : IDisposable
         Assert.Equal(lastRun, LastRun());
     }
 
+    [Fact]
+    public void Rebuild_NoVectors_NothingToRebuild_NoPrompt_Exit0()
+    {
+        EnableArchive();
+        _h.SeedChunks(2);
+        _h.Interactive = true;
+
+        Assert.Equal(0, Embed("--rebuild"));
+        Assert.Contains("nothing to rebuild: the archive holds no vectors of another embedder", _h.Out.ToString());
+        Assert.Empty(_h.Prompts);
+        Assert.Equal(0, Vectors);
+        Assert.Empty(_h.Embedder.Texts);
+    }
+
+    [Theory]
+    [InlineData("local")]
+    [InlineData("openai")] // no endpoint: the real factory throws
+    public void FullyEmbedded_RealEmbedderFailingOrAbsent_NothingToEmbed_NoSideEffects(string provider)
+    {
+        var remote = provider == "openai";
+        var config = remote ? "allow_remote_embedding = true\n[embedding]\nprovider = \"openai\"\n" : "";
+        if (remote)
+        {
+            _h.Embedder.Descriptor = new EmbedderDescriptor("openai", "text-embedding-3-small", "", 384);
+        }
+        else
+        {
+            // The vectors are the real local embedder's, so its (side-effect-free) look finds no mismatch.
+            try
+            {
+                var real = EmbedderFactory.CreateFromConfigWithoutSideEffects(_h.ReadEmbeddingConfig());
+                _h.Embedder.Descriptor = real.Descriptor;
+                (real as IDisposable)?.Dispose();
+            }
+            catch (Exception)
+            {
+                // no bundled model here: the look fails the same way, quietly
+            }
+        }
+        EnableArchive(config);
+        _h.SeedChunks(2);
+        Assert.Equal(0, Embed());
+        var lastRun = LastRun();
+        _h.Inspector = cfg => EmbedderInspection.Inspect(cfg);
+        _h.QuietInspector = EmbedderInspection.InspectWithoutSideEffects;
+        var models = Path.Combine(Environment.GetEnvironmentVariable("HOME")!, ".total-recall", "models");
+        Assert.False(Directory.Exists(models));
+
+        var stderr = new StringWriter();
+        var original = Console.Error;
+        int code;
+        try
+        {
+            Console.SetError(stderr);
+            code = Embed();
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        Assert.Equal(0, code);
+        Assert.Contains("nothing to embed", _h.Out.ToString());
+        Assert.Equal("", _h.Err.ToString());
+        Assert.Equal("", stderr.ToString());
+        Assert.False(Directory.Exists(models));
+        Assert.Equal(lastRun, LastRun());
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("[embedding]\non_model_change = \"AUTO\"\n")]
@@ -623,6 +692,7 @@ public sealed class EmbedCommandTests : IDisposable
 
         Assert.Equal(0, Embed("--rebuild"));
         Assert.Contains("nothing to rebuild: the vectors were made by the running embedder", _h.Out.ToString());
+        Assert.Empty(_h.Prompts);
         Assert.Equal(2, Vectors);
         Assert.Equal(Fp(Bge), StoredFingerprint());
         Assert.Equal(texts, _h.Embedder.Texts.Count);

@@ -408,6 +408,7 @@ public sealed class TranscriptRemoteEmbeddingTests : IDisposable
     }
 
     // ---- readiness -----------------------------------------------------------------------------------------------
+
     [Fact]
     public async Task ModelNotReady_PassEndsWithState_ChunksStay_WordsSearchWorks()
     {
