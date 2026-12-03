@@ -413,6 +413,9 @@ public sealed class ArchiveRebuildCompositionTests : IDisposable
         _home.AppendExchange(s, "zqxgrown1 what about the index?", "zqxgrown2 the index is fine.", 50);
         Marker(s, HostA);
         var b = new RecordingEmbedder("local", 384);
+        // The memories are already migrated to b: a sync that consulted the rebuild decision would reset, so only
+        // "the sync never resets" keeps the vectors.
+        MainStore(new RecordingEmbedder("local", 384));
 
         var sync = new TranscriptSyncOptions(
             Ancestors: () => new[] { ShimA, HostA },
