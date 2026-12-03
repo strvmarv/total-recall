@@ -501,4 +501,14 @@ public sealed class ChunkLayoutTests : IDisposable
     {
         Assert.Equal(Array.Empty<string>(), ChunkLayout.Spans(Header() + "\n\n"));
     }
+
+    [Fact]
+    public void TryReplaceProject_KeyWithLineBreak_ReturnsFalseAndLeavesTheContent()
+    {
+        var content = Header() + "\n\nUser: hello";
+        Assert.False(ChunkLayout.TryReplaceProject(content, "a\nb", out var result));
+        Assert.Equal(content, result);
+        Assert.False(ChunkLayout.TryReplaceProject(content, "a\rb", out result));
+        Assert.Equal(content, result);
+    }
 }

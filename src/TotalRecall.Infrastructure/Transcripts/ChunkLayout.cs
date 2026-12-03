@@ -180,10 +180,9 @@ internal static class ChunkLayout
     public static bool TryReplaceProject(string content, string newKey, out string result)
     {
         ArgumentNullException.ThrowIfNull(newKey);
-        if (newKey.Contains('\n') || newKey.Contains('\r'))
-            throw new ArgumentException("A project key holds no line break.", nameof(newKey));
-
         result = content;
+        // A key that holds a line break (a folder name can) cannot be written into a one-line header: leave the chunk as it is.
+        if (newKey.Contains('\n') || newKey.Contains('\r')) return false;
         if (!TryBody(content, out var bodyStart, out var header)) return false;
 
         var line = TranscriptChunker.Header(header.Host, header.Session, newKey, header.Date, header.Kind, header.Type,
