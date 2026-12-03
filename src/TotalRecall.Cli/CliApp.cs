@@ -244,6 +244,7 @@ public static class CliApp
             new Commands.Transcripts.EmbedCommand(),
             new Commands.Transcripts.ForgetCommand(),
             new Commands.Transcripts.PruneCommand(),
+            new Commands.Transcripts.RescanCommand(),
             new Commands.Transcripts.UnforgetCommand(),
         };
     }

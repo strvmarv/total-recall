@@ -57,6 +57,16 @@ public sealed record PruneResult(
     long Sessions, long Chunks, long Left, int Batches, bool Checkpointed, bool WalTruncated, string? Warning);
 
 /// <summary>
+/// What a rescan did. <paramref name="Chunks"/> counts the chunks below the current redaction version it looked at,
+/// <paramref name="Changed"/> those whose text changed (they will be embedded again), <paramref name="Unparsed"/> those
+/// it could not parse and left as they are, <paramref name="TitlesChanged"/> the session titles it rewrote.
+/// <paramref name="WalTruncated"/> false means the write-ahead log may still hold the old text, and
+/// <paramref name="Warning"/> says so.
+/// </summary>
+public sealed record RescanResult(
+    long Chunks, long Changed, long Unparsed, long TitlesChanged, bool WalTruncated, string? Warning);
+
+/// <summary>
 /// The opt-in transcript archive (spec section 6). Owns its own connection. Every forget is one transaction followed by
 /// the delete hygiene of section 7; exclusion records hold identifiers and directories, never conversation text.
 /// </summary>
@@ -87,6 +97,15 @@ public interface ITranscriptStore : IDisposable
     /// truncating checkpoint only when something was removed.
     /// </summary>
     PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null);
+
+    /// <summary>
+    /// Applies the current redaction to every chunk below <c>SensitiveContentScanner.RedactionVersion</c>, in batches of
+    /// 200 by id (one immediate transaction each), span by span through <c>ChunkLayout.TryRedact</c>: a changed text is
+    /// written (the triggers re-index it, drop its vector and queue it for embedding), and every parsed chunk gets the
+    /// current version; a chunk that does not parse keeps its text and its version and is counted. Then redacts every
+    /// session title and writes the ones that changed. Always ends with the truncating checkpoint.
+    /// </summary>
+    RescanResult Rescan();
 
     bool UnforgetSession(string host, string hostSessionId);
     bool UnforgetProject(string projectKey);

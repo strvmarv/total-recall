@@ -507,8 +507,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return new ForgetResult(removed.Sessions, removed.Chunks, truncated, truncated ? null : WalWarning());
     }
 
-    private string WalWarning() =>
-        "the rows are deleted, but the write-ahead log (" + _path + "-wal) may still hold their text until it is " +
+    private string WalWarning(string done = "the rows are deleted") =>
+        done + ", but the write-ahead log (" + _path + "-wal) may still hold their text until it is " +
         "checkpointed: another process has the database open; close it (or stop total-recall) and run the command again";
 
     /// <summary>
@@ -682,6 +682,100 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         var truncated = CheckpointTruncate();
         return new PruneResult(sessions, chunks, left, batches, Checkpointed: true, truncated, truncated ? null : WalWarning());
+    }
+
+    // ------------------------------------------------------------------
+    // Rescan
+    // ------------------------------------------------------------------
+
+    /// <summary>The fixed number of chunks one rescan transaction looks at.</summary>
+    public const int RescanBatchSize = 200;
+
+    public RescanResult Rescan()
+    {
+        var version = Eval.SensitiveContentScanner.RedactionVersion;
+        long chunks = 0, changed = 0, unparsed = 0, titles = 0;
+        var wrote = false;
+
+        try
+        {
+            long last = 0;
+            while (true)
+            {
+                var batch = new List<(long Id, string Content)>(RescanBatchSize);
+                using var tx = _conn.BeginTransaction();
+                using (var cmd = Command(tx,
+                           $"SELECT id, content FROM tx_chunk WHERE redaction_version < $v AND id > $last ORDER BY id LIMIT {RescanBatchSize}",
+                           ("$v", version), ("$last", last)))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                        batch.Add((r.GetInt64(0), r.GetString(1)));
+                }
+
+                if (batch.Count == 0)
+                {
+                    tx.Commit();
+                    break;
+                }
+
+                foreach (var (id, content) in batch)
+                {
+                    chunks++;
+                    last = id;
+                    // Only the spans ingestion redacted are redacted again; the structure around them is kept.
+                    if (!ChunkLayout.TryRedact(content, s => Eval.SensitiveContentScanner.Redact(s).Text, out var text))
+                    {
+                        // Left as it is, version included, so a later parser tries it again (plan ruling 8).
+                        unparsed++;
+                        continue;
+                    }
+
+                    if (!string.Equals(text, content, StringComparison.Ordinal))
+                    {
+                        // The content triggers re-index the text, drop the vector and queue the chunk for embedding.
+                        Exec(tx, "UPDATE tx_chunk SET content = $c WHERE id = $id", ("$c", text), ("$id", id));
+                        changed++;
+                    }
+                    // A column update that fires none of the content triggers.
+                    Exec(tx, "UPDATE tx_chunk SET redaction_version = $v WHERE id = $id", ("$v", version), ("$id", id));
+                }
+                tx.Commit();
+                wrote = true;
+            }
+
+            using (var tx = _conn.BeginTransaction())
+            {
+                var rows = new List<(long Id, string Title)>();
+                using (var cmd = Command(tx, "SELECT id, title FROM tx_session WHERE title IS NOT NULL ORDER BY id"))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                        rows.Add((r.GetInt64(0), r.GetString(1)));
+                }
+
+                foreach (var (id, title) in rows)
+                {
+                    var redacted = Eval.SensitiveContentScanner.Redact(title).Text;
+                    // A clean title is never re-cut: a stored title is already cut and may be longer than the limit.
+                    if (string.Equals(redacted, title, StringComparison.Ordinal)) continue;
+                    Exec(tx, "UPDATE tx_session SET title = $t WHERE id = $id",
+                        ("$t", (object?)SessionTitle.From(redacted) ?? DBNull.Value), ("$id", id));
+                    titles++;
+                }
+                tx.Commit();
+            }
+        }
+        catch when (wrote || changed > 0 || titles > 0)
+        {
+            // Batches already committed replaced text: truncate the WAL before the failure propagates.
+            CheckpointTruncate();
+            throw;
+        }
+
+        var truncated = CheckpointTruncate();
+        return new RescanResult(chunks, changed, unparsed, titles, truncated,
+            truncated ? null : WalWarning("the text is replaced"));
     }
 
     // ------------------------------------------------------------------
