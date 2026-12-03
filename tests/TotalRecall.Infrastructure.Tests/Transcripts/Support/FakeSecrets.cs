@@ -33,6 +33,7 @@ public sealed class FakeSecrets(int seed)
         "private-key" => PrivateKey(name, terminated: true),
         "private-key-unterminated" => PrivateKey(name, terminated: false),
         "pgp-private-key" => PgpPrivateKey(name),
+        "encrypted-private-key" => EncryptedPrivateKey(name),
         "bearer-token" => Pick(name, Alnum, 32),
         "url-password" => Pick(name + "a", Alnum, 4) + "@" + Pick(name + "b", Alnum, 4) + "/" + Pick(name + "c", Alnum, 3)
                           + "+" + Pick(name + "d", Alnum, 2),
@@ -59,6 +60,20 @@ public sealed class FakeSecrets(int seed)
         sb.Append(Dashes).Append("BEGIN ").Append(label).Append(Dashes).Append("\n\n");
         for (var i = 0; i < 4; i++) sb.Append(Pick(name + i, Base64, 64)).Append('\n');
         sb.Append('=').Append(Pick(name + "crc", Base64, 4)).Append('\n');
+        sb.Append(Dashes).Append("END ").Append(label).Append(Dashes);
+        return sb.ToString();
+    }
+
+    // A legacy encrypted PEM key: its headers and its body are separated by a blank line.
+    private string EncryptedPrivateKey(string name)
+    {
+        var label = "RSA " + "PRIVATE" + " KEY";
+        var sb = new StringBuilder();
+        sb.Append(Dashes).Append("BEGIN ").Append(label).Append(Dashes).Append('\n');
+        sb.Append("Proc-Type: 4,ENCRYPTED\n");
+        sb.Append("DEK-Info: AES-128-CBC,").Append(Pick(name + "iv", Digits + "ABCDEF", 32)).Append("\n\n");
+        for (var i = 0; i < 4; i++) sb.Append(Pick(name + i, Base64, 64)).Append('\n');
+        sb.Append(Pick(name + "last", Base64, 20)).Append("==\n");
         sb.Append(Dashes).Append("END ").Append(label).Append(Dashes);
         return sb.ToString();
     }

@@ -192,6 +192,7 @@ public static class SensitiveContentScanner
         if (string.IsNullOrEmpty(text)) return new RedactionResult("", 0, Array.Empty<string>());
 
         var spans = new List<Span>();
+        var markers = FindMarkers(text);
         try
         {
             FindTokens(text, patterns, spans);
@@ -199,8 +200,8 @@ public static class SensitiveContentScanner
             FindAuthHeaders(text, patterns.Authorization, hasScheme: true, spans);
             FindAuthHeaders(text, patterns.ApiKeyHeader, hasScheme: false, spans);
             FindBareBearers(text, patterns, spans);
-            FindUrlCredentials(text, spans);
-            foreach (var pattern in patterns.SecretAssignments) FindSecretAssignments(text, pattern, spans);
+            FindUrlCredentials(text, markers, spans);
+            foreach (var pattern in patterns.SecretAssignments) FindSecretAssignments(text, pattern, markers, spans);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -212,6 +213,64 @@ public static class SensitiveContentScanner
     }
 
     private readonly record struct Span(int Start, int End, int Category);
+
+    // ---- its own markers (idempotence, retention spec section 4) ----
+
+    /// <summary>
+    /// The length of the exact marker <c>[redacted:&lt;category&gt;]</c> (a category of <see cref="CategoryNames"/> or
+    /// <c>unprocessable</c>) that starts at <paramref name="start"/> of <paramref name="s"/>, else 0.
+    /// </summary>
+    private static int MarkerLengthAt(ReadOnlySpan<char> s, int start)
+    {
+        const string Prefix = "[redacted:";
+        if (start < 0 || start >= s.Length || !s[start..].StartsWith(Prefix, StringComparison.Ordinal)) return 0;
+        var rest = s[(start + Prefix.Length)..];
+        foreach (var name in CategoryNames)
+        {
+            if (rest.Length > name.Length && rest.StartsWith(name, StringComparison.Ordinal) && rest[name.Length] == ']')
+                return Prefix.Length + name.Length + 1;
+        }
+
+        if (rest.Length > UnprocessableCategory.Length && rest.StartsWith(UnprocessableCategory, StringComparison.Ordinal)
+            && rest[UnprocessableCategory.Length] == ']')
+            return Prefix.Length + UnprocessableCategory.Length + 1;
+        return 0;
+    }
+
+    /// <summary>True when the whole of <paramref name="s"/> is one marker Redact writes.</summary>
+    private static bool IsMarker(ReadOnlySpan<char> s) => s.Length > 0 && MarkerLengthAt(s, 0) == s.Length;
+
+    /// <summary>Every marker in <paramref name="text"/> as (start, end), in order. Linear: markers cannot overlap.</summary>
+    private static List<(int Start, int End)> FindMarkers(string text)
+    {
+        var list = new List<(int, int)>();
+        var i = 0;
+        while ((i = text.IndexOf("[redacted:", i, StringComparison.Ordinal)) >= 0)
+        {
+            var length = MarkerLengthAt(text, i);
+            if (length == 0)
+            {
+                i++;
+                continue;
+            }
+
+            list.Add((i, i + length));
+            i += length;
+        }
+
+        return list;
+    }
+
+    private static bool InsideMarker(List<(int Start, int End)> markers, int index)
+    {
+        foreach (var (start, end) in markers)
+        {
+            if (index < start) return false;
+            if (index < end) return true;
+        }
+
+        return false;
+    }
 
     private enum QuoteKind { None, Double, Single, EscapedDouble, EscapedSingle }
 
@@ -385,8 +444,9 @@ public static class SensitiveContentScanner
     }
 
     // scheme://user:password@host. The user information runs from after :// to the last @ before the next whitespace,
-    // provided the text before that @ holds a ':'; the password lies between the first ':' and that @.
-    private static void FindUrlCredentials(string text, List<Span> spans)
+    // provided the text before that @ holds a ':'; the password lies between the first ':' and that @. A ':' inside a
+    // marker this redaction wrote does not count (https://[redacted:url-credentials]@host has no password left).
+    private static void FindUrlCredentials(string text, List<(int Start, int End)> markers, List<Span> spans)
     {
         var i = 0;
         while ((i = text.IndexOf("://", i, StringComparison.Ordinal)) >= 0)
@@ -406,6 +466,12 @@ public static class SensitiveContentScanner
             if (at > segStart)
             {
                 var colon = text.IndexOf(':', segStart, at - segStart);
+                while (colon >= 0 && InsideMarker(markers, colon))
+                {
+                    var from = colon + 1;
+                    colon = from < at ? text.IndexOf(':', from, at - from) : -1;
+                }
+
                 if (colon >= 0 && colon + 1 < at)
                 {
                     var value = new Value(colon + 1, at, QuoteKind.None);
@@ -433,7 +499,7 @@ public static class SensitiveContentScanner
         return sawLetter;
     }
 
-    private static void FindSecretAssignments(string text, Regex pattern, List<Span> spans)
+    private static void FindSecretAssignments(string text, Regex pattern, List<(int Start, int End)> markers, List<Span> spans)
     {
         var pos = 0;
         while (pos < text.Length)
@@ -441,6 +507,9 @@ public static class SensitiveContentScanner
             var m = pattern.Match(text, pos);
             if (!m.Success) return;
             pos = m.Index + m.Length;
+
+            // A name inside a marker this redaction wrote ("[redacted:token]: value") is not a secret name.
+            if (InsideMarker(markers, m.Index)) continue;
 
             if (ReadValue(text, pos, stopAtQuotes: false, out var value) && value.Length > 0 && !IsExempt(text, value))
             {
@@ -647,8 +716,9 @@ public static class SensitiveContentScanner
 
     /// <summary>
     /// Only a reference or a placeholder is left alone, and only when it is the whole value: $NAME, ${NAME} or %NAME%
-    /// when the value is unquoted or double-quoted, &lt;word-ish&gt;, {{ ... }}, true/false/null/none/undefined, or
-    /// empty. No exemption by length or first character.
+    /// when the value is unquoted or double-quoted, &lt;word-ish&gt;, {{ ... }}, true/false/null/none/undefined, a
+    /// marker this redaction wrote (<c>[redacted:&lt;category&gt;]</c>, so a second pass changes nothing), or empty. No
+    /// exemption by length or first character.
     /// </summary>
     private static bool IsExempt(string text, Value value)
     {
@@ -676,6 +746,7 @@ public static class SensitiveContentScanner
     private static bool IsExemptSpan(ReadOnlySpan<char> s, QuoteKind quote)
     {
         if (s.IsEmpty) return true;
+        if (IsMarker(s)) return true;   // already redacted: a second pass changes nothing
         if (s.Equals("true", StringComparison.OrdinalIgnoreCase) || s.Equals("false", StringComparison.OrdinalIgnoreCase)
             || s.Equals("null", StringComparison.OrdinalIgnoreCase) || s.Equals("none", StringComparison.OrdinalIgnoreCase)
             || s.Equals("undefined", StringComparison.OrdinalIgnoreCase))
