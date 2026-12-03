@@ -29,6 +29,9 @@ public sealed record TranscriptStatus(
 
     /// <summary>Sessions and chunks per host, ordered by host; returned whole.</summary>
     public IReadOnlyList<HostCount> ByHost { get; init; } = Array.Empty<HostCount>();
+
+    /// <summary>Pruned session rows (<c>tx_forgotten</c>, <c>pruned = 1</c>); <see cref="ForgottenSessions"/> excludes them.</summary>
+    public long PrunedSessions { get; init; }
 }
 
 /// <summary>How many sessions and chunks a forget would remove (shown before the command asks).</summary>
@@ -66,6 +69,12 @@ public interface ITranscriptStore : IDisposable
     /// <paramref name="cwd"/> lies under (a directory-boundary prefix test, case-sensitive except on Windows).
     /// </summary>
     bool IsExcluded(string host, string hostSessionId, string? projectKey, string? cwd);
+
+    /// <summary>
+    /// The record cutoff of a pruned session (the <c>at</c> of its <c>tx_forgotten</c> row with <c>pruned = 1</c>, as
+    /// stored), or null when the session has no pruned row.
+    /// </summary>
+    string? SessionCutoff(string host, string hostSessionId);
 
     /// <summary>The stored state of one session, or null when it has no row.</summary>
     SessionIngestState? GetIngestState(string host, string hostSessionId);

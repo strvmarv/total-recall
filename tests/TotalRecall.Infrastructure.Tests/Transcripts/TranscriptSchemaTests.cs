@@ -165,7 +165,7 @@ public sealed class TranscriptSchemaTests
                 new Column("id", "INTEGER", false, 1), new Column("kind", "TEXT", true, 0),
                 new Column("host", "TEXT", false, 0), new Column("host_session_id", "TEXT", false, 0),
                 new Column("project_key", "TEXT", false, 0), new Column("roots", "TEXT", false, 0),
-                new Column("at", "TEXT", true, 0),
+                new Column("at", "TEXT", true, 0), new Column("pruned", "INTEGER", true, 0, "0"),
             },
             Columns(conn, "tx_forgotten"));
         Assert.Equal(
@@ -209,10 +209,10 @@ public sealed class TranscriptSchemaTests
     }
 
     [Fact]
-    public void Run_RecordsVersion3_AndIsIdempotent()
+    public void Run_RecordsVersion4_AndIsIdempotent()
     {
         using var conn = Migrated();
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
         Assert.True(TranscriptMigrationRunner.IsMigrated(conn));
         var before = SchemaObjects(conn);
         var versions = Rows(conn, "SELECT version, applied_at FROM tx_schema_version");
@@ -221,7 +221,7 @@ public sealed class TranscriptSchemaTests
 
         Assert.Equal(before, SchemaObjects(conn));
         Assert.Equal(versions, Rows(conn, "SELECT version, applied_at FROM tx_schema_version"));
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
     }
 
     [Fact]
@@ -235,7 +235,7 @@ public sealed class TranscriptSchemaTests
 
         TranscriptMigrationRunner.Run(conn);
 
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
         Assert.Equal(1, Scalar(conn, "SELECT COUNT(*) FROM tx_session"));
         Assert.Equal(1, Scalar(conn, "SELECT COUNT(*) FROM tx_chunk"));
         Assert.Equal(1, FtsHits(conn, "upgradekeeps"));
@@ -274,7 +274,7 @@ public sealed class TranscriptSchemaTests
         Assert.Equal(18, Scalar(conn, "SELECT COUNT(*) FROM _schema_version"));
         Assert.Equal(18, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
         Assert.Equal(meta, Rows(conn, "SELECT key, value FROM _meta ORDER BY key"));
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
     }
 
     [Theory]

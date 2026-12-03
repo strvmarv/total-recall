@@ -259,7 +259,7 @@ public sealed class TranscriptVectorSchemaTests : IDisposable
 
         TranscriptMigrationRunner.Run(conn);
 
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
         foreach (var name in new[]
                  {
                      "tx_chunk_vec", "tx_chunk_vec_ad", "tx_chunk_vec_au", "tx_session_vec_ku", "tx_chunk_reset_au",
@@ -286,7 +286,7 @@ public sealed class TranscriptVectorSchemaTests : IDisposable
 
         TranscriptMigrationRunner.Run(conn);
 
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
         Assert.Equal(0, Scalar(conn, $"SELECT embedded FROM tx_chunk WHERE id = {cid}"));
         Assert.Equal(0, Scalar(conn, $"SELECT embed_attempts FROM tx_chunk WHERE id = {cid}"));
         Assert.Equal(1, Scalar(conn, "SELECT COUNT(*) FROM tx_chunk"));
@@ -309,7 +309,7 @@ public sealed class TranscriptVectorSchemaTests : IDisposable
         sw.Stop();
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3), $"Run waited {sw.Elapsed} behind a write lock");
         Exec(holder, "ROLLBACK");
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(runner));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(runner));
     }
 
     [Fact]
@@ -335,9 +335,9 @@ public sealed class TranscriptVectorSchemaTests : IDisposable
         await Task.Delay(500);
         Exec(holder, "COMMIT");
 
-        Assert.Equal(3, await run);
+        Assert.Equal(4, await run);
         using var check = OpenRaw(path);
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(check));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(check));
         Assert.Equal("x", Text(check, "SELECT value FROM tx_state WHERE key = 'holder'"));
     }
 
@@ -370,7 +370,7 @@ public sealed class TranscriptVectorSchemaTests : IDisposable
 
         Assert.Empty(errors);
         using var check = OpenRaw(path);
-        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(check));
+        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(check));
         Assert.Equal(1, Scalar(check, "SELECT COUNT(*) FROM tx_schema_version WHERE version = 3"));
         foreach (var name in new[] { "tx_chunk_vec", "tx_chunk_vec_ad", "tx_chunk_vec_au", "tx_session_vec_ku", "tx_chunk_reset_au", "idx_tx_chunk_unembedded" })
             Assert.Equal(1, Scalar(check, $"SELECT COUNT(*) FROM sqlite_master WHERE name = '{name}'"));

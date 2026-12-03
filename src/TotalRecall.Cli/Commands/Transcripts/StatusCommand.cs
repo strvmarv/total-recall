@@ -259,6 +259,8 @@ public sealed class StatusCommand : TranscriptsCommandBase
                 Out.WriteLine($"  {f.Host}:{f.HostSessionId} (at {f.At})");
         }
 
+        Out.WriteLine($"pruned sessions: {N(s.PrunedSessions)}");
+
         if (s.ForgottenProjects.Count == 0)
         {
             Out.WriteLine("forgotten projects: none");

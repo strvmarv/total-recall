@@ -309,7 +309,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         var forgottenSessions = new List<ForgottenSession>();
         using (var cmd = Command(tx,
-                   "SELECT host, host_session_id, at FROM tx_forgotten WHERE kind = 'session' ORDER BY at, id"))
+                   "SELECT host, host_session_id, at FROM tx_forgotten WHERE kind = 'session' AND pruned = 0 ORDER BY at, id"))
         using (var r = cmd.ExecuteReader())
         {
             while (r.Read())
@@ -347,6 +347,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
                 byHost.Add(new HostCount(r.GetString(0), r.GetInt64(1), r.GetInt64(2)));
         }
 
+        var pruned = Count(tx, "SELECT count(*) FROM tx_forgotten WHERE kind = 'session' AND pruned = 1");
         var cutoff = ReadCutoffText(tx);
         tx.Commit();
 
@@ -354,6 +355,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         {
             ByProjectAndKind = byProjectAndKind,
             ByHost = byHost,
+            PrunedSessions = pruned,
         };
     }
 
@@ -417,7 +419,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
             Exec(tx,
                 "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at) " +
                 "VALUES ('session', $h, $s, NULL, NULL, $at) " +
-                "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at",
+                // Forgetting is stronger than pruning: a pruned row becomes an exclusion.
+                "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 0",
                 ("$h", host), ("$s", hostSessionId), ("$at", TranscriptTime.Iso(DateTimeOffset.UtcNow)));
             tx.Commit();
         }
@@ -606,10 +609,20 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return IsExcludedCore(null, host, hostSessionId, projectKey, cwd);
     }
 
+    public string? SessionCutoff(string host, string hostSessionId)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(hostSessionId);
+        using var cmd = Command(null,
+            "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
+            ("$h", host), ("$s", hostSessionId));
+        return cmd.ExecuteScalar() as string;
+    }
+
     private bool IsExcludedCore(SqliteTransaction? tx, string host, string hostSessionId, string? projectKey, string? cwd)
     {
         if (Count(tx,
-                "SELECT count(*) FROM tx_forgotten WHERE kind = 'session' AND host = $h AND host_session_id = $s",
+                "SELECT count(*) FROM tx_forgotten WHERE kind = 'session' AND pruned = 0 AND host = $h AND host_session_id = $s",
                 ("$h", host), ("$s", hostSessionId)) > 0)
             return true;
 

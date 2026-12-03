@@ -91,6 +91,32 @@ public sealed class StatusCommandTests : IDisposable
     }
 
     [Fact]
+    public void Status_PrintsPrunedSessionsLine()
+    {
+        _h.CreateArchive();
+        using (var store = _h.OpenArchive())
+            store.ForgetSession("pi", "forgotten-one");
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        using (var conn = _h.Connect())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "INSERT INTO tx_forgotten (kind, host, host_session_id, at, pruned) " +
+                              "VALUES ('session', 'pi', 'pruned-one', '2026-05-01T00:00:00.0000000Z', 1)";
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        Assert.Contains("forgotten sessions: 1", output);
+        Assert.Contains("pi:forgotten-one", output);
+        Assert.DoesNotContain("pruned-one", output);
+        Assert.Contains("pruned sessions: 1", output);
+    }
+
+    [Fact]
     public void Status_PrintsProjectKindRows()
     {
         _h.CreateArchive();

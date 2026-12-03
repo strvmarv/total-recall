@@ -301,19 +301,21 @@ public sealed class BackfillCommandTests : IDisposable
     }
 
     [Fact]
-    public void Version1Archive_IsMigratedTo3()
+    public void Version1Archive_IsMigratedTo4()
     {
         EnableArchive();
         _home.Place("decision", Cwd);
         Assert.Equal(0, Backfill());
-        Assert.Equal(3, _h.Scalar("SELECT MAX(version) FROM tx_schema_version"));
+        Assert.Equal(4, _h.Scalar("SELECT MAX(version) FROM tx_schema_version"));
 
         // TranscriptMigrationRunner is internal to Infrastructure, so an old archive is rebuilt by undoing
-        // migrations 3 and 2 by hand (migration 3 first).
+        // migrations 4, 3 and 2 by hand (newest first).
         using (var conn = _h.Connect())
         {
             foreach (var sql in new[]
                      {
+                         "ALTER TABLE tx_forgotten DROP COLUMN pruned",
+                         "DELETE FROM tx_schema_version WHERE version = 4",
                          "DROP TRIGGER tx_chunk_vec_ad",
                          "DROP TRIGGER tx_chunk_vec_au",
                          "DROP TRIGGER tx_session_vec_ku",
@@ -344,9 +346,9 @@ public sealed class BackfillCommandTests : IDisposable
         var code = Backfill();
 
         Assert.Equal(0, code);
-        Assert.Equal(3, _h.Scalar("SELECT MAX(version) FROM tx_schema_version"));
+        Assert.Equal(4, _h.Scalar("SELECT MAX(version) FROM tx_schema_version"));
         Assert.Equal(0, Status());
-        Assert.Contains("schema version: 3", _h.Out.ToString());
+        Assert.Contains("schema version: 4", _h.Out.ToString());
     }
 
     [Fact]
