@@ -18,15 +18,17 @@ public interface IArchivePass
 /// <summary>
 /// Overrides of the pass's limits and of the embedder inspection (tests). Null means the default:
 /// <see cref="ArchivePass.DefaultIngestBudget"/>, <see cref="ArchivePass.DefaultEmbedBudget"/>,
-/// <see cref="ArchivePass.DefaultMinInterval"/> and the context's own <c>Inspect</c>. <c>Sync</c> is not used by
-/// the pass: it carries the sync-on-read's options (<see cref="TranscriptSyncService"/>) to the composition, its test seam.
+/// <see cref="ArchivePass.DefaultMinInterval"/>, the context's own <c>Inspect</c> and
+/// <see cref="ArchivePass.RetentionBudget"/>. <c>Sync</c> is not used by the pass: it carries the sync-on-read's
+/// options (<see cref="TranscriptSyncService"/>) to the composition, its test seam.
 /// </summary>
 public sealed record ArchivePassOptions(
     TimeSpan? IngestBudget = null,
     EmbedBudget? EmbedBudget = null,
     TimeSpan? MinInterval = null,
     Func<Core.Config.EmbeddingConfig, int?, EmbedderInspectionResult>? Inspect = null,
-    TranscriptSyncOptions? Sync = null);
+    TranscriptSyncOptions? Sync = null,
+    TimeSpan? RetentionBudget = null);
 
 /// <summary>
 /// What one pass reads, built when the pass runs (never in <see cref="ArchivePass.Kick"/>): the <c>[transcripts]</c>
@@ -51,14 +53,20 @@ public sealed record ArchivePassContext(
 /// <paramref name="SessionsIngested"/> counts new and updated sessions; <paramref name="Embed"/> is null when the
 /// embed step was not reached.
 /// </summary>
-public sealed record ArchivePassResult(DateTimeOffset At, string Outcome, int SessionsIngested, EmbedRun? Embed);
+public sealed record ArchivePassResult(DateTimeOffset At, string Outcome, int SessionsIngested, EmbedRun? Embed)
+{
+    /// <summary>What the retention prune of the pass did; null when retention is off, the step was not reached or the prune threw.</summary>
+    public PruneResult? LastPrune { get; init; }
+}
 
 /// <summary>
 /// The <c>session_start</c> trigger of the archive (search the archive, spec section 4). <see cref="Kick"/> returns at
 /// once: it does nothing when the archive is off (one <c>File.Exists</c> through <c>isEnabled</c>), when a pass runs in
 /// this process or when the last one started less than the minimum interval ago; otherwise it starts the pass with
 /// <see cref="Task.Run(Func{Task})"/>. The pass re-checks the settings and the storage mode, opens the archive without
-/// creating it, ingests each adapter's sessions under one time budget for the whole pass (re-checking
+/// creating it, prunes the sessions older than the retention floor when <c>retention_days</c> is set (under
+/// <see cref="RetentionBudget"/>; a failure is logged and never fails the pass), ingests each adapter's sessions
+/// (skipping files last modified before that floor) under one time budget for the whole pass (re-checking
 /// <c>isEnabled</c> before each adapter and again before the embed step, and stopping with <see cref="OutcomeOff"/>
 /// once the archive was turned off), then evaluates the
 /// <see cref="EmbedGate"/> (rules 1 and 2 from config, before any embedder is built) and runs the
@@ -71,6 +79,9 @@ public sealed class ArchivePass : IArchivePass, IDisposable
     public static readonly TimeSpan DefaultIngestBudget = TimeSpan.FromSeconds(15);
     public static readonly EmbedBudget DefaultEmbedBudget = new(TimeSpan.FromSeconds(30), 256);
     public static readonly TimeSpan DefaultMinInterval = TimeSpan.FromMinutes(10);
+
+    /// <summary>The time the retention prune may take per pass (the batch in progress finishes; the rest waits for the next pass).</summary>
+    public static readonly TimeSpan RetentionBudget = TimeSpan.FromSeconds(3);
 
     /// <summary>The intra-op threads of the pass's own local embedder.</summary>
     public const int PassIntraOpThreads = 2;
@@ -90,6 +101,7 @@ public sealed class ArchivePass : IArchivePass, IDisposable
     private readonly TimeSpan _ingestBudget;
     private readonly EmbedBudget _embedBudget;
     private readonly TimeSpan _minInterval;
+    private readonly TimeSpan _retentionBudget;
     private readonly Func<Core.Config.EmbeddingConfig, int?, EmbedderInspectionResult>? _inspect;
     private readonly TimeProvider _time;
     private readonly CancellationTokenSource _cts = new();
@@ -116,6 +128,7 @@ public sealed class ArchivePass : IArchivePass, IDisposable
         _ingestBudget = options?.IngestBudget ?? DefaultIngestBudget;
         _embedBudget = options?.EmbedBudget ?? DefaultEmbedBudget;
         _minInterval = options?.MinInterval ?? DefaultMinInterval;
+        _retentionBudget = options?.RetentionBudget ?? RetentionBudget;
         _inspect = options?.Inspect;
         _time = time ?? TimeProvider.System;
     }
@@ -267,15 +280,27 @@ public sealed class ArchivePass : IArchivePass, IDisposable
 
         using var store = open.Store;
 
-        // Step 2: ingest.
-        var (ingested, turnedOff) = Ingest(context, store, ct);
+        // Step 2: retention, before ingestion (sub-spec section 3): prune what is older than the floor, under a budget.
+        DateTimeOffset? floor = null;
+        try
+        {
+            floor = TranscriptRetention.Floor(at, context.Settings.RetentionDays);
+        }
+        catch (Exception ex)
+        {
+            Log("computing the retention floor", ex);
+        }
+        var prune = floor is { } f ? Prune(store, f) : null;
+
+        // Step 3: ingest.
+        var (ingested, turnedOff) = Ingest(context, store, ct, floor);
         if (ct.IsCancellationRequested)
-            return new ArchivePassResult(at, OutcomeCancelled, ingested, null);
+            return new ArchivePassResult(at, OutcomeCancelled, ingested, null) { LastPrune = prune };
         // `transcripts disable` while the pass runs: it stops at its next step, here before the embed step.
         if (turnedOff || !StillEnabled())
-            return new ArchivePassResult(at, OutcomeOff, ingested, null);
+            return new ArchivePassResult(at, OutcomeOff, ingested, null) { LastPrune = prune };
 
-        // Step 3: embed.
+        // Step 4: embed.
         EmbedRun? embed = null;
         try
         {
@@ -286,14 +311,39 @@ public sealed class ArchivePass : IArchivePass, IDisposable
             Log("embedding", ex);
         }
 
-        return new ArchivePassResult(at, ct.IsCancellationRequested ? OutcomeCancelled : OutcomeDone, ingested, embed);
+        return new ArchivePassResult(at, ct.IsCancellationRequested ? OutcomeCancelled : OutcomeDone, ingested, embed)
+        {
+            LastPrune = prune,
+        };
+    }
+
+    /// <summary>
+    /// The retention prune: <see cref="ITranscriptStore.PruneOlderThan"/> with the floor and the retention budget.
+    /// Never throws (a failure is logged and gives null); a WAL that could not be truncated is logged, not thrown;
+    /// nothing is logged when nothing was pruned.
+    /// </summary>
+    private PruneResult? Prune(ITranscriptStore store, DateTimeOffset floor)
+    {
+        try
+        {
+            var result = store.PruneOlderThan(floor, _retentionBudget, _time);
+            if (!result.WalTruncated)
+                LogLine($"pruning for retention: removed {result.Sessions} sessions, but the write-ahead log could not be truncated: {result.Warning}");
+            return result;
+        }
+        catch (Exception ex)
+        {
+            Log("pruning for retention", ex);
+            return null;
+        }
     }
 
     /// <summary>
     /// Each adapter's sessions under one token that cancels after the ingest budget; returns new plus updated, and
     /// whether the archive was turned off (<c>isEnabled</c> is re-checked before each adapter).
     /// </summary>
-    private (int Sessions, bool TurnedOff) Ingest(ArchivePassContext context, ITranscriptStore store, CancellationToken ct)
+    private (int Sessions, bool TurnedOff) Ingest(
+        ArchivePassContext context, ITranscriptStore store, CancellationToken ct, DateTimeOffset? retentionFloor)
     {
         IReadOnlyList<ITranscriptAdapter> adapters;
         try
@@ -323,7 +373,7 @@ public sealed class ArchivePass : IArchivePass, IDisposable
             {
                 host = adapter.Host;
                 // Run checks Detect() first and reads nothing more when the host's directory is missing.
-                var summary = new TranscriptBackfill(store, adapter).Run(budget.Token);
+                var summary = new TranscriptBackfill(store, adapter, retentionFloor: retentionFloor).Run(budget.Token);
                 sessions += summary.New + summary.Updated;
             }
             catch (OperationCanceledException) when (budget.IsCancellationRequested)
@@ -499,6 +549,12 @@ public sealed class ArchivePass : IArchivePass, IDisposable
     private static void Log(string what, Exception ex)
     {
         try { ExceptionLogger.LogChain(LogPrefix + ": " + what, ex); }
+        catch { /* logging must not throw */ }
+    }
+
+    private static void LogLine(string text)
+    {
+        try { Console.Error.WriteLine(LogPrefix + ": " + text); }
         catch { /* logging must not throw */ }
     }
 }

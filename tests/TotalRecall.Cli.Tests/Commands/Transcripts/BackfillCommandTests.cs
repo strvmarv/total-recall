@@ -283,6 +283,27 @@ public sealed class BackfillCommandTests : IDisposable
     }
 
     [Fact]
+    public void Backfill_RetentionDays_OldFileSkipped_CountedExcluded()
+    {
+        _h.WriteConfig("[transcripts]\nenabled = true\nretention_days = 30\n");
+        _h.CreateArchive();
+        var old = _home.Place("decision", Cwd, "old-file");
+        var recent = _home.Place("compaction", Cwd, "recent-file");
+        var now = _h.Time.GetUtcNow();
+        _home.SetMtime(old, now.AddDays(-31));
+        _home.SetMtime(recent, now.AddDays(-1));
+
+        var code = Backfill();
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        Assert.Contains("backfill claude-code: 2 sessions seen", output);
+        Assert.Contains("  new 1, updated 0, unchanged 0, excluded 1, empty 0, skipped 0, changed 0, retry 0, failed 0", output);
+        Assert.Equal(0, _h.Scalar("SELECT count(*) FROM tx_session WHERE host_session_id = 'old-file'"));
+        Assert.Equal(1, _h.Scalar("SELECT count(*) FROM tx_session WHERE host_session_id = 'recent-file'"));
+    }
+
+    [Fact]
     public void SecondRun_AllUnchanged()
     {
         EnableArchive();
