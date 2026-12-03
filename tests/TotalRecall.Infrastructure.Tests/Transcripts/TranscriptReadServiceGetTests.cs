@@ -747,6 +747,12 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public void ReleaseEmbedLease(EmbedLeaseHolder holder) => throw new NotSupportedException();
         public ArchiveFingerprint? ReadEmbedFingerprint() => throw new NotSupportedException();
         public FingerprintState CheckFingerprint(ArchiveFingerprint current) => throw new NotSupportedException();
+        public RebuildResetKind ResetVectorsForRebuild(
+            ArchiveFingerprint current, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive) =>
+            throw new NotSupportedException();
+        public RebuildMarkers? ReadRebuildMarkers() => throw new NotSupportedException();
+        public RebuildProgress? ReadRebuildProgress() => throw new NotSupportedException();
+        public bool ClearRebuildMarkersIfDone() => throw new NotSupportedException();
         public EmbeddingCounts CountEmbedding() => throw new NotSupportedException();
         public void WriteEmbedRun(EmbedRunRecord run) => throw new NotSupportedException();
         public EmbedRunRecord? ReadEmbedRun() => throw new NotSupportedException();

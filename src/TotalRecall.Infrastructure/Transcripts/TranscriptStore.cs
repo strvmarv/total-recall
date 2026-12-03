@@ -494,6 +494,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
             Exec(tx,
                 "INSERT INTO tx_state (key, value) VALUES ($k, $v) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 ("$k", CutoffKey), ("$v", TranscriptTime.Iso(cutoff)));
+            ClearRebuildMarkersIfDone(tx); // no chunk is left, so a rebuild in progress has ended
             tx.Commit();
         }
         return Finish(removed);
@@ -654,6 +655,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
                             "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 1 WHERE tx_forgotten.pruned = 1",
                             ("$h", host), ("$s", hostSessionId), ("$at", at));
                     }
+                    ClearRebuildMarkersIfDone(tx); // a rebuild whose remaining chunks were all pruned has ended
                     tx.Commit();
                 }
 

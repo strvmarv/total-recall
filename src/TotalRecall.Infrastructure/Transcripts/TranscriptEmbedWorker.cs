@@ -174,6 +174,16 @@ public sealed class TranscriptEmbedWorker
 
             try
             {
+                // a rebuild ends when no chunk of its range waits (one that gave up counts as finished)
+                _store.ClearRebuildMarkersIfDone();
+            }
+            catch (Exception ex)
+            {
+                ExceptionLogger.LogChain(LogPrefix + ": clearing the rebuild markers", ex);
+            }
+
+            try
+            {
                 _store.ReleaseEmbedLease(holder); // deletes only while the lease still carries this run's id
             }
             catch (Exception ex)

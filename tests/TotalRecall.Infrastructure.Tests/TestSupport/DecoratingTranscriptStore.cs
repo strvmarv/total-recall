@@ -80,6 +80,12 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
 
     public ArchiveFingerprint? ReadEmbedFingerprint() => _inner.ReadEmbedFingerprint();
     public FingerprintState CheckFingerprint(ArchiveFingerprint current) => _inner.CheckFingerprint(current);
+    public RebuildResetKind ResetVectorsForRebuild(
+        ArchiveFingerprint current, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive) =>
+        _inner.ResetVectorsForRebuild(current, machine, now, holderIsAlive);
+    public RebuildMarkers? ReadRebuildMarkers() => _inner.ReadRebuildMarkers();
+    public RebuildProgress? ReadRebuildProgress() => _inner.ReadRebuildProgress();
+    public bool ClearRebuildMarkersIfDone() => _inner.ClearRebuildMarkersIfDone();
     public EmbeddingCounts CountEmbedding()
     {
         CountEmbeddingCalls++;

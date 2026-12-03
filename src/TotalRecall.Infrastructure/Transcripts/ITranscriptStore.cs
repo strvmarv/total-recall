@@ -215,11 +215,40 @@ public interface ITranscriptStore : IDisposable
     /// <summary>Deletes the lease only while it still carries <paramref name="holder"/>'s run id.</summary>
     void ReleaseEmbedLease(EmbedLeaseHolder holder);
 
-    /// <summary>The stored fingerprint, or null when none (or an incomplete one) is stored.</summary>
+    /// <summary>
+    /// The rebuild target while the rebuild markers exist (null when the target is unreadable), else the stored
+    /// fingerprint, or null when none (or an incomplete one) is stored.
+    /// </summary>
     ArchiveFingerprint? ReadEmbedFingerprint();
 
-    /// <summary>Unstamped, Match or Mismatch (spec section 2).</summary>
+    /// <summary>
+    /// Unstamped, Match or Mismatch (spec section 2). While the rebuild markers exist the target is the stored
+    /// fingerprint, whether or not a vector exists (an unreadable target is a mismatch).
+    /// </summary>
     FingerprintState CheckFingerprint(ArchiveFingerprint current);
+
+    /// <summary>
+    /// In one immediate transaction (sub-spec section 6, "The reset"): markers for <paramref name="current"/> give
+    /// <see cref="RebuildResetKind.Resumed"/>; without markers, no stamp or a stamp equal to <paramref name="current"/>
+    /// gives <see cref="RebuildResetKind.NotNeeded"/>; a lease held by a fresh run (of another machine, or of this
+    /// <paramref name="machine"/> while <paramref name="holderIsAlive"/> says it runs) gives
+    /// <see cref="RebuildResetKind.Refused"/>; otherwise every vector is deleted, every chunk queued again, the stamp
+    /// removed and the markers written: <see cref="RebuildResetKind.Reset"/>.
+    /// </summary>
+    RebuildResetKind ResetVectorsForRebuild(
+        ArchiveFingerprint current, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive);
+
+    /// <summary>The rebuild markers, or null when there are none or the target is unreadable.</summary>
+    RebuildMarkers? ReadRebuildMarkers();
+
+    /// <summary>The rebuild's progress, or null without (readable) markers.</summary>
+    RebuildProgress? ReadRebuildProgress();
+
+    /// <summary>
+    /// Deletes the markers when no chunk with <c>id &lt;= reembed.maxid</c> is waiting (a chunk that gave up counts as
+    /// finished). True when markers were deleted.
+    /// </summary>
+    bool ClearRebuildMarkersIfDone();
 
     EmbeddingCounts CountEmbedding();
 
