@@ -722,6 +722,8 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null) =>
             throw new NotSupportedException();
         public RescanResult Rescan() => throw new NotSupportedException();
+        public ReprojectResult Reproject(TotalRecall.Infrastructure.Memory.ProjectResolver resolver, Func<string, ITranscriptAdapter> adapterFor) =>
+            throw new NotSupportedException();
         public bool UnforgetSession(string host, string hostSessionId) => throw new NotSupportedException();
         public bool UnforgetProject(string projectKey) => throw new NotSupportedException();
         public bool ClearCutoff() => throw new NotSupportedException();

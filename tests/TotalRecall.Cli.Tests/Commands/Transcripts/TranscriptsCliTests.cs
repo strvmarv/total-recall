@@ -10,7 +10,7 @@ namespace TotalRecall.Cli.Tests.Commands.Transcripts;
 [Collection("ConsoleCapture")]
 public sealed class TranscriptsCliTests : IDisposable
 {
-    private static readonly string[] Verbs = ["enable", "disable", "status", "backfill", "embed", "forget", "unforget", "prune", "rescan"];
+    private static readonly string[] Verbs = ["enable", "disable", "status", "backfill", "embed", "forget", "unforget", "prune", "rescan", "reproject"];
 
     private readonly TranscriptsHarness _h = new();
     private readonly TextWriter _origOut = Console.Out;

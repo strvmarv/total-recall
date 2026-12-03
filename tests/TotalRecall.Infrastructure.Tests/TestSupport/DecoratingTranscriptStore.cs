@@ -36,6 +36,8 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
     public PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null) =>
         _inner.PruneOlderThan(olderThan, budget, time);
     public RescanResult Rescan() => _inner.Rescan();
+    public ReprojectResult Reproject(TotalRecall.Infrastructure.Memory.ProjectResolver resolver, Func<string, ITranscriptAdapter> adapterFor) =>
+        _inner.Reproject(resolver, adapterFor);
     public bool UnforgetSession(string host, string hostSessionId) => _inner.UnforgetSession(host, hostSessionId);
     public bool UnforgetProject(string projectKey) => _inner.UnforgetProject(projectKey);
     public bool ClearCutoff() => _inner.ClearCutoff();

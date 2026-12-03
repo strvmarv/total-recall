@@ -67,6 +67,20 @@ public sealed record RescanResult(
     long Chunks, long Changed, long Unparsed, long TitlesChanged, bool WalTruncated, string? Warning);
 
 /// <summary>
+/// What a reproject did. <paramref name="Sessions"/> counts every session it looked at; <paramref name="Moved"/> those
+/// whose key, key source or root it rewrote; <paramref name="Left"/> those whose key or cwd falls under a forgotten
+/// project (never moved); <paramref name="Skipped"/> those of an unknown host, whose derivation threw, or whose new key
+/// cannot be written into a header (it holds a line break); <paramref name="Unparsed"/> the chunks of a moved session
+/// whose header did not parse (left as they are); <paramref name="ChunksReembed"/> the chunks whose header it rewrote
+/// (they will be embedded again); <paramref name="ExclusionsAdded"/> the forgotten-project keys or roots it added.
+/// <paramref name="WalTruncated"/> false means the write-ahead log may still hold the old header text, and
+/// <paramref name="Warning"/> says so.
+/// </summary>
+public sealed record ReprojectResult(
+    long Sessions, long Moved, long Left, long Skipped, long Unparsed, long ChunksReembed, long ExclusionsAdded,
+    bool WalTruncated, string? Warning);
+
+/// <summary>
 /// The opt-in transcript archive (spec section 6). Owns its own connection. Every forget is one transaction followed by
 /// the delete hygiene of section 7; exclusion records hold identifiers and directories, never conversation text.
 /// </summary>
@@ -106,6 +120,19 @@ public interface ITranscriptStore : IDisposable
     /// session title and writes the ones that changed. Always ends with the truncating checkpoint.
     /// </summary>
     RescanResult Rescan();
+
+    /// <summary>
+    /// Recomputes every session's project with today's rule (retention spec section 5). First, in one transaction, each
+    /// forgotten project's stored roots are derived again and a <c>remote</c> key that is the same repository
+    /// (<c>ProjectIdentityRule.SameRepository</c>) but spelt differently is added (a new row with the row's <c>at</c>
+    /// and the root, or the root joined to that key's row); nothing is ever removed. Then, in batches of 100 sessions
+    /// (one immediate transaction each), each session's key is derived from its stored cwd and source path through
+    /// <paramref name="adapterFor"/> and <paramref name="resolver"/> (a derived <c>path</c> key never replaces a stored
+    /// <c>remote</c> one); a session under a forgotten project is left; a changed key, source or root is written, and a
+    /// changed key rewrites the chunk headers (their vectors are dropped and the chunks queued for embedding). Ends with
+    /// the truncating checkpoint.
+    /// </summary>
+    ReprojectResult Reproject(Memory.ProjectResolver resolver, Func<string, ITranscriptAdapter> adapterFor);
 
     bool UnforgetSession(string host, string hostSessionId);
     bool UnforgetProject(string projectKey);

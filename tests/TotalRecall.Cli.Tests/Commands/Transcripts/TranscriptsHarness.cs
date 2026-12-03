@@ -144,6 +144,9 @@ internal sealed class TranscriptsHarness : IDisposable
     public RescanCommand Rescan() =>
         new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath);
 
+    public ReprojectCommand Reproject() =>
+        new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath);
+
     public UnforgetCommand Unforget() =>
         new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath);
 

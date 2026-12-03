@@ -779,6 +779,220 @@ public sealed partial class TranscriptStore : ITranscriptStore
     }
 
     // ------------------------------------------------------------------
+    // Reproject
+    // ------------------------------------------------------------------
+
+    /// <summary>The fixed number of sessions one reproject transaction looks at.</summary>
+    public const int ReprojectBatchSize = 100;
+
+    public ReprojectResult Reproject(Memory.ProjectResolver resolver, Func<string, ITranscriptAdapter> adapterFor)
+    {
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(adapterFor);
+        return Reproject((cwd, folder) => ProjectIdentityRule.Derive(cwd, folder, resolver, _userHome), adapterFor);
+    }
+
+    /// <summary>The reproject with the derivation as a seam: <c>derive(cwd, folderName)</c>.</summary>
+    internal ReprojectResult Reproject(Func<string?, string, ProjectIdentity> derive, Func<string, ITranscriptAdapter> adapterFor)
+    {
+        ArgumentNullException.ThrowIfNull(derive);
+        ArgumentNullException.ThrowIfNull(adapterFor);
+
+        long sessions = 0, moved = 0, left = 0, skipped = 0, unparsed = 0, reembed = 0, added = 0;
+        var wrote = false;
+
+        try
+        {
+            // Step 0: the exclusions first, so the moves below see them.
+            added = AddExclusionSpellings(derive);
+
+            // Steps 1 and 2: derive every session again and move it unless it falls under a forgotten project.
+            long last = 0;
+            while (true)
+            {
+                var batch = new List<ReprojectRow>(ReprojectBatchSize);
+                using var tx = _conn.BeginTransaction();
+                using (var cmd = Command(tx,
+                           "SELECT id, host, cwd, source_path, project_key, project_key_source, project_root FROM tx_session " +
+                           $"WHERE id > $last ORDER BY id LIMIT {ReprojectBatchSize}",
+                           ("$last", last)))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        batch.Add(new ReprojectRow(r.GetInt64(0), r.GetString(1), NullableStr(r, 2), NullableStr(r, 3),
+                            r.GetString(4), r.GetString(5), NullableStr(r, 6)));
+                    }
+                }
+
+                if (batch.Count == 0)
+                {
+                    tx.Commit();
+                    break;
+                }
+
+                var changedInBatch = false;
+                foreach (var row in batch)
+                {
+                    sessions++;
+                    last = row.Id;
+
+                    ProjectIdentity derived;
+                    try
+                    {
+                        var adapter = adapterFor(row.Host);
+                        derived = derive(row.Cwd, TranscriptIngester.FolderNameFor(adapter, row.SourcePath ?? string.Empty));
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        // An unknown host or a derivation that throws leaves the session alone.
+                        skipped++;
+                        continue;
+                    }
+
+                    string key = derived.Key, source = derived.KeySource;
+                    var root = derived.Root;
+                    if (row.KeySource == ProjectIdentityRule.SourceRemote && source == ProjectIdentityRule.SourcePath)
+                    {
+                        // The ingester's rule: a path key never replaces a stored remote key; the root goes with the key.
+                        key = row.Key;
+                        source = row.KeySource;
+                        root = row.Root;
+                    }
+
+                    // Never move archived text under a key (or into a directory) ingestion would refuse.
+                    if (IsProjectExcludedCore(tx, key, derived.Cwd ?? row.Cwd))
+                    {
+                        left++;
+                        continue;
+                    }
+
+                    var keyChanged = !string.Equals(key, row.Key, StringComparison.Ordinal);
+                    if (keyChanged && (key.Contains('\n') || key.Contains('\r')))
+                    {
+                        // No one-line header can carry such a key (ChunkLayout.TryReplaceProject refuses it).
+                        skipped++;
+                        continue;
+                    }
+
+                    if (!keyChanged
+                        && string.Equals(source, row.KeySource, StringComparison.Ordinal)
+                        && string.Equals(root, row.Root, StringComparison.Ordinal))
+                        continue;
+
+                    // The trigger tx_session_vec_ku carries a changed key into the session's vector rows.
+                    Exec(tx,
+                        "UPDATE tx_session SET project_key = $k, project_key_source = $s, project_root = $r WHERE id = $id",
+                        ("$k", key), ("$s", source), ("$r", Db(root)), ("$id", row.Id));
+                    moved++;
+                    changedInBatch = true;
+
+                    if (!keyChanged) continue;
+
+                    var chunks = new List<(long Id, string Content)>();
+                    using (var cmd = Command(tx, "SELECT id, content FROM tx_chunk WHERE session_id = $sid ORDER BY id",
+                               ("$sid", row.Id)))
+                    using (var r = cmd.ExecuteReader())
+                    {
+                        while (r.Read())
+                            chunks.Add((r.GetInt64(0), r.GetString(1)));
+                    }
+
+                    foreach (var (id, content) in chunks)
+                    {
+                        if (!ChunkLayout.TryReplaceProject(content, key, out var text))
+                        {
+                            unparsed++;
+                            continue;
+                        }
+                        if (string.Equals(text, content, StringComparison.Ordinal)) continue;
+                        // The content triggers re-index the text, drop the vector and queue the chunk for embedding.
+                        Exec(tx, "UPDATE tx_chunk SET content = $c WHERE id = $id", ("$c", text), ("$id", id));
+                        reembed++;
+                    }
+                }
+                tx.Commit();
+                wrote |= changedInBatch;
+            }
+        }
+        catch when (wrote || added > 0)
+        {
+            // Batches already committed rewrote headers: truncate the WAL before the failure propagates.
+            CheckpointTruncate();
+            throw;
+        }
+
+        var truncated = CheckpointTruncate();
+        return new ReprojectResult(sessions, moved, left, skipped, unparsed, reembed, added, truncated,
+            truncated ? null : WalWarning("the headers are rewritten"));
+    }
+
+    private sealed record ReprojectRow(
+        long Id, string Host, string? Cwd, string? SourcePath, string Key, string KeySource, string? Root);
+
+    /// <summary>
+    /// Step 0 of reproject, in one transaction: each stored root of each forgotten project is derived again, and a
+    /// <c>remote</c> key that differs from the row's key but is the same repository is added (a new row with the row's
+    /// <c>at</c> and the root, or the root joined to that key's row). Returns how many keys or roots were added.
+    /// </summary>
+    private long AddExclusionSpellings(Func<string?, string, ProjectIdentity> derive)
+    {
+        long added = 0;
+        using var tx = _conn.BeginTransaction();
+        var rows = new List<(string Key, string? Roots, string At)>();
+        using (var cmd = Command(tx,
+                   "SELECT project_key, roots, at FROM tx_forgotten WHERE kind = 'project' AND project_key IS NOT NULL ORDER BY id"))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+                rows.Add((r.GetString(0), NullableStr(r, 1), r.GetString(2)));
+        }
+
+        foreach (var (rowKey, rowRoots, at) in rows)
+        {
+            foreach (var root in ParseRoots(rowRoots))
+            {
+                ProjectIdentity derived;
+                try { derived = derive(root, string.Empty); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { continue; }
+
+                var key = derived.Key;
+                if (derived.KeySource != ProjectIdentityRule.SourceRemote
+                    || string.Equals(key, rowKey, StringComparison.Ordinal)
+                    || !ProjectIdentityRule.SameRepository(key, rowKey))
+                    continue;
+
+                object? existing;
+                using (var cmd = Command(tx, "SELECT roots FROM tx_forgotten WHERE kind = 'project' AND project_key = $k", ("$k", key)))
+                using (var r = cmd.ExecuteReader())
+                    existing = r.Read() ? (r.IsDBNull(0) ? DBNull.Value : r.GetString(0)) : null;
+
+                if (existing is null)
+                {
+                    Exec(tx,
+                        "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at, pruned) " +
+                        "VALUES ('project', NULL, NULL, $k, $r, $at, 0)",
+                        ("$k", key), ("$r", WriteRoots([root])), ("$at", at));
+                    added++;
+                    continue;
+                }
+
+                var text = existing as string;
+                var roots = new List<string>(ParseRoots(text));
+                // A damaged value that holds something is never overwritten (nothing is ever removed).
+                if (roots.Count == 0 && !string.IsNullOrWhiteSpace(text) && text.Trim() != "[]") continue;
+                if (roots.Contains(root, StringComparer.Ordinal)) continue;
+                roots.Add(root);
+                Exec(tx, "UPDATE tx_forgotten SET roots = $r WHERE kind = 'project' AND project_key = $k",
+                    ("$r", WriteRoots(roots)), ("$k", key));
+                added++;
+            }
+        }
+        tx.Commit();
+        return added;
+    }
+
+    // ------------------------------------------------------------------
     // Unforget
     // ------------------------------------------------------------------
 
@@ -828,6 +1042,12 @@ public sealed partial class TranscriptStore : ITranscriptStore
                 ("$h", host), ("$s", hostSessionId)) > 0)
             return true;
 
+        return IsProjectExcludedCore(tx, projectKey, cwd);
+    }
+
+    /// <summary>True when a <c>project</c> record matches <paramref name="projectKey"/> or has a root <paramref name="cwd"/> lies under.</summary>
+    private bool IsProjectExcludedCore(SqliteTransaction? tx, string? projectKey, string? cwd)
+    {
         if (projectKey is not null && Count(tx,
                 "SELECT count(*) FROM tx_forgotten WHERE kind = 'project' AND project_key = $k",
                 ("$k", projectKey)) > 0)
