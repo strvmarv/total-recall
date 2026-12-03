@@ -619,46 +619,55 @@ public sealed partial class TranscriptStore : ITranscriptStore
         long sessions = 0, chunks = 0;
         var batches = 0;
 
-        while (true)
+        try
         {
-            var batch = new List<(long Id, string Host, string HostSessionId)>(PruneBatchSize);
-            using (var tx = _conn.BeginTransaction())
+            while (true)
             {
-                using (var cmd = Command(tx,
-                           $"SELECT id, host, host_session_id FROM tx_session WHERE {OlderWhere} ORDER BY id LIMIT {PruneBatchSize}",
-                           p))
-                using (var r = cmd.ExecuteReader())
+                var batch = new List<(long Id, string Host, string HostSessionId)>(PruneBatchSize);
+                using (var tx = _conn.BeginTransaction())
                 {
-                    while (r.Read())
-                        batch.Add((r.GetInt64(0), r.GetString(1), r.GetString(2)));
-                }
+                    using (var cmd = Command(tx,
+                               $"SELECT id, host, host_session_id FROM tx_session WHERE {OlderWhere} ORDER BY id LIMIT {PruneBatchSize}",
+                               p))
+                    using (var r = cmd.ExecuteReader())
+                    {
+                        while (r.Read())
+                            batch.Add((r.GetInt64(0), r.GetString(1), r.GetString(2)));
+                    }
 
-                if (batch.Count == 0)
-                {
+                    if (batch.Count == 0)
+                    {
+                        tx.Commit();
+                        break;
+                    }
+
+                    foreach (var (id, host, hostSessionId) in batch)
+                    {
+                        chunks += Count(tx, "SELECT count(*) FROM tx_chunk WHERE session_id = $id", ("$id", id));
+                        // The vectors and the text index entries go through the chunk triggers.
+                        Exec(tx, "DELETE FROM tx_chunk WHERE session_id = $id", ("$id", id));
+                        Exec(tx, "DELETE FROM tx_session WHERE id = $id", ("$id", id));
+                        Exec(tx,
+                            "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at, pruned) " +
+                            "VALUES ('session', $h, $s, NULL, NULL, $at, 1) " +
+                            // A forgotten row (pruned = 0) is stronger and is kept as it is.
+                            "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 1 WHERE tx_forgotten.pruned = 1",
+                            ("$h", host), ("$s", hostSessionId), ("$at", at));
+                    }
                     tx.Commit();
+                }
+
+                batches++;
+                sessions += batch.Count;
+                if (budget is { } b && time.GetElapsedTime(start) >= b)
                     break;
-                }
-
-                foreach (var (id, host, hostSessionId) in batch)
-                {
-                    chunks += Count(tx, "SELECT count(*) FROM tx_chunk WHERE session_id = $id", ("$id", id));
-                    // The vectors and the text index entries go through the chunk triggers.
-                    Exec(tx, "DELETE FROM tx_chunk WHERE session_id = $id", ("$id", id));
-                    Exec(tx, "DELETE FROM tx_session WHERE id = $id", ("$id", id));
-                    Exec(tx,
-                        "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at, pruned) " +
-                        "VALUES ('session', $h, $s, NULL, NULL, $at, 1) " +
-                        // A forgotten row (pruned = 0) is stronger and is kept as it is.
-                        "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 1 WHERE tx_forgotten.pruned = 1",
-                        ("$h", host), ("$s", hostSessionId), ("$at", at));
-                }
-                tx.Commit();
             }
-
-            batches++;
-            sessions += batch.Count;
-            if (budget is { } b && time.GetElapsedTime(start) >= b)
-                break;
+        }
+        catch when (sessions > 0)
+        {
+            // Batches already committed removed text: truncate the WAL before the failure propagates.
+            CheckpointTruncate();
+            throw;
         }
 
         long left;
