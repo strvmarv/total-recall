@@ -32,6 +32,9 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
     public ForgetResult ForgetSession(string host, string hostSessionId) => _inner.ForgetSession(host, hostSessionId);
     public ForgetResult ForgetProject(string projectKey) => _inner.ForgetProject(projectKey);
     public ForgetResult ForgetAll(DateTimeOffset now) => _inner.ForgetAll(now);
+    public PruneCount CountOlderThan(DateTimeOffset olderThan) => _inner.CountOlderThan(olderThan);
+    public PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null) =>
+        _inner.PruneOlderThan(olderThan, budget, time);
     public bool UnforgetSession(string host, string hostSessionId) => _inner.UnforgetSession(host, hostSessionId);
     public bool UnforgetProject(string projectKey) => _inner.UnforgetProject(projectKey);
     public bool ClearCutoff() => _inner.ClearCutoff();

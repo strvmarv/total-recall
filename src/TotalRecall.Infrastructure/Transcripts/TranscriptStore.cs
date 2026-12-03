@@ -577,6 +577,105 @@ public sealed partial class TranscriptStore : ITranscriptStore
     }
 
     // ------------------------------------------------------------------
+    // Prune
+    // ------------------------------------------------------------------
+
+    /// <summary>The fixed number of sessions one prune transaction removes.</summary>
+    public const int PruneBatchSize = 50;
+
+    // A session's last activity (sub-spec call 2): ended_at, else started_at (ISO text compare, as the --before filter
+    // of transcript_sessions does), else the stored source mtime (ms); a session with none of them never matches.
+    private const string OlderWhere =
+        "(COALESCE(ended_at, started_at) < $iso " +
+        "OR (ended_at IS NULL AND started_at IS NULL AND source_mtime IS NOT NULL AND source_mtime < $ms))";
+
+    private static (string Name, object Value)[] OlderParameters(DateTimeOffset olderThan) =>
+        [("$iso", TranscriptTime.Iso(olderThan)), ("$ms", olderThan.ToUnixTimeMilliseconds())];
+
+    public PruneCount CountOlderThan(DateTimeOffset olderThan)
+    {
+        if (olderThan == DateTimeOffset.MinValue)
+            return new PruneCount(0, 0, 0);
+
+        var p = OlderParameters(olderThan);
+        using var tx = _conn.BeginTransaction(deferred: true);
+        var result = new PruneCount(
+            Count(tx, $"SELECT count(*) FROM tx_session WHERE {OlderWhere}", p),
+            Count(tx, $"SELECT count(*) FROM tx_chunk WHERE session_id IN (SELECT id FROM tx_session WHERE {OlderWhere})", p),
+            Count(tx, $"SELECT count(*) FROM tx_session WHERE kind = 'interactive' AND {OlderWhere}", p));
+        tx.Commit();
+        return result;
+    }
+
+    public PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null)
+    {
+        if (olderThan == DateTimeOffset.MinValue)
+            return new PruneResult(0, 0, 0, 0, Checkpointed: false, WalTruncated: true, Warning: null);
+
+        time ??= TimeProvider.System;
+        var start = time.GetTimestamp();
+        var p = OlderParameters(olderThan);
+        var at = TranscriptTime.Iso(olderThan);
+        long sessions = 0, chunks = 0;
+        var batches = 0;
+
+        while (true)
+        {
+            var batch = new List<(long Id, string Host, string HostSessionId)>(PruneBatchSize);
+            using (var tx = _conn.BeginTransaction())
+            {
+                using (var cmd = Command(tx,
+                           $"SELECT id, host, host_session_id FROM tx_session WHERE {OlderWhere} ORDER BY id LIMIT {PruneBatchSize}",
+                           p))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                        batch.Add((r.GetInt64(0), r.GetString(1), r.GetString(2)));
+                }
+
+                if (batch.Count == 0)
+                {
+                    tx.Commit();
+                    break;
+                }
+
+                foreach (var (id, host, hostSessionId) in batch)
+                {
+                    chunks += Count(tx, "SELECT count(*) FROM tx_chunk WHERE session_id = $id", ("$id", id));
+                    // The vectors and the text index entries go through the chunk triggers.
+                    Exec(tx, "DELETE FROM tx_chunk WHERE session_id = $id", ("$id", id));
+                    Exec(tx, "DELETE FROM tx_session WHERE id = $id", ("$id", id));
+                    Exec(tx,
+                        "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at, pruned) " +
+                        "VALUES ('session', $h, $s, NULL, NULL, $at, 1) " +
+                        // A forgotten row (pruned = 0) is stronger and is kept as it is.
+                        "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 1 WHERE tx_forgotten.pruned = 1",
+                        ("$h", host), ("$s", hostSessionId), ("$at", at));
+                }
+                tx.Commit();
+            }
+
+            batches++;
+            sessions += batch.Count;
+            if (budget is { } b && time.GetElapsedTime(start) >= b)
+                break;
+        }
+
+        long left;
+        using (var tx = _conn.BeginTransaction(deferred: true))
+        {
+            left = Count(tx, $"SELECT count(*) FROM tx_session WHERE {OlderWhere}", p);
+            tx.Commit();
+        }
+
+        if (sessions == 0)
+            return new PruneResult(0, 0, left, batches, Checkpointed: false, WalTruncated: true, Warning: null);
+
+        var truncated = CheckpointTruncate();
+        return new PruneResult(sessions, chunks, left, batches, Checkpointed: true, truncated, truncated ? null : WalWarning());
+    }
+
+    // ------------------------------------------------------------------
     // Unforget
     // ------------------------------------------------------------------
 

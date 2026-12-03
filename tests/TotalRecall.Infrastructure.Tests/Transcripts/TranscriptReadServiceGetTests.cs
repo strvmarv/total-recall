@@ -718,6 +718,9 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public ForgetResult ForgetSession(string host, string hostSessionId) => throw new NotSupportedException();
         public ForgetResult ForgetProject(string projectKey) => throw new NotSupportedException();
         public ForgetResult ForgetAll(DateTimeOffset now) => throw new NotSupportedException();
+        public PruneCount CountOlderThan(DateTimeOffset olderThan) => throw new NotSupportedException();
+        public PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null) =>
+            throw new NotSupportedException();
         public bool UnforgetSession(string host, string hostSessionId) => throw new NotSupportedException();
         public bool UnforgetProject(string projectKey) => throw new NotSupportedException();
         public bool ClearCutoff() => throw new NotSupportedException();

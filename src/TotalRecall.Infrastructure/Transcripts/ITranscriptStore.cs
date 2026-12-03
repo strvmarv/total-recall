@@ -44,6 +44,18 @@ public sealed record ForgetCount(long Sessions, long Chunks);
 /// </summary>
 public sealed record ForgetResult(long Sessions, long Chunks, bool WalTruncated, string? Warning);
 
+/// <summary>What a prune would remove: sessions, their chunks, and how many of the sessions are interactive.</summary>
+public sealed record PruneCount(long Sessions, long Chunks, long Interactive);
+
+/// <summary>
+/// What a prune removed. <paramref name="Left"/> is the number of sessions still older than the cutoff (a budget stopped
+/// short of them); <paramref name="Batches"/> counts the batches that removed something; <paramref name="Checkpointed"/>
+/// is true when the truncating checkpoint ran (only when something was removed). <paramref name="WalTruncated"/> false
+/// means the write-ahead log may still hold the removed text, and <paramref name="Warning"/> says so.
+/// </summary>
+public sealed record PruneResult(
+    long Sessions, long Chunks, long Left, int Batches, bool Checkpointed, bool WalTruncated, string? Warning);
+
 /// <summary>
 /// The opt-in transcript archive (spec section 6). Owns its own connection. Every forget is one transaction followed by
 /// the delete hygiene of section 7; exclusion records hold identifiers and directories, never conversation text.
@@ -59,6 +71,22 @@ public interface ITranscriptStore : IDisposable
     ForgetResult ForgetSession(string host, string hostSessionId);
     ForgetResult ForgetProject(string projectKey);
     ForgetResult ForgetAll(DateTimeOffset now);
+
+    /// <summary>
+    /// The sessions whose last activity (<c>COALESCE(ended_at, started_at)</c>, else <c>source_mtime</c>) is strictly
+    /// before <paramref name="olderThan"/>, their chunks, and how many of them are interactive. A session with no
+    /// activity time and no stored mtime is never counted; <see cref="DateTimeOffset.MinValue"/> counts nothing.
+    /// </summary>
+    PruneCount CountOlderThan(DateTimeOffset olderThan);
+
+    /// <summary>
+    /// Removes the sessions <see cref="CountOlderThan"/> counts, in batches of 50 (one immediate transaction each), and
+    /// leaves for each a pruned <c>tx_forgotten</c> row whose <c>at</c> is <paramref name="olderThan"/> (the record
+    /// cutoff; an existing forgotten row is kept as it is). Loops until nothing is left or, with
+    /// <paramref name="budget"/>, until the budget has passed after a batch (a zero budget runs one batch). Ends with the
+    /// truncating checkpoint only when something was removed.
+    /// </summary>
+    PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null);
 
     bool UnforgetSession(string host, string hostSessionId);
     bool UnforgetProject(string projectKey);

@@ -138,6 +138,9 @@ internal sealed class TranscriptsHarness : IDisposable
     public ForgetCommand Forget() =>
         new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath);
 
+    public PruneCommand Prune(TimeProvider? time = null) =>
+        new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath, time ?? Time);
+
     public UnforgetCommand Unforget() =>
         new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath);
 
