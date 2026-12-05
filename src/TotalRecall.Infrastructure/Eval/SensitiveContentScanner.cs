@@ -261,15 +261,25 @@ public static class SensitiveContentScanner
         return list;
     }
 
+    /// <summary>True when <paramref name="index"/> lies inside a marker. Binary search: the markers are sorted and do not overlap.</summary>
     private static bool InsideMarker(List<(int Start, int End)> markers, int index)
     {
-        foreach (var (start, end) in markers)
+        int lo = 0, hi = markers.Count - 1, found = -1;
+        while (lo <= hi)
         {
-            if (index < start) return false;
-            if (index < end) return true;
+            var mid = lo + ((hi - lo) >> 1);
+            if (markers[mid].Start <= index)
+            {
+                found = mid;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
         }
 
-        return false;
+        return found >= 0 && index < markers[found].End;
     }
 
     private enum QuoteKind { None, Double, Single, EscapedDouble, EscapedSingle }

@@ -624,4 +624,24 @@ public sealed class SensitiveContentScannerRedactTests
 
         Assert.Equal("https://[redacted:token]:" + UrlCredentials + "@host", result.Text);
     }
+
+    [Fact]
+    public void Redact_ManyMarkers_StaysLinearAndCorrect()
+    {
+        // 20,000 markers, each followed by an assignment-shaped name: every lookup must find its marker quickly.
+        var sb = new System.Text.StringBuilder();
+        for (var i = 0; i < 20_000; i++) sb.Append("[redacted:token]: ok ");
+        sb.Append("password=").Append("Qx7zLm2VpR9tKw4N");
+        var text = sb.ToString();
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = SensitiveContentScanner.Redact(text);
+        watch.Stop();
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+        Assert.Equal(1, result.Count);
+        Assert.StartsWith("[redacted:token]: ok [redacted:token]: ok ", result.Text);
+        Assert.DoesNotContain("Qx7zLm2VpR9tKw4N", result.Text);
+        Assert.Equal(result.Text, SensitiveContentScanner.Redact(result.Text).Text);
+    }
 }
