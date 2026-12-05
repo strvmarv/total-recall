@@ -15,7 +15,8 @@ namespace TotalRecall.Cli.Commands.Transcripts;
 /// and a difference between the two), the location, the counts, the forgotten sessions and projects with their
 /// identifiers, the cutoff, and (search the archive, spec section 6) after the chunk count the embedding lines: the
 /// counts, the embedder and its gate state, whose vectors are stored, the last embed run and how the archive is
-/// searched. Needs no terminal and never creates anything: the store is opened only when the archive tables already
+/// searched, then the <c>automated sessions:</c> line ([transcripts] automated: skipped or kept, with the counts when the
+/// archive exists) and, for a value that was not accepted, the line that says so. Needs no terminal and never creates anything: the store is opened only when the archive tables already
 /// exist, and the embedder is inspected without creating its models directory. Exit 1 when the archive cannot be located or read (and then it never says that nothing is stored).
 /// </summary>
 public sealed class StatusCommand : TranscriptsCommandBase
@@ -107,6 +108,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
         {
             case TranscriptOpenStatus.Absent:
                 Out.WriteLine($"{(settings.Enabled ? "on" : "off")}, nothing stored");
+                PrintAutomated(settings, null);
                 return exit;
             case TranscriptOpenStatus.Opened when opened.Store is not null:
                 break;
@@ -117,12 +119,14 @@ public sealed class StatusCommand : TranscriptsCommandBase
 
         TranscriptStatus status;
         EmbeddingLines embedding;
+        int skippedAutomated;
         using (var store = opened.Store)
         {
             try
             {
                 status = store.Status();
                 embedding = ReadEmbedding(store, settings, storageMode);
+                skippedAutomated = store.CountSkippedAutomated();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -130,8 +134,30 @@ public sealed class StatusCommand : TranscriptsCommandBase
             }
         }
 
-        Print(status, embedding);
+        Print(status, embedding, settings, skippedAutomated);
         return exit;
+    }
+
+    /// <summary>
+    /// The <c>automated sessions:</c> line and, for a value of <c>[transcripts] automated</c> that was not accepted,
+    /// the line that says so. <paramref name="counts"/> holds the records of skipped files (which can include files the
+    /// host has since deleted) and the stored automated sessions; it is null only when the archive does not exist, and
+    /// the line then carries no counts.
+    /// </summary>
+    private void PrintAutomated(TranscriptsSettings settings, (int Skipped, long Stored)? counts)
+    {
+        var keep = settings.Automated == "keep";
+        string line;
+        if (counts is not { } c)
+            line = keep ? "automated sessions: kept" : "automated sessions: skipped by default";
+        else if (keep)
+            line = $"automated sessions: kept; {N(c.Stored)} stored";
+        else
+            line = $"automated sessions: skipped by default; {N(c.Skipped)} recorded as skipped, {N(c.Stored)} stored (kept earlier)";
+        Out.WriteLine(line);
+
+        if (settings.AutomatedInvalid is { } invalid)
+            Out.WriteLine($"automated: \"{invalid}\" is not \"skip\" or \"keep\"; using skip");
     }
 
     /// <summary>
@@ -257,7 +283,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
 
     private static string Thousands(long n) => n.ToString("#,0", CultureInfo.InvariantCulture);
 
-    private void Print(TranscriptStatus s, EmbeddingLines embedding)
+    private void Print(TranscriptStatus s, EmbeddingLines embedding, TranscriptsSettings settings, int skippedAutomated)
     {
         s.SessionsByKind.TryGetValue("interactive", out var interactive);
         s.SessionsByKind.TryGetValue("automated", out var automated);
@@ -272,6 +298,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
         Out.WriteLine(embedding.Search);
         if (embedding.Task is not null)
             Out.WriteLine(embedding.Task);
+        PrintAutomated(settings, (skippedAutomated, automated));
 
         if (s.ByProjectAndKind.Count > 0)
         {

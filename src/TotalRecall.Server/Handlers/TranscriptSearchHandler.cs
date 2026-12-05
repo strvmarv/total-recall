@@ -29,7 +29,7 @@ public sealed class TranscriptSearchHandler : IToolHandler
             "project": {"type":"string","description":"Project key to search, as archived (for example owner/repo); without `scope` it selects project scope; when omitted, the current project is searched if the current session is known from its marker and neither `scope` nor `session` says otherwise"},
             "session": {"type":"string","description":"Session to search, as <host>:<host_session_id>"},
             "since": {"type":"string","description":"Only exchanges since this ISO-8601 date or date-time"},
-            "include_automated": {"type":"boolean","default":false,"description":"Include automated (non-interactive) sessions"},
+            "include_automated": {"type":"boolean","default":false,"description":"Include automated (non-interactive) sessions; they are present only when the archive was set to keep them ([transcripts] automated = \"keep\") or stored them earlier"},
             "top_k": {"type":"integer","minimum":1,"maximum":50,"default":10,"description":"Number of results (1 to 50, default 10)"}
           },
           "required": ["query"]
@@ -65,8 +65,10 @@ public sealed class TranscriptSearchHandler : IToolHandler
         "everything), and `scope` session without a `session` argument the current session (known from its marker; " +
         "else an argument error). Before the search the current session's newest text is brought into the archive: `currentSession` " +
         "says how it was found (marker, guessed or none) and `syncNote` says when its newest text may be missing. " +
-        "Automated sessions are left out unless " +
-        "include_automated is true (a named session is always searched). Each hit carries the chunk text, its session, " +
+        "Automated sessions are present only when the archive was set to keep them ([transcripts] automated = \"keep\") " +
+        "or stored them earlier, and are left out unless include_automated is true (a named session is always searched); " +
+        "when the current session is an automated one the archive skipped, scope session answers with a `note` that " +
+        "says so. Each hit carries the chunk text, its session, " +
         "which searches found it (`via`) and a relative score (the top hit is 1.0); `pendingEmbedding` counts the chunks " +
         "in scope that only the word search could cover.";
 

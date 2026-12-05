@@ -30,7 +30,7 @@ public sealed class TranscriptSessionsHandler : IToolHandler
             "since": {"type":"string","description":"Only sessions active since this ISO-8601 date or date-time (their last activity is at or after it)"},
             "before": {"type":"string","description":"Only sessions whose last activity is before this ISO-8601 date or date-time; page back by passing the oldest listed session's endedAt (else startedAt)"},
             "limit": {"type":"integer","minimum":1,"maximum":100,"default":20,"description":"Number of sessions (1 to 100, default 20)"},
-            "include_automated": {"type":"boolean","default":false,"description":"Include automated (non-interactive) sessions"}
+            "include_automated": {"type":"boolean","default":false,"description":"Include automated (non-interactive) sessions; they are present only when the archive was set to keep them ([transcripts] automated = \"keep\") or stored them earlier"}
           }
         }
         """).RootElement.Clone();
@@ -53,7 +53,8 @@ public sealed class TranscriptSessionsHandler : IToolHandler
 
     public string Description =>
         "List archived conversation sessions, newest last activity first, each with its title. The archive is off by " +
-        "default (turn it on with `total-recall transcripts enable`). Automated sessions are left out unless " +
+        "default (turn it on with `total-recall transcripts enable`). Automated sessions are present only when the " +
+        "archive was set to keep them ([transcripts] automated = \"keep\") or stored them earlier, and are left out unless " +
         "include_automated is true (`automatedHidden` counts them); `total` counts the matches and `more` those not listed.";
 
     public JsonElement InputSchema => _inputSchema;

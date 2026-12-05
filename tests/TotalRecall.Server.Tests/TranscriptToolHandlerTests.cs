@@ -111,6 +111,27 @@ public sealed class TranscriptToolHandlerTests
         Assert.DoesNotContain("not available", d);
     }
 
+    private const string KeptOnly =
+        "present only when the archive was set to keep them ([transcripts] automated = \"keep\") or stored them earlier";
+
+    [Fact]
+    public void SearchTexts_SayAutomatedSessionsArePresentOnlyWhenKept_AndNameTheSkippedCurrentSessionNote()
+    {
+        var h = new TranscriptSearchHandler(() => false);
+        Assert.Contains(KeptOnly, h.Description);
+        Assert.Contains("the current session is an automated one the archive skipped", h.Description);
+        Assert.Contains("`note`", h.Description);
+        Assert.Contains(KeptOnly, Prop(h, "include_automated").GetProperty("description").GetString());
+    }
+
+    [Fact]
+    public void SessionsTexts_SayAutomatedSessionsArePresentOnlyWhenKept()
+    {
+        var h = new TranscriptSessionsHandler(() => false);
+        Assert.Contains(KeptOnly, h.Description);
+        Assert.Contains(KeptOnly, Prop(h, "include_automated").GetProperty("description").GetString());
+    }
+
     private static JsonElement Prop(IToolHandler h, string name) => h.InputSchema.GetProperty("properties").GetProperty(name);
 
     private static void AssertType(IToolHandler h, string name, string type) =>

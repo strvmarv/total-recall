@@ -68,7 +68,9 @@ public sealed class EnableCommand : TranscriptsCommandBase
         var prompt =
             "Enable the transcript archive? Once it is on, total-recall reads the session files of your Claude Code and pi " +
             "sessions in the background at each session start and archives their dialogue (your prompts and the assistant's replies) in " +
-            The(location) + ", locally on this machine, with known secret shapes redacted, and never synced. It turns " +
+            The(location) + ", locally on this machine, with known secret shapes redacted, and never synced. " +
+            "Automated sessions (subagent runs and one-shot runs such as \"claude -p\") are not archived by default; " +
+            "set automated = \"keep\" under [transcripts] in config.toml to archive them. It turns " +
             "the archived text into vectors on this machine, so it can be searched by meaning; a remote embedding " +
             "service is used only if you set allow_remote_embedding by hand. " +
             "You can delete it at any time with 'total-recall transcripts forget'. Continue?";
@@ -118,7 +120,9 @@ public sealed class EnableCommand : TranscriptsCommandBase
 
         Out.WriteLine("the transcript archive is enabled");
         Out.WriteLine($"location: {where}");
-        Out.WriteLine("From now on each session start archives your Claude Code and pi sessions in the background. Run 'total-recall transcripts backfill' to archive the existing ones now.");
+        Out.WriteLine("From now on each session start archives your interactive Claude Code and pi sessions in the background; " +
+                      "automated sessions are skipped (see [transcripts] automated). " +
+                      "Run 'total-recall transcripts backfill' to archive the existing ones now.");
         return 0;
     }
 }

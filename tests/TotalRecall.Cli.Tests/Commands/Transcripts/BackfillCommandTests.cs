@@ -270,7 +270,11 @@ public sealed class BackfillCommandTests : IDisposable
         Assert.Equal(1, _h.Scalar($"SELECT count(*) FROM tx_skipped WHERE host_session_id = '{sdk.Id}'"));
         var chunks = _h.Scalar("SELECT count(*) FROM tx_chunk");
         Assert.True(chunks > 0);
-        Assert.Contains($"  chunks: new {chunks}, changed 0, unchanged 0, removed 0", output);
+        // The skipped line comes right after the host's three summary lines, which are unchanged.
+        Assert.Contains(
+            $"  chunks: new {chunks}, changed 0, unchanged 0, removed 0\n" +
+            "  skipped 1 automated sessions (subagent and one-shot runs); set [transcripts] automated = \"keep\" to archive them.\n",
+            output.Replace("\r", ""));
 
         Assert.Equal(0, Status());
         var status = _h.Out.ToString();
@@ -302,6 +306,7 @@ public sealed class BackfillCommandTests : IDisposable
         Assert.DoesNotContain("unreadable lines", output);
         Assert.DoesNotContain("changed (kept as stored)", output);
         Assert.DoesNotContain("interrupted", output);
+        Assert.DoesNotContain("automated sessions (subagent and one-shot runs)", output);
 
         Assert.Equal(0, Status());
         var status = _h.Out.ToString();
