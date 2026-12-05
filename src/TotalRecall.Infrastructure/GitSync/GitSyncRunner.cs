@@ -67,6 +67,10 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     internal const string CancelText = "the sync was stopped; nothing was recorded and the next sync starts over";
     internal const string BusyText = "another total-recall process is syncing this database: try again in a moment";
 
+    /// <summary>The one line a <see cref="Dispose"/> writes when a run still holds the gate (D10); it closes nothing then.</summary>
+    internal const string StillRunningText =
+        "[total-recall] git sync: a sync was still running at shutdown; its database connection is left open";
+
     /// <summary>The preflight's wait for the sync lock (the setup's, not the cycle's).</summary>
     internal static readonly TimeSpan PreflightLockWait = TimeSpan.FromSeconds(3);
 
@@ -88,6 +92,15 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
     // set by Dispose; read from any thread
     private volatile bool _disposed;
+
+    // 1 while a Dispose call is in progress (a concurrent one returns at once)
+    private int _disposing;
+
+    // 1 once the still-running line was written (once per runner)
+    private int _stillRunningWritten;
+
+    // the cached connection, the owned probe and the lifetime source were closed; touched only by a Dispose holding the gate
+    private bool _closed;
 
     // ---- long-lived state: read and written only by the run holding the gate (the semaphore orders the accesses) ----
 
@@ -117,10 +130,17 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             return Stop(SyncSetup.Refusal.Cancelled, CancelText);
         try
         {
-            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            // the wait also ends at shutdown, so a run queued behind one that ignores its token does not wait forever
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            await _gate.WaitAsync(linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
+            return Stop(SyncSetup.Refusal.Cancelled, CancelText);
+        }
+        catch (ObjectDisposedException)
+        {
+            // a Dispose with the gate free completed between the check above and the wait
             return Stop(SyncSetup.Refusal.Cancelled, CancelText);
         }
 
@@ -137,11 +157,107 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         return await RunHoldingGateAsync(kind, ct, null).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// D10: later runs are the cancelled result and the lifetime token is cancelled. With the gate free, the cached
+    /// connection, the owned probe and the lifetime source are closed (once); with a run holding it, nothing is closed and
+    /// <see cref="StillRunningText"/> is written once, and a later <c>Dispose</c> with the gate free closes them. Never throws.
+    /// </summary>
     public void Dispose()
     {
-        // later runs are the cancelled result; the rest of the shutdown (the lifetime token, the cached setup) is D10's
-        _disposed = true;
-        options.OwnedProbe?.Dispose();
+        if (Interlocked.CompareExchange(ref _disposing, 1, 0) != 0)
+            return;
+        try
+        {
+            _disposed = true;
+            try
+            {
+                _lifetime.Cancel();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // already disposed by an earlier Dispose, or a callback threw: the token is cancelled either way
+            }
+
+            if (_gate.Wait(0))
+            {
+                try
+                {
+                    CloseAll();
+                }
+                finally
+                {
+                    // a later run gets the gate and returns the cancelled result
+                    _gate.Release();
+                }
+            }
+            else if (Interlocked.Exchange(ref _stillRunningWritten, 1) == 0)
+            {
+                try
+                {
+                    Errors.WriteLine(StillRunningText);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // the writer is gone at shutdown: nothing else to tell
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // never throws
+        }
+        finally
+        {
+            Volatile.Write(ref _disposing, 0);
+        }
+    }
+
+    // the caller holds the gate, so no run uses the connection; each part is closed once and a failure does not stop the next
+    private void CloseAll()
+    {
+        if (_closed)
+            return;
+        _closed = true;
+        try
+        {
+            if (_cached is { } cached)
+            {
+                _cached = null;
+                Close(cached);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogShutdown("closing the database", ex);
+        }
+        try
+        {
+            options.OwnedProbe?.Dispose();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogShutdown("closing the public-repository probe", ex);
+        }
+        try
+        {
+            _lifetime.Dispose();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogShutdown("releasing the lifetime token", ex);
+        }
+    }
+
+    private void LogShutdown(string phase, Exception ex)
+    {
+        try
+        {
+            ExceptionLogger.LogChain(Errors, $"{options.LogLabel} ({phase})", ex);
+        }
+        catch (Exception logEx) when (logEx is not OutOfMemoryException)
+        {
+            // the writer is gone at shutdown
+        }
     }
 
     private TextWriter Errors => options.Errors ?? Console.Error;
