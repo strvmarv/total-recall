@@ -12,6 +12,7 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 /// no home, no agent and no total-recall variables, against a loopback remote that asks for credentials, ends
 /// <c>needs-auth</c> at the clone, with no prompt, no credential sent and no hang.
 /// </summary>
+[Collection("process-environment")]
 public sealed class GitSyncRunnerAuthTests
 {
     [GitShFact]
@@ -54,8 +55,8 @@ public sealed class GitSyncRunnerAuthTests
         var env = now.Env();
         env = env with { Setup = env.Setup with { GitOptions = new GitClientOptions { EnvironmentOverrides = reduced } } };
 
-        var watch = Stopwatch.StartNew();
         using var runner = now.Runner(env: env);
+        var watch = Stopwatch.StartNew();
         var result = await runner.RunAsync(GitSyncRunKind.Timer, default).WaitAsync(TimeSpan.FromSeconds(30));
         watch.Stop();
 
@@ -64,6 +65,7 @@ public sealed class GitSyncRunnerAuthTests
         Assert.True(
             SyncRunner.stateName(result.Ending) == "needs-auth",
             $"ending {SyncRunner.stateName(result.Ending)}: {(Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(line) ? line.Value : "(no line)")}; stop {result.Stop} {result.StopText}");
+        Assert.True(Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(line), "the needs-auth ending carried no line");
         Assert.StartsWith("clone Auth: ", line.Value, StringComparison.Ordinal);
         Assert.Contains(" clone Auth:", now.Meta(SyncIdentity.MetaKeys.LastError), StringComparison.Ordinal);
         Assert.NotEmpty(server.Requests);
