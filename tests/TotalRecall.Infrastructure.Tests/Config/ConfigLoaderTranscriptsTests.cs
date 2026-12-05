@@ -210,6 +210,8 @@ public sealed class ConfigLoaderTranscriptsTests : IDisposable
     [InlineData("automated = \"  words  \"", "words")]
     [InlineData("automated = \"\"", "")]
     [InlineData("automated = 3", "3")]
+    [InlineData("automated = 1.5", "1.5")]
+    [InlineData("automated = false", "false")]
     public void Automated_Invalid_ReadsSkip_WithText(string line, string expected)
     {
         var s = ConfigLoader.LoadTranscriptsSettings(Write($"[transcripts]\n{line}\n"));
@@ -222,8 +224,7 @@ public sealed class ConfigLoaderTranscriptsTests : IDisposable
     {
         var s = ConfigLoader.LoadTranscriptsSettings(Write("[transcripts]\nautomated = true\n"));
         Assert.Equal("skip", s.Automated);
-        Assert.NotNull(s.AutomatedInvalid);
-        Assert.Equal("true", s.AutomatedInvalid!.ToLowerInvariant());
+        Assert.Equal("true", s.AutomatedInvalid);
     }
 
     [Fact]
@@ -231,10 +232,10 @@ public sealed class ConfigLoaderTranscriptsTests : IDisposable
     {
         var arr = ConfigLoader.LoadTranscriptsSettings(Write("[transcripts]\nautomated = [\"keep\"]\n"));
         Assert.Equal("skip", arr.Automated);
-        Assert.NotNull(arr.AutomatedInvalid);
+        Assert.Equal("an array", arr.AutomatedInvalid);
         var tbl = ConfigLoader.LoadTranscriptsSettings(Write("[transcripts.automated]\nx = 1\n"));
         Assert.Equal("skip", tbl.Automated);
-        Assert.NotNull(tbl.AutomatedInvalid);
+        Assert.Equal("a table", tbl.AutomatedInvalid);
     }
 
     [Fact]

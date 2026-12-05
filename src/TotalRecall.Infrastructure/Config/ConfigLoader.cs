@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Microsoft.FSharp.Core;
@@ -274,8 +275,19 @@ public sealed class ConfigLoader : IConfigLoader
             if (folded == "keep") return ("keep", null);
             if (folded == "skip") return ("skip", null);
         }
-        return ("skip", CleanInvalidText(value is string str ? str : value.ToString() ?? string.Empty));
+        return ("skip", CleanInvalidText(DescribeTomlValue(value)));
     }
+
+    // Names a rejected value by its TOML spelling, culture-independent.
+    private static string DescribeTomlValue(object value) => value switch
+    {
+        string str => str,
+        bool b => b ? "true" : "false",
+        TomlArray => "an array",
+        TomlTableArray => "an array",
+        TomlTable => "a table",
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
+    };
 
     private static string CleanInvalidText(string raw)
     {
