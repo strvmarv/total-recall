@@ -66,6 +66,17 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// <summary>The preflight's wait for the sync lock (the setup's, not the cycle's).</summary>
     internal static readonly TimeSpan PreflightLockWait = TimeSpan.FromSeconds(3);
 
+    /// <summary>
+    /// Test seam: when set, called with the cycle token instead of the built cycle's <c>RunAsync</c>, after the whole
+    /// setup (the cycle is still built).
+    /// </summary>
+    internal Func<CancellationToken, Task<CycleOutcome>>? RunCycle { get; set; }
+
+    private volatile bool _connectionOpen;
+
+    /// <summary>Test seam: true while the runner holds an open read-write connection (during a run, and for a cached long-lived setup).</summary>
+    internal bool ConnectionOpen => _connectionOpen;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     // the current phase, for the failure text of an unexpected exception; runs are serialised by the gate
@@ -193,6 +204,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
             _phase = "opening the database";
             connection = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(setup.DatabasePath, pooling: false);
+            _connectionOpen = true;
             MigrationRunner.RunMigrations(connection);
             store = new SqliteStore(connection); // borrowed: it does not own the connection and runs no orphan sweep
             guard = new RepoGuard(setup.Settings, store, client, setup.Host, setup.Probe, setup.Clock);
@@ -218,7 +230,10 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             try
             {
                 if (!keepConnection)
+                {
                     connection?.Dispose();
+                    _connectionOpen = false;
+                }
             }
             finally
             {
@@ -257,7 +272,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                     setup.Settings.DeleteGuardPercent),
                 setup.Clock,
                 () => setup.Clock().ToUnixTimeMilliseconds());
-            var outcome = await cycle.RunAsync(ct).ConfigureAwait(false);
+            var outcome = await (RunCycle?.Invoke(ct) ?? cycle.RunAsync(ct)).ConfigureAwait(false);
 
             // 10. the caller's hook, on the same connection, then the ending
             _phase = "reading the sync state";
@@ -280,6 +295,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             finally
             {
                 connection.Dispose();
+                _connectionOpen = false;
             }
         }
     }

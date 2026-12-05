@@ -191,3 +191,10 @@ internal class NowRig : IDisposable
         }
     }
 }
+
+/// <summary>Cycle outcomes shared by the runner tests.</summary>
+internal static class RunnerOutcomes
+{
+    public static CycleOutcome ZeroDone() =>
+        new CycleOutcome.Done(new CycleSummary(1, new ScanSummary(0, 0, 0, 0, 0, 0, 0, 0, [], [], [], []), null, null, null, null, false, null));
+}
