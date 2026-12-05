@@ -29,6 +29,9 @@ public sealed record TranscriptStatus(
 
     /// <summary>Sessions and chunks per host, ordered by host; returned whole.</summary>
     public IReadOnlyList<HostCount> ByHost { get; init; } = Array.Empty<HostCount>();
+
+    /// <summary>Pruned session rows (<c>tx_forgotten</c>, <c>pruned = 1</c>); <see cref="ForgottenSessions"/> excludes them.</summary>
+    public long PrunedSessions { get; init; }
 }
 
 /// <summary>How many sessions and chunks a forget would remove (shown before the command asks).</summary>
@@ -40,6 +43,42 @@ public sealed record ForgetCount(long Sessions, long Chunks);
 /// but the log may still hold their text, and the caller must not report a clean delete.
 /// </summary>
 public sealed record ForgetResult(long Sessions, long Chunks, bool WalTruncated, string? Warning);
+
+/// <summary>What a prune would remove: sessions, their chunks, and how many of the sessions are interactive.</summary>
+public sealed record PruneCount(long Sessions, long Chunks, long Interactive);
+
+/// <summary>
+/// What a prune removed. <paramref name="Left"/> is the number of sessions still older than the cutoff (a budget stopped
+/// short of them); <paramref name="Batches"/> counts the batches that removed something; <paramref name="Checkpointed"/>
+/// is true when the truncating checkpoint ran (only when something was removed). <paramref name="WalTruncated"/> false
+/// means the write-ahead log may still hold the removed text, and <paramref name="Warning"/> says so.
+/// </summary>
+public sealed record PruneResult(
+    long Sessions, long Chunks, long Left, int Batches, bool Checkpointed, bool WalTruncated, string? Warning);
+
+/// <summary>
+/// What a rescan did. <paramref name="Chunks"/> counts the chunks below the current redaction version it looked at,
+/// <paramref name="Changed"/> those whose text changed (they will be embedded again), <paramref name="Unparsed"/> those
+/// it could not parse and left as they are, <paramref name="TitlesChanged"/> the session titles it rewrote.
+/// <paramref name="WalTruncated"/> false means the write-ahead log may still hold the old text, and
+/// <paramref name="Warning"/> says so.
+/// </summary>
+public sealed record RescanResult(
+    long Chunks, long Changed, long Unparsed, long TitlesChanged, bool WalTruncated, string? Warning);
+
+/// <summary>
+/// What a reproject did. <paramref name="Sessions"/> counts every session it looked at; <paramref name="Moved"/> those
+/// whose key, key source or root it rewrote; <paramref name="Left"/> those whose key or cwd falls under a forgotten
+/// project (never moved); <paramref name="Skipped"/> those of an unknown host, whose derivation threw, or whose new key
+/// cannot be written into a header (it holds a line break); <paramref name="Unparsed"/> the chunks of a moved session
+/// whose header did not parse (left as they are); <paramref name="ChunksReembed"/> the chunks whose header it rewrote
+/// (they will be embedded again); <paramref name="ExclusionsAdded"/> the forgotten-project keys or roots it added.
+/// <paramref name="WalTruncated"/> false means the write-ahead log may still hold the old header text, and
+/// <paramref name="Warning"/> says so.
+/// </summary>
+public sealed record ReprojectResult(
+    long Sessions, long Moved, long Left, long Skipped, long Unparsed, long ChunksReembed, long ExclusionsAdded,
+    bool WalTruncated, string? Warning);
 
 /// <summary>
 /// The opt-in transcript archive (spec section 6). Owns its own connection. Every forget is one transaction followed by
@@ -57,6 +96,44 @@ public interface ITranscriptStore : IDisposable
     ForgetResult ForgetProject(string projectKey);
     ForgetResult ForgetAll(DateTimeOffset now);
 
+    /// <summary>
+    /// The sessions whose last activity (<c>COALESCE(ended_at, started_at)</c>, else <c>source_mtime</c>) is strictly
+    /// before <paramref name="olderThan"/>, their chunks, and how many of them are interactive. A session with no
+    /// activity time and no stored mtime is never counted; <see cref="DateTimeOffset.MinValue"/> counts nothing.
+    /// </summary>
+    PruneCount CountOlderThan(DateTimeOffset olderThan);
+
+    /// <summary>
+    /// Removes the sessions <see cref="CountOlderThan"/> counts, in batches of 50 (one immediate transaction each), and
+    /// leaves for each a pruned <c>tx_forgotten</c> row whose <c>at</c> is <paramref name="olderThan"/> (the record
+    /// cutoff; an existing forgotten row is kept as it is). Loops until nothing is left or, with
+    /// <paramref name="budget"/>, until the budget has passed after a batch (a zero budget runs one batch). Ends with the
+    /// truncating checkpoint only when something was removed.
+    /// </summary>
+    PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null);
+
+    /// <summary>
+    /// Applies the current redaction to every chunk below <c>SensitiveContentScanner.RedactionVersion</c>, in batches of
+    /// 200 by id (one immediate transaction each), span by span through <c>ChunkLayout.TryRedact</c>: a changed text is
+    /// written (the triggers re-index it, drop its vector and queue it for embedding), and every parsed chunk gets the
+    /// current version; a chunk that does not parse keeps its text and its version and is counted. Then redacts every
+    /// session title and writes the ones that changed. Always ends with the truncating checkpoint.
+    /// </summary>
+    RescanResult Rescan();
+
+    /// <summary>
+    /// Recomputes every session's project with today's rule (retention spec section 5). First, in one transaction, each
+    /// forgotten project's stored roots are derived again and a <c>remote</c> key that is the same repository
+    /// (<c>ProjectIdentityRule.SameRepository</c>) but spelt differently is added (a new row with the row's <c>at</c>
+    /// and the root, or the root joined to that key's row); nothing is ever removed. Then, in batches of 100 sessions
+    /// (one immediate transaction each), each session's key is derived from its stored cwd and source path through
+    /// <paramref name="adapterFor"/> and <paramref name="resolver"/> (a derived <c>path</c> key never replaces a stored
+    /// <c>remote</c> one); a session under a forgotten project is left; a changed key, source or root is written, and a
+    /// changed key rewrites the chunk headers (their vectors are dropped and the chunks queued for embedding). Ends with
+    /// the truncating checkpoint.
+    /// </summary>
+    ReprojectResult Reproject(Memory.ProjectResolver resolver, Func<string, ITranscriptAdapter> adapterFor);
+
     bool UnforgetSession(string host, string hostSessionId);
     bool UnforgetProject(string projectKey);
     bool ClearCutoff();
@@ -66,6 +143,12 @@ public interface ITranscriptStore : IDisposable
     /// <paramref name="cwd"/> lies under (a directory-boundary prefix test, case-sensitive except on Windows).
     /// </summary>
     bool IsExcluded(string host, string hostSessionId, string? projectKey, string? cwd);
+
+    /// <summary>
+    /// The record cutoff of a pruned session (the <c>at</c> of its <c>tx_forgotten</c> row with <c>pruned = 1</c>, as
+    /// stored), or null when the session has no pruned row.
+    /// </summary>
+    string? SessionCutoff(string host, string hostSessionId);
 
     /// <summary>The stored state of one session, or null when it has no row.</summary>
     SessionIngestState? GetIngestState(string host, string hostSessionId);
@@ -132,11 +215,40 @@ public interface ITranscriptStore : IDisposable
     /// <summary>Deletes the lease only while it still carries <paramref name="holder"/>'s run id.</summary>
     void ReleaseEmbedLease(EmbedLeaseHolder holder);
 
-    /// <summary>The stored fingerprint, or null when none (or an incomplete one) is stored.</summary>
+    /// <summary>
+    /// The rebuild target while the rebuild markers exist (null when the target is unreadable), else the stored
+    /// fingerprint, or null when none (or an incomplete one) is stored.
+    /// </summary>
     ArchiveFingerprint? ReadEmbedFingerprint();
 
-    /// <summary>Unstamped, Match or Mismatch (spec section 2).</summary>
+    /// <summary>
+    /// Unstamped, Match or Mismatch (spec section 2). While the rebuild markers exist the target is the stored
+    /// fingerprint, whether or not a vector exists (an unreadable target is a mismatch).
+    /// </summary>
     FingerprintState CheckFingerprint(ArchiveFingerprint current);
+
+    /// <summary>
+    /// In one immediate transaction (sub-spec section 6, "The reset"): markers for <paramref name="current"/> give
+    /// <see cref="RebuildResetKind.Resumed"/>; without markers, no stamp or a stamp equal to <paramref name="current"/>
+    /// gives <see cref="RebuildResetKind.NotNeeded"/>; a lease held by a fresh run (of another machine, or of this
+    /// <paramref name="machine"/> while <paramref name="holderIsAlive"/> says it runs) gives
+    /// <see cref="RebuildResetKind.Refused"/>; otherwise every vector is deleted, every chunk queued again, the stamp
+    /// removed and the markers written: <see cref="RebuildResetKind.Reset"/>.
+    /// </summary>
+    RebuildResetKind ResetVectorsForRebuild(
+        ArchiveFingerprint current, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive);
+
+    /// <summary>The rebuild markers, or null when there are none or the target is unreadable.</summary>
+    RebuildMarkers? ReadRebuildMarkers();
+
+    /// <summary>The rebuild's progress, or null without (readable) markers.</summary>
+    RebuildProgress? ReadRebuildProgress();
+
+    /// <summary>
+    /// Deletes the markers when no chunk with <c>id &lt;= reembed.maxid</c> is waiting (a chunk that gave up counts as
+    /// finished). True when markers were deleted.
+    /// </summary>
+    bool ClearRebuildMarkersIfDone();
 
     EmbeddingCounts CountEmbedding();
 

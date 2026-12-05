@@ -198,6 +198,99 @@ public sealed class ReindexCoordinatorTests : IDisposable
             EmbedderFingerprint.Check(_store, throwing, out _));
     }
 
+    // ---- onCompleted (sub-spec section 6, "Ordering and promptness") ----
+
+    [Fact]
+    public void OnCompleted_CalledOnceOnSuccess()
+    {
+        ReindexHarness.Seed(_store, _vec, warmMemories: 5, coldKnowledge: 0);
+        EmbedderFingerprint.Restamp(_store, new FakeEmbedder());
+        var progress = new ReindexProgress();
+        var calls = 0;
+        ReindexProgress.Phase? stateAtCall = null;
+        bool? stampedAtCall = null;
+
+        new ReindexCoordinator(nowUnixMs: Now, pid: Environment.ProcessId).Run(
+            _conn, _store, _vec, _newEmbedder, progress, CancellationToken.None, log: null,
+            onCompleted: () =>
+            {
+                calls++;
+                stateAtCall = progress.State;
+                stampedAtCall = EmbedderFingerprint.Check(_store, _newEmbedder, out _) == EmbedderFingerprint.FingerprintState.Match;
+            });
+
+        Assert.Equal(1, calls);
+        Assert.Equal(ReindexProgress.Phase.Completed, stateAtCall); // after the progress is marked complete
+        Assert.True(stampedAtCall);                                 // and after the memories carry the new stamp
+    }
+
+    [Fact]
+    public void OnCompleted_NotOnFailure()
+    {
+        ReindexHarness.Seed(_store, _vec, warmMemories: 5, coldKnowledge: 0);
+        EmbedderFingerprint.Restamp(_store, new ConstantEmbedder(1.0f));
+        var progress = new ReindexProgress();
+        var calls = 0;
+
+        new ReindexCoordinator(nowUnixMs: Now, pid: Environment.ProcessId).Run(
+            _conn, _store, _vec, new ThrowingEmbedder(throwOnCall: 2), progress, CancellationToken.None, log: null,
+            onCompleted: () => calls++);
+
+        Assert.Equal(ReindexProgress.Phase.Failed, progress.State);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public void OnCompleted_NotOnCancellation()
+    {
+        ReindexHarness.Seed(_store, _vec, warmMemories: 1000, coldKnowledge: 0);
+        EmbedderFingerprint.Restamp(_store, new FakeEmbedder());
+        using var cts = new CancellationTokenSource();
+        var cancelling = new CancelAfterEmbedder(_newEmbedder, cts, afterCalls: 150);
+        var calls = 0;
+
+        Assert.Throws<OperationCanceledException>(() =>
+            new ReindexCoordinator(nowUnixMs: Now, pid: Environment.ProcessId).Run(
+                _conn, _store, _vec, cancelling, new ReindexProgress(), cts.Token, log: null,
+                onCompleted: () => calls++));
+
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public void OnCompleted_NotWhenTheLockIsHeldElsewhere()
+    {
+        ReindexHarness.Seed(_store, _vec, warmMemories: 5, coldKnowledge: 0);
+        EmbedderFingerprint.Restamp(_store, new FakeEmbedder());
+        _store.SetMeta(ReindexCoordinator.LockKey, $"{Environment.ProcessId}:{_now}");
+        var calls = 0;
+
+        new ReindexCoordinator(nowUnixMs: Now, pid: 999_999).Run(
+            _conn, _store, _vec, _newEmbedder, new ReindexProgress(), CancellationToken.None, log: null,
+            onCompleted: () => calls++);
+
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public void OnCompleted_Throws_CoordinatorStillCompletes()
+    {
+        ReindexHarness.Seed(_store, _vec, warmMemories: 5, coldKnowledge: 0);
+        EmbedderFingerprint.Restamp(_store, new FakeEmbedder());
+        var progress = new ReindexProgress();
+        var log = new StringWriter();
+
+        var ex = Record.Exception(() => new ReindexCoordinator(nowUnixMs: Now, pid: Environment.ProcessId).Run(
+            _conn, _store, _vec, _newEmbedder, progress, CancellationToken.None, log,
+            onCompleted: () => throw new InvalidOperationException("kick exploded zqxkick")));
+
+        Assert.Null(ex);
+        Assert.Equal(ReindexProgress.Phase.Completed, progress.State);
+        Assert.Equal(EmbedderFingerprint.FingerprintState.Match, EmbedderFingerprint.Check(_store, _newEmbedder, out _));
+        Assert.Null(_store.GetMeta(ReindexCoordinator.LockKey));
+        Assert.Contains("zqxkick", log.ToString());
+    }
+
     // sqlite-vec native handle + Microsoft.Data.Sqlite pooling can keep the file
     // mapped briefly past Dispose on Windows; drain the pool then best-effort
     // delete the db (+ WAL/SHM sidecars) so a transient lock never fails a test.

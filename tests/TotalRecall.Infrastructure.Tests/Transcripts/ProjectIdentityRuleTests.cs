@@ -318,4 +318,20 @@ public sealed class ProjectIdentityRuleTests : IDisposable
         Assert.Equal(repo, Derive(repo, home: "").Root);
         Assert.Null(Derive("/", home: "").Root);
     }
+
+    [Theory]
+    [InlineData("owner/my-repo", "owner/myrepo", true)]
+    [InlineData("Owner/Repo.git", "owner/repo", true)]
+    [InlineData("sub/app", "grp/sub/app", true)]
+    [InlineData("grp/sub/app", "sub/app", true)]
+    [InlineData("a/bc", "ab/c", false)]
+    [InlineData("owner/repo", "owner/other", false)]
+    [InlineData("acme/myrepo", "myrepo", false)]
+    [InlineData("myrepo", "acme/myrepo", false)]
+    [InlineData("myrepo", "myrepo", true)]
+    [InlineData("", "", false)]
+    [InlineData("/", "/", false)]
+    [InlineData("owner//repo/", "owner/repo", true)]
+    public void SameRepository_Table(string a, string b, bool expected) =>
+        Assert.Equal(expected, ProjectIdentityRule.SameRepository(a, b));
 }

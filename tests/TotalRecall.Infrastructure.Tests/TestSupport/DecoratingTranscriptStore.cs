@@ -32,14 +32,28 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
     public ForgetResult ForgetSession(string host, string hostSessionId) => _inner.ForgetSession(host, hostSessionId);
     public ForgetResult ForgetProject(string projectKey) => _inner.ForgetProject(projectKey);
     public ForgetResult ForgetAll(DateTimeOffset now) => _inner.ForgetAll(now);
+    public PruneCount CountOlderThan(DateTimeOffset olderThan) => _inner.CountOlderThan(olderThan);
+    public PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null) =>
+        _inner.PruneOlderThan(olderThan, budget, time);
+    public RescanResult Rescan() => _inner.Rescan();
+    public ReprojectResult Reproject(TotalRecall.Infrastructure.Memory.ProjectResolver resolver, Func<string, ITranscriptAdapter> adapterFor) =>
+        _inner.Reproject(resolver, adapterFor);
     public bool UnforgetSession(string host, string hostSessionId) => _inner.UnforgetSession(host, hostSessionId);
     public bool UnforgetProject(string projectKey) => _inner.UnforgetProject(projectKey);
     public bool ClearCutoff() => _inner.ClearCutoff();
     public bool IsExcluded(string host, string hostSessionId, string? projectKey, string? cwd) =>
         _inner.IsExcluded(host, hostSessionId, projectKey, cwd);
+    public string? SessionCutoff(string host, string hostSessionId) => _inner.SessionCutoff(host, hostSessionId);
     public SessionIngestState? GetIngestState(string host, string hostSessionId) => _inner.GetIngestState(host, hostSessionId);
     public IngestCutoff? IngestNotBefore() => _inner.IngestNotBefore();
-    public IngestOutcome ApplyIngest(SessionIngest ingest) => _inner.ApplyIngest(ingest);
+    /// <summary>Runs before each <see cref="ApplyIngest"/> is forwarded (for example to land a prune between the read and the write).</summary>
+    public Action<SessionIngest>? BeforeApplyIngest { get; set; }
+
+    public IngestOutcome ApplyIngest(SessionIngest ingest)
+    {
+        BeforeApplyIngest?.Invoke(ingest);
+        return _inner.ApplyIngest(ingest);
+    }
     public bool IsBeforeCutoff(DateTimeOffset timestamp) => _inner.IsBeforeCutoff(timestamp);
 
     public IReadOnlyList<EmbedChunk> NextEmbedWork(
@@ -66,6 +80,12 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
 
     public ArchiveFingerprint? ReadEmbedFingerprint() => _inner.ReadEmbedFingerprint();
     public FingerprintState CheckFingerprint(ArchiveFingerprint current) => _inner.CheckFingerprint(current);
+    public RebuildResetKind ResetVectorsForRebuild(
+        ArchiveFingerprint current, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive) =>
+        _inner.ResetVectorsForRebuild(current, machine, now, holderIsAlive);
+    public RebuildMarkers? ReadRebuildMarkers() => _inner.ReadRebuildMarkers();
+    public RebuildProgress? ReadRebuildProgress() => _inner.ReadRebuildProgress();
+    public bool ClearRebuildMarkersIfDone() => _inner.ClearRebuildMarkersIfDone();
     public EmbeddingCounts CountEmbedding()
     {
         CountEmbeddingCalls++;

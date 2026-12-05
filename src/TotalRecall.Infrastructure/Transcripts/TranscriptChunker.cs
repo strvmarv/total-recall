@@ -125,10 +125,18 @@ internal static class TranscriptChunker
         var date = unit.FirstTs is { } ts
             ? ts.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : "unknown";
-        var number = unit.Number.ToString(CultureInfo.InvariantCulture);
-        return $"{facts.Host} session {id} | project {facts.ProjectKey} | {date} | {facts.Kind} | "
-            + $"{(unit.IsSummary ? "compaction-summary" : DialogueType)} | exchanges {number}-{number}";
+        return Header(facts.Host, id, facts.ProjectKey, date, facts.Kind,
+            unit.IsSummary ? "compaction-summary" : DialogueType, unit.Number, unit.Number);
     }
+
+    /// <summary>
+    /// The header line of a chunk (spec section 5 "Chunk text"); <see cref="ChunkLayout"/> parses it and re-renders it
+    /// with another project key. <paramref name="hostSessionId8"/> is already cut to 8 characters.
+    /// </summary>
+    internal static string Header(
+        string host, string hostSessionId8, string projectKey, string date, string kind, string type, int start, int end) =>
+        $"{host} session {hostSessionId8} | project {projectKey} | {date} | {kind} | {type} | exchanges "
+        + start.ToString(CultureInfo.InvariantCulture) + "-" + end.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The longest piece of <paramref name="text"/> of at most <paramref name="capacity"/> characters that ends at a

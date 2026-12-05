@@ -28,6 +28,8 @@ public sealed partial class TranscriptStore
     private const string ModelKey = "embed.model";
     private const string RevisionKey = "embed.revision";
     private const string DimensionsKey = "embed.dimensions";
+    private const string ReembedTargetKey = "reembed.target";
+    private const string ReembedMaxIdKey = "reembed.maxid";
 
     // ------------------------------------------------------------------
     // Queue
@@ -149,11 +151,23 @@ public sealed partial class TranscriptStore
         if (!LeaseCarriesRun(tx, holder.RunId))
             return new EmbedBatchOutcome(EmbedBatchKind.LeaseLost, 0, 0);
 
+        var markers = ReadMarkersCore(tx);
         var stored = ReadFingerprintCore(tx);
-        var vectorsExist = VectorsExist(tx);
-        if (vectorsExist && stored is not null && stored != current)
-            return new EmbedBatchOutcome(EmbedBatchKind.FingerprintMismatch, 0, 0);
-        var stamp = stored is null || !vectorsExist;
+        bool stamp;
+        if (markers.Present)
+        {
+            // a rebuild is in progress: its target is the stored fingerprint, whether or not a vector exists
+            if (markers.Target is null || markers.Target != current)
+                return new EmbedBatchOutcome(EmbedBatchKind.FingerprintMismatch, 0, 0);
+            stamp = stored is null;
+        }
+        else
+        {
+            var vectorsExist = VectorsExist(tx);
+            if (vectorsExist && stored is not null && stored != current)
+                return new EmbedBatchOutcome(EmbedBatchKind.FingerprintMismatch, 0, 0);
+            stamp = stored is null || !vectorsExist;
+        }
 
         // (b) per chunk, the live rows decide: content equality guards the flag, the scope columns come from the join
         var written = 0;
@@ -186,6 +200,8 @@ public sealed partial class TranscriptStore
             WriteState(tx, DimensionsKey, current.Dimensions.ToString(CultureInfo.InvariantCulture));
         }
         WriteState(tx, LeaseKey, LeaseValue(holder, now));
+        if (markers.Present)
+            ClearMarkersIfDoneCore(tx, markers.MaxId);
 
         tx.Commit();
         return new EmbedBatchOutcome(EmbedBatchKind.Stored, written, skipped);
@@ -300,7 +316,8 @@ public sealed partial class TranscriptStore
     public ArchiveFingerprint? ReadEmbedFingerprint()
     {
         using var tx = _conn.BeginTransaction(deferred: true);
-        var result = ReadFingerprintCore(tx);
+        var markers = ReadMarkersCore(tx);
+        var result = markers.Present ? markers.Target : ReadFingerprintCore(tx);
         tx.Commit();
         return result;
     }
@@ -309,12 +326,191 @@ public sealed partial class TranscriptStore
     {
         ArgumentNullException.ThrowIfNull(current);
         using var tx = _conn.BeginTransaction(deferred: true);
-        var stored = ReadFingerprintCore(tx);
-        var state = stored is null || !VectorsExist(tx)
-            ? FingerprintState.Unstamped
-            : stored == current ? FingerprintState.Match : FingerprintState.Mismatch;
+        FingerprintState state;
+        var markers = ReadMarkersCore(tx);
+        if (markers.Present)
+        {
+            state = markers.Target is not null && markers.Target == current
+                ? FingerprintState.Match
+                : FingerprintState.Mismatch;
+        }
+        else
+        {
+            var stored = ReadFingerprintCore(tx);
+            state = stored is null || !VectorsExist(tx)
+                ? FingerprintState.Unstamped
+                : stored == current ? FingerprintState.Match : FingerprintState.Mismatch;
+        }
         tx.Commit();
         return state;
+    }
+
+    // ------------------------------------------------------------------
+    // The rebuild after an embedder change (sub-spec section 6): reset and markers
+    // ------------------------------------------------------------------
+
+    /// <summary>The markers as read: present when either key exists; a target or max id that does not parse is null / max.</summary>
+    private readonly record struct MarkerRead(bool Present, ArchiveFingerprint? Target, long MaxId);
+
+    public RebuildResetKind ResetVectorsForRebuild(
+        ArchiveFingerprint current, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(machine);
+        ArgumentNullException.ThrowIfNull(holderIsAlive);
+
+        using var tx = _conn.BeginTransaction(deferred: false); // BEGIN IMMEDIATE: the checks and the reset see one state
+        var markers = ReadMarkersCore(tx);
+        if (markers.Present)
+        {
+            if (markers.Target is not null && markers.Target == current)
+            {
+                tx.Commit();
+                return RebuildResetKind.Resumed;
+            }
+        }
+        else
+        {
+            var stored = ReadFingerprintCore(tx);
+            if (stored is null || stored == current)
+            {
+                tx.Commit();
+                return RebuildResetKind.NotNeeded;
+            }
+        }
+
+        if (LeaseHeldByLiveRun(tx, machine, now, holderIsAlive))
+        {
+            tx.Commit();
+            return RebuildResetKind.Refused;
+        }
+
+        Exec(tx, "DELETE FROM tx_chunk_vec");
+        // not a content change, so the reset trigger does not fire
+        Exec(tx, "UPDATE tx_chunk SET embedded = 0, embed_attempts = 0 WHERE embedded <> 0 OR embed_attempts <> 0");
+        Exec(tx, "DELETE FROM tx_state WHERE key IN ($p, $m, $r, $d)",
+            ("$p", ProviderKey), ("$m", ModelKey), ("$r", RevisionKey), ("$d", DimensionsKey));
+        long maxId;
+        using (var cmd = Command(tx, "SELECT COALESCE(MAX(id), 0) FROM tx_chunk"))
+            maxId = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        WriteState(tx, ReembedTargetKey, TargetJson(current));
+        WriteState(tx, ReembedMaxIdKey, maxId.ToString(CultureInfo.InvariantCulture));
+        tx.Commit();
+        return RebuildResetKind.Reset;
+    }
+
+    public RebuildMarkers? ReadRebuildMarkers()
+    {
+        using var tx = _conn.BeginTransaction(deferred: true);
+        var markers = ReadMarkersCore(tx);
+        tx.Commit();
+        return markers.Present && markers.Target is not null ? new RebuildMarkers(markers.Target, markers.MaxId) : null;
+    }
+
+    public RebuildProgress? ReadRebuildProgress()
+    {
+        using var tx = _conn.BeginTransaction(deferred: true);
+        var markers = ReadMarkersCore(tx);
+        RebuildProgress? result = null;
+        if (markers.Present && markers.Target is not null)
+        {
+            using var cmd = Command(tx,
+                "SELECT count(*), " +
+                "COALESCE(SUM(embedded = 1 OR embed_attempts >= 3), 0), " +
+                "COALESCE(SUM(embedded = 0 AND embed_attempts < 3), 0) FROM tx_chunk WHERE id <= $maxid",
+                ("$maxid", markers.MaxId));
+            using var r = cmd.ExecuteReader();
+            r.Read();
+            result = new RebuildProgress(markers.Target, r.GetInt64(1), r.GetInt64(0), r.GetInt64(2));
+        }
+        tx.Commit();
+        return result;
+    }
+
+    public bool ClearRebuildMarkersIfDone()
+    {
+        using var tx = _conn.BeginTransaction(deferred: false);
+        var cleared = ClearRebuildMarkersIfDone(tx);
+        tx.Commit();
+        return cleared;
+    }
+
+    /// <summary>The clearing inside a caller's write transaction (<c>forget</c> of everything, <c>prune</c>).</summary>
+    private bool ClearRebuildMarkersIfDone(SqliteTransaction tx)
+    {
+        var markers = ReadMarkersCore(tx);
+        return markers.Present && ClearMarkersIfDoneCore(tx, markers.MaxId);
+    }
+
+    private bool ClearMarkersIfDoneCore(SqliteTransaction tx, long maxId) =>
+        Exec(tx,
+            "DELETE FROM tx_state WHERE key IN ($t, $m) AND NOT EXISTS " +
+            "(SELECT 1 FROM tx_chunk WHERE id <= $maxid AND embedded = 0 AND embed_attempts < 3)",
+            ("$t", ReembedTargetKey), ("$m", ReembedMaxIdKey), ("$maxid", maxId)) > 0;
+
+    private MarkerRead ReadMarkersCore(SqliteTransaction tx)
+    {
+        var target = ReadState(tx, ReembedTargetKey);
+        var maxRaw = ReadState(tx, ReembedMaxIdKey);
+        if (target is null && maxRaw is null)
+            return new MarkerRead(false, null, 0);
+        // an unreadable max id covers every chunk, so the markers end only when nothing waits at all
+        var maxId = maxRaw is not null
+            && long.TryParse(maxRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var m)
+            ? m
+            : long.MaxValue;
+        return new MarkerRead(true, target is null ? null : ParseTarget(target), maxId);
+    }
+
+    private static string TargetJson(ArchiveFingerprint fp)
+    {
+        using var buffer = new MemoryStream();
+        using (var w = new Utf8JsonWriter(buffer, RootsWriterOptions))
+        {
+            w.WriteStartObject();
+            w.WriteString("provider", fp.Provider);
+            w.WriteString("model", fp.Model);
+            w.WriteString("revision", fp.Revision);
+            w.WriteNumber("dimensions", fp.Dimensions);
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    private static ArchiveFingerprint? ParseTarget(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || JsonString(root, "provider") is not { } provider
+                || JsonString(root, "model") is not { } model
+                || JsonString(root, "revision") is not { } revision
+                || !root.TryGetProperty("dimensions", out var d) || d.ValueKind != JsonValueKind.Number
+                || !d.TryGetInt32(out var dims))
+                return null;
+            return new ArchiveFingerprint(provider, model, revision, dims);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// True when the lease parses, its run is not stale, and its holder is either on another machine (which cannot be
+    /// checked) or on <paramref name="machine"/> and still alive.
+    /// </summary>
+    private bool LeaseHeldByLiveRun(
+        SqliteTransaction tx, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive)
+    {
+        var value = ReadState(tx, LeaseKey);
+        if (value is null || !TryParseLease(value, out var leaseMachine, out var pid, out _, out var atMs))
+            return false;
+        if (now.ToUnixTimeMilliseconds() - atMs > LeaseStaleMs)
+            return false;
+        return !string.Equals(leaseMachine, machine, StringComparison.Ordinal) || holderIsAlive(leaseMachine, pid);
     }
 
     private ArchiveFingerprint? ReadFingerprintCore(SqliteTransaction tx)

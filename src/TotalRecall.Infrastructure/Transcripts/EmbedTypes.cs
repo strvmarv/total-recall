@@ -50,6 +50,34 @@ public sealed record EmbedBatchOutcome(EmbedBatchKind Kind, int Stored, int Skip
 /// </summary>
 public sealed record EmbeddingCounts(long Total, long Embedded, long Waiting, long GaveUp);
 
+/// <summary>What <see cref="ITranscriptStore.ResetVectorsForRebuild"/> did (sub-spec section 6, "The reset").</summary>
+public enum RebuildResetKind
+{
+    /// <summary>The vectors were deleted, every chunk queued again and the markers written for the new target.</summary>
+    Reset,
+
+    /// <summary>Markers for the same target already exist: a rebuild in progress continues; nothing was written.</summary>
+    Resumed,
+
+    /// <summary>No stamp, or the stamp equals the running embedder: there is nothing to rebuild.</summary>
+    NotNeeded,
+
+    /// <summary>Another live, fresh embed run holds the lease; nothing was written.</summary>
+    Refused,
+}
+
+/// <summary>
+/// The rebuild markers in <c>tx_state</c>: <c>reembed.target</c> (the embedder the rebuild works towards) and
+/// <c>reembed.maxid</c> (the largest chunk id when the vectors were reset).
+/// </summary>
+public sealed record RebuildMarkers(ArchiveFingerprint Target, long MaxId);
+
+/// <summary>
+/// A rebuild's progress over the chunks with <c>id &lt;= reembed.maxid</c>: <paramref name="Total"/> such chunks,
+/// <paramref name="Done"/> embedded or given up, <paramref name="Waiting"/> still to embed.
+/// </summary>
+public sealed record RebuildProgress(ArchiveFingerprint Target, long Done, long Total, long Waiting);
+
 /// <summary>The identity of one embed run in the lease: machine name, process id and a random run id.</summary>
 public sealed record EmbedLeaseHolder(string Machine, int Pid, string RunId);
 

@@ -1,6 +1,6 @@
 # Transcript archive
 
-> **Status: back up, embed, search, read and browse.** Once the archive is on, total-recall archives your Claude Code and pi sessions in the background at each session start (and on demand with `total-recall transcripts backfill`), turns the text into vectors on your machine and lets the assistant search it, by meaning and by words, with `transcript_search`, read around a hit or a stated range of a session with `transcript_get`, and list the archived sessions with `transcript_sessions`. Backing up, embedding, searching, reading and browsing are usable together. The session that is running is kept up to date too: before each of the three tools runs, its newest text is brought into the archive, and on Claude Code and pi (observed on Linux, not on macOS or Windows) `transcript_search` then defaults to the current project (see [Keeping the current session up to date](#keeping-the-current-session-up-to-date)). The sessions of other agent hosts (Cursor, Copilot CLI, Codex and the rest) are not archived.
+> **Status: back up, embed, search, read and browse; prune, repair and re-embed.** Once the archive is on, total-recall archives your Claude Code and pi sessions in the background at each session start (and on demand with `total-recall transcripts backfill`), turns the text into vectors on your machine and lets the assistant search it, by meaning and by words, with `transcript_search`, read around a hit or a stated range of a session with `transcript_get`, and list the archived sessions with `transcript_sessions`. Backing up, embedding, searching, reading and browsing are usable together. The session that is running is kept up to date too: before each of the three tools runs, its newest text is brought into the archive, and on Claude Code and pi (observed on Linux, not on macOS or Windows) `transcript_search` then defaults to the current project (see [Keeping the current session up to date](#keeping-the-current-session-up-to-date)). The sessions of other agent hosts (Cursor, Copilot CLI, Codex and the rest) are not archived. Old sessions can be removed by age (`transcripts prune`, or `retention_days` at each session start), the stored text repaired (`transcripts rescan`, `transcripts reproject`), and after an embedding model change the vectors are rebuilt in the background (see [Pruning and retention](#pruning-and-retention), [Repairing the archive](#repairing-the-archive-rescan-and-reproject) and [The model fingerprint and changing the model](#the-model-fingerprint-and-changing-the-model)).
 
 ## What it is
 
@@ -21,7 +21,7 @@ How it is kept:
 - **Locally.** The archive lives in a SQLite database on your machine: in the main database (`~/.total-recall/total-recall.db` by default) or, if you set `transcripts.db_path`, in a separate file.
 - **With known secret shapes redacted.** Text is scrubbed of the secret shapes listed in [What is redacted and what is not](#what-is-redacted-and-what-is-not) before it is stored. Only those shapes are found: read that section, including its limits, before you rely on it.
 - **Never synced by total-recall.** The archive is not sent to Cortex and is not part of git sync. Nothing that syncs reads or writes its tables. This is about total-recall's own sync: if the main database, or the `transcripts.db_path` file, sits in a folder that another service shares (Dropbox, iCloud, OneDrive), that service copies the archive, and `forget` cannot reach those copies.
-- **Not removed when the host deletes its files.** Once a session is in the archive, deleting or losing the host's session file does not remove it. The archive keeps what the host loses; only `forget` removes it.
+- **Not removed when the host deletes its files.** Once a session is in the archive, deleting or losing the host's session file does not remove it. The archive keeps what the host loses; only `forget`, `prune` and `retention_days` remove it (see [Pruning and retention](#pruning-and-retention)).
 
 Enabling the archive creates empty tables; the first read of a host's files comes with the next session start (the background pass, see [How the archive is filled](#how-the-archive-is-filled)) or with `backfill`, whichever is first. Only `transcripts enable` creates the tables; a hand edit of `config.toml` does not (and, with no tables, the pass does nothing).
 
@@ -69,7 +69,7 @@ total-recall transcripts backfill [--host claude-code|pi] [--no-embed]
 - **Where the files are (Claude Code).** `$CLAUDE_CONFIG_DIR/projects` when `CLAUDE_CONFIG_DIR` is set and not empty, else `~/.claude/projects`. Only files of the form `<projects>/<project directory>/<session id>.jsonl` are read, one directory level down. The projects directory itself may be a symbolic link; symbolic links beneath it are not followed. The files under `<session>/subagents/` (subagent runs) are not read, and neither is a file whose name, without `.jsonl`, is not made of letters, digits, `.`, `_` and `-` (at most 128 characters). When Claude Code has no such directory, it prints `no Claude Code sessions found at <path>` and goes on with the next host. For pi's files see [pi sessions](#pi-sessions).
 - **Order and interruption.** One host after the other; within a host, newest file first. It prints a progress line every 50 sessions and a summary at the end. Ctrl+C stops (the session being read is left for the next run) and prints the summary so far with an `interrupted: the remaining sessions were not processed` line; the exit code is that of the sessions done, and no further host is read. A second Ctrl+C ends the process at once, with no summary.
 - **Safe to repeat.** A second run stores nothing new. A session that grew since is read again from the start of its last exchange (see [How resume works](#how-resume-works)). Deleting a session file afterwards leaves what was stored.
-- **What stays out.** A session you forgot, a session of a project you forgot, and everything before the cutoff of `forget --all` are not stored, even though their files exist (see [Forgetting and unforgetting](#forgetting-and-unforgetting)).
+- **What stays out.** A session you forgot, a session of a project you forgot, and everything before the cutoff of `forget --all` are not stored, even though their files exist (see [Forgetting and unforgetting](#forgetting-and-unforgetting)). Neither are the records of a pruned session up to its prune time, nor, while `retention_days` is set, a file last modified before the retention period (counted as `excluded`; see [Pruning and retention](#pruning-and-retention)).
 
 The summary, one block per host read (`backfill pi: ...` for pi):
 
@@ -82,7 +82,7 @@ backfill claude-code: 120 sessions seen
 | Count | Meaning |
 |---|---|
 | `new`, `updated`, `unchanged` | Sessions stored for the first time, stored again because they grew, or the cutoff or their project key changed, and left as they were. |
-| `excluded` | Left out because you forgot them (the session, its project, or everything before the cutoff). |
+| `excluded` | Left out because you forgot them (the session, its project, or everything before the cutoff), because a pruned session's file holds nothing newer than its prune time, or because the file is older than `retention_days`. |
 | `empty` | Nothing in the file is kept (only tool output, hook notices and the like); nothing is stored. It is looked at again on the next run. |
 | `skipped` | No complete first line yet (a session being written), a file name that is not a valid session id (for pi: not `<timestamp>_<id>.jsonl`), a session id that appears in two project directories (the other copy is skipped), or, for pi, a file whose first line is not a version 3 session header. |
 | `changed` | The host replaced or shortened the file. It is **kept as it was stored** and not read again; the summary names each one as `host:id`. |
@@ -144,16 +144,16 @@ Text comes first and vectors later: a chunk can be found by its words the moment
 
 The embedding worker turns each chunk (its whole text, header line included, which carries the project, the date and the kind) into a 384-number vector with the same bundled local model the memory store uses (`bge-small-en-v1.5`), and stores the vector next to the chunk. A chunk with no vector is found by its words only.
 
-- **Gate.** Before any archive text is read for embedding, the worker checks, in this order, whether it may run, and `transcripts status` prints the answer: the archive is off or storage is Postgres (not applicable); the configured provider is remote and `allow_remote_embedding` is off, or the provider's vectors are not 384 numbers long, or the vectors on disk were made by another model (all three: `words only: ...`); the local model is not ready (`words only: embedding model not ready (...)`); the memory store's own re-embed is running (`waiting`, session-start pass only).
+- **Gate.** Before any archive text is read for embedding, the worker checks, in this order, whether it may run, and `transcripts status` prints the answer: the archive is off or storage is Postgres (not applicable); the configured provider is remote and `allow_remote_embedding` is off, or the provider's vectors are not 384 numbers long, or the vectors on disk were made by another model (all three: `words only: ...`); the local model is not ready (`words only: embedding model not ready (...)`); the memory store's own re-embed is running (`waiting`, session-start pass only). Vectors made by another model are rebuilt as [The model fingerprint and changing the model](#the-model-fingerprint-and-changing-the-model) describes.
 - **Budgets.** The pass: 30 seconds or 256 chunks. `embed` and `backfill`: none. The clock is checked between batches of 16 chunks, so a batch may run slightly over.
 - **One run at a time.** A lease (ten minutes, renewed every batch, taken over at once when its holder on this machine is no longer running) keeps two runs from embedding the same archive. `embed` then says `another embed run is active; try again later` and exits 1; the pass just ends.
 - **Failures.** An outage, a busy database or a missing model ends the run and marks no chunk bad. A chunk that fails on its own (the embedder rejects its text while it still works for a fixed probe text) gets a failed try; after three it leaves the work list. The closing line of `embed` and `backfill` says how many chunks failed alone in that run (`N could not be embedded`), also when it was interrupted; `status` counts the chunks that reached three tries. `total-recall transcripts embed --retry-failed` resets the tries of all chunks first, the way back after a cause was fixed.
 
 ```bash
-total-recall transcripts embed [--retry-failed]
+total-recall transcripts embed [--retry-failed] [--rebuild]
 ```
 
-Runs the worker with no budget until nothing is left or Ctrl+C (the first press stops between batches, a second ends the process), printing `embedded N of M (K remaining)` about every five seconds. It needs no terminal (it only adds vectors) and refuses unless the archive is on and its tables exist. Exit 0 when it finished, was cancelled or found nothing to do; 1 when the gate says the worker cannot run (it prints the reason), when another run holds the lease or when the run ended on `embedding failed`; 2 for a usage error.
+`--rebuild` is described in [The model fingerprint and changing the model](#the-model-fingerprint-and-changing-the-model). Without it the command runs the worker with no budget until nothing is left or Ctrl+C (the first press stops between batches, a second ends the process), printing `embedded N of M (K remaining)` about every five seconds. It needs no terminal (it only adds vectors) and refuses unless the archive is on and its tables exist. Exit 0 when it finished, was cancelled or found nothing to do; 1 when the gate says the worker cannot run (it prints the reason), when another run holds the lease or when the run ended on `embedding failed`; 2 for a usage error.
 
 ### The remote embedding rule
 
@@ -165,7 +165,27 @@ By default archive text is embedded only by the local model. If `[embedding] pro
 
 ### The model fingerprint and changing the model
 
-The archive records which embedder made its vectors (provider, model, revision, dimensions). Search and the worker use vectors only while the running embedder matches, or while no vector exists yet. After you change the embedding model the archive is searched **by words only** and `transcripts status` says `made by <old> (not used)`; vectors of two models are never mixed. Replacing the vectors with the new model's is not built yet (a later release will); until then the only way is to forget everything and read the sessions again (`transcripts forget --all`, `transcripts unforget --cutoff`, `backfill`), which keeps only what the host's files still hold.
+The archive records which embedder made its vectors (provider, model, revision, dimensions). Search and the worker use vectors only while the running embedder matches, or while no vector exists yet; vectors of two models are never mixed. After you change the embedding model (a new model, provider or revision) the archive is searched **by words only** until its vectors are rebuilt, and `transcripts status` says `made by <old> (not used)`.
+
+**The rebuild, after the memories.** The memories are re-embedded first (`embedding.on_model_change`, see [Configuration](configuration.md)); the archive's vectors are rebuilt only once the main store is stamped with the running embedder, so the archive embeds nothing while the memory re-embed runs, and the background rebuild never runs towards an embedder the memories were not migrated to (`transcripts embed --rebuild` does, on request). Then the archive's vectors are rebuilt in the background when all of these hold:
+
+- `embedding.on_model_change` is `auto` (the default; an unset or unknown value counts as `auto`);
+- the remote rule allows the provider (see [The remote embedding rule](#the-remote-embedding-rule)) and its vectors are 384 numbers long;
+- the model is ready;
+- the running server's `[embedding]` settings are the ones in `config.toml` now (a server started before you edited them never rebuilds towards its old embedder; restart it).
+
+The rebuild deletes the archive's vectors, marks every chunk for embedding and records which embedder it is for (the `tx_state` keys `reembed.target` and `reembed.maxid`); a server or a command that starts again with the same embedder resumes it without deleting anything a second time, and while it runs, a batch from any other embedder is refused. The records are removed once no chunk of the rebuild waits (a chunk that failed three times counts as finished). Meanwhile search finds every chunk by its words, and by meaning those already embedded again. The work is the session-start pass's (at most 256 chunks or 30 seconds per pass, a pass at most every ten minutes), and when the memory re-embed of the running server finishes, it starts a pass at once, without waiting for the next session start. A large archive therefore needs many passes; `total-recall transcripts embed` does the rest in the foreground. The sync before a transcript tool never deletes vectors.
+
+**When nothing rebuilds them.** With `on_model_change = "warn"` or `"block"`, or a model that is not ready, the archive stays words-only, and `transcripts status` says why (`words only after a model change: <reason>; run 'total-recall transcripts embed --rebuild'`). `total-recall transcripts embed --rebuild` (asks `This deletes the archive's vectors and embeds every chunk again. Continue?`, needs a terminal) rebuilds them whatever the policy, as `reindex-embeddings` does for the memories; it refuses with a remote provider the opt-in does not allow, or a model that is not ready, and says `nothing to rebuild: the vectors were made by the running embedder` when there is nothing to do. A plain `transcripts embed` after a model change decides as the pass does: it rebuilds (`rebuilding the archive's vectors for <provider> <model>`), or it exits 1 with `waiting for the memories to finish re-embedding; start total-recall or run 'total-recall reindex-embeddings'` or `words only after a model change (<reason>); run 'total-recall transcripts embed --rebuild'`. Only the running server can see a configuration edited after it started (the rebuild is then not started and `backgroundTasks.transcripts` is absent): restart it.
+
+**A remote provider without the opt-in** stops the rebuild before anything is deleted or sent: the old local vectors stay (ignored by search), and a rebuild already under way is suspended with its records kept until the provider is allowed or changed back.
+
+**Reported as `backgroundTasks.transcripts`.** `session_start` and the `status` tool carry `"transcripts": {"state": "waiting" | "reembedding", "done": D, "total": T}` under `backgroundTasks` while a rebuild waits for the memories (`waiting`) or runs (`reembedding`; `done` counts the chunks embedded or given up) and can proceed; otherwise the member is absent and `backgroundTasks` is as before. `session_start` computes it once per server process (a second `session_start` repeats the first answer); `status` reads it each call. `transcripts status` prints the same state as `re-embedding after a model change: D of T chunks` or `waiting for the memories to finish re-embedding`. The server reads the state at most once every 3 seconds (it opens the archive and the configuration), so a `status` call can show a state up to 3 seconds old.
+
+**Residual risks.**
+
+- Two binaries with different model revisions that start in turn against one data directory restamp the memories and rebuild the archive each in turn (as the memories' own re-embed does), and a large archive may then never finish. Two that run at the same time do not delete each other's vectors: only the one the memories are migrated to rebuilds, and a rebuild for another embedder is not reset while its lease is fresh.
+- A binary from before this release, started against an archive in the middle of a rebuild, ignores the rebuild records and may stamp and embed with its own model (the next current binary's pass then rebuilds again), and its `forget --session` of a pruned session leaves the row pruned, so the session's later records are archived again.
 
 ### How long it takes
 
@@ -392,7 +412,7 @@ Each stored session remembers, as a byte position, where its last exchange start
 total-recall transcripts status
 ```
 
-Needs no terminal and never creates anything. It prints the setting (`enabled = true` or `false`), whether the archive is active (the marker file is present; a difference between the setting and the marker is said, and applies at the next engine start), where the archive is, and, when the archive tables exist, the schema version, the number of sessions (interactive and automated) and chunks, one line per project and kind with its sessions and chunks (at most 30, then `and N more`), one line per host under `by host:` (`  pi: 12 sessions, 340 chunks`), the forgotten sessions and projects with their identifiers and times, and the cutoff. After the chunk counts come the embedding lines:
+Needs no terminal and never creates anything. It prints the setting (`enabled = true` or `false`), whether the archive is active (the marker file is present; a difference between the setting and the marker is said, and applies at the next engine start), where the archive is, and, when the archive tables exist, the schema version, the number of sessions (interactive and automated) and chunks, one line per project and kind with its sessions and chunks (at most 30, then `and N more`), one line per host under `by host:` (`  pi: 12 sessions, 340 chunks`), the forgotten sessions with their identifiers and times, `pruned sessions: N` (the sessions removed by `prune` or retention, always printed, `0` included; they are not in the forgotten list), the forgotten projects, and the cutoff. After the chunk counts come the embedding lines:
 
 ```
 embedding: 4,210 of 4,388 chunks embedded (178 waiting, 3 could not be embedded)
@@ -401,6 +421,8 @@ vectors:   made by local bge-small-en-v1.5      or  none yet  or  made by <other
 last embed run: 2026-11-21 10:44, embedded 60, 118 remaining, stopped by budget
 search:    meaning and words                    or  words only
 ```
+
+After a model change one more line follows: `re-embedding after a model change: D of T chunks`, `waiting for the memories to finish re-embedding`, or, when nothing will rebuild the vectors, `words only after a model change: <reason>; run 'total-recall transcripts embed --rebuild'` (see [The model fingerprint and changing the model](#the-model-fingerprint-and-changing-the-model)).
 
 The embedder state is computed by the same gate the worker uses. While the archive is off, or under Postgres storage, the embedding lines read `embedder:  not applicable (the archive is off)` (or `... (postgres storage)`) and `search:    not available (the archive is off)` (or `... (postgres storage)`); under Postgres status also prints `storage: postgres, where the transcript archive is not supported`. When the archive has no tables yet it prints `on, nothing stored` or `off, nothing stored` after the location line, and nothing more. It exits 1 when the archive cannot be located or read (an invalid `db_path`, an unreadable file), and then it does not claim that nothing is stored.
 
@@ -434,7 +456,57 @@ total-recall transcripts unforget --cutoff
 
 `unforget` needs a terminal and asks first. It removes the exclusion record (or the cutoff) and says whether there was one. **It brings nothing back**: what was forgotten stays deleted, and only later archiving is allowed again. `status` lists the forgotten sessions and projects, which are the identifiers to give `unforget`.
 
+**Pruned sessions.** `prune` and `retention_days` (see [Pruning and retention](#pruning-and-retention)) record each removed session in the same table, marked as pruned, with its prune time (the record cutoff). A pruned session is not excluded as a whole: only its records at or before that time stay out. `forget --session` of a pruned session turns the record into an ordinary forgotten one (forgetting is stronger), and `unforget --session <host>:<id>` removes either kind; after it the next pass, `backfill` or sync reads the session's whole file again (unless retention or another record still keeps it out).
+
 Exit codes of all the `transcripts` commands: 0 done (a declined confirmation also exits 0 and changes nothing), 1 failure, 2 usage error or no terminal.
+
+## Pruning and retention
+
+```bash
+total-recall transcripts prune --older-than <age>
+```
+
+`prune` deletes the sessions whose **last activity** is older than the age, with their chunks, text-index entries and vectors. The age is `<n>d` (days), `<n>w` (weeks), `<n>m` (30 days) or `<n>y` (365 days), `n` a positive whole number of 1 to 4 digits, with nothing else (no space, sign or upper case); anything else is a usage error (`invalid age '<x>'; use <n>d, <n>w, <n>m or <n>y`, exit 2). A session's last activity is its end time, else its start time, else the modification time of its file when it was stored; a session with none of the three is never pruned. A session is older than the age when its last activity is strictly before now minus the age.
+
+The command must be run in a terminal. It prints `would remove N sessions (M chunks) whose last activity is before <iso time>` and how many of them are interactive, asks `This cannot be undone. Continue?` (declining changes nothing), removes them and prints `removed N sessions (M chunks)`. Nothing older: `nothing to prune` (exit 0). Like `forget`, it scrubs the deleted text from the file and the write-ahead log, and when the log cannot be truncated (another process holds the database) it says so and exits 1.
+
+**A pruned session stays out while its file exists.** Each removed session is recorded with the time it was pruned up to (the `<iso time>` above, not the moment you ran the command). Later passes, `backfill` and the sync skip every record of it at or before that time, and a record with no timestamp while such a time exists. A session you resume afterwards comes back with what was written after that time only. `unforget --session <host>:<id>` removes the record, and the whole file is read again (see [Forgetting and unforgetting](#forgetting-and-unforgetting)); `status` counts these records as `pruned sessions`.
+
+**Retention.** `[transcripts] retention_days` (default `0`: keep forever) does the same without asking, set by hand in `config.toml`:
+
+- At the start of each session-start pass, before it reads any file, the sessions whose last activity is older than `retention_days` days are pruned, 50 at a time, for at most 3 seconds per pass (the batch in progress finishes; the rest waits for the next pass). A prune that fails is logged and never fails the pass. A truncating checkpoint runs only when something was removed.
+- The pass, `backfill` and the sync before a transcript tool do not archive a session file last modified before the retention period (`backfill` counts it as `excluded`).
+- A session still being written whose last archived activity is before the period is pruned up to the start of the period, so what was written since is kept and archived by the next pass.
+
+Retention counts a session's **last activity**, not each message's age: a session you keep using is kept whole, its oldest exchanges included, and a session is removed whole once its last activity is older than the period. The setting is read at the start of each pass. `0` (or no setting) prunes nothing and skips no file.
+
+## Repairing the archive: rescan and reproject
+
+Neither command asks or needs a terminal: they change stored text and keys in place and remove nothing. Both always end with the truncating checkpoint, so the old text does not stay in the write-ahead log; when it cannot run (another process holds the database, even one only reading), the command says so and exits 1. This happens even when the run changed nothing, so a repeated `rescan` can exit 1 while another process reads the archive. Run it again when the other process is idle.
+
+```bash
+total-recall transcripts rescan
+```
+
+`rescan` applies the current redaction to the stored chunk text and the session titles, so text archived under an older detector set loses a secret that set missed, also when the host's file is gone. It works on the chunks whose redaction version is below the current one (each chunk records the version it was redacted with) and redacts only the pieces ingestion redacted (your text, the assistant's text, a stub's tool name and detail, an error text, a summary), never the structure around them (the header line, the role labels, a stub's brackets), so a tool named `read_secret` is not taken for a secret. Every title is checked each time. A changed chunk is re-indexed with its old text scrubbed and its vector is dropped, so it is embedded again in the background. Output: `rescanned N chunks (M changed), K titles changed`, then `M chunks will be embedded again in the background` when M > 0, and `N chunks could not be read and were left as they are` for chunks without a header line. A second run rescans no chunk and still checks the titles. Every chunk stored by this release already carries the current version, so `rescan` re-scans chunks only after a later release adds or changes a detector; titles are checked every time.
+
+Limits of rescan:
+
+- A secret an earlier pass cut through, by the title limit (120), a stub (160), an error text (500), the 300-character repeat of your text at the start of a continuation part, or by splitting between the parts of one exchange, is not recognisable afterwards, so a later detector cannot find it.
+- A detector set that gets weaker is not undone: a rescan only ever removes text.
+- An error text that holds a `]` at the end of a paragraph, followed by a paragraph that looks like structure (`[x]` alone, or `User: ...`), is read as two pieces; and an error text whose closing `]` was cut off runs, as one piece, to the end of the chunk part. Both only redact more, never less: every byte still passes through redaction.
+
+```bash
+total-recall transcripts reproject
+```
+
+`reproject` recomputes each archived session's project key from its stored working directory, as ingestion does now, after a change of the key rule (a release that derives keys differently) or of a repository (an `origin` remote added or changed). Output: `reprojected N sessions (M moved, L left), K chunks will be embedded again in the background, E exclusions added`.
+
+- **Exclusions first.** For each forgotten project, each of its stored directories is derived again; a key read from a repository's `origin` that names the same repository as the forgotten key under a changed spelling (letters and digits compared per path segment, case and a trailing `.git` ignored; one key may be the trailing part of the other only when both have at least two segments) is added to the exclusion (`E exclusions added`). Nothing is removed from an exclusion, and the key of whatever other repository now sits in a forgotten directory is never added (the directory itself still keeps that location out).
+- **Then the moves.** A session whose new key, or whose working directory, falls under a forgotten project is left unmoved and counted (`N sessions belong to a forgotten project and were left; forget them with 'transcripts forget --session'`). Otherwise, when the key, its source or the repository directory changed, the session is moved: its vectors' project follows at once, and the header line of each of its chunks is rewritten to say the new key, so those chunks are embedded again in the background (found by their words at once, by meaning once embedded). A key read from a repository's `origin` is never replaced by a folder name.
+- **Skipped.** A session whose host the archive no longer knows, whose derivation fails, or whose new key would hold a line break is left alone and counted (`N sessions were skipped (unknown host or a failed derivation)`); a chunk whose header line does not parse is left as it is and counted (`N chunks could not be read and were left as they are`).
+
+`reproject` archives nothing; a forgotten project stays out both before and after it, because every ingestion path matches a project exclusion by key or by the working directory lying under a stored directory. **Limit:** a forgotten project whose stored directories no longer exist, and whose sessions had no acceptable repository directory, is excluded by key only, so after a key-rule change a clone of it elsewhere can be archived again, until `reproject` adds the new spelling, and not even then when the new spelling does not name the same repository by the rule above.
 
 ## The `[transcripts]` settings
 
@@ -442,7 +514,7 @@ Exit codes of all the `transcripts` commands: 0 done (a declined confirmation al
 [transcripts]
 enabled = false               # the archive is off unless you turn it on
 db_path = ""                  # empty: the main database; else an absolute path or one starting with ~/
-retention_days = 0            # 0 keeps archived text forever
+retention_days = 0            # 0 keeps archived text forever; N prunes sessions whose last activity is older than N days
 allow_remote_embedding = false  # true lets a remote embedding provider embed archive text and queries (set by hand)
 ```
 
@@ -450,7 +522,7 @@ allow_remote_embedding = false  # true lets a remote embedding provider embed ar
 |---|---|---|
 | `enabled` | `false` | Turns the archive on. |
 | `db_path` | `""` | Where the archive lives. Empty keeps it in the main database. Otherwise a separate SQLite file, written as an absolute path or one starting with `~/` (the rules of `TOTAL_RECALL_DB_PATH`). A value that is not valid makes the archive unavailable, and `status` says why; `enable` refuses it. |
-| `retention_days` | `0` | Reserved for a later release; **has no effect yet**. |
+| `retention_days` | `0` | `0` keeps archived text forever. A positive number of days prunes, at each session start, the sessions whose last activity is older than that, without asking, and keeps session files last modified before then from being archived. See [Pruning and retention](#pruning-and-retention). |
 | `allow_remote_embedding` | `false` | Lets a remote embedding provider (`[embedding] provider = "openai"` or `"bedrock"`) receive archive text and search queries. Off: the archive is embedded and searched by the local model only, and with a remote provider configured it is searched by words only. It only matters if you configured a remote embedder. See [The remote embedding rule](#the-remote-embedding-rule). |
 
 **Changing the settings.** The `transcripts` settings are changed by editing `config.toml` by hand, or by the `transcripts` commands above (`enable` and `disable` write `enabled`). `config_set`, the web UI and `total-recall config set` refuse every `transcripts.*` key, so an assistant that read a planted memory cannot turn the archive on, move it or let a remote service embed it.

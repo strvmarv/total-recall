@@ -80,8 +80,13 @@ public sealed class TranscriptRemoteEmbeddingTests : IDisposable
             (e as IEmbedderReadiness)?.CheckReady() ?? new EmbedderReadiness(true, null), null);
     }
 
-    /// <summary>One pass over the archive with no adapters (the chunks are seeded), the embedder handed out by the inspection.</summary>
-    private async Task<(ArchivePassResult Result, int Inspections)> RunPass(IEmbedder embedder, string provider, bool allowRemote)
+    /// <summary>
+    /// One pass over the archive with no adapters (the chunks are seeded), the embedder handed out by the inspection.
+    /// <paramref name="memoriesMigrated"/> and <paramref name="configCurrent"/> feed the rebuild decision (null: no rebuild).
+    /// </summary>
+    private async Task<(ArchivePassResult Result, int Inspections)> RunPass(
+        IEmbedder embedder, string provider, bool allowRemote,
+        Func<ArchiveFingerprint, bool>? memoriesMigrated = null, Func<bool>? configCurrent = null)
     {
         var inspections = 0;
         var pass = new ArchivePass(
@@ -89,7 +94,10 @@ public sealed class TranscriptRemoteEmbeddingTests : IDisposable
                 Settings(allowRemote), Location, "sqlite", Embedding(provider),
                 (_, _) => { Interlocked.Increment(ref inspections); return Inspected(embedder); },
                 () => false,
-                () => Array.Empty<ITranscriptAdapter>()),
+                () => Array.Empty<ITranscriptAdapter>(),
+                OnModelChange.Auto,
+                memoriesMigrated,
+                configCurrent),
             () => true,
             new ArchivePassOptions(EmbedBudget: new EmbedBudget(null, null), MinInterval: TimeSpan.Zero));
         _passes.Add(pass);
@@ -305,6 +313,98 @@ public sealed class TranscriptRemoteEmbeddingTests : IDisposable
         var search = Search(modelB, "local", allowRemote: false);
         Assert.True(search.MeaningOn);
         Assert.All(search.Results, h => Assert.Contains("meaning", h.Via));
+    }
+
+    // ---- the remote rule after a model change (sub-spec section 6, "The remote rule") ----------------------------
+
+    private long Markers => _db.Scalar("SELECT count(*) FROM tx_state WHERE key IN ('reembed.target', 'reembed.maxid')");
+    private string? VectorRowIds => _db.Text("SELECT group_concat(rowid) FROM (SELECT rowid FROM tx_chunk_vec ORDER BY rowid)");
+
+    /// <summary>The seeded chunks embedded by a local model through a pass; returns its stamp.</summary>
+    private async Task<ArchiveFingerprint> EmbeddedLocally()
+    {
+        Seed();
+        var (first, _) = await RunPass(new ScriptedEmbedder(), "local", allowRemote: false);
+        Assert.Equal(3, first.Embed!.Embedded);
+        var stamp = _db.Store.ReadEmbedFingerprint();
+        Assert.Equal(new ArchiveFingerprint("local", "bge-small-en-v1.5", "rev1", 384), stamp);
+        return stamp!;
+    }
+
+    [Fact]
+    public async Task RemoteWithoutOptIn_PassAndSync_ZeroCalls_NoReset()
+    {
+        var stamp = await EmbeddedLocally();
+        var vectors = VectorRowIds;
+        var remote = new RecordingEmbedder("openai", 384);
+
+        // The pass: the memories follow the remote provider and the configuration is current, so only the remote rule
+        // stands between the archive and a rebuild.
+        var (result, inspections) = await RunPass(remote, "openai", allowRemote: false,
+            memoriesMigrated: _ => true, configCurrent: () => true);
+
+        Assert.Equal(0, inspections);
+        Assert.Equal(EmbedState.RemoteNotAllowed, result.Embed!.State.State);
+        Assert.Equal(EmbedStopReason.Gate, result.Embed.StoppedBy);
+
+        // The sync-on-read of a current session with an embed plan (as transcript_search runs it).
+        using var home = new ClaudeFixtureHome();
+        var data = Path.Combine(home.Root, "data");
+        Directory.CreateDirectory(Path.Combine(data, "live"));
+        var current = ReadFixtureHome.Place(home, Path.Combine(home.Root, "work", "remote"), "remote-current",
+            ReadFixtureHome.Dialogue(2, n => $"Question {n} {Marker}", n => $"Answer {n} about the deploy."));
+        const int hostPid = 4343;
+        var marker = new System.Text.Json.Nodes.JsonObject
+        {
+            ["v"] = 1,
+            ["host"] = "claude-code",
+            ["host_pid"] = hostPid,
+            ["session_id"] = current.Id,
+            ["transcript_path"] = current.Path,
+            ["cwd"] = current.Cwd,
+            ["at"] = DateTimeOffset.UtcNow.UtcDateTime.ToString(
+                "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+        };
+        File.WriteAllText(Path.Combine(data, "live", "claude-code-4343.json"), marker.ToJsonString());
+        var service = new TranscriptSyncService(
+            () => new SyncContext(Location, Settings(allowRemote: false)),
+            new TranscriptSyncOptions(
+                Ancestors: () => new[] { hostPid },
+                DataDir: data,
+                ProcessStart: _ => null,
+                Adapters: () => new ITranscriptAdapter[] { new ClaudeCodeAdapter(home.ProjectsDir) }));
+        var plan = new SyncEmbedPlan(remote, Settings(allowRemote: false), "sqlite", Embedding("openai"), () => false);
+
+        var sync = service.SyncCurrent(plan, CancellationToken.None);
+
+        Assert.Equal(CurrentKind.Marker, sync.Current.Kind);
+        Assert.True(_db.Store.HasWaitingEmbedWork("claude-code", current.Id)); // ingested, and its chunks wait
+        Assert.Empty(remote.Calls);
+        Assert.Equal(vectors, VectorRowIds);
+        Assert.Equal(stamp, _db.Store.ReadEmbedFingerprint());
+        Assert.Equal(0, Markers);
+    }
+
+    [Fact]
+    public async Task RemoteWithOptIn_PassRebuildsThroughProvider()
+    {
+        await EmbeddedLocally();
+        var counts = _db.Store.CountEmbedding();
+        var remote = new RecordingEmbedder("openai", 384);
+
+        var (result, _) = await RunPass(remote, "openai", allowRemote: true,
+            memoriesMigrated: _ => true, configCurrent: () => true);
+
+        Assert.Equal(EmbedStopReason.Done, result.Embed!.StoppedBy);
+        Assert.Equal(3, result.Embed.Embedded);
+        Assert.Equal(EmbedProbe.Text, remote.Calls[0]);
+        Assert.Equal(3, remote.Calls.Count - 1);
+        Assert.All(remote.Calls.Skip(1), c => Assert.Contains(Marker, c));
+        Assert.Equal(3, Embedded);
+        Assert.Equal(3, Vectors);
+        Assert.Equal(new ArchiveFingerprint("openai", "recording-model", "1", 384), _db.Store.ReadEmbedFingerprint());
+        Assert.Equal(0, Markers);
+        Assert.Equal(3, counts.Total);
     }
 
     // ---- readiness -----------------------------------------------------------------------------------------------

@@ -80,6 +80,54 @@ internal static class ProjectIdentityRule
         return new ProjectIdentity(key, key.Contains('/') ? SourceRemote : SourcePath, root, cwd);
     }
 
+    /// <summary>
+    /// Whether two project keys name the same repository under a normalisation the key rule may have changed (retention
+    /// spec section 5, step 0): each key is split at <c>/</c>; per segment lower-cased, a trailing <c>.git</c> removed and
+    /// every character that is not a letter or a digit removed; empty segments dropped. Equal lists match; one list being
+    /// the whole trailing part of the other matches only when both have at least two segments, so a one-segment folder
+    /// name never matches a remote key (plan contradiction 10). An empty list matches nothing.
+    /// </summary>
+    internal static bool SameRepository(string a, string b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        var x = Normalised(a);
+        var y = Normalised(b);
+        if (x.Count == 0 || y.Count == 0) return false;
+        if (x.Count == y.Count) return Tail(x, y);
+        if (x.Count < 2 || y.Count < 2) return false;
+        return x.Count < y.Count ? Tail(x, y) : Tail(y, x);
+
+        // The shorter list equals the end of the longer one.
+        static bool Tail(List<string> shorter, List<string> longer)
+        {
+            var offset = longer.Count - shorter.Count;
+            for (var i = 0; i < shorter.Count; i++)
+            {
+                if (!string.Equals(shorter[i], longer[offset + i], StringComparison.Ordinal)) return false;
+            }
+            return true;
+        }
+    }
+
+    private static List<string> Normalised(string key)
+    {
+        var list = new List<string>();
+        foreach (var raw in key.Split('/'))
+        {
+            var segment = raw.ToLowerInvariant();
+            if (segment.EndsWith(".git", StringComparison.Ordinal))
+                segment = segment[..^4];
+            var kept = new System.Text.StringBuilder(segment.Length);
+            foreach (var c in segment)
+            {
+                if (char.IsLetterOrDigit(c)) kept.Append(c);
+            }
+            if (kept.Length > 0) list.Add(kept.ToString());
+        }
+        return list;
+    }
+
     /// <summary>The part of <paramref name="cwd"/> before a <c>/.claude/worktrees/&lt;name&gt;</c> or <c>/.zoid/worktrees/&lt;name&gt;</c> segment, else the cwd.</summary>
     private static string CutBackWorktree(string cwd)
     {

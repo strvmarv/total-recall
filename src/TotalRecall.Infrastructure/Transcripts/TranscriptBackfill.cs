@@ -44,13 +44,16 @@ public sealed class TranscriptBackfill
     private readonly TranscriptIngester _ingester;
 
     /// <param name="userHome">The user's home directory; null means the UserProfile folder, resolved here ("" when that is empty).</param>
-    public TranscriptBackfill(ITranscriptStore store, ITranscriptAdapter adapter, ProjectResolver? resolver = null, string? userHome = null)
+    /// <param name="retentionFloor">The retention floor handed to the ingester (null: retention is off).</param>
+    public TranscriptBackfill(
+        ITranscriptStore store, ITranscriptAdapter adapter, ProjectResolver? resolver = null, string? userHome = null,
+        DateTimeOffset? retentionFloor = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(adapter);
         _adapter = adapter;
         var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? string.Empty;
-        _ingester = new TranscriptIngester(store, adapter, resolver ?? new ProjectResolver(), home);
+        _ingester = new TranscriptIngester(store, adapter, resolver ?? new ProjectResolver(), home, retentionFloor);
     }
 
     public BackfillSummary Run(CancellationToken ct, Action<BackfillProgress>? progress = null)

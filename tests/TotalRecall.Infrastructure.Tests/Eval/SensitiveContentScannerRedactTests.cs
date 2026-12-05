@@ -511,4 +511,137 @@ public sealed class SensitiveContentScannerRedactTests
     {
         Assert.Equal(1, SensitiveContentScanner.RedactionVersion);
     }
+
+    // ---- idempotence: a marker it wrote is left alone (retention spec section 4) ----
+
+    [Theory]
+    [InlineData("GITHUB_TOKEN=[redacted:token]")]
+    [InlineData("Authorization: Bearer [redacted:bearer]")]
+    [InlineData("Authorization: [redacted:bearer]")]
+    [InlineData("\"Authorization\": \"[redacted:bearer]\"")]
+    [InlineData("bearer [redacted:bearer]")]
+    [InlineData("x-api-key: [redacted:bearer]")]
+    [InlineData("https://[redacted:url-credentials]@host")]
+    [InlineData("https://deploy:[redacted:url-credentials]@host/repo.git")]
+    [InlineData("password = \"[redacted:secret-assignment]\"")]
+    [InlineData("API_KEY=[redacted:secret-assignment], next")]
+    [InlineData("--token [redacted:token]")]
+    [InlineData("export AWS_ID=[redacted:token] && ls")]
+    [InlineData("[redacted:token]: the value it had")]
+    [InlineData("[redacted:token]=x and [redacted:token] = y")]
+    [InlineData("key=[redacted:unprocessable]")]
+    public void Redact_Idempotent_OnMarkers(string text)
+    {
+        var result = SensitiveContentScanner.Redact(text);
+
+        Assert.Equal(text, result.Text);
+        Assert.Equal(0, result.Count);
+    }
+
+    [Fact]
+    public void Redact_Twice_EqualsOnce_OverCorpus()
+    {
+        var texts = new System.Collections.Generic.List<string>();
+        using (var claude = new ClaudeFixtureHome())
+        {
+            foreach (var file in System.IO.Directory.GetFiles(ClaudeFixtureHome.FixturesDir, "*.jsonl"))
+            {
+                var name = System.IO.Path.GetFileNameWithoutExtension(file);
+                AddLines(texts, claude.Render(name, "/work/" + name, "id-" + name));
+            }
+        }
+
+        using (var pi = new PiFixtureHome())
+        {
+            foreach (var file in System.IO.Directory.GetFiles(PiFixtureHome.FixturesDir, "*.jsonl"))
+            {
+                var name = System.IO.Path.GetFileNameWithoutExtension(file);
+                AddLines(texts, pi.Render(name, "/work/" + name, "id-" + name, "/sessions/parent.jsonl"));
+            }
+        }
+
+        Assert.True(texts.Count > 100, "the corpus is too small: " + texts.Count);
+        var redactedSomething = 0;
+        foreach (var text in texts)
+        {
+            var once = SensitiveContentScanner.Redact(text);
+            if (once.Count > 0) redactedSomething++;
+            var twice = SensitiveContentScanner.Redact(once.Text);
+            Assert.Equal(once.Text, twice.Text);
+            Assert.Equal(0, twice.Count);
+        }
+
+        Assert.True(redactedSomething > 5, "the corpus held too few secrets: " + redactedSomething);
+    }
+
+    // Every rendered line, and every string value inside it (the texts ingestion actually redacts).
+    private static void AddLines(System.Collections.Generic.List<string> texts, byte[] rendered)
+    {
+        foreach (var line in Encoding.UTF8.GetString(rendered).Split('\n'))
+        {
+            if (line.Length == 0) continue;
+            texts.Add(line);
+            using var doc = System.Text.Json.JsonDocument.Parse(line);
+            AddStrings(texts, doc.RootElement);
+        }
+    }
+
+    private static void AddStrings(System.Collections.Generic.List<string> texts, System.Text.Json.JsonElement e)
+    {
+        switch (e.ValueKind)
+        {
+            case System.Text.Json.JsonValueKind.String:
+                texts.Add(e.GetString()!);
+                break;
+            case System.Text.Json.JsonValueKind.Object:
+                foreach (var p in e.EnumerateObject()) AddStrings(texts, p.Value);
+                break;
+            case System.Text.Json.JsonValueKind.Array:
+                foreach (var item in e.EnumerateArray()) AddStrings(texts, item);
+                break;
+        }
+    }
+
+    [Theory]
+    [InlineData("token=[redacted:token]x1234567890abcdef")]
+    [InlineData("password = \"[redacted:secret-assignment] and more\"")]
+    [InlineData("Authorization: Bearer [redacted:bearer]abcdefgh12345678")]
+    [InlineData("API_KEY=[redacted:nonsense]")]
+    public void Redact_MarkerLookAlike_WithMoreText_StillRedacted(string text)
+    {
+        var result = SensitiveContentScanner.Redact(text);
+
+        Assert.NotEqual(text, result.Text);
+        Assert.True(result.Count > 0);
+    }
+
+    [Fact]
+    public void Redact_UrlWithMarkerUserAndRealPassword_PasswordRedacted()
+    {
+        // A fixed value, not the seeded generator: a random-derived value used as a password trips the insecure-randomness query.
+        const string password = "Qx7zLm2VpR9tKw4N";
+        var result = SensitiveContentScanner.Redact("https://[redacted:token]:" + password + "@host");
+
+        Assert.Equal("https://[redacted:token]:" + UrlCredentials + "@host", result.Text);
+    }
+
+    [Fact]
+    public void Redact_ManyMarkers_StaysLinearAndCorrect()
+    {
+        // 20,000 markers, each followed by an assignment-shaped name: every lookup must find its marker quickly.
+        var sb = new System.Text.StringBuilder();
+        for (var i = 0; i < 20_000; i++) sb.Append("[redacted:token]: ok ");
+        sb.Append("password=").Append("Qx7zLm2VpR9tKw4N");
+        var text = sb.ToString();
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = SensitiveContentScanner.Redact(text);
+        watch.Stop();
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+        Assert.Equal(1, result.Count);
+        Assert.StartsWith("[redacted:token]: ok [redacted:token]: ok ", result.Text);
+        Assert.DoesNotContain("Qx7zLm2VpR9tKw4N", result.Text);
+        Assert.Equal(result.Text, SensitiveContentScanner.Redact(result.Text).Text);
+    }
 }

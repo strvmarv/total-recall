@@ -283,6 +283,27 @@ public sealed class BackfillCommandTests : IDisposable
     }
 
     [Fact]
+    public void Backfill_RetentionDays_OldFileSkipped_CountedExcluded()
+    {
+        _h.WriteConfig("[transcripts]\nenabled = true\nretention_days = 30\n");
+        _h.CreateArchive();
+        var old = _home.Place("decision", Cwd, "old-file");
+        var recent = _home.Place("compaction", Cwd, "recent-file");
+        var now = _h.Time.GetUtcNow();
+        _home.SetMtime(old, now.AddDays(-31));
+        _home.SetMtime(recent, now.AddDays(-1));
+
+        var code = Backfill();
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        Assert.Contains("backfill claude-code: 2 sessions seen", output);
+        Assert.Contains("  new 1, updated 0, unchanged 0, excluded 1, empty 0, skipped 0, changed 0, retry 0, failed 0", output);
+        Assert.Equal(0, _h.Scalar("SELECT count(*) FROM tx_session WHERE host_session_id = 'old-file'"));
+        Assert.Equal(1, _h.Scalar("SELECT count(*) FROM tx_session WHERE host_session_id = 'recent-file'"));
+    }
+
+    [Fact]
     public void SecondRun_AllUnchanged()
     {
         EnableArchive();
@@ -301,19 +322,21 @@ public sealed class BackfillCommandTests : IDisposable
     }
 
     [Fact]
-    public void Version1Archive_IsMigratedTo3()
+    public void Version1Archive_IsMigratedTo4()
     {
         EnableArchive();
         _home.Place("decision", Cwd);
         Assert.Equal(0, Backfill());
-        Assert.Equal(3, _h.Scalar("SELECT MAX(version) FROM tx_schema_version"));
+        Assert.Equal(4, _h.Scalar("SELECT MAX(version) FROM tx_schema_version"));
 
         // TranscriptMigrationRunner is internal to Infrastructure, so an old archive is rebuilt by undoing
-        // migrations 3 and 2 by hand (migration 3 first).
+        // migrations 4, 3 and 2 by hand (newest first).
         using (var conn = _h.Connect())
         {
             foreach (var sql in new[]
                      {
+                         "ALTER TABLE tx_forgotten DROP COLUMN pruned",
+                         "DELETE FROM tx_schema_version WHERE version = 4",
                          "DROP TRIGGER tx_chunk_vec_ad",
                          "DROP TRIGGER tx_chunk_vec_au",
                          "DROP TRIGGER tx_session_vec_ku",
@@ -344,9 +367,9 @@ public sealed class BackfillCommandTests : IDisposable
         var code = Backfill();
 
         Assert.Equal(0, code);
-        Assert.Equal(3, _h.Scalar("SELECT MAX(version) FROM tx_schema_version"));
+        Assert.Equal(4, _h.Scalar("SELECT MAX(version) FROM tx_schema_version"));
         Assert.Equal(0, Status());
-        Assert.Contains("schema version: 3", _h.Out.ToString());
+        Assert.Contains("schema version: 4", _h.Out.ToString());
     }
 
     [Fact]

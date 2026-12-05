@@ -59,8 +59,15 @@ internal sealed class TranscriptIngester
     private readonly ITranscriptAdapter _adapter;
     private readonly ProjectResolver _resolver;
     private readonly string _userHome;
+    private readonly DateTimeOffset? _retentionFloor;
 
-    public TranscriptIngester(ITranscriptStore store, ITranscriptAdapter adapter, ProjectResolver resolver, string userHome)
+    /// <param name="retentionFloor">
+    /// The retention floor (<see cref="TranscriptRetention.Floor"/>): a source last modified before it is excluded
+    /// without being opened. Null: retention is off.
+    /// </param>
+    public TranscriptIngester(
+        ITranscriptStore store, ITranscriptAdapter adapter, ProjectResolver resolver, string userHome,
+        DateTimeOffset? retentionFloor = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(adapter);
@@ -70,6 +77,7 @@ internal sealed class TranscriptIngester
         _adapter = adapter;
         _resolver = resolver;
         _userHome = userHome;
+        _retentionFloor = retentionFloor;
     }
 
     /// <summary>The stored <c>source_path</c> of a session, or null (how the backfill breaks duplicate-id ties).</summary>
@@ -92,6 +100,10 @@ internal sealed class TranscriptIngester
         if (_store.IsExcluded(_adapter.Host, source.HostSessionId, null, null))
             return SessionIngestResult.Of(SessionIngestStatus.Excluded);
 
+        // Retention: a file last written before the floor is not opened (its head is not read).
+        if (_retentionFloor is { } floor && source.MtimeMs < floor.ToUnixTimeMilliseconds())
+            return SessionIngestResult.Of(SessionIngestStatus.Excluded);
+
         // Steps 2 to 6; a Stale or Conflict write is redone once from step 2, a second one is left for the next run.
         // Inside each pass, a resumed read that finds no unit or a changed kind is redone once from the start (the
         // earlier units' headers carry the kind), so one call reads the file at most four times: two passes of at most
@@ -111,8 +123,9 @@ internal sealed class TranscriptIngester
         var host = _adapter.Host;
         var id = source.HostSessionId;
 
-        // Step 2: the cutoff first (it takes part in the unchanged check), then the stored state.
-        var cutoff = _store.IngestNotBefore();
+        // Step 2: the cutoff first (it takes part in the unchanged check), then the stored state. The effective cutoff
+        // is the later of the global one and a pruned session's record cutoff.
+        var cutoff = Effective(_store.IngestNotBefore(), _store.SessionCutoff(host, id));
         var cutoffRaw = cutoff?.Raw;
         var state = _store.GetIngestState(host, id);
         if (state is not null
@@ -225,6 +238,23 @@ internal sealed class TranscriptIngester
                 state, firstUnit, chunks);
             return Apply(ingest, null, stats);
         }
+    }
+
+    /// <summary>
+    /// The effective cutoff (sub-spec section 2): the later by time of the global cutoff and a pruned session's record
+    /// cutoff text, or null when there is neither. A session text that does not parse counts as
+    /// <see cref="DateTimeOffset.MinValue"/> and keeps its text (as <see cref="ITranscriptStore.IngestNotBefore"/> does);
+    /// a tie keeps the global.
+    /// </summary>
+    internal static IngestCutoff? Effective(IngestCutoff? global, string? sessionRaw)
+    {
+        if (sessionRaw is null)
+            return global;
+        var session = new IngestCutoff(
+            TranscriptTime.TryParse(sessionRaw, out var at) ? at : DateTimeOffset.MinValue, sessionRaw);
+        if (global is null)
+            return session;
+        return session.At > global.At ? session : global;
     }
 
     /// <summary>

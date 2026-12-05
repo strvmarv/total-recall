@@ -89,7 +89,7 @@ On `session_start`, total-recall scans known memory locations for Claude Code, C
 
 All data is yours. Most memories age out automatically (decay moves unused entries to colder tiers over time), but entries you mark **sticky** (via `memory_pin`) are exempt from decay and compaction — they persist indefinitely until you explicitly unpin (`memory_unpin`) or delete them.
 
-The opt-in transcript archive has no retention period (`retention_days` has no effect yet): what the archive stored (text and vectors) stays until you delete it, and nothing the host deletes later, such as a session file Claude Code removes, is removed from the archive.
+The opt-in transcript archive has no retention period by default (`retention_days = 0`): what the archive stored (text and vectors) stays until you delete it, and nothing the host deletes later, such as a session file Claude Code removes, is removed from the archive. Set `[transcripts] retention_days` to a number of days by hand in `config.toml` and each session start removes the archived sessions whose last activity is older than that (a session you keep using is kept whole) and skips older session files; `total-recall transcripts prune --older-than <age>` does the same once, after asking. A pruned session's older records are not archived again while its file exists. Deleted text is scrubbed from the archive file and its write-ahead log as `forget` does. See [Pruning and retention](docs/transcripts.md#pruning-and-retention).
 
 To delete everything:
 
