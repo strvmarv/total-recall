@@ -55,7 +55,7 @@ public sealed class TranscriptSchemaV4Tests
             new[] { "pruned|INTEGER|1|0" },
             Rows(conn, "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('tx_forgotten') WHERE name = 'pruned'"));
         Assert.Equal(new[] { "session|0", "project|0" }, Rows(conn, "SELECT kind, pruned FROM tx_forgotten ORDER BY id"));
-        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(5, TranscriptMigrationRunner.CurrentVersion(conn));
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public sealed class TranscriptSchemaV4Tests
             using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(path, pooling: false))
             {
                 TranscriptMigrationRunner.Run(conn);
-                Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
+                Assert.Equal(5, TranscriptMigrationRunner.CurrentVersion(conn));
             }
             var after = ArchiveSnapshot.Read(path, includeIds: true);
 
@@ -109,17 +109,17 @@ public sealed class TranscriptSchemaV4Tests
         TranscriptMigrationRunner.Run(conn);
         TranscriptMigrationRunner.Run(conn);
 
-        Assert.Equal(new[] { "1|1", "2|1", "3|1", "4|1" },
+        Assert.Equal(new[] { "1|1", "2|1", "3|1", "4|1", "5|1" },
             Rows(conn, "SELECT version, count(*) FROM tx_schema_version GROUP BY version ORDER BY version"));
         Assert.Equal(1, Scalar(conn, "SELECT count(*) FROM pragma_table_info('tx_forgotten') WHERE name = 'pruned'"));
     }
 
     [Fact]
-    public void NewerArchive_Version5_LeftAlone()
+    public void NewerArchive_Version6_LeftAlone()
     {
         using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(":memory:");
         TranscriptMigrationRunner.Run(conn);
-        Exec(conn, "INSERT INTO tx_schema_version (version, applied_at) VALUES (5, 1)");
+        Exec(conn, "INSERT INTO tx_schema_version (version, applied_at) VALUES (6, 1)");
         var before = Rows(conn, "SELECT type || ':' || name || ':' || COALESCE(sql, '') FROM sqlite_master ORDER BY type, name");
         var versions = Rows(conn, "SELECT version, applied_at FROM tx_schema_version ORDER BY version");
 
@@ -127,6 +127,6 @@ public sealed class TranscriptSchemaV4Tests
 
         Assert.Equal(before, Rows(conn, "SELECT type || ':' || name || ':' || COALESCE(sql, '') FROM sqlite_master ORDER BY type, name"));
         Assert.Equal(versions, Rows(conn, "SELECT version, applied_at FROM tx_schema_version ORDER BY version"));
-        Assert.Equal(5, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(6, TranscriptMigrationRunner.CurrentVersion(conn));
     }
 }

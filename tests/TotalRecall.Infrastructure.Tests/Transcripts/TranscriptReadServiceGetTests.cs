@@ -733,6 +733,11 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public IngestCutoff? IngestNotBefore() => throw new NotSupportedException();
         public IngestOutcome ApplyIngest(SessionIngest ingest) => throw new NotSupportedException();
         public bool IsBeforeCutoff(DateTimeOffset timestamp) => throw new NotSupportedException();
+        public SkippedRecord? SkippedAutomated(string host, string hostSessionId) => throw new NotSupportedException();
+        public SkipWriteOutcome RecordSkippedAutomated(
+            string host, string hostSessionId, string? projectKey, string? cwd, long size, long mtime, string? builtUnderCutoff) =>
+            throw new NotSupportedException();
+        public int CountSkippedAutomated() => throw new NotSupportedException();
         public IReadOnlyList<EmbedChunk> NextEmbedWork(
             int limit, IReadOnlyCollection<long> exclude, (string Host, string HostSessionId)? preferSession = null) =>
             throw new NotSupportedException();

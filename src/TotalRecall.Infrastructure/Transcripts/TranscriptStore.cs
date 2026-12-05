@@ -416,6 +416,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
             removed = CountSessionCore(tx, host, hostSessionId);
             Exec(tx, $"DELETE FROM tx_chunk WHERE session_id IN ({SessionIds})", ("$h", host), ("$s", hostSessionId));
             Exec(tx, "DELETE FROM tx_session WHERE host = $h AND host_session_id = $s", ("$h", host), ("$s", hostSessionId));
+            Exec(tx, "DELETE FROM tx_skipped WHERE host = $h AND host_session_id = $s", ("$h", host), ("$s", hostSessionId));
             Exec(tx,
                 "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at) " +
                 "VALUES ('session', $h, $s, NULL, NULL, $at) " +
@@ -469,6 +470,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
             Exec(tx, $"DELETE FROM tx_chunk WHERE session_id IN ({ProjectIds})", ("$k", projectKey));
             Exec(tx, "DELETE FROM tx_session WHERE project_key = $k", ("$k", projectKey));
+            // A skipped record holds no project key, so every record goes: a file is read once more and found excluded.
+            Exec(tx, "DELETE FROM tx_skipped");
             Exec(tx,
                 "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at) " +
                 "VALUES ('project', NULL, NULL, $k, $r, $at) " +
@@ -487,6 +490,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
             removed = CountAllCore(tx);
             Exec(tx, "DELETE FROM tx_chunk");
             Exec(tx, "DELETE FROM tx_session");
+            Exec(tx, "DELETE FROM tx_skipped");
 
             var cutoff = now.ToUniversalTime();
             if (TranscriptTime.TryParse(ReadCutoffText(tx), out var existing) && existing > cutoff)
@@ -990,6 +994,9 @@ public sealed partial class TranscriptStore : ITranscriptStore
                 added++;
             }
         }
+        // A new exclusion may cover a skipped session (the records hold no project key): clear them all.
+        if (added > 0)
+            Exec(tx, "DELETE FROM tx_skipped");
         tx.Commit();
         return added;
     }
@@ -1010,7 +1017,13 @@ public sealed partial class TranscriptStore : ITranscriptStore
     public bool UnforgetProject(string projectKey)
     {
         ArgumentNullException.ThrowIfNull(projectKey);
-        return Exec(null, "DELETE FROM tx_forgotten WHERE kind = 'project' AND project_key = $k", ("$k", projectKey)) > 0;
+        using var tx = _conn.BeginTransaction(deferred: false);
+        var removed = Exec(tx, "DELETE FROM tx_forgotten WHERE kind = 'project' AND project_key = $k", ("$k", projectKey)) > 0;
+        // Every skipped record goes (they hold no project key), so the next pass decides each file again. The return
+        // value counts the exclusion record only.
+        Exec(tx, "DELETE FROM tx_skipped");
+        tx.Commit();
+        return removed;
     }
 
     public bool ClearCutoff() =>
@@ -1179,6 +1192,11 @@ public sealed partial class TranscriptStore : ITranscriptStore
             ("$mtime", ingest.SourceMtime), ("$fp", Db(ingest.SourceFingerprint)), ("$offset", ingest.IngestedOffset),
             ("$count", ingest.ExchangeCount), ("$turns", ingest.SettledUserTurns), ("$cutoff", Db(ingest.BuiltUnderCutoff)));
 
+        // A stored session is never a skipped one: its skipped record (an automated session that turned interactive, or
+        // one stored under automated = "keep") goes in the same transaction.
+        Exec(tx, "DELETE FROM tx_skipped WHERE host = $h AND host_session_id = $s",
+            ("$h", ingest.Host), ("$s", ingest.HostSessionId));
+
         long sessionId;
         using (var cmd = Command(tx, "SELECT id FROM tx_session WHERE host = $h AND host_session_id = $s",
                    ("$h", ingest.Host), ("$s", ingest.HostSessionId)))
@@ -1264,6 +1282,49 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
     public bool IsBeforeCutoff(DateTimeOffset timestamp) =>
         TranscriptTime.TryParse(ReadCutoffText(null), out var cutoff) && timestamp < cutoff;
+
+    // ------------------------------------------------------------------
+    // Skipped automated sessions
+    // ------------------------------------------------------------------
+
+    public SkippedRecord? SkippedAutomated(string host, string hostSessionId)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(hostSessionId);
+        using var cmd = Command(null,
+            "SELECT source_size, source_mtime, built_under_cutoff FROM tx_skipped WHERE host = $h AND host_session_id = $s",
+            ("$h", host), ("$s", hostSessionId));
+        using var r = cmd.ExecuteReader();
+        return r.Read() ? new SkippedRecord(r.GetInt64(0), r.GetInt64(1), NullableStr(r, 2)) : null;
+    }
+
+    public SkipWriteOutcome RecordSkippedAutomated(
+        string host, string hostSessionId, string? projectKey, string? cwd, long size, long mtime, string? builtUnderCutoff)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(hostSessionId);
+
+        using var tx = _conn.BeginTransaction(deferred: false); // immediate: the checks and the write see one state
+
+        if (IsExcludedCore(tx, host, hostSessionId, projectKey, cwd))
+            return SkipWriteOutcome.Excluded;
+        if (!string.Equals(EffectiveCutoffText(tx, host, hostSessionId), builtUnderCutoff, StringComparison.Ordinal)
+            || Count(tx, "SELECT count(*) FROM tx_session WHERE host = $h AND host_session_id = $s",
+                ("$h", host), ("$s", hostSessionId)) > 0)
+            return SkipWriteOutcome.Stale;
+
+        Exec(tx,
+            "INSERT INTO tx_skipped (host, host_session_id, source_size, source_mtime, built_under_cutoff, at) " +
+            "VALUES ($h, $s, $size, $mtime, $cutoff, $at) " +
+            "ON CONFLICT (host, host_session_id) DO UPDATE SET source_size = excluded.source_size, " +
+            "source_mtime = excluded.source_mtime, built_under_cutoff = excluded.built_under_cutoff, at = excluded.at",
+            ("$h", host), ("$s", hostSessionId), ("$size", size), ("$mtime", mtime), ("$cutoff", Db(builtUnderCutoff)),
+            ("$at", TranscriptTime.Iso(DateTimeOffset.UtcNow)));
+        tx.Commit();
+        return SkipWriteOutcome.Written;
+    }
+
+    public int CountSkippedAutomated() => (int)Count(null, "SELECT count(*) FROM tx_skipped");
 
     /// <summary>True when <paramref name="path"/> is <paramref name="root"/> or lies under it on a directory boundary.</summary>
     internal static bool IsUnder(string path, string root)

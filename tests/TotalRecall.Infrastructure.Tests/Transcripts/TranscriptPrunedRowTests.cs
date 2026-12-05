@@ -78,6 +78,6 @@ public sealed class TranscriptPrunedRowTests
 
         Assert.Equal(new[] { "forgotten-one" }, status.ForgottenSessions.Select(f => f.HostSessionId).ToArray());
         Assert.Equal(2, status.PrunedSessions);
-        Assert.Equal(4, status.SchemaVersion);
+        Assert.Equal(5, status.SchemaVersion);
     }
 }
