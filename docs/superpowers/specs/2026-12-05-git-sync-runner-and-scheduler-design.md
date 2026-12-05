@@ -41,7 +41,7 @@ LongLived }`, `record GitSyncRunnerOptions(GitSyncRunnerLifetime Lifetime, TimeS
 MachineLabel = null, IDisposable? OwnedProbe = null, TextWriter? Errors = null)` (`Errors` takes the runner's own lines, D10;
 null is `Console.Error`) and `record GitSyncRunResult(SyncRunner.RunEnding Ending, SyncSetup.Refusal?
 Stop, string? StopText, CycleOutcome? Cycle, DateTimeOffset? RetryNotBefore)`; exactly one of `Stop` (a preflight refusal and its
-text) and `Cycle` (the raw cycle outcome) is set. It never throws except `OutOfMemoryException`: a cancel is `Stop = Cancelled`
+text) and `Cycle` (the raw cycle outcome) is set, except a paused `Timer` run where neither is (`Ending = Skipped`, D6). It never throws except `OutOfMemoryException`: a cancel is `Stop = Cancelled`
 with today's `CancelText`; any other exception is logged with `ExceptionLogger.LogChain` under `"<LogLabel> (<phase>)"` and is
 `Stop = Failed` with `Sanitise("<phase>: <message>")`, as `SyncNowService.cs:40-46`, with the same phase texts. `CancelText` and
 `BusyText` move to the runner; `SyncNowService` keeps `internal const string CancelText = GitSyncRunner.CancelText` for
@@ -81,7 +81,7 @@ included: `RunAsync` awaits it, `TryRunAsync` takes it with `Wait(0)`. The OS lo
 2/3.
 
 **D5. The endings, one pure function.** *New* Core module `src/TotalRecall.Core/SyncRunner.fs` (after `SyncReport.fs`). Input
-`RunFacts = Stopped of SyncSetup.Refusal * text | CycleDone | CycleNotJoined | CycleRefused of reason * step | CycleBusy |
+`RunFacts = Paused of line | Stopped of SyncSetup.Refusal * text | CycleDone | CycleNotJoined | CycleRefused of reason * step | CycleBusy |
 CycleFailed of step * kind * message | CycleCancelled`, every text already sanitised by the runner
 (`GitSyncStatusReader.Sanitise`, as `SyncNowService.cs:282-290`). Output `RunEnding = Done | NotJoined of reason | FormatTooNew of
 reason | NeedsAuth of line | Skipped of line | Busy | PublicRepo | NoGit of line | Failed of step * kind * line | Refused of line
@@ -91,6 +91,7 @@ reason | NeedsAuth of line | Skipped of line | Busy | PublicRepo | NoGit of line
 | Input | Ending |
 |---|---|
 | `CycleDone` | `done` |
+| `Paused(l)` (D6) | `skipped` (offline), line `l` |
 | `CycleNotJoined` (text `reasonText NeverJoined`); `Stopped(NotJoined, t)`; `CycleRefused(r, _)` with `SyncIdentity.isNotJoinedReason r` | `not-joined` |
 | `CycleRefused(r, "fetch")` with `SyncCycle.isNewerFormatReason r` | `format-too-new` |
 | `CycleFailed(_, "Auth", _)` | `needs-auth` |
@@ -114,9 +115,12 @@ and the step (`SyncCycle.errorLine`, `SyncCycle.fs:151`: `<okValue> <step> <kind
 `parseErrorHead : string -> (DateTimeOffset * string * string) option` (time via `SyncCycle.tryParseOkValue`, a space, the step to
 the next space, a space, the kind to the first `:`; null, short, malformed or a bad time is `None`), `networkPauseMinutes = 10`
 and `networkRetryAt (now) (line: string option) : DateTimeOffset option` = `Some (min (t + 10 min) (now + 10 min))` when the kind
-is `Network` or `TimedOut` and `t + 10 min > now`, else `None` (the cap keeps a future-dated line from stalling the timer). The
+is `Network` or `TimedOut` and `t + 10 min - 1 s > now`, else `None` (the cap keeps a future-dated line from stalling the timer;
+the one-second tolerance keeps a timer that wakes a little early from being paused again and losing a whole interval). The
 runner sets `RetryNotBefore` from it after each run, and a `Timer` run inside a pause (read as D3: read-only before the setup is
-cached) is `skipped` with that time, no setup and no cycle, so the rule survives a restart (Shared decision 8). `Auth` and the
+cached) is `RunFacts.Paused` with the line `offline: waiting until <RetryNotBefore, UTC, ISO-8601 to the second> after a network
+failure`, ending `skipped`, `Stop` and `Cycle` null, `RetryNotBefore` that time, no setup and no cycle, so the rule survives a
+restart (Shared decision 8). A `Manual` run never pauses, so `sync now` never sees it. `Auth` and the
 other kinds retry at the next tick. Part 3 reuses it.
 
 **D7. `sync now` over the runner.** `SyncNowService(ReviewEnvironment env, string? machineLabel = null)` keeps its shape.
@@ -143,15 +147,18 @@ environment, `:34-39`). No I/O at construction. The Cli `SyncSetupFactory` keeps
 **D9. One embedder, safely shared.** *New* `public sealed class NonOwningEmbedder(IEmbedder inner) : IEmbedder, IDisposable`
 (`src/TotalRecall.Infrastructure/Embedding/NonOwningEmbedder.cs`) forwards `Embed`, `EmbedQuery` explicitly (the default interface
 method, `IEmbedder.cs:25`, would drop `OnnxEmbedder`'s query prefix) and `Descriptor`; `Dispose` does nothing; it does not
-implement `IEmbedderReadiness` (read only at `EmbedderInspection.cs:60` and `TranscriptSearchService.cs:509`). `OnnxEmbedder`: a
-private *new* `sealed record LoadedModel(InferenceSession Session, FSharpMap<string, int> Vocab, ModelSpec Spec,
-IReadOnlyList<string> InputNames, string OutputName)` replaces the five fields (`:33-37`) with one `LoadedModel? _loaded`.
+implement `IEmbedderReadiness` (read only at `EmbedderInspection.cs:60` and `TranscriptSearchService.cs:509`). `OnnxEmbedder`: an
+internal (not private: the seam exposes it) nested *new* `sealed record LoadedModel(InferenceSession Session, FSharpMap<string,
+int> Vocab, ModelSpec Spec, IReadOnlyList<string> InputNames, string OutputName)` replaces the five fields (`:33-37`) with one `LoadedModel? _loaded`.
 `EnsureLoaded()` returns it: `Volatile.Read(ref _loaded)`, else under `_loadLock` a second read, the load as today (`:188-219`)
 and `Volatile.Write(ref _loaded, new LoadedModel(...))` last, instead of the five plain writes (`:220-224`). `Embed` calls it once
 and uses only that local (today `:102`, `:117`, `:129`, `:139` read fields). `IsLoaded => Volatile.Read(ref _loaded) is not null`
 (now covering `Spec`, which `:71` omits). `Dispose` is `Interlocked.Exchange(ref _loaded, null)?.Session.Dispose()`; a later
-`Embed` loads again, as today. Test seam: an internal constructor taking `Func<LoadedModel>? load` (null is today's load) and
-`EnsureLoaded` internal, so a model-free test can race it; `Dispose` tolerates a fake's null `Session`. The composition never
+`Embed` loads again, as today. The production constructor (`OnnxEmbedder(ModelManager, string modelName, string? queryPrefix,
+int? intraOpThreads)`, `:40`) is unchanged and loads as today. Test seam: a separate `internal OnnxEmbedder(Func<LoadedModel> load,
+EmbedderDescriptor descriptor, string? queryPrefix = null)` with no `ModelManager` (`_modelManager` becomes nullable; `Descriptor`,
+`:74-92`, returns the given descriptor and `CheckReady`, `:61`, reports ready without a `ModelManager`) and `EnsureLoaded` internal, so a
+model-free test can race it; `Dispose` tolerates a fake's null `Session`. The composition never
 disposes the request embedder (`ServerCompositionHandles.Dispose`, `:112-126`).
 
 **D10. The scheduler.** *New* `public interface IGitSyncScheduler : IDisposable { GitSyncSchedulerRun? Start(); }` and `public
@@ -210,8 +217,8 @@ Each "Done when" line of the parent's Part 1 and its test. No test sleeps: clock
 - **`sync now` unchanged:** `SyncNowServiceTests`, `SyncNowServiceCycleTests` and the Cli `SyncCommandTests` pass unedited (they
   pin every refusal, exit code, report line, phase text and the lock release).
 - **One composer:** `GitSyncCycleCallerTests` as D12, with the existing planted-name matcher tests.
-- **One test per row of D5:** Core `SyncRunnerTests.fs` (*new*): `endingOf` per row and per listed kind, `stateName`,
-  `stopsRunner`, agreement with `refusedEnding` (a newer-format reason at step `identity` is `refused` in both).
+- **One test per row of D5:** Core `SyncRunnerTests.fs` (*new*): `endingOf` per row and per listed kind (`Paused` is
+  `skipped` with its line), `stateName` (`skipped` for the paused ending), `stopsRunner`, agreement with `refusedEnding` (a newer-format reason at step `identity` is `refused` in both).
   `GitSyncRunnerEndingTests.cs` (*new*, `NowRig` after `InitAsync`, `FakeEmbedder`): `RunCycle` returns each `CycleOutcome` (every
   `Failed` kind, with control characters in the message) and the runner returns state, step, kind and the sanitised line without
   throwing; preflight rows for real: an empty `PathVariable` is `no-git` and a second run calls no git; a GitHub remote with
@@ -221,13 +228,16 @@ embedder factory, then a working one: the second run syncs and `Probe.Calls` sta
   nothing.
 - **The timer:** `GitSyncSchedulerTests.cs` (*new*), a `FakeClock` as `UpdateCheckerTests.cs:31-48` and a fake `IGitSyncRunner`:
   the first run comes after exactly one interval and none at start; interval 0 gives a null `Start`; a null result (gate held)
-  skips the tick and the next wait is one interval; `public-repo` and `no-git` end the loop with one line; `skipped` with
+  skips the tick and the next wait is one interval; a paused result (`Stop` and `Cycle` null) writes the one line
+  `[total-recall] git sync: skipped: offline: waiting until <time> after a network failure`; `public-repo` and `no-git` end the loop with one line; `skipped` with
   `RetryNotBefore = now + 10 min` makes the next wait ten minutes and an earlier one does not shorten the interval; a second
   `Start` is null. With the real runner (two `NowRig`s on one `BareRemote`): a memory stored on A reaches B at B's first tick; a
-  stored `Network` error two minutes old makes B's first tick `skipped` with no git command at all (the `Recorder` is empty), no
-  `lock` file under `GitSyncPaths.LockPath`, `ConnectionOpen` false, and the next wait eight minutes; the next tick after it
+  stored `Network` error two minutes old makes B's first tick `skipped` with no git command at all (the `Recorder` is empty), the paused line,
+  `SyncLock.TryAcquireAsync(LockPath, TimeSpan.Zero)` succeeding right after the tick (the file stays: the join created it,
+  `SyncSetupService.cs:238`, and `SyncLock` never deletes it), `ConnectionOpen` false, and the next wait eight minutes; the next tick after it
   runs the whole setup. Core: `parseErrorHead` (lines from `errorLine`, an empty message, a missing kind, a bad
-  time, null), `networkRetryAt` (`Network`, `TimedOut`; `Auth` and an old error give none; a future-dated line is capped),
+  time, null), `networkRetryAt` (`Network`, `TimedOut`; `Auth` and an old error give none; a future-dated line is capped;
+  a line exactly 10 min - 0.5 s old is not paused),
   `backgroundLockWaitSeconds` (defaults 8; stall 3600 with max 20 gives 19; max 1 gives 1).
 - **No timer outside the MCP server:** `ServerCompositionGitTests`: `GitSync` is set in git mode and null in `sqlite (git
   failed)`, `sqlite` and via `OpenLocalForCatalog`; building it runs no git (the rig's `git` is an empty file). `ui`: D12's scan.
@@ -243,44 +253,38 @@ embedder factory, then a working one: the second run syncs and `Probe.Calls` sta
   thread is waiting on the lock (its `ThreadState` is `WaitSleepJoin`); the loader ran once and both got the same instance; after
   `Dispose` `IsLoaded` is false and the next call loads again. Extra: `OnnxEmbedderIntegrationTests` gains a cold first use from
   two threads giving the sequential vectors (`Integration` trait: it needs the model, so the standard verify skips it).
-- **Reduced environment, real git, offline:** `GitSyncRunnerAuthTests.cs` (*new*, `[GitFact]`): `UnauthorizedServer`
+- **Reduced environment, real git, offline:** `GitSyncRunnerAuthTests.cs` (*new*, `[GitShFact]`: the marker script needs sh): `UnauthorizedServer`
   (`GitClientNetworkTests.cs:56`, loopback HTTP answering 401) as remote `http://127.0.0.1:<port>/x.git`, a `NowRig` in git mode
   with `SeedJoinedIdentity` (no network), and `GitClientOptions.EnvironmentOverrides` = the rig's with `HOME`, `USERPROFILE`,
   `SSH_AUTH_SOCK` and every `TOTAL_RECALL_*` name of the process set to null (`GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM` stay,
   so the test is hermetic). A `LongLived` run clones, gets 401 and ends `needs-auth` at step `clone` within 20 s;
-  `git_sync_last_error` matches `clone Auth:`; the server saw no `Authorization` header; no askpass ran, made observable as in
-  `AskPassOverride_StopsAGlobalAskpassProgram` (`GitClientNetworkTests.cs:279`): a `MarkerFiles` script named by `GIT_ASKPASS` in
-  the run's overrides and by `core.askPass` in the rig's `GIT_CONFIG_GLOBAL`, then `AssertNoneFired()`. The public check asks
-  nothing (not github.com, `RepoGuard.Public.cs:57-60`). An ssh remote cannot reach `Auth` offline without an ssh server, so http
-  stands in for the host's missing agent.
+  `git_sync_last_error` matches `clone Auth:`; the server saw no `Authorization` header; no askpass ran, made observable exactly as
+  `AskPassOverride_StopsAGlobalAskpassProgram` (`GitClientNetworkTests.cs:279-303`): a marker-writing `MarkerFiles` script named
+  only by `core.askPass` in the rig's `GIT_CONFIG_GLOBAL` (no `GIT_ASKPASS` in the overrides, and none in the process environment,
+  which the test does not mutate), then `AssertNoneFired()`. The scrub's removal of `GIT_ASKPASS` is covered by the existing
+  `GitProcessTests.cs:161-177`. The public check asks nothing (not github.com, `RepoGuard.Public.cs:57-60`). An ssh remote cannot
+  reach `Auth` offline without an ssh server, so http stands in for the host's missing agent.
 
 ## Deviation from the parent design
 
-- **Size:** about 1.9k lines against Shared decision 12's ~800, delivered as one pull request on this ticket (the parent's
-  breakdown is merged and fixed, so it is not split into two tickets; see Size).
-- **A `cancelled` state** (D5): not one of Shared decision 7's states; it names the shutdown and cancel endings and is never
-  reported (no line, D10).
-- **`ui` by a source scan** (D12): `ui` reaches `OpenProduction` (`WebUiServer.Run.cs:27`) and builds an unstarted scheduler in
-  git mode, so "no timer outside the MCP server" is proved by the scan that `Start` is called only from `Program.RunServeAsync`,
-  not by a composition test that `ui` builds none.
-- **The shutdown split** (D10): the run handle waits, the runner's `Dispose` closes or writes the line; together they give Shared
-  decision 2's "cancel, wait at most 5 s, close only after the run ended, else one line".
+- **Size:** about 1.9k lines against Shared decision 12's ~800, one pull request on this ticket (breakdown fixed; see Size).
+- **A `cancelled` state** (D5): not in Shared decision 7; it names the shutdown and cancel endings, never reported (D10).
+- **`ui` by a source scan** (D12): `ui` builds an unstarted scheduler in git mode (`WebUiServer.Run.cs:27`), so "no timer
+  outside the MCP server" is proved by the scan that `Start` is called only from `Program.RunServeAsync`.
+- **The shutdown split** (D10): the run handle waits, the runner's `Dispose` closes or writes the line (Shared decision 2).
 - **The `fetch` condition** of the newer-format row (D5), which Shared decision 7 does not state; no answer changes.
 
 ## Risks and known limits
 
-- Embeddings of a cycle and of requests share the CPU (accepted, Shared decision 3); the remote embedders hold read-only fields
-  and an `HttpClient` (read, not stress-tested). Non-`done` endings write a line per tick; only network kinds pause.
+- Cycle and request embeddings share the CPU (Shared decision 3); non-`done` endings write a line per tick; only network pauses.
 - The runner's `Dispose` does not wait itself: in Part 1 the timer's run is the only MCP run and the handle waits for it; Part 3
   must give its runs the same wait. The long-lived connection is never reopened (a removed database fails each tick).
 - A push `Failed` of kind `Cancelled` with `Published = Yes` is recorded by the cycle (`GitSyncCycle.Push.cs:42-59`) but reported
-  `cancelled`; an unknown public verdict is not asked again in the process; `ui` builds a scheduler it never starts.
-- A `sync now` during a timer cycle waits 3 s and is `busy`; a tick facing `sync now`'s lock waits `LockWait`, then `busy`.
+  `cancelled`; an unknown public verdict is not asked again in the process; a `sync now` during a timer cycle waits 3 s and is
+  `busy`; a tick facing `sync now`'s lock waits `LockWait`, then `busy`.
 
 ## Size
 
-The parent estimates ~800 lines; this design is about 1.9k with tests: production ~750 (runner 330, scheduler 150, `SyncRunner.fs`
-100, factory 110 while the Cli one shrinks by ~60, `SyncNowService` ~120 shorter, `OnnxEmbedder` and wrapper 40, composition,
-handles and `Program` 50), tests ~1,000, documents ~120. This design is one pull request. Note only: should the person want two
-pull requests, they ask at sign-off; the natural cut would be D1 to D8 with D12 (runner, endings, factory, caller test: no
-behaviour change, ~1.0k) before D9 to D11 (embedder sharing, scheduler, composition, boot, ~0.9k).
+About 1.9k lines (parent ~800): production ~750 (runner 330, scheduler 150, `SyncRunner.fs` 100, factory 110 with the Cli one
+~60 shorter, `SyncNowService` ~120 shorter, embedder 40, composition and boot 50), tests ~1,000, documents ~120; one pull request.
+Should two be wanted at sign-off, the cut is D1 to D8 with D12 (no behaviour change, ~1.0k) before D9 to D11 (~0.9k).
