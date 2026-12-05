@@ -40,7 +40,8 @@ public sealed record GitSyncRunnerOptions(
 
 /// <summary>
 /// The result of one run (D1): the <see cref="Ending"/> Core named, and exactly one of <see cref="Stop"/> (a preflight
-/// refusal, with <see cref="StopText"/>) and <see cref="Cycle"/> (the raw cycle outcome).
+/// refusal, with <see cref="StopText"/>) and <see cref="Cycle"/> (the raw cycle outcome), except a paused timer run,
+/// which has neither (D6). <see cref="RetryNotBefore"/>: the end of the ten-minute pause a stored network failure asks for.
 /// </summary>
 public sealed record GitSyncRunResult(
     SyncRunner.RunEnding Ending,
@@ -57,7 +58,8 @@ public sealed record GitSyncRunResult(
 /// runs the cycle once, then the caller's hook on the same connection. Runs are serialised by a gate; the sync lock is
 /// released on every path, and a one-shot run disposes its connection and embedder. A long-lived runner keeps a setup
 /// that reached the end (later runs go straight to the cycle), retries one that stopped, asks the public check once and
-/// stores a no-git or public-repo ending for every later run. <see cref="RunAsync"/> never
+/// stores a no-git or public-repo ending for every later run. A timer run within ten minutes of a stored network failure
+/// is skipped before anything is opened (D6). <see cref="RunAsync"/> never
 /// throws except <see cref="OutOfMemoryException"/>: a cancel and any other exception are stops.
 /// </summary>
 public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions options) : IDisposable
@@ -122,7 +124,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             return Stop(SyncSetup.Refusal.Cancelled, CancelText);
         }
 
-        return await RunHoldingGateAsync(ct, afterCycle).ConfigureAwait(false);
+        return await RunHoldingGateAsync(kind, ct, afterCycle).ConfigureAwait(false);
     }
 
     /// <summary>Null when a run holds the gate (the caller skips, nothing is queued); else the same run as <see cref="RunAsync"/>.</summary>
@@ -132,7 +134,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             return Stop(SyncSetup.Refusal.Cancelled, CancelText);
         if (!_gate.Wait(0))
             return null;
-        return await RunHoldingGateAsync(ct, null).ConfigureAwait(false);
+        return await RunHoldingGateAsync(kind, ct, null).ConfigureAwait(false);
     }
 
     public void Dispose()
@@ -146,7 +148,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
     // the caller took the gate; it is released here on every path
     private async Task<GitSyncRunResult> RunHoldingGateAsync(
-        CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
+        GitSyncRunKind kind, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
     {
         try
         {
@@ -155,7 +157,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             _phase = "starting";
             try
             {
-                return await RunCoreAsync(ct, afterCycle).ConfigureAwait(false);
+                return await RunCoreAsync(kind, ct, afterCycle).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -164,7 +166,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 ExceptionLogger.LogChain(Errors, $"{options.LogLabel} ({_phase})", ex);
-                return Stop(SyncSetup.Refusal.Failed, GitSyncStatusReader.Sanitise($"{_phase}: {ex.Message}"));
+                return WithRetry(Stop(SyncSetup.Refusal.Failed, GitSyncStatusReader.Sanitise($"{_phase}: {ex.Message}")), _cached);
             }
         }
         finally
@@ -174,18 +176,20 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     }
 
     private async Task<GitSyncRunResult> RunCoreAsync(
-        CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
+        GitSyncRunKind kind, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
     {
         if (!LongLived)
         {
+            if (kind == GitSyncRunKind.Timer && PausedUntil() is { } pausedUntil)
+                return Paused(pausedUntil);
             var (stop, setup) = await SetupAsync(ct).ConfigureAwait(false);
             if (setup is null)
-                return stop!;
+                return WithRetry(stop!, null);
             try
             {
                 if (_disposed)
                     return Stop(SyncSetup.Refusal.Cancelled, CancelText);
-                return await CycleAsync(setup, ct, afterCycle).ConfigureAwait(false);
+                return WithRetry(await CycleAsync(setup, ct, afterCycle).ConfigureAwait(false), setup);
             }
             finally
             {
@@ -195,11 +199,13 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
         if (_stored is not null)
             return _stored;
+        if (kind == GitSyncRunKind.Timer && PausedUntil() is { } until)
+            return Paused(until);
         if (_cached is null)
         {
             var (stop, setup) = await SetupAsync(ct).ConfigureAwait(false);
             if (setup is null)
-                return Keep(stop!);
+                return Keep(WithRetry(stop!, null));
             if (_disposed)
             {
                 Close(setup);
@@ -207,7 +213,69 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             }
             _cached = setup;
         }
-        return Keep(await CycleAsync(_cached, ct, afterCycle).ConfigureAwait(false));
+        return Keep(WithRetry(await CycleAsync(_cached, ct, afterCycle).ConfigureAwait(false), _cached));
+    }
+
+    // ---- the ten-minute pause after a network failure (D6), read from the stored last error ----
+
+    /// <summary>
+    /// The end of the pause a stored network failure asks for, read before any setup step (D3): on the cached setup's
+    /// connection, else through a short read-only open (no file, an unknown open or any read error: no pause), so a paused
+    /// run opens no read-write connection, takes no lock and runs no git.
+    /// </summary>
+    private DateTimeOffset? PausedUntil()
+    {
+        try
+        {
+            return RetryAt(_cached);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    private GitSyncRunResult Paused(DateTimeOffset until) =>
+        new(SyncRunner.endingOf(SyncRunner.RunFacts.NewPaused(SyncRunner.pausedLine(until))), null, null, null, until);
+
+    /// <summary>The result with <see cref="GitSyncRunResult.RetryNotBefore"/> read from the stored last error; a failed read is logged and null.</summary>
+    private GitSyncRunResult WithRetry(GitSyncRunResult result, CachedSetup? setup)
+    {
+        try
+        {
+            return result with { RetryNotBefore = RetryAt(setup) };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ExceptionLogger.LogChain(Errors, $"{options.LogLabel} (reading the last error)", ex);
+            return result;
+        }
+    }
+
+    // networkRetryAt over the stored last error, read on the setup's connection or, with none, read-only
+    private DateTimeOffset? RetryAt(CachedSetup? setup)
+    {
+        var line = setup is not null ? new ReadOnlyMeta(setup.Connection).GetMeta(SyncIdentity.MetaKeys.LastError) : ReadLastErrorReadOnly();
+        var at = SyncRunner.networkRetryAt(
+            env.Setup.Clock(),
+            line is null ? FSharpOption<string>.None : FSharpOption<string>.Some(line));
+        return FSharpOption<DateTimeOffset>.get_IsSome(at) ? at.Value : null;
+    }
+
+    // the stored last error through a short read-only open; no file or an unknown open is null; the connection is always closed
+    private string? ReadLastErrorReadOnly()
+    {
+        var open = ReadOnlyDatabase.Open(env.Setup.DatabasePath);
+        try
+        {
+            if (open.Unknown is not null || open.Connection is null)
+                return null;
+            return new ReadOnlyMeta(open.Connection).GetMeta(SyncIdentity.MetaKeys.LastError);
+        }
+        finally
+        {
+            open.Connection?.Dispose();
+        }
     }
 
     // a long-lived runner stores an ending that stops it (no-git, public-repo) for every later run

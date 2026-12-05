@@ -85,10 +85,14 @@ internal class NowRig : IDisposable
         new(env ?? Env(), new GitSyncRunnerOptions(lifetime, lockWait ?? TimeSpan.FromSeconds(1), "test sync", null, probe, errors));
 
     /// <summary>Stores a last-error line as the cycle writes it, through a borrowed store over the migrated database file.</summary>
-    public void StoreLastError(DateTimeOffset at, string step, string kind, string message)
+    public void StoreLastError(DateTimeOffset at, string step, string kind, string message) =>
+        StoreRawLastError(SyncCycle.errorLine(at, step, kind, message));
+
+    /// <summary>Stores <paramref name="raw"/> as the last-error line, as it is, through a borrowed store over the migrated database file.</summary>
+    public void StoreRawLastError(string raw)
     {
         using var conn = SyncDb.OpenMigrated(DbPath);
-        new SqliteStore(conn).SetMeta(SyncIdentity.MetaKeys.LastError, SyncCycle.errorLine(at, step, kind, message));
+        new SqliteStore(conn).SetMeta(SyncIdentity.MetaKeys.LastError, raw);
     }
 
     /// <summary>Every id <see cref="Insert"/> wrote, so a test can check that none reaches a report (spec D3).</summary>
