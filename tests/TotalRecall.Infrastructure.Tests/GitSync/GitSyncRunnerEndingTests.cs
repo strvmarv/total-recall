@@ -226,6 +226,120 @@ public sealed class GitSyncRunnerEndingTests
         Assert.Equal(before, (now.Meta(SyncIdentity.MetaKeys.LastOk), now.Meta(SyncIdentity.MetaKeys.LastError)));
     }
 
+    // ---- stored endings and the public check, long-lived runners (D3) ----
+
+    private const string GitHubRemote = "git@github.com:o/r.git";
+
+    private const string PublicText =
+        "this repository is public: memories must not be synced to a public repository. Make it private, or use another one";
+
+    /// <summary>A joined machine on a github.com remote (no network), as <c>SyncNowServiceTests</c>' public-repository case.</summary>
+    private static void GitHubJoined(NowRig now, Func<int?> status)
+    {
+        now.SeedJoinedIdentity(GitHubRemote);
+        now.Rig.Mode = "git";
+        now.Rig.Settings = GuardSettings.For(GitHubRemote);
+        GitSyncPaths.For(now.DbPath, GitHubRemote, false).EnsureCreated();
+        now.Rig.Probe = new StubProbe(status);
+    }
+
+    [GitFact]
+    public async Task NoGit_IsStored_AndASecondRunCallsNoGit()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        now.Rig.PathVariable = "";
+        using var runner = now.Runner();
+        const string line = "git was not found on the PATH: install git 2.28 or newer";
+
+        AssertEnding(await Run(runner), "no-git", line);
+        var calls = now.Rig.Recorder.Calls.Count;
+        // a runner that did not store the ending would now stop at "looking for the database" (not-joined)
+        File.Delete(now.DbPath);
+
+        AssertEnding(await Run(runner), "no-git", line);
+        Assert.Equal(calls, now.Rig.Recorder.Calls.Count);
+        Assert.False(File.Exists(now.DbPath));
+    }
+
+    [GitFact]
+    public async Task ACycleFailedOfKindNoGit_IsStored()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        using var runner = now.Runner();
+        var cycles = 0;
+        runner.RunCycle = _ =>
+        {
+            cycles++;
+            return Task.FromResult<CycleOutcome>(
+                new CycleOutcome.Failed("fetch", "NoGit", "git could not be started", SyncPush.Published.No));
+        };
+
+        AssertEnding(await Run(runner), "no-git", "fetch NoGit: git could not be started");
+        AssertEnding(await Run(runner), "no-git", "fetch NoGit: git could not be started");
+        Assert.Equal(1, cycles);
+    }
+
+    [GitFact]
+    public async Task APublicRepository_IsStored_AndTheProbeIsAskedOnce()
+    {
+        using var now = new NowRig();
+        GitHubJoined(now, () => 200);
+        using var runner = now.Runner();
+
+        AssertEnding(await Run(runner), "public-repo", PublicText);
+        Assert.False(runner.ConnectionOpen);
+        var calls = now.Rig.Recorder.Calls.Count;
+
+        AssertEnding(await Run(runner), "public-repo", PublicText);
+        Assert.Equal(1, now.Rig.Probe.Calls);
+        Assert.Equal(calls, now.Rig.Recorder.Calls.Count);
+        Assert.False(runner.ConnectionOpen);
+    }
+
+    [GitFact]
+    public async Task AnUnknownVerdict_IsKept_AcrossASetupThatStoppedAfterIt()
+    {
+        using var now = new NowRig();
+        GitHubJoined(now, () => null);
+        var creations = 0;
+        var env = now.Env() with
+        {
+            Embedder = () => ++creations == 1 ? throw new InvalidOperationException("no endpoint") : new FakeEmbedder(),
+        };
+        using var runner = now.Runner(env: env);
+        runner.RunCycle = _ => Task.FromResult(RunnerOutcomes.ZeroDone());
+
+        var first = await Run(runner);
+        Assert.Equal("preflight", Assert.IsType<SyncRunner.RunEnding.Failed>(first.Ending).step);
+        AssertEnding(await Run(runner), "done", null);
+
+        Assert.Equal(1, now.Rig.Probe.Calls);
+        Assert.Equal(1, now.Rig.Reported.Count(l => l == SyncPublic.unknownNotice("no answer from GitHub")));
+    }
+
+    [GitFact]
+    public async Task APrivateVerdict_IsKept_AcrossASetupThatStoppedAfterIt()
+    {
+        using var now = new NowRig();
+        GitHubJoined(now, () => 404);
+        var creations = 0;
+        var env = now.Env() with
+        {
+            Embedder = () => ++creations == 1 ? throw new InvalidOperationException("no endpoint") : new FakeEmbedder(),
+        };
+        using var runner = now.Runner(env: env);
+        runner.RunCycle = _ => Task.FromResult(RunnerOutcomes.ZeroDone());
+
+        var first = await Run(runner);
+        Assert.Equal("preflight", Assert.IsType<SyncRunner.RunEnding.Failed>(first.Ending).step);
+        AssertEnding(await Run(runner), "done", null);
+
+        Assert.Equal(1, now.Rig.Probe.Calls);
+        Assert.DoesNotContain(now.Rig.Reported, l => l.Contains("public", StringComparison.OrdinalIgnoreCase));
+    }
+
     [GitFact]
     public async Task ConnectionOpen_IsTrueOnlyDuringAOneShotRun()
     {

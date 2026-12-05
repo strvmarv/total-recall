@@ -55,7 +55,9 @@ public sealed record GitSyncRunResult(
 /// (read-only, with no git client) say this machine cannot sync; then it finds git, takes the sync lock, migrates the
 /// database and runs the public-repository check, releases the lock (the cycle takes it itself), makes the embedder and
 /// runs the cycle once, then the caller's hook on the same connection. Runs are serialised by a gate; the sync lock is
-/// released on every path, and a one-shot run disposes its connection and embedder. <see cref="RunAsync"/> never
+/// released on every path, and a one-shot run disposes its connection and embedder. A long-lived runner keeps a setup
+/// that reached the end (later runs go straight to the cycle), retries one that stopped, asks the public check once and
+/// stores a no-git or public-repo ending for every later run. <see cref="RunAsync"/> never
 /// throws except <see cref="OutOfMemoryException"/>: a cancel and any other exception are stops.
 /// </summary>
 public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions options) : IDisposable
@@ -79,14 +81,38 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    // linked into every cycle token; the runner's shutdown (D10) cancels it
+    private readonly CancellationTokenSource _lifetime = new();
+
+    // set by Dispose; read from any thread
+    private volatile bool _disposed;
+
+    // ---- long-lived state: read and written only by the run holding the gate (the semaphore orders the accesses) ----
+
+    // a setup that reached the end, kept for the life of the runner
+    private CachedSetup? _cached;
+
+    // a no-git or public-repo ending, returned at once by every later run
+    private GitSyncRunResult? _stored;
+
+    // the public check returned a private, unknown or skipped verdict: later setups skip it
+    private bool _publicChecked;
+
+    // the embedder, taken once from the environment and never disposed by a long-lived runner
+    private IEmbedder? _embedder;
+
     // the current phase, for the failure text of an unexpected exception; runs are serialised by the gate
     private string _phase = "starting";
+
+    private bool LongLived => options.Lifetime == GitSyncRunnerLifetime.LongLived;
 
     public async Task<GitSyncRunResult> RunAsync(
         GitSyncRunKind kind,
         CancellationToken ct,
         Action<MsSqliteConnection, SyncStatusSource>? afterCycle = null)
     {
+        if (_disposed)
+            return Stop(SyncSetup.Refusal.Cancelled, CancelText);
         try
         {
             await _gate.WaitAsync(ct).ConfigureAwait(false);
@@ -96,8 +122,36 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             return Stop(SyncSetup.Refusal.Cancelled, CancelText);
         }
 
+        return await RunHoldingGateAsync(ct, afterCycle).ConfigureAwait(false);
+    }
+
+    /// <summary>Null when a run holds the gate (the caller skips, nothing is queued); else the same run as <see cref="RunAsync"/>.</summary>
+    public async Task<GitSyncRunResult?> TryRunAsync(GitSyncRunKind kind, CancellationToken ct)
+    {
+        if (_disposed)
+            return Stop(SyncSetup.Refusal.Cancelled, CancelText);
+        if (!_gate.Wait(0))
+            return null;
+        return await RunHoldingGateAsync(ct, null).ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        // later runs are the cancelled result; the rest of the shutdown (the lifetime token, the cached setup) is D10's
+        _disposed = true;
+        options.OwnedProbe?.Dispose();
+    }
+
+    private TextWriter Errors => options.Errors ?? Console.Error;
+
+    // the caller took the gate; it is released here on every path
+    private async Task<GitSyncRunResult> RunHoldingGateAsync(
+        CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
+    {
         try
         {
+            if (_disposed)
+                return Stop(SyncSetup.Refusal.Cancelled, CancelText);
             _phase = "starting";
             try
             {
@@ -119,69 +173,128 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         }
     }
 
-    public void Dispose() => options.OwnedProbe?.Dispose();
-
-    private TextWriter Errors => options.Errors ?? Console.Error;
-
     private async Task<GitSyncRunResult> RunCoreAsync(
         CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
+    {
+        if (!LongLived)
+        {
+            var (stop, setup) = await SetupAsync(ct).ConfigureAwait(false);
+            if (setup is null)
+                return stop!;
+            try
+            {
+                if (_disposed)
+                    return Stop(SyncSetup.Refusal.Cancelled, CancelText);
+                return await CycleAsync(setup, ct, afterCycle).ConfigureAwait(false);
+            }
+            finally
+            {
+                Close(setup);
+            }
+        }
+
+        if (_stored is not null)
+            return _stored;
+        if (_cached is null)
+        {
+            var (stop, setup) = await SetupAsync(ct).ConfigureAwait(false);
+            if (setup is null)
+                return Keep(stop!);
+            if (_disposed)
+            {
+                Close(setup);
+                return Stop(SyncSetup.Refusal.Cancelled, CancelText);
+            }
+            _cached = setup;
+        }
+        return Keep(await CycleAsync(_cached, ct, afterCycle).ConfigureAwait(false));
+    }
+
+    // a long-lived runner stores an ending that stops it (no-git, public-repo) for every later run
+    private GitSyncRunResult Keep(GitSyncRunResult result)
+    {
+        if (SyncRunner.stopsRunner(result.Ending))
+            _stored = result;
+        return result;
+    }
+
+    // closes a setup that is not (or no longer) kept; a long-lived runner keeps its embedder
+    private void Close(CachedSetup setup)
+    {
+        try
+        {
+            if (!LongLived)
+                (setup.Embedder as IDisposable)?.Dispose();
+        }
+        finally
+        {
+            setup.Connection.Dispose();
+            _connectionOpen = false;
+        }
+    }
+
+    /// <summary>
+    /// Steps 1 to 9: a stop (and nothing left open) or a setup that reached the end, with its connection open and the
+    /// sync lock released.
+    /// </summary>
+    private async Task<(GitSyncRunResult? Stop, CachedSetup? Setup)> SetupAsync(CancellationToken ct)
     {
         var setup = env.Setup;
 
         // 1. the settings
         _phase = "reading the settings";
         if (setup.LoadError is not null)
-            return Stop(SyncSetup.Refusal.Failed, setup.LoadError);
+            return (Stop(SyncSetup.Refusal.Failed, setup.LoadError), null);
 
         // 2. the storage mode (what stops a sync after sync leave, which keeps the identity)
         _phase = "checking the storage mode";
         if (!string.Equals(setup.EffectiveMode, "git", StringComparison.Ordinal))
         {
-            return Stop(
+            return (Stop(
                 SyncSetup.Refusal.WrongMode,
-                $"sync now runs only in git mode; storage.mode is \"{setup.EffectiveMode}\": `total-recall sync join <address>` turns it on");
+                $"sync now runs only in git mode; storage.mode is \"{setup.EffectiveMode}\": `total-recall sync join <address>` turns it on"), null);
         }
 
         // 3. the remote and the branch
         _phase = "checking the remote";
         if (!FSharpOption<string>.get_IsSome(setup.Settings.Remote))
-            return NotJoined(SyncIdentity.NotJoinedReason.NotConfigured);
+            return (NotJoined(SyncIdentity.NotJoinedReason.NotConfigured), null);
         var remote = setup.Settings.Remote.Value;
         var usable = SyncGit.validateRemote(OperatingSystem.IsWindows(), remote);
         if (usable.IsError)
-            return Stop(SyncSetup.Refusal.BadRemote, usable.ErrorValue);
+            return (Stop(SyncSetup.Refusal.BadRemote, usable.ErrorValue), null);
         if (!FSharpOption<string>.get_IsSome(setup.Settings.Branch))
-            return Stop(SyncSetup.Refusal.BadBranch, "the configured git_sync.branch is not a usable branch name");
+            return (Stop(SyncSetup.Refusal.BadBranch, "the configured git_sync.branch is not a usable branch name"), null);
         var branch = setup.Settings.Branch.Value;
 
         // 4. the database (nothing is opened or created when it is missing)
         _phase = "looking for the database";
         if (!File.Exists(setup.DatabasePath))
-            return NotJoined(SyncIdentity.NotJoinedReason.NeverJoined);
+            return (NotJoined(SyncIdentity.NotJoinedReason.NeverJoined), null);
 
         // 5. the local identity, read-only, before anything is created
         _phase = "checking this machine's identity";
         if (await EarlyIdentityAsync(ct).ConfigureAwait(false) is { } early)
-            return early;
+            return (early, null);
 
         // 6. git
         _phase = "looking for git";
         var executable = GitExecutable.TryFind(setup.PathVariable);
         if (executable is null)
-            return Stop(SyncSetup.Refusal.NoGit, "git was not found on the PATH: install git 2.28 or newer");
+            return (Stop(SyncSetup.Refusal.NoGit, "git was not found on the PATH: install git 2.28 or newer"), null);
         var paths = GitSyncPaths.For(setup.DatabasePath, remote, setup.CaseInsensitive);
         var client = new GitClient(setup.Process, executable, paths, setup.GitOptions);
         var version = await client.VersionAsync(ct).ConfigureAwait(false);
         if (ct.IsCancellationRequested)
-            return Stop(SyncSetup.Refusal.Cancelled, CancelText);
+            return (Stop(SyncSetup.Refusal.Cancelled, CancelText), null);
         if (!version.IsOk)
         {
             var kind = version.Failure.Failure;
             if (kind is { IsGitTooOld: true })
-                return Stop(SyncSetup.Refusal.GitTooOld, "git is older than 2.28: update git");
+                return (Stop(SyncSetup.Refusal.GitTooOld, "git is older than 2.28: update git"), null);
             if (kind is { IsNoGit: true })
-                return Stop(SyncSetup.Refusal.NoGit, "git could not be started: install git 2.28 or newer");
-            return Stop(SyncSetup.Refusal.Failed, "git did not report a usable version");
+                return (Stop(SyncSetup.Refusal.NoGit, "git could not be started: install git 2.28 or newer"), null);
+            return (Stop(SyncSetup.Refusal.Failed, "git did not report a usable version"), null);
         }
 
         // 7. the lock, then the database
@@ -189,7 +302,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         paths.EnsureCreated();
         var handle = await SyncLock.TryAcquireAsync(paths.LockPath, PreflightLockWait, ct).ConfigureAwait(false);
         if (handle is null)
-            return Stop(SyncSetup.Refusal.Busy, BusyText);
+            return (Stop(SyncSetup.Refusal.Busy, BusyText), null);
 
         MsSqliteConnection? connection = null;
         SqliteStore store;
@@ -200,7 +313,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             _phase = "checking the database";
             var legacy = LegacyDatabaseProbe.Check(setup.DatabasePath);
             if (legacy is not null)
-                return Stop(SyncSetup.Refusal.Failed, legacy);
+                return (Stop(SyncSetup.Refusal.Failed, legacy), null);
 
             _phase = "opening the database";
             connection = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(setup.DatabasePath, pooling: false);
@@ -209,17 +322,22 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             store = new SqliteStore(connection); // borrowed: it does not own the connection and runs no orphan sweep
             guard = new RepoGuard(setup.Settings, store, client, setup.Host, setup.Probe, setup.Clock);
 
-            // 8. the public check (the cycle has none)
+            // 8. the public check (the cycle has none); a long-lived runner asks once
             _phase = "checking whether the repository is public";
-            var pub = await guard.CheckPublicAsync(ct).ConfigureAwait(false);
-            if (pub.Notice is not null)
-                setup.Report(pub.Notice);
-            ct.ThrowIfCancellationRequested();
-            if (pub.Verdict.IsPublic)
+            if (!(LongLived && _publicChecked))
             {
-                return Stop(
-                    SyncSetup.Refusal.PublicRepo,
-                    "this repository is public: memories must not be synced to a public repository. Make it private, or use another one");
+                var pub = await guard.CheckPublicAsync(ct).ConfigureAwait(false);
+                if (LongLived && !pub.Verdict.IsPublic)
+                    _publicChecked = true; // kept at once, so a setup that stops later is retried without asking again
+                if (pub.Notice is not null)
+                    setup.Report(pub.Notice);
+                ct.ThrowIfCancellationRequested();
+                if (pub.Verdict.IsPublic)
+                {
+                    return (Stop(
+                        SyncSetup.Refusal.PublicRepo,
+                        "this repository is public: memories must not be synced to a public repository. Make it private, or use another one"), null);
+                }
             }
             keepConnection = true;
         }
@@ -243,17 +361,18 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
         // 9. the embedder and the cycle
         IEmbedder? embedder = null;
+        var kept = false;
         try
         {
             setup.Report($"syncing with {SyncSetup.displayRemote(remote)} (branch {branch})...");
             _phase = "creating the embedder";
             try
             {
-                embedder = env.Embedder();
+                embedder = LongLived ? _embedder ??= env.Embedder() : env.Embedder();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                return Stop(SyncSetup.Refusal.Failed, "the embedder could not be created: " + GitSyncStatusReader.Sanitise(ex.Message));
+                return (Stop(SyncSetup.Refusal.Failed, "the embedder could not be created: " + GitSyncStatusReader.Sanitise(ex.Message)), null);
             }
 
             _phase = "running the sync";
@@ -272,32 +391,73 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                     setup.Settings.DeleteGuardPercent),
                 setup.Clock,
                 () => setup.Clock().ToUnixTimeMilliseconds());
-            var outcome = await (RunCycle?.Invoke(ct) ?? cycle.RunAsync(ct)).ConfigureAwait(false);
-
-            // 10. the caller's hook, on the same connection, then the ending
-            _phase = "reading the sync state";
-            try
-            {
-                afterCycle?.Invoke(connection, new SyncStatusSource(remote, branch, paths.CloneDirectory));
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                ExceptionLogger.LogChain(Errors, $"{options.LogLabel} (reading the sync state)", ex);
-            }
-            return FromCycle(outcome);
+            kept = true;
+            return (null, new CachedSetup(paths, client, connection, store, guard, embedder, cycle, remote, branch));
         }
         finally
         {
-            try
+            if (!kept)
             {
-                (embedder as IDisposable)?.Dispose();
-            }
-            finally
-            {
-                connection.Dispose();
-                _connectionOpen = false;
+                try
+                {
+                    if (!LongLived)
+                        (embedder as IDisposable)?.Dispose();
+                }
+                finally
+                {
+                    connection.Dispose();
+                    _connectionOpen = false;
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// Per run after the setup: the cycle (its token linked to the runner's lifetime), then the caller's hook on the same
+    /// connection, then the ending. The cycle catches everything itself.
+    /// </summary>
+    private async Task<GitSyncRunResult> CycleAsync(
+        CachedSetup setup, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
+    {
+        _phase = "running the sync";
+        CycleOutcome outcome;
+        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token))
+            outcome = await (RunCycle?.Invoke(linked.Token) ?? setup.Cycle.RunAsync(linked.Token)).ConfigureAwait(false);
+
+        // 10. the caller's hook, on the same connection, then the ending
+        _phase = "reading the sync state";
+        try
+        {
+            afterCycle?.Invoke(setup.Connection, new SyncStatusSource(setup.Remote, setup.Branch, setup.Paths.CloneDirectory));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ExceptionLogger.LogChain(Errors, $"{options.LogLabel} (reading the sync state)", ex);
+        }
+        return FromCycle(outcome);
+    }
+
+    /// <summary>What a setup that reached the end opened and built (a long-lived runner keeps it, D3).</summary>
+    private sealed class CachedSetup(
+        GitSyncPaths paths,
+        GitClient client,
+        MsSqliteConnection connection,
+        SqliteStore store,
+        RepoGuard guard,
+        IEmbedder embedder,
+        GitSyncCycle cycle,
+        string remote,
+        string branch)
+    {
+        public GitSyncPaths Paths { get; } = paths;
+        public GitClient Client { get; } = client;
+        public MsSqliteConnection Connection { get; } = connection;
+        public SqliteStore Store { get; } = store;
+        public RepoGuard Guard { get; } = guard;
+        public IEmbedder Embedder { get; } = embedder;
+        public GitSyncCycle Cycle { get; } = cycle;
+        public string Remote { get; } = remote;
+        public string Branch { get; } = branch;
     }
 
     /// <summary>
