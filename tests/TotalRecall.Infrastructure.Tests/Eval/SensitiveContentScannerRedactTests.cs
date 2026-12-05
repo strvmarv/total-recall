@@ -618,7 +618,8 @@ public sealed class SensitiveContentScannerRedactTests
     [Fact]
     public void Redact_UrlWithMarkerUserAndRealPassword_PasswordRedacted()
     {
-        var password = Fakes.Get("bearer-token");
+        // A fixed value, not the seeded generator: a random-derived value used as a password trips the insecure-randomness query.
+        const string password = "Qx7zLm2VpR9tKw4N";
         var result = SensitiveContentScanner.Redact("https://[redacted:token]:" + password + "@host");
 
         Assert.Equal("https://[redacted:token]:" + UrlCredentials + "@host", result.Text);
