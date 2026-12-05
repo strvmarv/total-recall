@@ -62,7 +62,7 @@ public sealed record GitSyncRunResult(
 /// is skipped before anything is opened (D6). <see cref="RunAsync"/> never
 /// throws except <see cref="OutOfMemoryException"/>: a cancel and any other exception are stops.
 /// </summary>
-public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions options) : IDisposable
+public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions options) : IGitSyncRunner, IDisposable
 {
     internal const string CancelText = "the sync was stopped; nothing was recorded and the next sync starts over";
     internal const string BusyText = "another total-recall process is syncing this database: try again in a moment";
