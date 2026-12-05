@@ -59,8 +59,18 @@ public sealed class TranscriptTasks : ITranscriptTasks
     private readonly Func<bool> _configCurrent;
     private readonly Func<EmbedderDescriptor?> _memoryStamp;
     private readonly Func<Core.Config.EmbeddingConfig, EmbedderInspectionResult>? _inspect;
+    private readonly TimeSpan _cacheFor;
+    private readonly TimeProvider _time;
+    private readonly object _cacheGate = new();
+    private DateTimeOffset _cachedAt;
+    private bool _hasCached;
+    private TranscriptTaskState? _cached;
     private int _logged;
 
+    /// <param name="cacheFor">
+    /// How long a read is reused (zero: never). The state changes over minutes (a re-embed), while <c>status</c> and
+    /// <c>session_start</c> can be called many times a second; each uncached read opens the archive and the configuration.
+    /// </param>
     public TranscriptTasks(
         Func<TranscriptsSettings> settings,
         Func<TranscriptLocation?> location,
@@ -68,7 +78,9 @@ public sealed class TranscriptTasks : ITranscriptTasks
         Core.Config.EmbeddingConfig loaded,
         Func<bool> configCurrent,
         Func<EmbedderDescriptor?> memoryStamp,
-        Func<Core.Config.EmbeddingConfig, EmbedderInspectionResult>? inspect = null)
+        Func<Core.Config.EmbeddingConfig, EmbedderInspectionResult>? inspect = null,
+        TimeSpan cacheFor = default,
+        TimeProvider? time = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _location = location ?? throw new ArgumentNullException(nameof(location));
@@ -77,6 +89,8 @@ public sealed class TranscriptTasks : ITranscriptTasks
         _configCurrent = configCurrent ?? throw new ArgumentNullException(nameof(configCurrent));
         _memoryStamp = memoryStamp ?? throw new ArgumentNullException(nameof(memoryStamp));
         _inspect = inspect;
+        _cacheFor = cacheFor;
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -127,6 +141,24 @@ public sealed class TranscriptTasks : ITranscriptTasks
 
     /// <inheritdoc />
     public TranscriptTaskState? Read()
+    {
+        if (_cacheFor <= TimeSpan.Zero)
+            return ReadUncached();
+
+        lock (_cacheGate)
+        {
+            if (_hasCached && _time.GetUtcNow() - _cachedAt < _cacheFor)
+                return _cached;
+
+            var state = ReadUncached();
+            _cached = state;
+            _cachedAt = _time.GetUtcNow();
+            _hasCached = true;
+            return state;
+        }
+    }
+
+    private TranscriptTaskState? ReadUncached()
     {
         EmbedderInspectionResult? inspected = null;
         ITranscriptStore? store = null;

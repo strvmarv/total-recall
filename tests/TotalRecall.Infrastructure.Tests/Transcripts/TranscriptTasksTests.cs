@@ -219,6 +219,35 @@ public sealed class TranscriptTasksTests : IDisposable
     }
 
     [Fact]
+    public void Read_WithCache_ReusesTheLastReadUntilItExpires()
+    {
+        Embedded();
+        var calls = 0;
+        var clock = new TotalRecall.Infrastructure.Tests.TestSupport.ManualTimeProvider(DateTimeOffset.Parse("2026-12-05T10:00:00Z"));
+        var tasks = new TranscriptTasks(() => Settings(),
+            () => new TranscriptLocation(_db.Path, IsMainDatabase: false),
+            "sqlite",
+            new ConfigLoader().LoadDefaults().Embedding,
+            () => true,
+            () => new EmbedderDescriptor(Third.Provider, Third.Model, Third.Revision, Third.Dimensions),
+            _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return new EmbedderInspectionResult(new FakeEmbedder(Other), Other, new EmbedderReadiness(true, null), null);
+            },
+            cacheFor: TimeSpan.FromSeconds(3), time: clock);
+
+        Assert.Equal(new TranscriptTaskState("waiting", 0, 5), tasks.Read());
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(new TranscriptTaskState("waiting", 0, 5), tasks.Read());
+        Assert.Equal(1, calls);                       // served from the cache
+
+        clock.Advance(TimeSpan.FromSeconds(2));       // 4 s after the first read: expired
+        Assert.Equal(new TranscriptTaskState("waiting", 0, 5), tasks.Read());
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
     public void Read_InspectThrows_Null()
     {
         Embedded();

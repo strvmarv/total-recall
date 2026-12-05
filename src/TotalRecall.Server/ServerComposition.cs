@@ -882,6 +882,9 @@ public static class ServerComposition
     /// reads the memories' stamp from <paramref name="memoryStore"/> (the server's own local store) and asks whether
     /// the configuration on disk is still the one this server loaded, as the pass does.
     /// </summary>
+    /// <summary>How long one read of the archive's re-embed state serves later <c>status</c> and <c>session_start</c> calls.</summary>
+    private static readonly TimeSpan TranscriptTasksCache = TimeSpan.FromSeconds(3);
+
     private static Infrastructure.Transcripts.TranscriptTasks BuildTranscriptTasks(
         Core.Config.TotalRecallConfig cfg, string resolvedDbPath, string storageMode, IMetaStore memoryStore,
         Infrastructure.Transcripts.ArchivePassOptions? options)
@@ -896,7 +899,8 @@ public static class ServerComposition
             cfg.Embedding,
             () => EmbeddingConfigIsCurrent(cfg),
             () => EmbedderFingerprint.ReadStamp(memoryStore),
-            inspect);
+            inspect,
+            cacheFor: TranscriptTasksCache);
     }
 
     private static ServerCompositionHandles OpenPostgres(Core.Config.TotalRecallConfig cfg, string storageMode = "postgres", string querySource = "assistant")
