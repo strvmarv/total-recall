@@ -248,7 +248,8 @@ public sealed class TranscriptSyncService : ITranscriptSync
                 // The retention floor (sub-spec section 3): a file last modified before it is not ingested. The sync
                 // prunes nothing; the pruned rows the pass and the command wrote are honoured by the ingester.
                 var floor = TranscriptRetention.Floor(_time.GetUtcNow(), context.Settings.RetentionDays);
-                var ingester = new TranscriptIngester(store, adapter, new ProjectResolver(), UserHome(), floor);
+                var ingester = new TranscriptIngester(store, adapter, new ProjectResolver(), UserHome(), floor,
+                    skipAutomated: context.Settings.Automated == "skip");
                 status = ingester.IngestSession(source, linked.Token).Status;
                 note = NoteFor(status.Value);
             }

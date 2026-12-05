@@ -49,9 +49,15 @@ public sealed class TranscriptSearchBackfillAcceptanceTests : IDisposable
     /// Turns the archive on in the harness's data directory, places the search corpus in the fresh fixture home and runs
     /// <c>backfill</c> with the real embedder; asserts that every chunk was embedded and prints the duration.
     /// </summary>
-    private SearchCorpus BackfillCorpus()
+    /// <remarks>
+    /// The corpus is archived with <c>automated = "keep"</c>, so its automated sessions (query 5) are stored;
+    /// <paramref name="defaultSettings"/> leaves the key out, so they are skipped (the default).
+    /// </remarks>
+    private SearchCorpus BackfillCorpus(bool defaultSettings = false)
     {
-        _h.WriteConfig("[transcripts]\nenabled = true\n");
+        _h.WriteConfig(defaultSettings
+            ? "[transcripts]\nenabled = true\n"
+            : "[transcripts]\nenabled = true\nautomated = \"keep\"\n");
         _h.CreateArchive();
         _h.Inspector = cfg => BgeModel.Inspect(cfg);
         var corpus = SearchFixtureCorpus.Place(_home);
@@ -63,7 +69,7 @@ public sealed class TranscriptSearchBackfillAcceptanceTests : IDisposable
         Assert.True(code == 0, "backfill failed: " + _h.Out + _h.Err);
         var chunks = _h.Scalar("SELECT count(*) FROM tx_chunk");
         var sessions = _h.Scalar("SELECT count(*) FROM tx_session");
-        Assert.Equal(corpus.Sessions.Count, sessions);
+        Assert.Equal(corpus.Sessions.Count - (defaultSettings ? AutomatedFixtures.Length : 0), sessions);
         Assert.Equal(chunks, _h.Scalar("SELECT count(*) FROM tx_chunk WHERE embedded = 1"));
         Assert.Equal(chunks, _h.Scalar("SELECT count(*) FROM tx_chunk_vec"));
         _output.WriteLine(string.Create(CultureInfo.InvariantCulture,
@@ -239,6 +245,22 @@ public sealed class TranscriptSearchBackfillAcceptanceTests : IDisposable
     }
 
     // ---- query 5: automated sessions -----------------------------------------------------------------------------------
+
+    private static readonly string[] AutomatedFixtures = ["automated-changelog-sdk", "automated-changelog-opening"];
+
+    [BgeModelFact]
+    public void Automated_DefaultSettings_NotArchived_NotFoundEvenWithFlag()
+    {
+        var corpus = BackfillCorpus(defaultSettings: true);
+        var shown = Query(corpus, "automated-found-with-flag");
+        var automated = AutomatedFixtures.Select(f => SessionKey(corpus, f)).ToArray();
+        Assert.Equal(AutomatedFixtures.Length, _h.Scalar("SELECT count(*) FROM tx_skipped"));
+
+        var with = Search(corpus, shown.Query, "all", includeAutomated: true, topK: 50);
+        AssertMeaningOn(with);
+        Assert.DoesNotContain(with.Results, h => automated.Contains(h.Session));
+        Assert.All(with.Results, h => Assert.Equal("interactive", h.Kind));
+    }
 
     [BgeModelFact]
     public void Automated_OnlyWithIncludeAutomated_ForProjectAndAll()

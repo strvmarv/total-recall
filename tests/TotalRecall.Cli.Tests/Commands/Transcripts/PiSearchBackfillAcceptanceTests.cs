@@ -58,9 +58,15 @@ public sealed class PiSearchBackfillAcceptanceTests : IDisposable
     private string Cwd(string fixture) => Path.Combine(_pi.Root, "work", fixture);
 
     /// <summary>Turns the archive on, places every pi fixture and runs <c>backfill --host pi</c> with the real embedder.</summary>
-    private void BackfillCorpus()
+    /// <remarks>
+    /// Archived with <c>automated = "keep"</c>, so the automated children are stored; <paramref name="defaultSettings"/>
+    /// leaves the key out, so they are skipped (the default).
+    /// </remarks>
+    private void BackfillCorpus(bool defaultSettings = false)
     {
-        _h.WriteConfig("[transcripts]\nenabled = true\n");
+        _h.WriteConfig(defaultSettings
+            ? "[transcripts]\nenabled = true\n"
+            : "[transcripts]\nenabled = true\nautomated = \"keep\"\n");
         _h.CreateArchive();
         _h.Inspector = cfg => BgeModel.Inspect(cfg);
         var parent = _pi.Place("fork-parent", Cwd("fork-parent"));
@@ -75,7 +81,8 @@ public sealed class PiSearchBackfillAcceptanceTests : IDisposable
         Assert.True(code == 0, "backfill failed: " + _h.Out + _h.Err);
         Assert.Contains($"backfill pi: {Fixtures.Length} sessions seen", _h.Out.ToString(), StringComparison.Ordinal);
         var chunks = _h.Scalar("SELECT count(*) FROM tx_chunk");
-        Assert.Equal(Fixtures.Length, _h.Scalar("SELECT count(*) FROM tx_session WHERE host = 'pi'"));
+        Assert.Equal(Fixtures.Length - (defaultSettings ? AutomatedFixtures.Length : 0),
+            _h.Scalar("SELECT count(*) FROM tx_session WHERE host = 'pi'"));
         Assert.Equal(chunks, _h.Scalar("SELECT count(*) FROM tx_chunk WHERE embedded = 1"));
         _output.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"pi corpus: {Fixtures.Length} sessions, {chunks} chunks; backfill --host pi took {sw.Elapsed.TotalSeconds:F1} s"));
@@ -184,6 +191,21 @@ public sealed class PiSearchBackfillAcceptanceTests : IDisposable
     }
 
     // ---- a subagent child ----------------------------------------------------------------------------------------------
+
+    private static readonly string[] AutomatedFixtures = ["child", "child-followup", "handoff"];
+
+    [BgeModelFact]
+    public void Child_DefaultSettings_NotArchived_NotFoundEvenWithFlag()
+    {
+        BackfillCorpus(defaultSettings: true);
+        const string query = "which sentences of the release changelog are unclear";
+        var automated = AutomatedFixtures.Select(Key).ToArray();
+        Assert.Equal(AutomatedFixtures.Length, _h.Scalar("SELECT count(*) FROM tx_skipped WHERE host = 'pi'"));
+
+        var with = Search(query, "all", includeAutomated: true, topK: 50);
+        Assert.DoesNotContain(with.Results, h => automated.Contains(h.Session));
+        Assert.All(with.Results, h => Assert.Equal("interactive", h.Kind));
+    }
 
     [BgeModelFact]
     public void Child_OnlyWithIncludeAutomated()

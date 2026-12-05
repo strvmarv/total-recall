@@ -251,9 +251,38 @@ public sealed class BackfillCommandTests : IDisposable
     }
 
     [Fact]
-    public void Backfill_Corpus_StoresAndPrintsSummary_Exit0()
+    public void Backfill_Corpus_DefaultSettings_SkipsAutomated_StoresAndPrintsSummary_Exit0()
     {
-        EnableArchive();
+        EnableArchive();   // no [transcripts] automated: "skip"
+        _home.Place("decision", Cwd);
+        _home.Place("compaction", Cwd);
+        _home.Place("error", Cwd);
+        var sdk = _home.Place("automated-sdk", Cwd);
+        _home.Place("no-kept", Cwd);
+
+        var code = Backfill();
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        Assert.Contains("backfill claude-code: 5 sessions seen", output);
+        Assert.Contains("  new 3, updated 0, unchanged 0, excluded 0, empty 1, skipped 0, changed 0, retry 0, failed 0", output);
+        Assert.Equal(0, _h.Scalar($"SELECT count(*) FROM tx_session WHERE host_session_id = '{sdk.Id}'"));
+        Assert.Equal(1, _h.Scalar($"SELECT count(*) FROM tx_skipped WHERE host_session_id = '{sdk.Id}'"));
+        var chunks = _h.Scalar("SELECT count(*) FROM tx_chunk");
+        Assert.True(chunks > 0);
+        Assert.Contains($"  chunks: new {chunks}, changed 0, unchanged 0, removed 0", output);
+
+        Assert.Equal(0, Status());
+        var status = _h.Out.ToString();
+        Assert.Matches(@"(?m)^  proj interactive: 3 sessions, \d+ chunks$", status);
+        Assert.DoesNotMatch(@"(?m)^  proj automated:", status);
+    }
+
+    [Fact]
+    public void Backfill_Corpus_Keep_StoresAndPrintsSummary_Exit0()
+    {
+        _h.WriteConfig("[transcripts]\nenabled = true\nautomated = \"keep\"\n");
+        _h.CreateArchive();
         _home.Place("decision", Cwd);
         _home.Place("compaction", Cwd);
         _home.Place("error", Cwd);
@@ -266,6 +295,7 @@ public sealed class BackfillCommandTests : IDisposable
         var output = _h.Out.ToString();
         Assert.Contains("backfill claude-code: 5 sessions seen", output);
         Assert.Contains("  new 4, updated 0, unchanged 0, excluded 0, empty 1, skipped 0, changed 0, retry 0, failed 0", output);
+        Assert.Equal(0, _h.Scalar("SELECT count(*) FROM tx_skipped"));
         var chunks = _h.Scalar("SELECT count(*) FROM tx_chunk");
         Assert.True(chunks > 0);
         Assert.Contains($"  chunks: new {chunks}, changed 0, unchanged 0, removed 0", output);

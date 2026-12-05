@@ -426,6 +426,8 @@ public sealed class ArchivePass : IArchivePass, IDisposable
         using var timeout = new CancellationTokenSource(_ingestBudget, _time);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
+        // [transcripts] automated = "skip" (the default): automated sessions with no stored row are left out.
+        var skipAutomated = context.Settings.Automated == "skip";
         var sessions = 0;
         foreach (var adapter in adapters)
         {
@@ -439,7 +441,8 @@ public sealed class ArchivePass : IArchivePass, IDisposable
             {
                 host = adapter.Host;
                 // Run checks Detect() first and reads nothing more when the host's directory is missing.
-                var summary = new TranscriptBackfill(store, adapter, retentionFloor: retentionFloor).Run(budget.Token);
+                var summary = new TranscriptBackfill(store, adapter, retentionFloor: retentionFloor,
+                    skipAutomated: skipAutomated).Run(budget.Token);
                 sessions += summary.New + summary.Updated;
             }
             catch (OperationCanceledException) when (budget.IsCancellationRequested)
