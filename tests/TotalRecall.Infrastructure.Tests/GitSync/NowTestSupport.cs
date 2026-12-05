@@ -75,6 +75,22 @@ internal class NowRig : IDisposable
         return service.RunAsync(ct);
     }
 
+    /// <summary>A runner over this rig (long-lived unless told; a 1 s cycle lock wait unless told) with the label <c>test sync</c>.</summary>
+    public GitSyncRunner Runner(
+        GitSyncRunnerLifetime lifetime = GitSyncRunnerLifetime.LongLived,
+        ReviewEnvironment? env = null,
+        TimeSpan? lockWait = null,
+        TextWriter? errors = null,
+        IDisposable? probe = null) =>
+        new(env ?? Env(), new GitSyncRunnerOptions(lifetime, lockWait ?? TimeSpan.FromSeconds(1), "test sync", null, probe, errors));
+
+    /// <summary>Stores a last-error line as the cycle writes it, through a borrowed store over the migrated database file.</summary>
+    public void StoreLastError(DateTimeOffset at, string step, string kind, string message)
+    {
+        using var conn = SyncDb.OpenMigrated(DbPath);
+        new SqliteStore(conn).SetMeta(SyncIdentity.MetaKeys.LastError, SyncCycle.errorLine(at, step, kind, message));
+    }
+
     /// <summary>Every id <see cref="Insert"/> wrote, so a test can check that none reaches a report (spec D3).</summary>
     public List<string> Inserted { get; } = [];
 
