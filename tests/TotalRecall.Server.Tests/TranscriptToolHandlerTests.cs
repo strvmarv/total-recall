@@ -480,6 +480,52 @@ public sealed class TranscriptToolHandlerTests
         Assert.Equal(5, sync.Plans.Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Search_CurrentSkippedAsAutomated_ScopeSession_AnswersTheNote(bool populated)
+    {
+        using var a = new Archive(populate: populated);
+        var sync = new RecordingSync
+        {
+            Answer = new SyncResult(MarkerSession("auto"), true, null, "owner/repo", CurrentSkippedAutomated: true),
+        };
+        var h = new TranscriptSearchHandler(() => true, a.Service(new FixedEmbedder()), sync, () => null);
+
+        foreach (var args in new[]
+                 {
+                     "{\"query\":\"SQLITE_BUSY: database is locked\",\"scope\":\"session\"}",
+                     "{\"query\":\"SQLITE_BUSY: database is locked\",\"session\":\"claude-code:auto\"}",
+                 })
+        {
+            var json = await SearchJson(h, args);
+            Assert.Equal("session", json.GetProperty("scope").GetString());
+            Assert.Equal(TranscriptSearchService.SkippedCurrentNote, json.GetProperty("note").GetString());
+            Assert.False(json.TryGetProperty("syncNote", out _));
+            Assert.Equal(0, json.GetProperty("results").GetArrayLength());
+            Assert.Equal("marker", json.GetProperty("currentSession").GetString());
+        }
+
+        // Another scope is unchanged: the current project's hits (or the empty-archive note).
+        var project = await SearchJson(h, "{\"query\":\"SQLITE_BUSY: database is locked\"}");
+        Assert.Equal("project", project.GetProperty("scope").GetString());
+        if (populated)
+        {
+            Assert.Equal(2, project.GetProperty("results").GetArrayLength());
+            Assert.False(project.TryGetProperty("note", out _));
+        }
+        else
+        {
+            Assert.Equal(TranscriptSearchService.NothingArchivedNote, project.GetProperty("note").GetString());
+        }
+
+        // Not skipped: the unknown-session note (or the empty-archive note), as before.
+        sync.Answer = new SyncResult(MarkerSession("auto"), true, null, "owner/repo");
+        var plain = await SearchJson(h, "{\"query\":\"SQLITE_BUSY: database is locked\",\"scope\":\"session\"}");
+        Assert.Equal(populated ? "no archived session claude-code:auto" : TranscriptSearchService.NothingArchivedNote,
+            plain.GetProperty("note").GetString());
+    }
+
     [Fact]
     public async Task Search_Active_ReturnsTheDtoJson()
     {
