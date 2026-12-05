@@ -89,6 +89,7 @@ public sealed class SetCommandTests : IDisposable
     [InlineData("GIT_SYNC.interval_seconds")]
     [InlineData("storage")]
     [InlineData("transcripts.enabled")]
+    [InlineData("transcripts.automated")]
     [InlineData("transcripts")]
     public async Task ProtectedKey_Exit2_NothingWritten_NoSnapshot(string key)
     {

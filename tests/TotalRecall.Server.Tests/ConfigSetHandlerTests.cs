@@ -52,6 +52,7 @@ public sealed class ConfigSetHandlerTests : IDisposable
     [InlineData("storage")]
     [InlineData(" storage . connection_string ")]
     [InlineData("transcripts.enabled")]
+    [InlineData("transcripts.automated")]
     [InlineData("transcripts")]
     [InlineData("Transcripts.DB_Path")]
     public async Task ProtectedKey_IsRefused_BeforeAnythingIsReadOrWritten(string key)
