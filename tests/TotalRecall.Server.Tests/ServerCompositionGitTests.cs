@@ -9,7 +9,9 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using TotalRecall.Infrastructure.Config;
+using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
+using TotalRecall.TestSupport.Transcripts;
 using Xunit;
 
 [CollectionDefinition("process-environment-console", DisableParallelization = true)]
@@ -70,6 +72,81 @@ public sealed class ServerCompositionGitTests : IDisposable
     }
 
     private const string GitMode = "[storage]\nmode = \"git\"\n";
+    private const string Remote = GitMode + "[git_sync]\nremote = \"git@github.com:o/r.git\"\n";
+
+    [Fact]
+    public void GitMode_BuildsTheTimer_WithoutRunningIt()
+    {
+        using var handles = Open(Remote);
+
+        Assert.Equal("git", handles.StorageMode);
+        Assert.IsType<GitSyncScheduler>(handles.GitSync);
+        // nothing ran: no line, and no sync directory (the clone's home) beside the database
+        Assert.Equal("", _err.ToString());
+        Assert.False(Directory.Exists(Path.Combine(_root, "sync")));
+
+        var w = handles.GitSyncEmbedderFactory!();
+        Assert.IsType<NonOwningEmbedder>(w);
+        var descriptor = w.Descriptor;
+        ((IDisposable)w).Dispose();
+        Assert.Equal(descriptor, handles.GitSyncEmbedderFactory!().Descriptor);
+        Assert.Equal(descriptor, handles.GitSyncSharedEmbedder!.Descriptor);
+    }
+
+    [BgeModelFact]
+    public void GitMode_TheRunnersEmbedder_ReachesTheCompositionsInstance()
+    {
+        BgeModel.Require(); // the composition builds its own embedder: a missing model must still fail under CI
+        using var handles = Open(Remote);
+
+        // OpenSqlite builds its embedder from the configuration with no injection seam, so the model-backed IsLoaded
+        // flip stands in for a counting fake: only the composition's own instance can flip its own flag.
+        var shared = Assert.IsType<OnnxEmbedder>(handles.GitSyncSharedEmbedder);
+        Assert.False(shared.IsLoaded);
+        var w = handles.GitSyncEmbedderFactory!();
+        w.Embed("probe");
+        Assert.True(shared.IsLoaded);
+        ((IDisposable)w).Dispose();
+        Assert.True(shared.IsLoaded);
+        Assert.NotEmpty(shared.Embed("probe"));
+    }
+
+    [Fact]
+    public void TheFallbackLocalAndCatalogCompositions_BuildNoTimer()
+    {
+        var emptyDir = Path.Combine(_root, "empty");
+        Directory.CreateDirectory(emptyDir);
+        using (var fallback = Open(Remote, pathVariable: emptyDir))
+        {
+            Assert.Equal("sqlite (git failed)", fallback.StorageMode);
+            Assert.Null(fallback.GitSync);
+            Assert.Null(fallback.GitSyncEmbedderFactory);
+            Assert.Null(fallback.GitSyncSharedEmbedder);
+        }
+
+        using (var local = Open("[storage]\nmode = \"local\"\n"))
+        {
+            Assert.Null(local.GitSync);
+            Assert.Null(local.GitSyncEmbedderFactory);
+            Assert.Null(local.GitSyncSharedEmbedder);
+        }
+
+        using (var catalog = ServerComposition.OpenLocalForCatalog(Db("catalog")))
+        {
+            Assert.Null(catalog.GitSync);
+            Assert.Null(catalog.GitSyncEmbedderFactory);
+            Assert.Null(catalog.GitSyncSharedEmbedder);
+        }
+    }
+
+    [Fact]
+    public void IntervalZero_BuildsATimerWhoseStartIsNull()
+    {
+        using var handles = Open(Remote + "interval_seconds = 0\n");
+
+        Assert.NotNull(handles.GitSync);
+        Assert.Null(handles.GitSync!.Start());
+    }
 
     [Fact]
     public void AUsableConfiguration_OpensAsTheLocalStoreWithTheLabelGit()
