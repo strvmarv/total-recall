@@ -28,6 +28,25 @@ public enum EmbedderCompatibility
 }
 
 /// <summary>
+/// What the transcript archive does about its vectors after an embedder change (sub-spec section 6, "The decision"),
+/// as decided by <see cref="EmbedderMigration.DecideArchive"/>.
+/// </summary>
+public enum ArchiveRebuild
+{
+    /// <summary>The archive's fingerprint is not a mismatch: nothing to rebuild.</summary>
+    NotNeeded,
+
+    /// <summary>A mismatch nothing will rebuild now (policy warn/block, model not ready, stale configuration).</summary>
+    WordsOnly,
+
+    /// <summary>A mismatch that will be rebuilt once the memories carry the running embedder's stamp.</summary>
+    WaitForMemories,
+
+    /// <summary>Reset the archive's vectors and embed every chunk again with the running embedder.</summary>
+    Rebuild,
+}
+
+/// <summary>
 /// Startup embedder-compatibility policy. Encapsulates what happens at store
 /// open when the configured embedder no longer matches the fingerprint stamped
 /// in <c>_meta</c>, honoring <c>embedding.on_model_change</c>
@@ -200,6 +219,44 @@ public static class EmbedderMigration
                       "into a fresh database, set embedding.on_model_change=\"warn\" to run with degraded " +
                       "retrieval, or restore the previous embedder configuration.");
         }
+    }
+
+    /// <summary>
+    /// The archive's rebuild decision, asked only after rules 1 to 3 of the embed gate hold (archive active, the remote
+    /// rule, the dimension). In this order: not <see cref="Transcripts.FingerprintState.Mismatch"/> gives
+    /// <see cref="ArchiveRebuild.NotNeeded"/>; a policy other than <see cref="OnModelChange.Auto"/>, a model that is not
+    /// ready or a stale configuration gives <see cref="ArchiveRebuild.WordsOnly"/>; memories not yet migrated to the
+    /// running embedder give <see cref="ArchiveRebuild.WaitForMemories"/>; else <see cref="ArchiveRebuild.Rebuild"/>.
+    /// </summary>
+    public static ArchiveRebuild DecideArchive(
+        Transcripts.FingerprintState state,
+        OnModelChange mode,
+        bool modelReady,
+        bool configCurrent,
+        bool memoriesMigrated)
+    {
+        if (state != Transcripts.FingerprintState.Mismatch)
+            return ArchiveRebuild.NotNeeded;
+        if (mode != OnModelChange.Auto || !modelReady || !configCurrent)
+            return ArchiveRebuild.WordsOnly;
+        return memoriesMigrated ? ArchiveRebuild.Rebuild : ArchiveRebuild.WaitForMemories;
+    }
+
+    /// <summary>
+    /// Why <see cref="DecideArchive"/> said <see cref="ArchiveRebuild.WordsOnly"/>, for the status line: the policy
+    /// first, then readiness, then the configuration.
+    /// </summary>
+    public static string ArchiveWordsOnlyReason(OnModelChange mode, bool modelReady, bool configCurrent)
+    {
+        if (mode == OnModelChange.Warn)
+            return "on_model_change is warn";
+        if (mode == OnModelChange.Block)
+            return "on_model_change is block";
+        if (!modelReady)
+            return "the embedding model is not ready";
+        if (!configCurrent)
+            return "the configuration changed after the server started; restart it";
+        return string.Empty;
     }
 
     /// <summary>

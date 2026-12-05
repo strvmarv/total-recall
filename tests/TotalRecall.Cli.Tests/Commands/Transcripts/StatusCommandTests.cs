@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using TotalRecall.Cli.Commands.Transcripts;
 using TotalRecall.Infrastructure.Embedding;
+using TotalRecall.Infrastructure.Transcripts;
 using Xunit;
 
 namespace TotalRecall.Cli.Tests.Commands.Transcripts;
@@ -88,6 +89,32 @@ public sealed class StatusCommandTests : IDisposable
         Assert.Contains("search:    meaning and words", output);
         Assert.DoesNotContain("nothing stored", output);
         Assert.DoesNotContain("differ", output);
+    }
+
+    [Fact]
+    public void Status_PrintsPrunedSessionsLine()
+    {
+        _h.CreateArchive();
+        using (var store = _h.OpenArchive())
+            store.ForgetSession("pi", "forgotten-one");
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        using (var conn = _h.Connect())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "INSERT INTO tx_forgotten (kind, host, host_session_id, at, pruned) " +
+                              "VALUES ('session', 'pi', 'pruned-one', '2026-05-01T00:00:00.0000000Z', 1)";
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        Assert.Contains("forgotten sessions: 1", output);
+        Assert.Contains("pi:forgotten-one", output);
+        Assert.DoesNotContain("pruned-one", output);
+        Assert.Contains("pruned sessions: 1", output);
     }
 
     [Fact]
@@ -573,6 +600,110 @@ public sealed class StatusCommandTests : IDisposable
         Assert.False(Directory.Exists(userModels), $"status created {userModels}");
         Assert.False(Directory.Exists(Path.GetDirectoryName(userModels)), "status created the user .total-recall directory");
         Assert.Equal("", stderr.ToString());
+    }
+
+    // ---- the archive's re-embed after a model change (sub-spec section 7) -------------------------------------------
+
+    private static readonly EmbedderDescriptor OtherModel = new("local", "other-model", "r", 384);
+
+    /// <summary>Stamps the main database's <c>_meta</c> as the memories' re-embed does.</summary>
+    private void StampMemories(EmbedderDescriptor d)
+    {
+        using var conn = _h.Connect();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            "CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); " +
+            "INSERT OR REPLACE INTO _meta (key, value) VALUES " +
+            "('embed.provider', $p), ('embed.model', $m), ('embed.revision', $r), ('embed.dimensions', $d);";
+        cmd.Parameters.AddWithValue("$p", d.Provider);
+        cmd.Parameters.AddWithValue("$m", d.Model);
+        cmd.Parameters.AddWithValue("$r", d.Revision);
+        cmd.Parameters.AddWithValue("$d", d.Dimensions.ToString(CultureInfo.InvariantCulture));
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Two chunks embedded by bge, then the running embedder switched to <see cref="OtherModel"/>.</summary>
+    private void EmbeddedThenModelChanged(string extra = "")
+    {
+        EnableArchive(extra);
+        _h.SeedChunks(2);
+        Assert.Equal(0, RunEmbed());
+        _h.Embedder = new FakeEmbedder { Descriptor = OtherModel };
+    }
+
+    /// <summary>The line after the five embedding lines, or null when the block ends there.</summary>
+    private string? TaskLine()
+    {
+        var lines = Lines;
+        var at = Array.FindIndex(lines, l => l.StartsWith("search:    ", StringComparison.Ordinal));
+        Assert.True(at >= 0, _h.Out.ToString());
+        var next = lines[at + 1];
+        return next.StartsWith("re-embedding", StringComparison.Ordinal)
+               || next.StartsWith("waiting", StringComparison.Ordinal)
+               || next.StartsWith("words only after", StringComparison.Ordinal)
+            ? next
+            : null;
+    }
+
+    [Fact]
+    public void Status_ReembeddingLine()
+    {
+        EmbeddedThenModelChanged();
+        StampMemories(OtherModel);
+
+        // decided, not yet reset: 0 of all
+        Assert.Equal(0, Status());
+        Assert.Equal("re-embedding after a model change: 0 of 2 chunks", TaskLine());
+
+        // reset, one chunk done since
+        using (var store = _h.OpenArchive())
+        {
+            var other = new ArchiveFingerprint(OtherModel.Provider, OtherModel.Model, OtherModel.Revision, OtherModel.Dimensions);
+            Assert.Equal(RebuildResetKind.Reset, store.ResetVectorsForRebuild(other, "m", DateTimeOffset.UtcNow, (_, _) => false));
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        using (var conn = _h.Connect())
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE tx_chunk SET embedded = 1 WHERE content = 'chunk-0'";
+            cmd.ExecuteNonQuery();
+        }
+        _h.Out.GetStringBuilder().Clear();
+
+        Assert.Equal(0, Status());
+        Assert.Equal("re-embedding after a model change: 1 of 2 chunks", TaskLine());
+    }
+
+    [Fact]
+    public void Status_WaitingLine()
+    {
+        EmbeddedThenModelChanged();
+
+        Assert.Equal(0, Status());
+        Assert.Equal("waiting for the memories to finish re-embedding", TaskLine());
+    }
+
+    [Fact]
+    public void Status_WarnMismatch_SaysWhyWordsOnly()
+    {
+        EmbeddedThenModelChanged("[embedding]\non_model_change = \"warn\"\n");
+        StampMemories(OtherModel);
+
+        Assert.Equal(0, Status());
+        Assert.Equal(
+            "words only after a model change: on_model_change is warn; run 'total-recall transcripts embed --rebuild'",
+            TaskLine());
+    }
+
+    [Fact]
+    public void Status_NoModelChange_NoTaskLine()
+    {
+        EnableArchive();
+        _h.SeedChunks(2);
+        Assert.Equal(0, RunEmbed());
+
+        Assert.Equal(0, Status());
+        Assert.Null(TaskLine());
     }
 
     [Fact]

@@ -309,7 +309,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         var forgottenSessions = new List<ForgottenSession>();
         using (var cmd = Command(tx,
-                   "SELECT host, host_session_id, at FROM tx_forgotten WHERE kind = 'session' ORDER BY at, id"))
+                   "SELECT host, host_session_id, at FROM tx_forgotten WHERE kind = 'session' AND pruned = 0 ORDER BY at, id"))
         using (var r = cmd.ExecuteReader())
         {
             while (r.Read())
@@ -347,6 +347,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
                 byHost.Add(new HostCount(r.GetString(0), r.GetInt64(1), r.GetInt64(2)));
         }
 
+        var pruned = Count(tx, "SELECT count(*) FROM tx_forgotten WHERE kind = 'session' AND pruned = 1");
         var cutoff = ReadCutoffText(tx);
         tx.Commit();
 
@@ -354,6 +355,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         {
             ByProjectAndKind = byProjectAndKind,
             ByHost = byHost,
+            PrunedSessions = pruned,
         };
     }
 
@@ -417,7 +419,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
             Exec(tx,
                 "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at) " +
                 "VALUES ('session', $h, $s, NULL, NULL, $at) " +
-                "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at",
+                // Forgetting is stronger than pruning: a pruned row becomes an exclusion.
+                "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 0",
                 ("$h", host), ("$s", hostSessionId), ("$at", TranscriptTime.Iso(DateTimeOffset.UtcNow)));
             tx.Commit();
         }
@@ -491,6 +494,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
             Exec(tx,
                 "INSERT INTO tx_state (key, value) VALUES ($k, $v) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 ("$k", CutoffKey), ("$v", TranscriptTime.Iso(cutoff)));
+            ClearRebuildMarkersIfDone(tx); // no chunk is left, so a rebuild in progress has ended
             tx.Commit();
         }
         return Finish(removed);
@@ -504,8 +508,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return new ForgetResult(removed.Sessions, removed.Chunks, truncated, truncated ? null : WalWarning());
     }
 
-    private string WalWarning() =>
-        "the rows are deleted, but the write-ahead log (" + _path + "-wal) may still hold their text until it is " +
+    private string WalWarning(string done = "the rows are deleted") =>
+        done + ", but the write-ahead log (" + _path + "-wal) may still hold their text until it is " +
         "checkpointed: another process has the database open; close it (or stop total-recall) and run the command again";
 
     /// <summary>
@@ -574,6 +578,423 @@ public sealed partial class TranscriptStore : ITranscriptStore
     }
 
     // ------------------------------------------------------------------
+    // Prune
+    // ------------------------------------------------------------------
+
+    /// <summary>The fixed number of sessions one prune transaction removes.</summary>
+    public const int PruneBatchSize = 50;
+
+    // A session's last activity (sub-spec call 2): ended_at, else started_at (ISO text compare, as the --before filter
+    // of transcript_sessions does), else the stored source mtime (ms); a session with none of them never matches.
+    private const string OlderWhere =
+        "(COALESCE(ended_at, started_at) < $iso " +
+        "OR (ended_at IS NULL AND started_at IS NULL AND source_mtime IS NOT NULL AND source_mtime < $ms))";
+
+    private static (string Name, object Value)[] OlderParameters(DateTimeOffset olderThan) =>
+        [("$iso", TranscriptTime.Iso(olderThan)), ("$ms", olderThan.ToUnixTimeMilliseconds())];
+
+    public PruneCount CountOlderThan(DateTimeOffset olderThan)
+    {
+        if (olderThan == DateTimeOffset.MinValue)
+            return new PruneCount(0, 0, 0);
+
+        var p = OlderParameters(olderThan);
+        using var tx = _conn.BeginTransaction(deferred: true);
+        var result = new PruneCount(
+            Count(tx, $"SELECT count(*) FROM tx_session WHERE {OlderWhere}", p),
+            Count(tx, $"SELECT count(*) FROM tx_chunk WHERE session_id IN (SELECT id FROM tx_session WHERE {OlderWhere})", p),
+            Count(tx, $"SELECT count(*) FROM tx_session WHERE kind = 'interactive' AND {OlderWhere}", p));
+        tx.Commit();
+        return result;
+    }
+
+    public PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null)
+    {
+        if (olderThan == DateTimeOffset.MinValue)
+            return new PruneResult(0, 0, 0, 0, Checkpointed: false, WalTruncated: true, Warning: null);
+
+        time ??= TimeProvider.System;
+        var start = time.GetTimestamp();
+        var p = OlderParameters(olderThan);
+        var at = TranscriptTime.Iso(olderThan);
+        long sessions = 0, chunks = 0;
+        var batches = 0;
+
+        try
+        {
+            while (true)
+            {
+                var batch = new List<(long Id, string Host, string HostSessionId)>(PruneBatchSize);
+                using (var tx = _conn.BeginTransaction())
+                {
+                    using (var cmd = Command(tx,
+                               $"SELECT id, host, host_session_id FROM tx_session WHERE {OlderWhere} ORDER BY id LIMIT {PruneBatchSize}",
+                               p))
+                    using (var r = cmd.ExecuteReader())
+                    {
+                        while (r.Read())
+                            batch.Add((r.GetInt64(0), r.GetString(1), r.GetString(2)));
+                    }
+
+                    if (batch.Count == 0)
+                    {
+                        tx.Commit();
+                        break;
+                    }
+
+                    foreach (var (id, host, hostSessionId) in batch)
+                    {
+                        chunks += Count(tx, "SELECT count(*) FROM tx_chunk WHERE session_id = $id", ("$id", id));
+                        // The vectors and the text index entries go through the chunk triggers.
+                        Exec(tx, "DELETE FROM tx_chunk WHERE session_id = $id", ("$id", id));
+                        Exec(tx, "DELETE FROM tx_session WHERE id = $id", ("$id", id));
+                        Exec(tx,
+                            "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at, pruned) " +
+                            "VALUES ('session', $h, $s, NULL, NULL, $at, 1) " +
+                            // A forgotten row (pruned = 0) is stronger and is kept as it is.
+                            "ON CONFLICT (host, host_session_id) DO UPDATE SET at = excluded.at, pruned = 1 WHERE tx_forgotten.pruned = 1",
+                            ("$h", host), ("$s", hostSessionId), ("$at", at));
+                    }
+                    ClearRebuildMarkersIfDone(tx); // a rebuild whose remaining chunks were all pruned has ended
+                    tx.Commit();
+                }
+
+                batches++;
+                sessions += batch.Count;
+                if (budget is { } b && time.GetElapsedTime(start) >= b)
+                    break;
+            }
+        }
+        catch when (sessions > 0)
+        {
+            // Batches already committed removed text: truncate the WAL before the failure propagates.
+            CheckpointTruncate();
+            throw;
+        }
+
+        long left;
+        using (var tx = _conn.BeginTransaction(deferred: true))
+        {
+            left = Count(tx, $"SELECT count(*) FROM tx_session WHERE {OlderWhere}", p);
+            tx.Commit();
+        }
+
+        if (sessions == 0)
+            return new PruneResult(0, 0, left, batches, Checkpointed: false, WalTruncated: true, Warning: null);
+
+        var truncated = CheckpointTruncate();
+        return new PruneResult(sessions, chunks, left, batches, Checkpointed: true, truncated, truncated ? null : WalWarning());
+    }
+
+    // ------------------------------------------------------------------
+    // Rescan
+    // ------------------------------------------------------------------
+
+    /// <summary>The fixed number of chunks one rescan transaction looks at.</summary>
+    public const int RescanBatchSize = 200;
+
+    public RescanResult Rescan()
+    {
+        var version = Eval.SensitiveContentScanner.RedactionVersion;
+        long chunks = 0, changed = 0, unparsed = 0, titles = 0;
+        var wrote = false;
+
+        try
+        {
+            long last = 0;
+            while (true)
+            {
+                var batch = new List<(long Id, string Content)>(RescanBatchSize);
+                using var tx = _conn.BeginTransaction();
+                using (var cmd = Command(tx,
+                           $"SELECT id, content FROM tx_chunk WHERE redaction_version < $v AND id > $last ORDER BY id LIMIT {RescanBatchSize}",
+                           ("$v", version), ("$last", last)))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                        batch.Add((r.GetInt64(0), r.GetString(1)));
+                }
+
+                if (batch.Count == 0)
+                {
+                    tx.Commit();
+                    break;
+                }
+
+                foreach (var (id, content) in batch)
+                {
+                    chunks++;
+                    last = id;
+                    // Only the spans ingestion redacted are redacted again; the structure around them is kept.
+                    if (!ChunkLayout.TryRedact(content, s => Eval.SensitiveContentScanner.Redact(s).Text, out var text))
+                    {
+                        // Left as it is, version included, so a later parser tries it again (plan ruling 8).
+                        unparsed++;
+                        continue;
+                    }
+
+                    if (!string.Equals(text, content, StringComparison.Ordinal))
+                    {
+                        // The content triggers re-index the text, drop the vector and queue the chunk for embedding.
+                        Exec(tx, "UPDATE tx_chunk SET content = $c WHERE id = $id", ("$c", text), ("$id", id));
+                        changed++;
+                    }
+                    // A column update that fires none of the content triggers.
+                    Exec(tx, "UPDATE tx_chunk SET redaction_version = $v WHERE id = $id", ("$v", version), ("$id", id));
+                }
+                tx.Commit();
+                wrote = true;
+            }
+
+            using (var tx = _conn.BeginTransaction())
+            {
+                var rows = new List<(long Id, string Title)>();
+                using (var cmd = Command(tx, "SELECT id, title FROM tx_session WHERE title IS NOT NULL ORDER BY id"))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                        rows.Add((r.GetInt64(0), r.GetString(1)));
+                }
+
+                foreach (var (id, title) in rows)
+                {
+                    var redacted = Eval.SensitiveContentScanner.Redact(title).Text;
+                    // A clean title is never re-cut: a stored title is already cut and may be longer than the limit.
+                    if (string.Equals(redacted, title, StringComparison.Ordinal)) continue;
+                    Exec(tx, "UPDATE tx_session SET title = $t WHERE id = $id",
+                        ("$t", (object?)SessionTitle.From(redacted) ?? DBNull.Value), ("$id", id));
+                    titles++;
+                }
+                tx.Commit();
+            }
+        }
+        catch when (wrote || changed > 0 || titles > 0)
+        {
+            // Batches already committed replaced text: truncate the WAL before the failure propagates.
+            CheckpointTruncate();
+            throw;
+        }
+
+        var truncated = CheckpointTruncate();
+        return new RescanResult(chunks, changed, unparsed, titles, truncated,
+            truncated ? null : WalWarning("the text is replaced"));
+    }
+
+    // ------------------------------------------------------------------
+    // Reproject
+    // ------------------------------------------------------------------
+
+    /// <summary>The fixed number of sessions one reproject transaction looks at.</summary>
+    public const int ReprojectBatchSize = 100;
+
+    public ReprojectResult Reproject(Memory.ProjectResolver resolver, Func<string, ITranscriptAdapter> adapterFor)
+    {
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(adapterFor);
+        return Reproject((cwd, folder) => ProjectIdentityRule.Derive(cwd, folder, resolver, _userHome), adapterFor);
+    }
+
+    /// <summary>The reproject with the derivation as a seam: <c>derive(cwd, folderName)</c>.</summary>
+    internal ReprojectResult Reproject(Func<string?, string, ProjectIdentity> derive, Func<string, ITranscriptAdapter> adapterFor)
+    {
+        ArgumentNullException.ThrowIfNull(derive);
+        ArgumentNullException.ThrowIfNull(adapterFor);
+
+        long sessions = 0, moved = 0, left = 0, skipped = 0, unparsed = 0, reembed = 0, added = 0;
+        var wrote = false;
+
+        try
+        {
+            // Step 0: the exclusions first, so the moves below see them.
+            added = AddExclusionSpellings(derive);
+
+            // Steps 1 and 2: derive every session again and move it unless it falls under a forgotten project.
+            long last = 0;
+            while (true)
+            {
+                var batch = new List<ReprojectRow>(ReprojectBatchSize);
+                using var tx = _conn.BeginTransaction();
+                using (var cmd = Command(tx,
+                           "SELECT id, host, cwd, source_path, project_key, project_key_source, project_root FROM tx_session " +
+                           $"WHERE id > $last ORDER BY id LIMIT {ReprojectBatchSize}",
+                           ("$last", last)))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        batch.Add(new ReprojectRow(r.GetInt64(0), r.GetString(1), NullableStr(r, 2), NullableStr(r, 3),
+                            r.GetString(4), r.GetString(5), NullableStr(r, 6)));
+                    }
+                }
+
+                if (batch.Count == 0)
+                {
+                    tx.Commit();
+                    break;
+                }
+
+                var changedInBatch = false;
+                foreach (var row in batch)
+                {
+                    sessions++;
+                    last = row.Id;
+
+                    ProjectIdentity derived;
+                    try
+                    {
+                        var adapter = adapterFor(row.Host);
+                        derived = derive(row.Cwd, TranscriptIngester.FolderNameFor(adapter, row.SourcePath ?? string.Empty));
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        // An unknown host or a derivation that throws leaves the session alone.
+                        skipped++;
+                        continue;
+                    }
+
+                    string key = derived.Key, source = derived.KeySource;
+                    var root = derived.Root;
+                    if (row.KeySource == ProjectIdentityRule.SourceRemote && source == ProjectIdentityRule.SourcePath)
+                    {
+                        // The ingester's rule: a path key never replaces a stored remote key; the root goes with the key.
+                        key = row.Key;
+                        source = row.KeySource;
+                        root = row.Root;
+                    }
+
+                    // Never move archived text under a key (or into a directory) ingestion would refuse.
+                    if (IsProjectExcludedCore(tx, key, derived.Cwd ?? row.Cwd))
+                    {
+                        left++;
+                        continue;
+                    }
+
+                    var keyChanged = !string.Equals(key, row.Key, StringComparison.Ordinal);
+                    if (keyChanged && (key.Contains('\n') || key.Contains('\r')))
+                    {
+                        // No one-line header can carry such a key (ChunkLayout.TryReplaceProject refuses it).
+                        skipped++;
+                        continue;
+                    }
+
+                    if (!keyChanged
+                        && string.Equals(source, row.KeySource, StringComparison.Ordinal)
+                        && string.Equals(root, row.Root, StringComparison.Ordinal))
+                        continue;
+
+                    // The trigger tx_session_vec_ku carries a changed key into the session's vector rows.
+                    Exec(tx,
+                        "UPDATE tx_session SET project_key = $k, project_key_source = $s, project_root = $r WHERE id = $id",
+                        ("$k", key), ("$s", source), ("$r", Db(root)), ("$id", row.Id));
+                    moved++;
+                    changedInBatch = true;
+
+                    if (!keyChanged) continue;
+
+                    var chunks = new List<(long Id, string Content)>();
+                    using (var cmd = Command(tx, "SELECT id, content FROM tx_chunk WHERE session_id = $sid ORDER BY id",
+                               ("$sid", row.Id)))
+                    using (var r = cmd.ExecuteReader())
+                    {
+                        while (r.Read())
+                            chunks.Add((r.GetInt64(0), r.GetString(1)));
+                    }
+
+                    foreach (var (id, content) in chunks)
+                    {
+                        if (!ChunkLayout.TryReplaceProject(content, key, out var text))
+                        {
+                            unparsed++;
+                            continue;
+                        }
+                        if (string.Equals(text, content, StringComparison.Ordinal)) continue;
+                        // The content triggers re-index the text, drop the vector and queue the chunk for embedding.
+                        Exec(tx, "UPDATE tx_chunk SET content = $c WHERE id = $id", ("$c", text), ("$id", id));
+                        reembed++;
+                    }
+                }
+                tx.Commit();
+                wrote |= changedInBatch;
+            }
+        }
+        catch when (wrote || added > 0)
+        {
+            // Batches already committed rewrote headers: truncate the WAL before the failure propagates.
+            CheckpointTruncate();
+            throw;
+        }
+
+        var truncated = CheckpointTruncate();
+        return new ReprojectResult(sessions, moved, left, skipped, unparsed, reembed, added, truncated,
+            truncated ? null : WalWarning("the headers are rewritten"));
+    }
+
+    private sealed record ReprojectRow(
+        long Id, string Host, string? Cwd, string? SourcePath, string Key, string KeySource, string? Root);
+
+    /// <summary>
+    /// Step 0 of reproject, in one transaction: each stored root of each forgotten project is derived again, and a
+    /// <c>remote</c> key that differs from the row's key but is the same repository is added (a new row with the row's
+    /// <c>at</c> and the root, or the root joined to that key's row). Returns how many keys or roots were added.
+    /// </summary>
+    private long AddExclusionSpellings(Func<string?, string, ProjectIdentity> derive)
+    {
+        long added = 0;
+        using var tx = _conn.BeginTransaction();
+        var rows = new List<(string Key, string? Roots, string At)>();
+        using (var cmd = Command(tx,
+                   "SELECT project_key, roots, at FROM tx_forgotten WHERE kind = 'project' AND project_key IS NOT NULL ORDER BY id"))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+                rows.Add((r.GetString(0), NullableStr(r, 1), r.GetString(2)));
+        }
+
+        foreach (var (rowKey, rowRoots, at) in rows)
+        {
+            foreach (var root in ParseRoots(rowRoots))
+            {
+                ProjectIdentity derived;
+                try { derived = derive(root, string.Empty); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { continue; }
+
+                var key = derived.Key;
+                if (derived.KeySource != ProjectIdentityRule.SourceRemote
+                    || string.Equals(key, rowKey, StringComparison.Ordinal)
+                    || !ProjectIdentityRule.SameRepository(key, rowKey))
+                    continue;
+
+                object? existing;
+                using (var cmd = Command(tx, "SELECT roots FROM tx_forgotten WHERE kind = 'project' AND project_key = $k", ("$k", key)))
+                using (var r = cmd.ExecuteReader())
+                    existing = r.Read() ? (r.IsDBNull(0) ? DBNull.Value : r.GetString(0)) : null;
+
+                if (existing is null)
+                {
+                    Exec(tx,
+                        "INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at, pruned) " +
+                        "VALUES ('project', NULL, NULL, $k, $r, $at, 0)",
+                        ("$k", key), ("$r", WriteRoots([root])), ("$at", at));
+                    added++;
+                    continue;
+                }
+
+                var text = existing as string;
+                var roots = new List<string>(ParseRoots(text));
+                // A damaged value that holds something is never overwritten (nothing is ever removed).
+                if (roots.Count == 0 && !string.IsNullOrWhiteSpace(text) && text.Trim() != "[]") continue;
+                if (roots.Contains(root, StringComparer.Ordinal)) continue;
+                roots.Add(root);
+                Exec(tx, "UPDATE tx_forgotten SET roots = $r WHERE kind = 'project' AND project_key = $k",
+                    ("$r", WriteRoots(roots)), ("$k", key));
+                added++;
+            }
+        }
+        tx.Commit();
+        return added;
+    }
+
+    // ------------------------------------------------------------------
     // Unforget
     // ------------------------------------------------------------------
 
@@ -606,13 +1027,29 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return IsExcludedCore(null, host, hostSessionId, projectKey, cwd);
     }
 
+    public string? SessionCutoff(string host, string hostSessionId)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(hostSessionId);
+        using var cmd = Command(null,
+            "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
+            ("$h", host), ("$s", hostSessionId));
+        return cmd.ExecuteScalar() as string;
+    }
+
     private bool IsExcludedCore(SqliteTransaction? tx, string host, string hostSessionId, string? projectKey, string? cwd)
     {
         if (Count(tx,
-                "SELECT count(*) FROM tx_forgotten WHERE kind = 'session' AND host = $h AND host_session_id = $s",
+                "SELECT count(*) FROM tx_forgotten WHERE kind = 'session' AND pruned = 0 AND host = $h AND host_session_id = $s",
                 ("$h", host), ("$s", hostSessionId)) > 0)
             return true;
 
+        return IsProjectExcludedCore(tx, projectKey, cwd);
+    }
+
+    /// <summary>True when a <c>project</c> record matches <paramref name="projectKey"/> or has a root <paramref name="cwd"/> lies under.</summary>
+    private bool IsProjectExcludedCore(SqliteTransaction? tx, string? projectKey, string? cwd)
+    {
         if (projectKey is not null && Count(tx,
                 "SELECT count(*) FROM tx_forgotten WHERE kind = 'project' AND project_key = $k",
                 ("$k", projectKey)) > 0)
@@ -715,7 +1152,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         if (IsExcludedCore(tx, ingest.Host, ingest.HostSessionId, ingest.ProjectKey, ingest.Cwd))
             return new IngestOutcome(IngestOutcomeKind.Excluded);
-        if (!string.Equals(ReadCutoffText(tx), ingest.BuiltUnderCutoff, StringComparison.Ordinal))
+        if (!string.Equals(EffectiveCutoffText(tx, ingest.Host, ingest.HostSessionId), ingest.BuiltUnderCutoff, StringComparison.Ordinal))
             return new IngestOutcome(IngestOutcomeKind.Stale);
         if (GetIngestStateCore(tx, ingest.Host, ingest.HostSessionId) != ingest.ExpectedPrior)
             return new IngestOutcome(IngestOutcomeKind.Conflict);
@@ -856,6 +1293,25 @@ public sealed partial class TranscriptStore : ITranscriptStore
     {
         using var cmd = Command(tx, "SELECT value FROM tx_state WHERE key = $k", ("$k", CutoffKey));
         return cmd.ExecuteScalar() as string;
+    }
+
+    /// <summary>
+    /// The raw text of the effective cutoff of one session (<see cref="TranscriptIngester.Effective"/> over the global
+    /// cutoff and the session's pruned row), read inside <paramref name="tx"/>, so a prune that lands between an
+    /// ingester's read and its write makes the write stale.
+    /// </summary>
+    private string? EffectiveCutoffText(SqliteTransaction tx, string host, string hostSessionId)
+    {
+        var raw = ReadCutoffText(tx);
+        var global = raw is null
+            ? null
+            : new IngestCutoff(TranscriptTime.TryParse(raw, out var at) ? at : DateTimeOffset.MinValue, raw);
+        string? session;
+        using (var cmd = Command(tx,
+                   "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
+                   ("$h", host), ("$s", hostSessionId)))
+            session = cmd.ExecuteScalar() as string;
+        return TranscriptIngester.Effective(global, session)?.Raw;
     }
 
     private static readonly JsonWriterOptions RootsWriterOptions = new()

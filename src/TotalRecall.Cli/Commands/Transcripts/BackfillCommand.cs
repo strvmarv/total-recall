@@ -111,6 +111,8 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         ITranscriptStore store, IReadOnlyList<string> hosts, TranscriptsSettings settings, bool noEmbed, CancellationToken ct)
     {
         var failed = false;
+        // The retention floor (sub-spec section 3): a file last modified before it is not ingested (counted as excluded).
+        var retentionFloor = TranscriptRetention.Floor(_time.GetUtcNow(), settings.RetentionDays);
         foreach (var host in hosts)
         {
             // Only now: nothing of the host's directory has been touched before this point.
@@ -122,7 +124,7 @@ public sealed class BackfillCommand : TranscriptsCommandBase
                 continue;
             }
 
-            var summary = Run(store, adapter, ct);
+            var summary = Run(store, adapter, retentionFloor, ct);
             Print(host, summary);
             failed |= summary.Failed > 0;
             if (summary.Cancelled) // the person asked to stop: no further host, no embed step
@@ -197,8 +199,9 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         }
     }
 
-    private BackfillSummary Run(ITranscriptStore store, ITranscriptAdapter adapter, CancellationToken ct) =>
-        new TranscriptBackfill(store, adapter).Run(ct, p =>
+    private BackfillSummary Run(
+        ITranscriptStore store, ITranscriptAdapter adapter, DateTimeOffset? retentionFloor, CancellationToken ct) =>
+        new TranscriptBackfill(store, adapter, retentionFloor: retentionFloor).Run(ct, p =>
         {
             if (p.Done % ProgressEvery == 0)
                 Out.WriteLine($"  {N(p.Done)}/{N(p.Total)} sessions");

@@ -165,6 +165,99 @@ public sealed class TranscriptsRemoteEmbeddingCliTests : IDisposable
         Assert.Equal(0, Embedded);
     }
 
+    // ---- the remote rule after a model change (sub-spec section 6, "The remote rule") ----------------------------
+
+    private long Vectors => _h.Scalar("SELECT count(*) FROM tx_chunk_vec");
+    private long Markers => _h.Scalar("SELECT count(*) FROM tx_state WHERE key IN ('reembed.target', 'reembed.maxid')");
+    private string VectorIds => _h.Scalar("SELECT count(*) FROM tx_chunk_vec") + ":" +
+                                _h.Scalar("SELECT COALESCE(SUM(rowid), 0) FROM tx_chunk_vec");
+
+    private ArchiveFingerprint? StoredFingerprint()
+    {
+        using var store = _h.OpenArchive();
+        var fp = store.ReadEmbedFingerprint();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        return fp;
+    }
+
+    /// <summary>Stamps the main database's <c>_meta</c> as the memories' re-embed does.</summary>
+    private void StampMemories(EmbedderDescriptor d)
+    {
+        using var conn = _h.Connect();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            "CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); " +
+            "INSERT OR REPLACE INTO _meta (key, value) VALUES " +
+            "('embed.provider', $p), ('embed.model', $m), ('embed.revision', $r), ('embed.dimensions', $d);";
+        cmd.Parameters.AddWithValue("$p", d.Provider);
+        cmd.Parameters.AddWithValue("$m", d.Model);
+        cmd.Parameters.AddWithValue("$r", d.Revision);
+        cmd.Parameters.AddWithValue("$d", d.Dimensions.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>The fixture archive embedded by a local model, then the configuration switched to a remote provider.</summary>
+    private RecordingEmbedder EmbeddedLocallyThenRemote(bool allow)
+    {
+        Setup();
+        Use(new RecordingEmbedder("local", 384));
+        Assert.Equal(0, Backfill());
+        Embed();
+        Assert.True(Chunks > 0);
+        Assert.Equal(Chunks, Embedded);
+        Assert.Equal(new ArchiveFingerprint("local", "recording-model", "1", 384), StoredFingerprint());
+
+        _h.WriteConfig("[transcripts]\nenabled = true\n" +
+                       $"allow_remote_embedding = {(allow ? "true" : "false")}\n[embedding]\nprovider = \"openai\"\n");
+        var remote = new RecordingEmbedder("openai", 384);
+        Use(remote);
+        StampMemories(remote.Descriptor); // the memories already follow the remote provider: only the opt-in stops the archive
+        return remote;
+    }
+
+    [Fact]
+    public void RemoteWithoutOptIn_Embed_And_Rebuild_ZeroCalls_VectorsUntouched()
+    {
+        var remote = EmbeddedLocallyThenRemote(allow: false);
+        var chunks = Chunks;
+        var vectors = VectorIds;
+        var stamp = StoredFingerprint();
+        _h.Inspections.Clear();
+
+        // Nothing waits, and the gate refuses before the fingerprint is read: no mismatch, so today's answer (Ruling 3).
+        Assert.Equal(0, Embed());
+        Assert.Contains("nothing to embed", Out);
+
+        _h.Interactive = true;
+        Assert.Equal(1, _h.Run(h => h.Embed(), "--rebuild"));
+        Assert.Contains(RemoteOff, Err);
+        Assert.Empty(_h.Prompts);
+
+        Assert.Empty(remote.Calls);
+        Assert.Empty(_h.Inspections); // rules 1 and 2 come from config: the provider is never built
+        Assert.Equal(vectors, VectorIds);
+        Assert.Equal(chunks, Embedded);
+        Assert.Equal(stamp, StoredFingerprint());
+        Assert.Equal(0, Markers);
+    }
+
+    [Fact]
+    public void RemoteWithOptIn_Rebuild_EmbedsThroughProvider()
+    {
+        var remote = EmbeddedLocallyThenRemote(allow: true);
+        var chunks = Chunks;
+        _h.Interactive = true;
+
+        Assert.Equal(0, _h.Run(h => h.Embed(), "--rebuild"));
+
+        Assert.Equal(EmbedProbe.Text, remote.Calls[0]);
+        Assert.Equal(chunks, remote.Calls.Count - 1); // every chunk once, after the probe
+        Assert.Equal(chunks, Embedded);
+        Assert.Equal(chunks, Vectors);
+        Assert.Equal(new ArchiveFingerprint("openai", "recording-model", "1", 384), StoredFingerprint());
+        Assert.Equal(0, Markers);
+    }
+
     // ---- readiness -----------------------------------------------------------------------------------------------
 
     [Fact]

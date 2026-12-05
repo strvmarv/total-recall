@@ -132,6 +132,37 @@ public static class EmbedderFingerprint
         Stamp(meta, embedder.Descriptor);
     }
 
+    /// <summary>
+    /// The fingerprint stamped in <paramref name="meta"/>, or null when none (or an incomplete one) is stamped. Reads
+    /// only; the transcript archive compares it with its own fingerprint ("are the memories migrated?").
+    /// </summary>
+    public static EmbedderDescriptor? ReadStamp(IMetaStore meta)
+    {
+        ArgumentNullException.ThrowIfNull(meta);
+        return ReadStored(meta);
+    }
+
+    /// <summary>
+    /// The fingerprint stamped in the main database at <paramref name="dbPath"/>, read through a read-only open (no
+    /// lock, no migration, nothing created). Null when there is no file, no stamp, the file cannot be opened read-only
+    /// or any read fails: the safe answer, since "not migrated" never deletes anything.
+    /// </summary>
+    public static EmbedderDescriptor? ReadStampReadOnly(string dbPath)
+    {
+        try
+        {
+            var open = GitSync.ReadOnlyDatabase.Open(dbPath);
+            if (open.Connection is null)
+                return null;
+            using var conn = open.Connection;
+            return ReadStored(new GitSync.ReadOnlyMeta(conn));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
     private static EmbedderDescriptor? ReadStored(IMetaStore meta)
     {
         var provider = meta.GetMeta(KeyProvider);

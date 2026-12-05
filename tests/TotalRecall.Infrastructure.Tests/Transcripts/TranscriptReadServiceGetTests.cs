@@ -718,10 +718,17 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public ForgetResult ForgetSession(string host, string hostSessionId) => throw new NotSupportedException();
         public ForgetResult ForgetProject(string projectKey) => throw new NotSupportedException();
         public ForgetResult ForgetAll(DateTimeOffset now) => throw new NotSupportedException();
+        public PruneCount CountOlderThan(DateTimeOffset olderThan) => throw new NotSupportedException();
+        public PruneResult PruneOlderThan(DateTimeOffset olderThan, TimeSpan? budget, TimeProvider? time = null) =>
+            throw new NotSupportedException();
+        public RescanResult Rescan() => throw new NotSupportedException();
+        public ReprojectResult Reproject(TotalRecall.Infrastructure.Memory.ProjectResolver resolver, Func<string, ITranscriptAdapter> adapterFor) =>
+            throw new NotSupportedException();
         public bool UnforgetSession(string host, string hostSessionId) => throw new NotSupportedException();
         public bool UnforgetProject(string projectKey) => throw new NotSupportedException();
         public bool ClearCutoff() => throw new NotSupportedException();
         public bool IsExcluded(string host, string hostSessionId, string? projectKey, string? cwd) => throw new NotSupportedException();
+        public string? SessionCutoff(string host, string hostSessionId) => throw new NotSupportedException();
         public SessionIngestState? GetIngestState(string host, string hostSessionId) => throw new NotSupportedException();
         public IngestCutoff? IngestNotBefore() => throw new NotSupportedException();
         public IngestOutcome ApplyIngest(SessionIngest ingest) => throw new NotSupportedException();
@@ -740,6 +747,12 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public void ReleaseEmbedLease(EmbedLeaseHolder holder) => throw new NotSupportedException();
         public ArchiveFingerprint? ReadEmbedFingerprint() => throw new NotSupportedException();
         public FingerprintState CheckFingerprint(ArchiveFingerprint current) => throw new NotSupportedException();
+        public RebuildResetKind ResetVectorsForRebuild(
+            ArchiveFingerprint current, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive) =>
+            throw new NotSupportedException();
+        public RebuildMarkers? ReadRebuildMarkers() => throw new NotSupportedException();
+        public RebuildProgress? ReadRebuildProgress() => throw new NotSupportedException();
+        public bool ClearRebuildMarkersIfDone() => throw new NotSupportedException();
         public EmbeddingCounts CountEmbedding() => throw new NotSupportedException();
         public void WriteEmbedRun(EmbedRunRecord run) => throw new NotSupportedException();
         public EmbedRunRecord? ReadEmbedRun() => throw new NotSupportedException();

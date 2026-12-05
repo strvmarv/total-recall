@@ -41,13 +41,17 @@ Benchmark candidates captured from retrieval misses are reviewed (accepted or re
 
 ## Transcript archive commands
 
-The opt-in [transcript archive](transcripts.md) is managed with the `total-recall transcripts` command line (not the `/total-recall:commands` skill). Once enabled it archives your Claude Code and pi sessions in the background at each session start, embeds them on your machine and can be searched by the assistant with `transcript_search`, read with `transcript_get` and browsed with `transcript_sessions`; these commands enable it, fill and embed it on demand, inspect and empty it.
+The opt-in [transcript archive](transcripts.md) is managed with the `total-recall transcripts` command line (not the `/total-recall:commands` skill). Once enabled it archives your Claude Code and pi sessions in the background at each session start, embeds them on your machine and can be searched by the assistant with `transcript_search`, read with `transcript_get` and browsed with `transcript_sessions`; these commands enable it, fill and embed it on demand, inspect, prune, repair and empty it.
 
 | Command | Description |
 |---|---|
 | `total-recall transcripts enable` | Turn the archive on (asks first; needs a terminal) |
 | `total-recall transcripts backfill [--host claude-code\|pi] [--no-embed]` | Store your existing Claude Code and pi sessions in the archive (every host whose session directory exists, one report per host; `--host` limits it to one), with known secret shapes redacted, then embed the chunks that wait (`--no-embed` skips the embedding; no terminal needed; refuses while the archive is off; safe to repeat; Ctrl+C stops) |
-| `total-recall transcripts embed [--retry-failed]` | Turn the chunks that have no vector into vectors, in the foreground, until none is left or Ctrl+C (`--retry-failed` first gives chunks that failed three times a fresh start; no terminal needed; refuses while the archive is off) |
+| `total-recall transcripts embed [--retry-failed]` | Turn the chunks that have no vector into vectors, in the foreground, until none is left or Ctrl+C (`--retry-failed` first gives chunks that failed three times a fresh start; no terminal needed; refuses while the archive is off). After an embedding model change it rebuilds the archive's vectors once the memories are re-embedded (with `on_model_change = "auto"`), else says why it stays words only |
+| `total-recall transcripts embed --rebuild` | Delete the archive's vectors and embed every chunk again with the running embedder, whatever `on_model_change` says (the way for `warn` and `block`; asks first; needs a terminal; refuses a remote provider without `allow_remote_embedding`) |
+| `total-recall transcripts prune --older-than <age>` | Delete the sessions whose last activity is older than `<n>d`, `<n>w`, `<n>m` (30 days) or `<n>y` (365 days), with their chunks and vectors; their older records are not archived again while the file exists (asks first; needs a terminal) |
+| `total-recall transcripts rescan` | Apply the current redaction to the stored chunk text and session titles in place (changed chunks are embedded again in the background; no terminal needed) |
+| `total-recall transcripts reproject` | Recompute the archived sessions' project keys, chunk header lines and forgotten-project keys after a key-rule or repository change (moved chunks are embedded again in the background; no terminal needed) |
 | `total-recall transcripts disable` | Turn the archive off (no terminal needed; what it holds is kept) |
 | `total-recall transcripts status` | Show whether it is on, where it is, what it holds and how much of it is embedded (and whether search uses meaning and words or words only) |
 | `total-recall transcripts forget --session <host>:<id>` | Delete one session and keep it from being archived again (asks first; needs a terminal) |

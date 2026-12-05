@@ -105,7 +105,7 @@ internal sealed class TranscriptsHarness : IDisposable
 
     public EmbedCommand Embed(CancellationToken? cancellation = null) =>
         new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath,
-            ReadEmbeddingConfig, InspectSeam, Time, cancellation ?? CancellationToken.None);
+            ReadEmbeddingConfig, InspectSeam, Time, cancellation ?? CancellationToken.None, QuietInspectSeam);
 
     // ---- the embedder seam ----------------------------------------------------------------------------------------
 
@@ -117,6 +117,12 @@ internal sealed class TranscriptsHarness : IDisposable
 
     /// <summary>Replaces the default inspector (for example with the real <see cref="EmbedderInspection.Inspect"/>).</summary>
     public Func<EmbeddingConfig, EmbedderInspectionResult>? Inspector { get; set; }
+
+    /// <summary>
+    /// Replaces the inspection without side effects (for example with the real
+    /// <see cref="EmbedderInspection.InspectWithoutSideEffects"/>); unset, it is the inspector above.
+    /// </summary>
+    public Func<EmbeddingConfig, EmbedderInspectionResult>? QuietInspector { get; set; }
 
     /// <summary>Every embedding config the commands inspected.</summary>
     public List<EmbeddingConfig> Inspections { get; } = [];
@@ -135,7 +141,24 @@ internal sealed class TranscriptsHarness : IDisposable
             Embedder, new ArchiveFingerprint(d.Provider, d.Model, d.Revision, d.Dimensions), Readiness, null);
     }
 
+    private EmbedderInspectionResult QuietInspectSeam(EmbeddingConfig cfg)
+    {
+        if (QuietInspector is null)
+            return InspectSeam(cfg);
+        Inspections.Add(cfg);
+        return QuietInspector(cfg);
+    }
+
     public ForgetCommand Forget() =>
+        new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath);
+
+    public PruneCommand Prune(TimeProvider? time = null) =>
+        new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath, time ?? Time);
+
+    public RescanCommand Rescan() =>
+        new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath);
+
+    public ReprojectCommand Reproject() =>
         new(ReadSettings, DbPath, ReadStorageMode, Sentinel, () => Interactive, Confirm, Out, Err, ConfigPath);
 
     public UnforgetCommand Unforget() =>

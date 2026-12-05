@@ -22,6 +22,8 @@ internal static class TranscriptMigrationRunner
         Migration2_IngestState,
         // Migration 3: the vector table, the triggers that keep it in step, the embed attempt count
         Migration3_Vectors,
+        // Migration 4: the pruned flag on exclusion records (a pruned session row's `at` is its record cutoff)
+        Migration4_Pruned,
     };
 
     private const string VersionDdl = """
@@ -260,6 +262,15 @@ internal static class TranscriptMigrationRunner
 
         // No vector exists yet, so an embedded flag of 1 (written by the earlier parts' tests) is wrong.
         Exec(conn, tx, "UPDATE tx_chunk SET embedded = 0 WHERE embedded <> 0");
+    }
+
+    private static void Migration4_Pruned(
+        MsSqliteConnection conn,
+        Microsoft.Data.Sqlite.SqliteTransaction tx)
+    {
+        // A session row with pruned = 1 is not an exclusion: its `at` is the cutoff below which that session's records
+        // are never ingested again. The tx_state keys reembed.target and reembed.maxid need no DDL.
+        Exec(conn, tx, "ALTER TABLE tx_forgotten ADD COLUMN pruned INTEGER NOT NULL DEFAULT 0");
     }
 
     private static void Exec(

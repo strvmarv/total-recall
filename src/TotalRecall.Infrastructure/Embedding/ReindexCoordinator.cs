@@ -66,9 +66,13 @@ public sealed class ReindexCoordinator
     /// worker never crashes the host. <see cref="OperationCanceledException"/> is
     /// rethrown and leaves the resume cursor intact (the caller treats it as
     /// "resume next boot"); the lock is still released either way.
+    ///
+    /// <paramref name="onCompleted"/> runs once after a FULL pass, after the fingerprint is restamped and the progress
+    /// marked complete (the transcript archive's rebuild waits for exactly that stamp); never on a failure, a
+    /// cancellation or a skipped lock. A throw from it is logged and never reaches the caller.
     /// </summary>
     public void Run(MsSqliteConnection conn, IStore store, IVectorSearch vec, IEmbedder embedder,
-                    ReindexProgress progress, CancellationToken ct, TextWriter? log)
+                    ReindexProgress progress, CancellationToken ct, TextWriter? log, Action? onCompleted = null)
     {
         var meta = (IMetaStore)store;
         if (!TryAcquire(meta))
@@ -89,6 +93,15 @@ public sealed class ReindexCoordinator
             ClearCursor(meta);
             progress.Complete();
             log?.WriteLine("[total-recall] re-index complete; fingerprint updated.");
+            try
+            {
+                onCompleted?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                try { log?.WriteLine($"[total-recall] warning: the re-index completion callback failed: {ex.Message}"); }
+                catch { /* logging must not throw */ }
+            }
         }
         catch (OperationCanceledException)
         {

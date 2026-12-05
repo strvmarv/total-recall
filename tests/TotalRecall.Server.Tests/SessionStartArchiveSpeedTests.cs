@@ -1,7 +1,9 @@
 // session_start with the transcript archive on (search the archive, spec section 8, test 14): with the archive on and
 // populated and the pass's worker held busy by a delayed embedder, the median session_start is within 10% of the
 // median with the archive off; and memory_search returns identical results with the archive off, on and empty, and on
-// and populated.
+// and populated. Part 8 (sub-spec 2026-11-30, section 8, tests 5 and 11): the same bound with retention on (nothing to
+// prune, and a backlog to prune), with the archive's re-embed in progress and with it waiting for the memories, and
+// memory_search unchanged with retention on and a re-embed in progress.
 
 namespace TotalRecall.Server.Tests;
 
@@ -45,8 +47,16 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
         Isolate();
     }
 
+    private readonly List<Process> _children = new();
+
     public void Dispose()
     {
+        foreach (var p in _children)
+        {
+            try { p.Kill(); } catch { /* gone */ }
+            try { p.WaitForExit(5000); } catch { /* gone */ }
+            p.Dispose();
+        }
         foreach (var (k, v) in _saved) Environment.SetEnvironmentVariable(k, v);
         MsSqliteConnection.ClearAllPools();
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -92,10 +102,10 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
     }
 
     /// <summary>The archive on in the current data directory: config, sentinel and the archive tables in the main database.</summary>
-    private static void EnableArchive(string db)
+    private static void EnableArchive(string db, string config = "[transcripts]\nenabled = true\n")
     {
         var dataDir = Path.GetDirectoryName(db)!;
-        File.WriteAllText(Path.Combine(dataDir, "config.toml"), "[transcripts]\nenabled = true\n");
+        File.WriteAllText(Path.Combine(dataDir, "config.toml"), config);
         new TranscriptSentinel(dataDir).Write();
         var open = TranscriptStore.Open(new TranscriptLocation(db, IsMainDatabase: true), create: true);
         Assert.Equal(TranscriptOpenStatus.Opened, open.Status);
@@ -152,14 +162,20 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
 
     private sealed record Arm(string Name, ServerCompositionHandles Handles, MsSqliteConnection Conn);
 
-    /// <summary>One session_start on a new lifecycle and handler over the arm's database and its persistent pass; the elapsed ms.</summary>
-    private static async Task<double> Call(Arm arm)
+    private sealed record Timed(double Ms, JsonElement Root);
+
+    /// <summary>
+    /// One session_start on a new lifecycle and handler over the arm's database, its persistent pass and its
+    /// <c>backgroundTasks.transcripts</c> provider; the elapsed ms and the parsed answer.
+    /// </summary>
+    private static async Task<Timed> Call(Arm arm)
     {
         var lifecycle = new SessionLifecycle(
             Array.Empty<IImporter>(),
             new SqliteStore(arm.Conn),
             new CompactionLog(arm.Conn),
-            sessionId: "speed-" + Guid.NewGuid().ToString("N"));
+            sessionId: "speed-" + Guid.NewGuid().ToString("N"),
+            transcriptTasks: arm.Handles.TranscriptTasks);
         var handler = new SessionStartHandler(lifecycle, archivePass: arm.Handles.ArchivePass);
 
         var sw = Stopwatch.StartNew();
@@ -167,7 +183,8 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
         sw.Stop();
 
         Assert.NotEqual(true, result.IsError);
-        return sw.Elapsed.TotalMilliseconds;
+        using var doc = JsonDocument.Parse(Assert.Single(result.Content).Text);
+        return new Timed(sw.Elapsed.TotalMilliseconds, doc.RootElement.Clone());
     }
 
     private static double Median(IReadOnlyList<double> values)
@@ -213,8 +230,8 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
             // Two warm-up calls, kept out of the medians; the archive-on one starts the pass (the first Kick's whole path:
             // the interval check, the sentinel read and the Task.Run), whose worker then waits in its probe. Every later
             // on-arm call returns at Kick's running check, so the warm-up is the one timing of the starting path.
-            var warmOff = await Call(off);
-            var warmOn = await Call(on);
+            var warmOff = (await Call(off)).Ms;
+            var warmOn = (await Call(on)).Ms;
             Assert.True(embedder.Entered.Wait(EnteredTimeout),
                 "the archive pass never reached the embedder within 30 s (the ingest or the gate stopped it): " +
                 (pass.Last is { } last ? $"{last.Outcome}, embed {last.Embed?.State.Text}" : "the pass has not finished"));
@@ -222,8 +239,8 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
             var timings = new List<(string Arm, double Ms)>();
             for (var i = 0; i < 10; i++)
             {
-                timings.Add(("off", await Call(off)));
-                timings.Add(("on", await Call(on)));
+                timings.Add(("off", (await Call(off)).Ms));
+                timings.Add(("on", (await Call(on)).Ms));
             }
 
             // The worker was held busy throughout, by the one pass the first Kick started.
@@ -249,6 +266,384 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
             // a slow machine and still catches that.
             Assert.True(warmOn < WarmOnBoundMs,
                 string.Create(CultureInfo.InvariantCulture, $"the on-arm warm-up (the call that starts the pass) took {warmOn:F2} ms, bound {WarmOnBoundMs} ms. ") + report);
+        }
+        finally
+        {
+            embedder.Release.Set();
+            onHandles.Dispose();
+            offHandles.Dispose();
+            await pass.WaitIdleAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            off.Conn.Dispose();
+            on.Conn.Dispose();
+            MsSqliteConnection.ClearAllPools();
+        }
+    }
+
+    // ---- Part 8: retention and the archive's re-embed --------------------------------------------------------------
+
+    private const string RetentionConfig = "[transcripts]\nenabled = true\nretention_days = 3650\n";
+
+    /// <summary>The archive's stamp before the composition: the fake model the on-arm archive is embedded with.</summary>
+    private static readonly ArchiveFingerprint A = new("local", "recording-model", "1", 384);
+
+    /// <summary>The composition's archive embedder (the <see cref="DelayedEmbedder"/>'s descriptor).</summary>
+    private static readonly EmbedderDescriptor B = new("local", "bge-small-en-v1.5", "rev1", 384);
+
+    /// <summary>A third model: the memories' stamp while they have not been re-embedded.</summary>
+    private static readonly EmbedderDescriptor C = new("local", "other-model", "1", 384);
+
+    /// <summary>An embedder that only carries a descriptor, to stamp the main store.</summary>
+    private sealed class StampEmbedder(EmbedderDescriptor descriptor) : IEmbedder
+    {
+        public EmbedderDescriptor Descriptor { get; } = descriptor;
+        public float[] Embed(string text) => throw new InvalidOperationException("a stamp-only embedder");
+    }
+
+    private static ArchivePassOptions Options(DelayedEmbedder embedder) =>
+        new(
+            MinInterval: TimeSpan.FromHours(1), // one pass per composition: later Kicks are no-ops
+            Inspect: (_, _) =>
+            {
+                var d = embedder.Descriptor;
+                return new EmbedderInspectionResult(
+                    embedder, new ArchiveFingerprint(d.Provider, d.Model, d.Revision, d.Dimensions), new EmbedderReadiness(true, null), null);
+            });
+
+    /// <summary>An on arm: the archive on with <paramref name="config"/>, the search corpus placed and ingested (nothing embedded).</summary>
+    private string OnArmDatabase(string config)
+    {
+        var db = UseDataDir("on");
+        EnableArchive(db, config);
+        SearchFixtureCorpus.Place(_home);
+        Populate(db);
+        Assert.True(Scalar(db, "SELECT count(*) FROM tx_chunk") > 0);
+        return db;
+    }
+
+    /// <summary>Every chunk of the archive embedded by a recording embedder of fingerprint <see cref="A"/>.</summary>
+    private static void EmbedArchiveWithA(string db)
+    {
+        var open = TranscriptStore.Open(new TranscriptLocation(db, IsMainDatabase: true), create: false);
+        Assert.Equal(TranscriptOpenStatus.Opened, open.Status);
+        using (var store = open.Store!)
+        {
+            var run = new TranscriptEmbedWorker(store, new RecordingEmbedder("local", 384)).Run(
+                new EmbedGateResult(EmbedState.Ready, "ready"), A, new EmbedBudget(null, null), CancellationToken.None);
+            Assert.Equal(EmbedStopReason.Done, run.StoppedBy);
+            Assert.Equal(A, store.ReadEmbedFingerprint());
+            Assert.Equal(FingerprintState.Match, store.CheckFingerprint(A));
+        }
+        MsSqliteConnection.ClearAllPools();
+        Assert.Equal(0, Scalar(db, "SELECT count(*) FROM tx_chunk WHERE embedded = 0"));
+    }
+
+    /// <summary>
+    /// The main store migrated, stamped with <paramref name="stamp"/>, and its memory re-embed lock held by a live
+    /// process of this machine (a child the test starts and kills in Dispose): the re-embed the composition schedules
+    /// (its memory embedder is the real one, never B or C) finds the lock and skips, so no model loads and no forced
+    /// kick happens. Returns the lock's value. Written before the composition opens the database.
+    /// </summary>
+    private string StampMainAndHoldLock(string db, EmbedderDescriptor stamp)
+    {
+        var psi = new ProcessStartInfo("node") { UseShellExecute = false };
+        psi.ArgumentList.Add("-e");
+        psi.ArgumentList.Add("setTimeout(()=>{},300000)");
+        var child = Process.Start(psi)!;
+        _children.Add(child);
+        var lockValue = child.Id.ToString(CultureInfo.InvariantCulture) + ":" +
+                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
+
+        using (var conn = SqliteOpener.Open(db))
+        {
+            MigrationRunner.RunMigrations(conn);
+            var store = new SqliteStore(conn);
+            EmbedderFingerprint.Restamp(store, new StampEmbedder(stamp));
+            store.SetMeta("embed.reindex.lock", lockValue);
+        }
+        MsSqliteConnection.ClearAllPools();
+        Assert.Equal(stamp, EmbedderFingerprint.ReadStampReadOnly(db));
+        return lockValue;
+    }
+
+    private static string? Text(string db, string sql)
+    {
+        using var conn = SqliteOpener.Open(db, pooling: false);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar() as string;
+    }
+
+    private static JsonElement? Transcripts(JsonElement root) =>
+        root.TryGetProperty("backgroundTasks", out var bg) && bg.ValueKind == JsonValueKind.Object
+        && bg.TryGetProperty("transcripts", out var t)
+            ? t
+            : null;
+
+    /// <summary>
+    /// The median rule of the first speed test: two warm-up calls (the on one starts the pass), <paramref name="afterWarmUp"/>,
+    /// then ten calls per arm in turn; the on-arm median within the off-arm median x 1.10 (+ 5 ms under 50 ms) and the
+    /// on-arm warm-up under <see cref="WarmOnBoundMs"/>. <paramref name="checkOn"/> runs on each measured on-arm answer.
+    /// </summary>
+    private async Task MedianWithinBound(string label, Arm off, Arm on, Func<Task> afterWarmUp, Action<JsonElement> checkOn)
+    {
+        var warmOff = (await Call(off)).Ms;
+        var warmOn = (await Call(on)).Ms;
+        await afterWarmUp();
+
+        // A shared CI runner is noisy at the millisecond level, so a round that misses the bound is measured again
+        // (at most three rounds, each ten calls per arm); the bound itself is not loosened, and every round is reported.
+        var reports = new List<string>();
+        var withinBound = false;
+        for (var round = 1; round <= 3 && !withinBound; round++)
+        {
+            var timings = new List<(string Arm, double Ms)>();
+            for (var i = 0; i < 10; i++)
+            {
+                timings.Add(("off", (await Call(off)).Ms));
+                var answer = await Call(on);
+                checkOn(answer.Root);
+                timings.Add(("on", answer.Ms));
+            }
+
+            var medianOff = Median(timings.Where(t => t.Arm == "off").Select(t => t.Ms).ToArray());
+            var medianOn = Median(timings.Where(t => t.Arm == "on").Select(t => t.Ms).ToArray());
+            var slack = medianOff < 50 ? 5.0 : 0.0;
+            var bound = medianOff * 1.10 + slack;
+            var all = string.Join(", ", timings.Select(t => string.Create(CultureInfo.InvariantCulture, $"{t.Arm} {t.Ms:F2}")));
+            reports.Add(string.Create(CultureInfo.InvariantCulture,
+                $"{label} (round {round}): session_start medians over 10 calls each: off {medianOff:F2} ms, on {medianOn:F2} ms; " +
+                $"bound off x 1.10{(slack > 0 ? " + 5 ms" : "")} = {bound:F2} ms. Warm-up calls: off {warmOff:F2} ms, on {warmOn:F2} ms. " +
+                $"All twenty, in order: {all}"));
+            withinBound = medianOn <= bound;
+        }
+
+        var report = string.Join("\n", reports);
+        _output.WriteLine(report);
+
+        Assert.True(withinBound, report);
+        Assert.True(warmOn < WarmOnBoundMs,
+            string.Create(CultureInfo.InvariantCulture, $"the on-arm warm-up (the call that starts the pass) took {warmOn:F2} ms, bound {WarmOnBoundMs} ms. ") + report);
+    }
+
+    /// <summary>
+    /// Retention on, the pass held busy in its embed probe as in the first speed test; with <paramref name="backlog"/>
+    /// old sessions (5 chunks each, last active in 2010) inserted into the archive first, which the pass prunes under its
+    /// 3 s budget before it ingests. Prints the time from the pass's start to its embed probe and the prune's result.
+    /// </summary>
+    private async Task RetentionCase(string label, int backlog)
+    {
+        var embedder = new DelayedEmbedder();
+        var options = Options(embedder);
+
+        var offDb = UseDataDir("off");
+        var offHandles = ServerComposition.OpenLocalForCatalog(offDb, options);
+
+        var onDb = OnArmDatabase(RetentionConfig);
+        var fixtureSessions = Scalar(onDb, "SELECT count(*) FROM tx_session");
+        if (backlog > 0)
+        {
+            using var conn = SqliteOpener.Open(onDb, pooling: false);
+            using var tx = conn.BeginTransaction();
+            using var session = conn.CreateCommand();
+            session.Transaction = tx;
+            session.CommandText =
+                "INSERT INTO tx_session (host, host_session_id, project_key, project_key_source, kind, started_at, ended_at) " +
+                "VALUES ('claude-code', $h, 'owner/old', 'remote', 'interactive', '2010-01-01T00:00:00.0000000Z', " +
+                "'2010-01-01T01:00:00.0000000Z'); SELECT last_insert_rowid();";
+            var ph = session.Parameters.Add("$h", Microsoft.Data.Sqlite.SqliteType.Text);
+            using var chunk = conn.CreateCommand();
+            chunk.Transaction = tx;
+            chunk.CommandText =
+                "INSERT INTO tx_chunk (session_id, exchange_start, exchange_end, part, chunk_type, redaction_version, content) " +
+                "VALUES ($s, $e, $e, 0, 'dialogue', 1, $c)";
+            var cs = chunk.Parameters.Add("$s", Microsoft.Data.Sqlite.SqliteType.Integer);
+            var ce = chunk.Parameters.Add("$e", Microsoft.Data.Sqlite.SqliteType.Integer);
+            var cc = chunk.Parameters.Add("$c", Microsoft.Data.Sqlite.SqliteType.Text);
+            for (var s = 0; s < backlog; s++)
+            {
+                ph.Value = "old-" + s.ToString(CultureInfo.InvariantCulture);
+                var id = Convert.ToInt64(session.ExecuteScalar(), CultureInfo.InvariantCulture);
+                for (var e = 0; e < 5; e++)
+                {
+                    cs.Value = id;
+                    ce.Value = e;
+                    cc.Value = "an old exchange about the deploy script, number " + e.ToString(CultureInfo.InvariantCulture);
+                    chunk.ExecuteNonQuery();
+                }
+            }
+            tx.Commit();
+        }
+        MsSqliteConnection.ClearAllPools();
+        var onHandles = ServerComposition.OpenLocalForCatalog(onDb, options);
+
+        var off = new Arm("off", offHandles, SqliteOpener.Open(offDb));
+        var on = new Arm("on", onHandles, SqliteOpener.Open(onDb));
+        var pass = onHandles.ArchivePass!;
+        var toProbe = Stopwatch.StartNew();
+        try
+        {
+            await MedianWithinBound(label, off, on,
+                () =>
+                {
+                    Assert.True(embedder.Entered.Wait(EnteredTimeout),
+                        "the archive pass never reached the embedder within 30 s: " +
+                        (pass.Last is { } last ? $"{last.Outcome}, embed {last.Embed?.State.Text}" : "the pass has not finished"));
+                    toProbe.Stop();
+                    return Task.CompletedTask;
+                },
+                _ => { });
+
+            Assert.Null(pass.Last); // held in its probe throughout
+            Assert.Equal(1, embedder.Calls);
+
+            embedder.Release.Set();
+            await pass.WaitIdleAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            var prune = pass.Last!.LastPrune;
+            Assert.NotNull(prune);
+            _output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{label}: the pass's start to its embed probe (retention prune, then ingest) {toProbe.Elapsed.TotalMilliseconds:F0} ms; " +
+                $"prune: {prune!.Sessions} sessions ({prune.Chunks} chunks) in {prune.Batches} batches, {prune.Left} left, " +
+                $"checkpointed {prune.Checkpointed}, WAL truncated {prune.WalTruncated}"));
+
+            if (backlog == 0)
+            {
+                Assert.Equal(0, prune.Sessions);
+                Assert.False(prune.Checkpointed);
+            }
+            else
+            {
+                Assert.True(prune.Sessions > 0);
+                Assert.True(prune.Checkpointed);
+                Assert.True(prune.WalTruncated);
+                Assert.Equal(backlog, prune.Sessions + prune.Left);
+            }
+            // the fixture's sessions (last active in 2026) are never pruned
+            Assert.Equal(fixtureSessions, Scalar(onDb, "SELECT count(*) FROM tx_session WHERE host_session_id NOT LIKE 'old-%'"));
+        }
+        finally
+        {
+            embedder.Release.Set();
+            onHandles.Dispose();
+            offHandles.Dispose();
+            await pass.WaitIdleAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            off.Conn.Dispose();
+            on.Conn.Dispose();
+            MsSqliteConnection.ClearAllPools();
+        }
+    }
+
+    [Fact]
+    public Task SessionStart_RetentionOn_NothingToPrune_WithinBound() =>
+        RetentionCase("retention on, nothing to prune", backlog: 0);
+
+    [Fact]
+    public Task SessionStart_RetentionBacklogToPrune_WithinBound() =>
+        RetentionCase("retention on, a backlog of 2000 sessions to prune", backlog: 2000);
+
+    [Fact]
+    public async Task SessionStart_ArchiveWaiting_WithinBound()
+    {
+        var embedder = new DelayedEmbedder();
+        var options = Options(embedder);
+
+        var offDb = UseDataDir("off");
+        var offHandles = ServerComposition.OpenLocalForCatalog(offDb, options);
+
+        // The archive embedded with A; the memories stamped C (not yet re-embedded to B), their re-embed lock held.
+        var onDb = OnArmDatabase(RetentionConfig);
+        EmbedArchiveWithA(onDb);
+        var chunks = Scalar(onDb, "SELECT count(*) FROM tx_chunk");
+        var vectors = Scalar(onDb, "SELECT count(*) FROM tx_chunk_vec");
+        var lockValue = StampMainAndHoldLock(onDb, C);
+        var onHandles = ServerComposition.OpenLocalForCatalog(onDb, options);
+
+        var off = new Arm("off", offHandles, SqliteOpener.Open(offDb));
+        var on = new Arm("on", onHandles, SqliteOpener.Open(onDb));
+        var pass = onHandles.ArchivePass!;
+        try
+        {
+            await MedianWithinBound("archive waiting for the memories", off, on,
+                async () =>
+                {
+                    await pass.WaitIdleAsync().WaitAsync(TimeSpan.FromSeconds(60));
+                    Assert.Equal(ArchivePass.OutcomeDone, pass.Last!.Outcome);
+                    Assert.Equal(EmbedState.FingerprintMismatch, pass.Last.Embed!.State.State);
+                },
+                root =>
+                {
+                    var t = Transcripts(root);
+                    Assert.True(t.HasValue, "no backgroundTasks.transcripts: " + root.GetRawText());
+                    Assert.Equal("waiting", t!.Value.GetProperty("state").GetString());
+                    Assert.Equal(0, t.Value.GetProperty("done").GetInt64());
+                    Assert.Equal(chunks, t.Value.GetProperty("total").GetInt64());
+                });
+
+            Assert.Equal(0, embedder.Calls);
+            Assert.Equal(vectors, Scalar(onDb, "SELECT count(*) FROM tx_chunk_vec"));
+            Assert.Equal(0, Scalar(onDb, "SELECT count(*) FROM tx_state WHERE key LIKE 'reembed.%'"));
+            Assert.Equal(A.Model, Text(onDb, "SELECT value FROM tx_state WHERE key = 'embed.model'"));
+            Assert.Equal(C, EmbedderFingerprint.ReadStampReadOnly(onDb));
+            Assert.Equal(lockValue, Text(onDb, "SELECT value FROM _meta WHERE key = 'embed.reindex.lock'"));
+        }
+        finally
+        {
+            embedder.Release.Set();
+            onHandles.Dispose();
+            offHandles.Dispose();
+            await pass.WaitIdleAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            off.Conn.Dispose();
+            on.Conn.Dispose();
+            MsSqliteConnection.ClearAllPools();
+        }
+    }
+
+    [Fact]
+    public async Task SessionStart_ArchiveReembedInProgress_WithinBound()
+    {
+        var embedder = new DelayedEmbedder();
+        var options = Options(embedder);
+
+        var offDb = UseDataDir("off");
+        var offHandles = ServerComposition.OpenLocalForCatalog(offDb, options);
+
+        // The archive embedded with A; the memories already stamped B, so the pass resets and rebuilds for B.
+        var onDb = OnArmDatabase(RetentionConfig);
+        EmbedArchiveWithA(onDb);
+        var lockValue = StampMainAndHoldLock(onDb, B);
+        var onHandles = ServerComposition.OpenLocalForCatalog(onDb, options);
+
+        var off = new Arm("off", offHandles, SqliteOpener.Open(offDb));
+        var on = new Arm("on", onHandles, SqliteOpener.Open(onDb));
+        var pass = onHandles.ArchivePass!;
+        try
+        {
+            await MedianWithinBound("archive re-embed in progress", off, on,
+                () =>
+                {
+                    Assert.True(embedder.Entered.Wait(EnteredTimeout),
+                        "the archive pass never reached the embedder within 30 s: " +
+                        (pass.Last is { } last ? $"{last.Outcome}, embed {last.Embed?.State.Text}" : "the pass has not finished"));
+                    var target = Text(onDb, "SELECT value FROM tx_state WHERE key = 'reembed.target'");
+                    Assert.NotNull(target);
+                    Assert.Contains("\"bge-small-en-v1.5\"", target, StringComparison.Ordinal);
+                    Assert.Contains("\"rev1\"", target, StringComparison.Ordinal);
+                    Assert.NotNull(Text(onDb, "SELECT value FROM tx_state WHERE key = 'reembed.maxid'"));
+                    return Task.CompletedTask;
+                },
+                root =>
+                {
+                    var t = Transcripts(root);
+                    Assert.True(t.HasValue, "no backgroundTasks.transcripts: " + root.GetRawText());
+                    Assert.Equal("reembedding", t!.Value.GetProperty("state").GetString());
+                    var total = t.Value.GetProperty("total").GetInt64();
+                    Assert.True(total > 0);
+                    Assert.True(t.Value.GetProperty("done").GetInt64() <= total);
+                });
+
+            Assert.Null(pass.Last); // held in its probe throughout
+            Assert.Equal(1, embedder.Calls);
+            Assert.Equal(B, EmbedderFingerprint.ReadStampReadOnly(onDb));
+            Assert.Equal(lockValue, Text(onDb, "SELECT value FROM _meta WHERE key = 'embed.reindex.lock'"));
         }
         finally
         {
@@ -314,22 +709,7 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
 
         // One memory store, seeded once with the archive off; each state searches its own copy of it, so the access
         // counts a search writes cannot differ between the states.
-        var baseDb = UseDataDir("base");
-        using (var handles = ServerComposition.OpenLocalForCatalog(baseDb))
-        {
-            foreach (var content in new[]
-                     {
-                         "We deploy the staging site with the blue-green script in tools/deploy.",
-                         "The flaky integration test was fixed by retrying the timeout once.",
-                         "Invoices are generated on the first of the month by the billing job.",
-                         "Prefer short commit subjects in the imperative mood.",
-                         "The staging database is refreshed from a production snapshot every Sunday.",
-                     })
-            {
-                await Call(handles, "memory_store", Json(w => w.WriteString("content", content)));
-            }
-        }
-        MsSqliteConnection.ClearAllPools();
+        var baseDb = await SeedBase();
 
         // Archive off.
         var offDb = UseDataDir("state-off");
@@ -367,5 +747,70 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
             Assert.True(parsed.RootElement.GetArrayLength() > 0, "the fixed query found no memory, so the comparison would be empty");
         Assert.Equal(offResults, emptyResults);
         Assert.Equal(offResults, fullResults);
+    }
+
+    /// <summary>A memory store seeded with five memories through a composition with the archive off; its path.</summary>
+    private async Task<string> SeedBase()
+    {
+        var baseDb = UseDataDir("base");
+        using (var handles = ServerComposition.OpenLocalForCatalog(baseDb))
+        {
+            foreach (var content in new[]
+                     {
+                         "We deploy the staging site with the blue-green script in tools/deploy.",
+                         "The flaky integration test was fixed by retrying the timeout once.",
+                         "Invoices are generated on the first of the month by the billing job.",
+                         "Prefer short commit subjects in the imperative mood.",
+                         "The staging database is refreshed from a production snapshot every Sunday.",
+                     })
+            {
+                await Call(handles, "memory_store", Json(w => w.WriteString("content", content)));
+            }
+        }
+        MsSqliteConnection.ClearAllPools();
+        return baseDb;
+    }
+
+    [BgeModelFact]
+    public async Task MemorySearch_RetentionOnAndReembedInProgress_IdenticalResults()
+    {
+        BgeModel.Require(); // the composition builds its own embedder: a missing model must still fail under CI
+
+        var baseDb = await SeedBase();
+        var memoryStamp = EmbedderFingerprint.ReadStampReadOnly(baseDb);
+        Assert.NotNull(memoryStamp);
+
+        // Archive off.
+        var offDb = UseDataDir("state-off");
+        CopyDatabase(baseDb, offDb);
+        var offResults = await SearchResults(offDb);
+        MsSqliteConnection.ClearAllPools();
+
+        // Archive on with retention, embedded with A, then reset for a rebuild to the memories' embedder: the rebuild
+        // markers present, every chunk waiting.
+        var onDb = UseDataDir("state-reembed");
+        CopyDatabase(baseDb, onDb);
+        EnableArchive(onDb, RetentionConfig);
+        SearchFixtureCorpus.Place(_home);
+        Populate(onDb);
+        EmbedArchiveWithA(onDb);
+        var target = new ArchiveFingerprint(memoryStamp!.Provider, memoryStamp.Model, memoryStamp.Revision, memoryStamp.Dimensions);
+        var open = TranscriptStore.Open(new TranscriptLocation(onDb, IsMainDatabase: true), create: false);
+        using (var store = open.Store!)
+        {
+            Assert.Equal(RebuildResetKind.Reset,
+                store.ResetVectorsForRebuild(target, Environment.MachineName, DateTimeOffset.UtcNow, (_, _) => false));
+            Assert.Equal(target, store.ReadRebuildMarkers()!.Target);
+        }
+        MsSqliteConnection.ClearAllPools();
+        Assert.Equal(0, Scalar(onDb, "SELECT count(*) FROM tx_chunk_vec"));
+        var onResults = await SearchResults(onDb);
+        MsSqliteConnection.ClearAllPools();
+
+        _output.WriteLine("memory_search results (archive off): " + offResults);
+        using (var parsed = JsonDocument.Parse(offResults))
+            Assert.True(parsed.RootElement.GetArrayLength() > 0, "the fixed query found no memory, so the comparison would be empty");
+        Assert.Equal(offResults, onResults);
+        Assert.Equal(2, Scalar(onDb, "SELECT count(*) FROM tx_state WHERE key IN ('reembed.target', 'reembed.maxid')"));
     }
 }

@@ -242,6 +242,47 @@ public sealed class TranscriptSyncServiceTests : IDisposable
         Assert.Equal(0, Sessions());
     }
 
+    [Fact]
+    public void Sync_RetentionFloor_OldCurrentFile_NotIngested()
+    {
+        var s = Home.Place("decision", _h.Cwd, "retained-1");
+        Home.SetMtime(s, _clock.GetUtcNow().AddDays(-31));
+        Marker(s);
+        var adapter = Adapter();
+        var settings = new TranscriptsSettings(true, string.Empty, null, 30, false);
+
+        var result = Sync(Service(adapter, context: () => new SyncContext(Location, settings)));
+
+        Assert.Equal(CurrentKind.Marker, result.Current.Kind);
+        Assert.True(result.Complete);
+        Assert.Equal(0, adapter.ReadHeadCalls);
+        Assert.Equal(0, adapter.ReadRecordsCalls);
+        Assert.Equal(0, Sessions());
+
+        // The same file within the retention period is ingested.
+        Home.SetMtime(s, _clock.GetUtcNow().AddDays(-29));
+        Assert.True(Sync(Service(adapter, context: () => new SyncContext(Location, settings))).Complete);
+        Assert.Equal(1, Sessions());
+    }
+
+    [Fact]
+    public void Sync_PrunedSession_StoresNothing()
+    {
+        // A pruned session whose file holds nothing after the cutoff, touched since: the sync stores nothing of it.
+        var s = Home.Place("decision", _h.Cwd, "pruned-1");
+        Db.Exec("INSERT INTO tx_forgotten (kind, host, host_session_id, at, pruned) " +
+                $"VALUES ('session', '{Host}', '{s.Id}', '{TranscriptTime.Iso(Home.BaseTime.AddDays(1))}', 1)");
+        Home.SetMtime(s, _clock.GetUtcNow().AddDays(-1));
+        Marker(s);
+
+        var result = Sync(Service(Adapter()));
+
+        Assert.True(result.Complete);
+        Assert.Equal(0, Sessions());
+        Assert.Equal(0, Chunks());
+        Assert.Equal(1, Db.Scalar("SELECT count(*) FROM tx_forgotten WHERE pruned = 1"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
