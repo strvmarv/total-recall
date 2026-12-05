@@ -81,11 +81,11 @@ included: `RunAsync` awaits it, `TryRunAsync` takes it with `Wait(0)`. The OS lo
 2/3.
 
 **D5. The endings, one pure function.** *New* Core module `src/TotalRecall.Core/SyncRunner.fs` (after `SyncReport.fs`). Input
-`RunFacts = Paused of line | Stopped of SyncSetup.Refusal * text | CycleDone | CycleNotJoined | CycleRefused of reason * step | CycleBusy |
+`RunFacts = Paused of line | Stopped of SyncSetup.Refusal * text | CycleDone | CycleNotJoined | CycleRefused of reason * step | CycleBusy of line |
 CycleFailed of step * kind * message | CycleCancelled`, every text already sanitised by the runner
 (`GitSyncStatusReader.Sanitise`, as `SyncNowService.cs:282-290`). Output `RunEnding = Done | NotJoined of reason | FormatTooNew of
-reason | NeedsAuth of line | Skipped of line | Busy | PublicRepo | NoGit of line | Failed of step * kind * line | Refused of line
-| Cancelled`; `endingOf`, `stateName` (`done`, `not-joined`, `format-too-new`, `needs-auth`, `skipped` with reason `offline`,
+reason | NeedsAuth of line | Skipped of line | Busy of line | PublicRepo of line | NoGit of line | Failed of step * kind * line | Refused of line
+| Cancelled`; `endingOf`, `stateName` and `lineOf` (the field above; `done` and `cancelled` have none) (`done`, `not-joined`, `format-too-new`, `needs-auth`, `skipped` with reason `offline`,
 `busy`, `public-repo`, `no-git`, `failed`, `refused`, `cancelled`) and `stopsRunner` (`PublicRepo`, `NoGit`). First match wins:
 
 | Input | Ending |
@@ -96,8 +96,8 @@ reason | NeedsAuth of line | Skipped of line | Busy | PublicRepo | NoGit of line
 | `CycleRefused(r, "fetch")` with `SyncCycle.isNewerFormatReason r` | `format-too-new` |
 | `CycleFailed(_, "Auth", _)` | `needs-auth` |
 | `CycleFailed(_, "Network"` or `"TimedOut", _)` | `skipped` (offline) |
-| `CycleBusy`; `Stopped(Busy, _)` | `busy` |
-| `Stopped(PublicRepo, _)` | `public-repo` |
+| `CycleBusy l` (the runner passes `BusyText`); `Stopped(Busy, t)` | `busy`, line `l` or `t` |
+| `Stopped(PublicRepo, t)` | `public-repo`, line `t` |
 | `Stopped(NoGit, t)`; `CycleFailed(_, "NoGit", _)` | `no-git` |
 | `CycleCancelled`; `Stopped(Cancelled, _)`; `CycleFailed(_, "Cancelled", _)` | `cancelled` (not reported, D10) |
 | any other `CycleFailed(s, k, m)`: `RemoteNotFound`, `RemoteBranchMissing`, `NotARepository`, `OutputTooLarge`, `GitTooOld`, `Other`, `NonFastForward`, `Unexpected`, `NotReady`, `Store`, `Apply`, `CloneUnusable`, the push's `Busy`, `Clone`, `Write`, `Stage`, `StagedSet`, `Commit`, `Finalize`, `Meta`, `Ref` | `failed`, `s`, `k`, line `"<s> <k>: <m>"` |
@@ -107,6 +107,11 @@ reason | NeedsAuth of line | Skipped of line | Busy | PublicRepo | NoGit of line
 The newer-format row keeps `SyncReport.refusedEnding`'s step condition `fetch` (`SyncReport.fs:191-196`), which Shared decision 7
 does not state: only the fetcher builds the text (`GitSyncFetcher.cs:238`) and only at step `fetch`, so no answer changes and both
 functions agree on every input (tested). A push `Failed` of kind `Busy` (a busy database) is `failed`: only the lock is `busy`.
+**The line of every ending** (what the scheduler prints after `<state>: `, so tests pin it; each case carries it, sanitised):
+`needs-auth` and `failed`: `"<step> <kind>: <message>"`; `skipped` from `Network`/`TimedOut`: `"offline: <step> <kind>:
+<message>"`; the paused `skipped`: the D6 line; `busy`: `BusyText` (`SyncNowService.cs:25`, moved to the runner) for a cycle's
+lock, else the preflight's text; `public-repo`, `no-git`, `refused`: the `StopText` or refusal reason; `not-joined` and
+`format-too-new`: their reason text. The scheduler prints that field and nothing else.
 **`sync now` is unaffected:** it ignores `Ending` and builds `NowFacts` from `Stop` and `Cycle` as today (D7), so `Failed` of kind
 `Auth` or `Network` still prints `refused: failed: <step> <kind>: ...`, exit 1 (`SyncNowService.cs:285-290`).
 
@@ -218,21 +223,21 @@ Each "Done when" line of the parent's Part 1 and its test. No test sleeps: clock
   pin every refusal, exit code, report line, phase text and the lock release).
 - **One composer:** `GitSyncCycleCallerTests` as D12, with the existing planted-name matcher tests.
 - **One test per row of D5:** Core `SyncRunnerTests.fs` (*new*): `endingOf` per row and per listed kind (`Paused` is
-  `skipped` with its line), `stateName` (`skipped` for the paused ending), `stopsRunner`, agreement with `refusedEnding` (a newer-format reason at step `identity` is `refused` in both).
+  `skipped` with its line), `lineOf` per row, `stateName` (`skipped` for the paused ending), `stopsRunner`, agreement with `refusedEnding` (a newer-format reason at step `identity` is `refused` in both).
   `GitSyncRunnerEndingTests.cs` (*new*, `NowRig` after `InitAsync`, `FakeEmbedder`): `RunCycle` returns each `CycleOutcome` (every
   `Failed` kind, with control characters in the message) and the runner returns state, step, kind and the sanitised line without
   throwing; preflight rows for real: an empty `PathVariable` is `no-git` and a second run calls no git; a GitHub remote with
   `StubProbe(() => 200)` is `public-repo` and a second run leaves `Probe.Calls` at 1; a private verdict followed by a failing
 embedder factory, then a working one: the second run syncs and `Probe.Calls` stays 1; a held lock is `busy`; a never-joined
   database is `not-joined`; a legacy database is `failed` at step `preflight`; a cancelled token is `cancelled` and records
-  nothing.
+  nothing. Each case asserts `lineOf` (the exact text above, `BusyText` for `busy`). A cached `LongLived` runner after one successful run, whose next run finds another process holding the lock (`SyncLock.TryAcquireAsync` on `LockPath`), ends `busy` after `backgroundLockWaitSeconds`: the options' `CycleLockWait` is 1 s in the test, so no real wait is long.
 - **The timer:** `GitSyncSchedulerTests.cs` (*new*), a `FakeClock` as `UpdateCheckerTests.cs:31-48` and a fake `IGitSyncRunner`:
   the first run comes after exactly one interval and none at start; interval 0 gives a null `Start`; a null result (gate held)
   skips the tick and the next wait is one interval; a paused result (`Stop` and `Cycle` null) writes the one line
   `[total-recall] git sync: skipped: offline: waiting until <time> after a network failure`; `public-repo` and `no-git` end the loop with one line; `skipped` with
   `RetryNotBefore = now + 10 min` makes the next wait ten minutes and an earlier one does not shorten the interval; a second
   `Start` is null. With the real runner (two `NowRig`s on one `BareRemote`): a memory stored on A reaches B at B's first tick; a
-  stored `Network` error two minutes old makes B's first tick `skipped` with no git command at all (the `Recorder` is empty), the paused line,
+  stored `Network` error two minutes old makes B's first tick `skipped` with no git command at all (the tick adds no command to the rig's `Recorder`: its count before and after is equal, since B's join recorded some), the paused line,
   `SyncLock.TryAcquireAsync(LockPath, TimeSpan.Zero)` succeeding right after the tick (the file stays: the join created it,
   `SyncSetupService.cs:238`, and `SyncLock` never deletes it), `ConnectionOpen` false, and the next wait eight minutes; the next tick after it
   runs the whole setup. Core: `parseErrorHead` (lines from `errorLine`, an empty message, a missing kind, a bad
@@ -240,7 +245,8 @@ embedder factory, then a working one: the second run syncs and `Probe.Calls` sta
   a line exactly 10 min - 0.5 s old is not paused),
   `backgroundLockWaitSeconds` (defaults 8; stall 3600 with max 20 gives 19; max 1 gives 1).
 - **No timer outside the MCP server:** `ServerCompositionGitTests`: `GitSync` is set in git mode and null in `sqlite (git
-  failed)`, `sqlite` and via `OpenLocalForCatalog`; building it runs no git (the rig's `git` is an empty file). `ui`: D12's scan.
+  failed)`, `sqlite` and via `OpenLocalForCatalog`; building it runs no git (the rig's `git` is an empty file); the runner's embedder factory returns a `NonOwningEmbedder` over the composition's embedder (seam: an internal `EmbedderFactory` accessor on the runner, reached through an internal accessor on the handles' scheduler; the test checks the type and that disposing it leaves the embedder usable). `ui`: D12's scan.
+- **Nothing on standard output:** `GitSyncSchedulerTests` set `Console.Out` to a `StringWriter` around runs of a fake runner returning every ending (and a throwing one) and a real-runner tick, and assert it is empty at the end (restored in `finally`).
 - **Shutdown:** `GitSyncRunnerShutdownTests.cs` (*new*, `NowRig`): a pull whose embedder signals its first `Embed` and blocks
   until released; `GitSyncSchedulerRun.Dispose` on another task ends the cycle `Cancelled`, `git_sync_last_ok` and
   `git_sync_last_error` unchanged, and after `GitSyncScheduler.Dispose` `ConnectionOpen` is false. A `RunCycle` that ignores the
