@@ -74,6 +74,23 @@ public sealed class OnnxEmbedderIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void Embed_ColdFirstUseFromTwoThreads_GivesTheSequentialVectors()
+    {
+        using var reference = NewEmbedder();
+        var expectedA = reference.Embed("alpha");
+        var expectedB = reference.Embed("beta");
+
+        using var embedder = NewEmbedder();
+        float[]? a = null, b = null;
+        System.Threading.Tasks.Parallel.Invoke(
+            () => a = embedder.Embed("alpha"),
+            () => b = embedder.Embed("beta"));
+
+        Assert.Equal(expectedA, a);
+        Assert.Equal(expectedB, b);
+    }
+
+    [Fact]
     public void Embed_HelloWorld_Returns384DimVector()
     {
         using var embedder = NewEmbedder();
