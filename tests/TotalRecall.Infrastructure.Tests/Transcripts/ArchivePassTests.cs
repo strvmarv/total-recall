@@ -435,6 +435,33 @@ public sealed class ArchivePassTests : IDisposable
     // ------------------------------------------------------------------
 
     [Fact]
+    public async Task Pass_AutomatedKeep_StoresTheAutomatedSession()
+    {
+        var s = Home.Place("automated-sdk", _h.Cwd, "pass-keep-1");
+        var p = Pass(() => Context(new RecordingInspect(new TestEmbedder()).Inspect, new ITranscriptAdapter[] { Claude() },
+            settings: new TranscriptsSettings(true, string.Empty, null, 0, false, Automated: "keep")));
+
+        var result = await Run(p);
+
+        Assert.Equal(1, result.SessionsIngested);
+        Assert.Equal(1, Db.Scalar($"SELECT count(*) FROM tx_session WHERE host_session_id = '{s.Id}' AND kind = 'automated'"));
+        Assert.Equal(0, Db.Scalar("SELECT count(*) FROM tx_skipped"));
+    }
+
+    [Fact]
+    public async Task Pass_AutomatedDefault_SkipsTheAutomatedSession()
+    {
+        var s = Home.Place("automated-sdk", _h.Cwd, "pass-skip-1");
+        var p = Pass(() => Context(new RecordingInspect(new TestEmbedder()).Inspect, new ITranscriptAdapter[] { Claude() }));
+
+        var result = await Run(p);
+
+        Assert.Equal(0, result.SessionsIngested);
+        Assert.Equal(0, Sessions());
+        Assert.Equal(1, Db.Scalar($"SELECT count(*) FROM tx_skipped WHERE host_session_id = '{s.Id}'"));
+    }
+
+    [Fact]
     public async Task Pass_IngestsThenEmbeds()
     {
         Home.Place("decision", _h.Cwd, "both-1");
