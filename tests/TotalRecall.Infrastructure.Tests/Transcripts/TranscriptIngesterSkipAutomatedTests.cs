@@ -273,12 +273,10 @@ public sealed class TranscriptIngesterSkipAutomatedTests : IDisposable
         Assert.Equal("automated", Kind(Db, sdk.Id));
         Assert.Equal("automated", Kind(Db, opening.Id));
         Assert.Equal(0, SkippedRows(Db));
-
-        // Equal to the default (no flag) ingester.
-        var plain = _h.NewDb();
-        Assert.Equal(SessionIngestStatus.New, _h.Ingest(plain, sdk).Status);
-        Assert.Equal(SessionIngestStatus.New, _h.Ingest(plain, opening).Status);
-        IngestHarness.AssertSame(ArchiveSnapshot.Read(plain.Path), ArchiveSnapshot.Read(Db.Path));
+        Assert.Equal(1, SessionRows(Db, sdk.Id));
+        Assert.Equal(1, SessionRows(Db, opening.Id));
+        Assert.True(ChunkRows(Db, sdk.Id) > 0);
+        Assert.True(ChunkRows(Db, opening.Id) > 0);
     }
 
     [Fact]

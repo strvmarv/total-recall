@@ -117,7 +117,7 @@ public sealed class SkippedAutomatedForgetCliTests : IDisposable
             $"SELECT count(*) FROM tx_forgotten WHERE kind = 'session' AND host = 'claude-code' AND host_session_id = '{s.Id}'"));
 
         var output = Backfill();
-        Assert.Contains("excluded 1", output);
+        Assert.Contains("excluded 1, ", output);
         Assert.Contains("  skipped 1 automated sessions", output); // the other one, unchanged
         Assert.Equal(0, Skipped(s.Id));
         Assert.Equal(0, Sessions(s.Id));
@@ -149,7 +149,7 @@ public sealed class SkippedAutomatedForgetCliTests : IDisposable
 
         Assert.Equal(0, Skipped()); // every row, also that of another project
         var output = Backfill();
-        Assert.Contains("excluded 1", output);
+        Assert.Contains("excluded 1, ", output);
         Assert.Equal(0, Skipped(s.Id)); // excluded, never recorded as skipped again
         Assert.Equal(1, Skipped(elsewhere.Id)); // the other project's session is recorded again
         Assert.Equal(0, Sessions(s.Id));

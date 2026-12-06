@@ -746,7 +746,7 @@ public sealed class StatusCommandTests : IDisposable
     }
 
     [Fact]
-    public void KeepThenSkip_ShowsTheAutomatedSessionsStoredEarlier()
+    public void Skip_ShowsAutomatedSessionsStoredEarlier()
     {
         EnableArchive();
         _h.AddSession("claude-code", "s1", kind: "automated");
@@ -806,6 +806,18 @@ public sealed class StatusCommandTests : IDisposable
         Assert.Equal("automated sessions: skipped by default", AutomatedLine());
         Assert.Contains("automated: \"true\" is not \"skip\" or \"keep\"; using skip", Lines);
         Assert.False(File.Exists(_h.DbPath));
+    }
+
+    [Fact]
+    public void AnInvalidValue_LocationUnavailable_PrintsTheInvalidLine_AndExitsOne()
+    {
+        _h.WriteConfig("[transcripts]\ndb_path = \"relative.db\"\nautomated = \"words\"\n");
+
+        Assert.Equal(1, Status());
+
+        Assert.Contains("location: unavailable", Lines);
+        Assert.Contains("automated: \"words\" is not \"skip\" or \"keep\"; using skip", Lines);
+        Assert.Null(Array.Find(Lines, l => l.StartsWith("automated sessions: ", StringComparison.Ordinal)));
     }
 
     [Fact]

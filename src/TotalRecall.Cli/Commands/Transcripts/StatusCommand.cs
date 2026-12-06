@@ -16,8 +16,10 @@ namespace TotalRecall.Cli.Commands.Transcripts;
 /// identifiers, the cutoff, and (search the archive, spec section 6) after the chunk count the embedding lines: the
 /// counts, the embedder and its gate state, whose vectors are stored, the last embed run and how the archive is
 /// searched, then the <c>automated sessions:</c> line ([transcripts] automated: skipped or kept, with the counts when the
-/// archive exists) and, for a value that was not accepted, the line that says so. Needs no terminal and never creates anything: the store is opened only when the archive tables already
-/// exist, and the embedder is inspected without creating its models directory. Exit 1 when the archive cannot be located or read (and then it never says that nothing is stored).
+/// archive exists) and, for a value that was not accepted, the line that says so. Needs no terminal and never creates
+/// anything: the store is opened only when the archive tables already exist, and the embedder is inspected without
+/// creating its models directory. Exit 1 when the archive cannot be located or read (and then it never says that
+/// nothing is stored).
 /// </summary>
 public sealed class StatusCommand : TranscriptsCommandBase
 {
@@ -99,6 +101,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
         if (location is null)
         {
             Out.WriteLine("location: unavailable");
+            PrintInvalidAutomated(settings);
             return 1;
         }
         Out.WriteLine($"location: {Describe(location)}");
@@ -155,7 +158,12 @@ public sealed class StatusCommand : TranscriptsCommandBase
         else
             line = $"automated sessions: skipped by default; {N(c.Skipped)} recorded as skipped, {N(c.Stored)} stored (kept earlier)";
         Out.WriteLine(line);
+        PrintInvalidAutomated(settings);
+    }
 
+    /// <summary>The line for a value of <c>[transcripts] automated</c> that was not accepted, when there is one.</summary>
+    private void PrintInvalidAutomated(TranscriptsSettings settings)
+    {
         if (settings.AutomatedInvalid is { } invalid)
             Out.WriteLine($"automated: \"{invalid}\" is not \"skip\" or \"keep\"; using skip");
     }

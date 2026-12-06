@@ -975,7 +975,8 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     {
         var s = Home.Place("automated-sdk", _h.Cwd, "live-sdk");
         Marker(s);
-        var service = Service(Adapter());
+        var adapter = Adapter();
+        var service = Service(adapter);
 
         var result = Sync(service);
 
@@ -987,10 +988,15 @@ public sealed class TranscriptSyncServiceTests : IDisposable
         Assert.Equal(0, Sessions());
         Assert.Equal(1, Db.Scalar("SELECT count(*) FROM tx_skipped WHERE host_session_id = 'live-sdk'"));
 
-        // A second sync of the unchanged file says the same without reading it.
+        // A second sync of the unchanged file says the same without ingesting it again: no records are read, and the
+        // one head read is the project lookup's, not the ingester's.
+        var heads = adapter.ReadHeadCalls;
+        var reads = adapter.ReadRecordsCalls;
         var again = Sync(service);
         Assert.True(again.Complete);
         Assert.True(again.CurrentSkippedAutomated);
+        Assert.Equal(heads + 1, adapter.ReadHeadCalls);
+        Assert.Equal(reads, adapter.ReadRecordsCalls);
     }
 
     [Fact]
