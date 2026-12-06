@@ -7,8 +7,9 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 
 /// <summary>
 /// Git sync milestone 2 part 1 (#182), D3 and D6: a <see cref="GitSyncRunKind.Timer"/> run inside the ten-minute pause
-/// after a network failure (read from the stored last error) is skipped before any read-write open, lock or git, and every run that
-/// reached the cycle or stopped in the setup sets <see cref="GitSyncRunResult.RetryNotBefore"/> from the stored line.
+/// after a network failure (read from the stored last error) is skipped before any read-write open, lock or git, and every
+/// long-lived timer run that reached the cycle or stopped in the setup sets <see cref="GitSyncRunResult.RetryNotBefore"/> from
+/// the stored line; a one-shot or manual run reads nothing more and leaves it null.
 /// </summary>
 public sealed class GitSyncRunnerPauseTests
 {
@@ -144,20 +145,68 @@ public sealed class GitSyncRunnerPauseTests
         Assert.Null(auth.RetryNotBefore);
     }
 
-    // a timer run whose cycle stores a last error of this kind at the rig's time, then fails with it
-    private static async Task<GitSyncRunResult> FailOnce(string kind)
+    [GitTheory]
+    [InlineData(GitSyncRunnerLifetime.OneShot, GitSyncRunKind.Manual)]
+    [InlineData(GitSyncRunnerLifetime.OneShot, GitSyncRunKind.Timer)]
+    [InlineData(GitSyncRunnerLifetime.LongLived, GitSyncRunKind.Manual)]
+    public async Task OnlyALongLivedTimerRun_ReadsTheRetryTime(GitSyncRunnerLifetime lifetime, GitSyncRunKind kind)
+    {
+        var errors = new StringWriter();
+        var network = await FailOnce("Network", lifetime, kind, errors);
+
+        Assert.True(network.Ending.IsSkipped, SyncRunner.stateName(network.Ending));
+        Assert.Null(network.RetryNotBefore);
+        Assert.Equal("", errors.ToString());
+    }
+
+    [GitFact]
+    public async Task AOneShotRun_DoesNotReadTheLastError_AfterItsCycle()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        var errors = new StringWriter();
+        using var runner = now.Runner(GitSyncRunnerLifetime.OneShot, errors: errors);
+        runner.RunCycle = _ =>
+        {
+            // a read of the last error after the cycle would now throw (integer overflow) and be logged
+            using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={now.DbPath};Pooling=False"))
+            {
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText =
+                    "DROP TABLE _meta; CREATE VIEW _meta AS SELECT key AS key, abs(-9223372036854775808) AS value FROM (SELECT '"
+                    + SyncIdentity.MetaKeys.LastError + "' AS key)";
+                cmd.ExecuteNonQuery();
+            }
+            return Task.FromResult<CycleOutcome>(new CycleOutcome.Failed("fetch", "Network", "down", SyncPush.Published.No));
+        };
+
+        var result = await runner.RunAsync(GitSyncRunKind.Manual, default);
+
+        Assert.True(result.Ending.IsSkipped, SyncRunner.stateName(result.Ending));
+        Assert.Null(result.RetryNotBefore);
+        Assert.DoesNotContain("reading the last error", errors.ToString());
+        Assert.Equal("", errors.ToString());
+    }
+
+    // a run (a long-lived timer run unless told) whose cycle stores a last error of this kind at the rig's time, then fails with it
+    private static async Task<GitSyncRunResult> FailOnce(
+        string kind,
+        GitSyncRunnerLifetime lifetime = GitSyncRunnerLifetime.LongLived,
+        GitSyncRunKind runKind = GitSyncRunKind.Timer,
+        TextWriter? errors = null)
     {
         using var now = new NowRig();
         await now.InitAsync();
         var t = now.Rig.Now;
         Assert.Equal(new DateTimeOffset(2026, 11, 16, 10, 30, 0, TimeSpan.Zero), t);
-        using var runner = now.Runner();
+        using var runner = now.Runner(lifetime, errors: errors);
         runner.RunCycle = _ =>
         {
             now.StoreLastError(t, "fetch", kind, "down");
             return Task.FromResult<CycleOutcome>(new CycleOutcome.Failed("fetch", kind, "down", SyncPush.Published.No));
         };
-        return await runner.RunAsync(GitSyncRunKind.Timer, default);
+        return await runner.RunAsync(runKind, default);
     }
 
     [GitFact]

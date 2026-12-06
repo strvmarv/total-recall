@@ -41,7 +41,8 @@ public sealed record GitSyncRunnerOptions(
 /// <summary>
 /// The result of one run (D1): the <see cref="Ending"/> Core named, and exactly one of <see cref="Stop"/> (a preflight
 /// refusal, with <see cref="StopText"/>) and <see cref="Cycle"/> (the raw cycle outcome), except a paused timer run,
-/// which has neither (D6). <see cref="RetryNotBefore"/>: the end of the ten-minute pause a stored network failure asks for.
+/// which has neither (D6). <see cref="RetryNotBefore"/>: the end of the ten-minute pause a stored network failure asks for,
+/// set only by a long-lived runner's timer run (null for every other run).
 /// </summary>
 public sealed record GitSyncRunResult(
     SyncRunner.RunEnding Ending,
@@ -58,7 +59,7 @@ public sealed record GitSyncRunResult(
 /// runs the cycle once, then the caller's hook on the same connection. Runs are serialised by a gate; the sync lock is
 /// released on every path, and a one-shot run disposes its connection and embedder. A long-lived runner keeps a setup
 /// that reached the end (later runs go straight to the cycle), retries one that stopped, asks the public check once and
-/// stores a no-git or public-repo ending for every later run. A timer run within ten minutes of a stored network failure
+/// stores a no-git or public-repo ending for every later run. A long-lived runner's timer run within ten minutes of a stored network failure
 /// is skipped before any read-write open, lock or git (D6). <see cref="RunAsync"/> never
 /// throws except <see cref="OutOfMemoryException"/>: a cancel and any other exception are stops.
 /// </summary>
@@ -284,7 +285,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 ExceptionLogger.LogChain(Errors, $"{options.LogLabel} ({_phase})", ex);
-                return WithRetry(Stop(SyncSetup.Refusal.Failed, GitSyncStatusReader.Sanitise($"{_phase}: {ex.Message}")), _cached);
+                return WithRetry(kind, Stop(SyncSetup.Refusal.Failed, GitSyncStatusReader.Sanitise($"{_phase}: {ex.Message}")), _cached);
             }
         }
         finally
@@ -298,16 +299,15 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     {
         if (!LongLived)
         {
-            if (kind == GitSyncRunKind.Timer && PausedUntil() is { } pausedUntil)
-                return Paused(pausedUntil);
+            // a one-shot run (sync now) never pauses and reads no retry time: nothing past the run is read
             var (stop, setup) = await SetupAsync(ct).ConfigureAwait(false);
             if (setup is null)
-                return WithRetry(stop!, null);
+                return stop!;
             try
             {
                 if (_disposed)
                     return Stop(SyncSetup.Refusal.Cancelled, CancelText);
-                return WithRetry(await CycleAsync(setup, ct, afterCycle).ConfigureAwait(false), setup);
+                return await CycleAsync(setup, ct, afterCycle).ConfigureAwait(false);
             }
             finally
             {
@@ -323,7 +323,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         {
             var (stop, setup) = await SetupAsync(ct).ConfigureAwait(false);
             if (setup is null)
-                return Keep(WithRetry(stop!, null));
+                return Keep(WithRetry(kind, stop!, null));
             if (_disposed)
             {
                 Close(setup);
@@ -331,7 +331,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             }
             _cached = setup;
         }
-        return Keep(WithRetry(await CycleAsync(_cached, ct, afterCycle).ConfigureAwait(false), _cached));
+        return Keep(WithRetry(kind, await CycleAsync(_cached, ct, afterCycle).ConfigureAwait(false), _cached));
     }
 
     // ---- the ten-minute pause after a network failure (D6), read from the stored last error ----
@@ -357,9 +357,14 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     private GitSyncRunResult Paused(DateTimeOffset until) =>
         new(SyncRunner.endingOf(SyncRunner.RunFacts.NewPaused(SyncRunner.pausedLine(until))), null, null, null, until);
 
-    /// <summary>The result with <see cref="GitSyncRunResult.RetryNotBefore"/> read from the stored last error; a failed read is logged and null.</summary>
-    private GitSyncRunResult WithRetry(GitSyncRunResult result, CachedSetup? setup)
+    /// <summary>
+    /// The result with <see cref="GitSyncRunResult.RetryNotBefore"/> read from the stored last error; a failed read is logged
+    /// and null. Only a long-lived timer run (the scheduler's) reads it: any other run returns the result as it is.
+    /// </summary>
+    private GitSyncRunResult WithRetry(GitSyncRunKind kind, GitSyncRunResult result, CachedSetup? setup)
     {
+        if (!LongLived || kind != GitSyncRunKind.Timer)
+            return result;
         try
         {
             return result with { RetryNotBefore = RetryAt(setup) };

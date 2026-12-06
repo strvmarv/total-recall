@@ -47,23 +47,61 @@ public sealed class GitSyncSchedulerIsolationTests
         return Slice(composition, "private static ServerCompositionHandles OpenSqlite(", "/// The per-call context of <c>transcript_search</c>");
     }
 
+    // `.Start(` on the handles' property, whatever sits between (`GitSync?.Start(`, `GitSync!.Start(`, `GitSync.Start(`)
+    private static readonly Regex DirectStart = new(@"\bGitSync\W*\.Start\s*\(");
+
+    // a variable, field or parameter typed as the scheduler (`IGitSyncScheduler? s`, `GitSyncScheduler s`; not `GitSyncSchedulerRun`)
+    private static readonly Regex TypedAlias = new(@"\bI?GitSyncScheduler\??\s+(?<name>[A-Za-z_]\w*)");
+
+    // a variable assigned from the handles' property or a new scheduler (`var s = handles.GitSync;`, `s = new GitSyncScheduler(`)
+    private static readonly Regex AssignedAlias = new(
+        @"\b(?<name>[A-Za-z_]\w*)\s*=\s*(?:[^;=]*\.GitSync\b(?!\w)|new\s+(?:[A-Za-z_][\w.]*\.)?I?GitSyncScheduler\s*\()");
+
+    /// <summary>The offsets of every call of <c>Start</c> on the scheduler in <paramref name="text"/>: on the handles' property or on a local alias.</summary>
+    internal static IReadOnlyList<int> StartSites(string text)
+    {
+        var sites = DirectStart.Matches(text).Select(m => m.Index).ToList();
+        var names = TypedAlias.Matches(text).Concat(AssignedAlias.Matches(text))
+            .Select(m => m.Groups["name"].Value)
+            .Where(n => n != "GitSync")
+            .Distinct(StringComparer.Ordinal);
+        foreach (var name in names)
+            sites.AddRange(new Regex($@"\b{Regex.Escape(name)}\W*\.Start\s*\(").Matches(text).Select(m => m.Index));
+        return sites.Distinct().OrderBy(i => i).ToList();
+    }
+
     [Fact]
     public void TheTimer_IsStartedOnlyInRunServeAsync()
     {
-        const string start = "GitSync?.Start(";
         var root = RepoRoot();
-        var files = Sources(Path.Combine(root, "src"))
-            .Where(f => File.ReadAllText(f).Contains(start, StringComparison.Ordinal))
-            .Select(f => Rel(root, f))
-            .OrderBy(f => f, StringComparer.Ordinal)
+        var sites = Sources(Path.Combine(root, "src"))
+            .SelectMany(f => StartSites(File.ReadAllText(f)).Select(_ => Rel(root, f)))
             .ToArray();
 
-        Assert.Equal(new[] { "src/TotalRecall.Host/Program.cs" }, files);
+        Assert.Equal(new[] { "src/TotalRecall.Host/Program.cs" }, sites);
         var program = File.ReadAllText(Path.Combine(root, "src", "TotalRecall.Host", "Program.cs"));
-        Assert.Single(Regex.Matches(program, Regex.Escape(start)));
         var serve = Slice(program, "private static async Task<int> RunServeAsync()", "private static async Task<int> RunUiAsync(");
-        Assert.Contains(start, serve);
+        Assert.Single(StartSites(serve));
     }
+
+    [Theory]
+    [InlineData("gitSync = handles.GitSync?.Start();")]
+    [InlineData("gitSync = handles.GitSync!.Start();")]
+    [InlineData("gitSync = handles.GitSync.Start();")]
+    [InlineData("var s = handles.GitSync; s?.Start();")]
+    [InlineData("IGitSyncScheduler? s = handles.GitSync; s!.Start();")]
+    [InlineData("Infrastructure.GitSync.IGitSyncScheduler sched = Make(); sched.Start();")]
+    [InlineData("void Go(GitSyncScheduler timer) { timer.Start(); }")]
+    [InlineData("var t = new GitSyncScheduler(runner, 60); t.Start();")]
+    public void TheStartScan_FindsEveryFormOfTheCall(string code) =>
+        Assert.Single(StartSites(code));
+
+    [Theory]
+    [InlineData("GitSyncSchedulerRun? gitSync = null; updateCheck = UpdateChecker.Start(x);")]
+    [InlineData("process.Start();")]
+    [InlineData("public GitSyncSchedulerRun? Start()")]
+    public void TheStartScan_IgnoresOtherStarts(string code) =>
+        Assert.Empty(StartSites(code));
 
     [Fact]
     public void TheScheduler_IsBuiltOnlyInOpenSqlite()

@@ -44,14 +44,27 @@ public sealed class OnnxEmbedderPublishTests
         }, Desc);
 
         OnnxEmbedder.LoadedModel? ra = null, rb = null;
-        var a = new Thread(() => ra = embedder.EnsureLoaded());
-        b = new Thread(() => rb = embedder.EnsureLoaded());
+        // an exception on a raw thread (a spin that timed out inside the loader) would crash the test host: it is kept
+        // here and rethrown on the test thread after the joins
+        Exception? ea = null, eb = null;
+        var a = new Thread(() =>
+        {
+            try { ra = embedder.EnsureLoaded(); }
+            catch (Exception ex) { ea = ex; }
+        }) { IsBackground = true };
+        b = new Thread(() =>
+        {
+            try { rb = embedder.EnsureLoaded(); }
+            catch (Exception ex) { eb = ex; }
+        }) { IsBackground = true };
         a.Start();
         SpinUntil(() => Volatile.Read(ref calls) == 1);
         b.Start();
 
         Assert.True(a.Join(TimeSpan.FromSeconds(20)));
         Assert.True(b.Join(TimeSpan.FromSeconds(20)));
+        Assert.True(ea is null, $"thread A threw: {ea}");
+        Assert.True(eb is null, $"thread B threw: {eb}");
         Assert.Equal(1, calls);
         Assert.Same(ra, rb);
         Assert.True(embedder.IsLoaded);
