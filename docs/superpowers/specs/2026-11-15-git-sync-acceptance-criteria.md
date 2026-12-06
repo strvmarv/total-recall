@@ -303,7 +303,7 @@ items moved to 1b-iii, see that section):
 - [ ] Given a conflict loser longer than the review cap, when `sync review show <id> --loser <n>` runs, then the whole text prints between the data delimiters, and its shown hash answers `keep`, `swap` and `merge` as before.
 - [ ] Given a merged or swapped text that would make the memory's record exceed the size limit, when `sync review merge` or `swap` runs, then it refuses with `bad-merge-text` and changes nothing; a text it accepts is never blocked as too large by the next `sync now` while the memory's tags, project, scope, source, pin and tier are unchanged.
 - [ ] Given the top-level help, when it is printed, then the `sync` group appears, and `sync --help` lists `init`, `join`, `leave`, `now`, `status`, `unblock` and `review`.
-- [ ] Given the source tree, when the automated checks run, then exactly one place in the product can run a sync cycle: the `sync now` command.
+- [ ] Given the source tree, when the automated checks run, then exactly one composer runs a sync cycle: `GitSyncRunner`.
 - [ ] Given the existing automated checks, the shim tests, the tool catalog check and the release build, when they run, then they pass and the release build shows no new warning.
 
 ## 2. Automatic sync
@@ -326,6 +326,18 @@ items moved to 1b-iii, see that section):
       every host's startup text carries the sync and pin-review wording.
 - [ ] The whole `session_start` stays under 60 s in a test with a slow fake remote and an artificially slow
       smoke test.
+
+### 2 part 1. Runner and scheduler (#182)
+- [ ] Given the runner refactor, when `sync now` runs, then its refusals, exit codes, report lines and lock release are unchanged (`SyncNowServiceTests`, `SyncNowServiceCycleTests` and the Cli `SyncCommandTests` pass unedited).
+- [ ] Given the source tree, when the automated checks run, then exactly one composer runs a sync cycle: `GitSyncRunner` (behind `sync now` and the MCP server's timer).
+- [ ] Given every row of the runner's ending table, when a run ends, then it carries exactly one ending name (`done`, `not-joined`, `format-too-new`, `needs-auth`, `skipped`, `busy`, `public-repo`, `no-git`, `failed`, `refused` or `cancelled`) and the row's line.
+- [ ] Given git mode with `interval_seconds` above 0, when the MCP server starts, then the first timer sync runs one interval after start and none at start; `interval_seconds = 0` starts no timer.
+- [ ] Given a `public-repo` or `no-git` ending, when the timer sees it, then it writes one line and the timer stops for the rest of the process.
+- [ ] Given a stored network failure less than ten minutes old, when the timer ticks (also after a restart), then the sync is `skipped` with no git command, no lock and no read-write open, and the next wait is the interval or until ten minutes after the failure, whichever is later.
+- [ ] Given the CLI, the web UI, `dump-catalog` or a non-git mode, when they run, then no timer is started: only `Program.RunServeAsync` starts it, in exact `git` mode.
+- [ ] Given any timer sync, when it runs, then nothing is written to standard output.
+- [ ] Given a sync still running at shutdown, when the server stops, then no database connection is closed under the live run.
+- [ ] Given no `HOME` and no `SSH_AUTH_SOCK`, when a sync meets a repository that asks for credentials, then it ends `needs-auth` with no prompt and no hang.
 
 ## 3. MCP progress
 - [ ] With a progress token, at least one notification per phase carries it, with non-decreasing progress,

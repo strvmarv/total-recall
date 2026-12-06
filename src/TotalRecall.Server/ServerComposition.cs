@@ -102,7 +102,26 @@ public sealed class ServerCompositionHandles : IDisposable
     /// </summary>
     internal Infrastructure.Transcripts.ITranscriptTasks? TranscriptTasks { get; }
 
-    internal ServerCompositionHandles(IDisposable resource, ToolRegistry registry, IStore store, string storageMode = "sqlite", Infrastructure.Sync.PeriodicSync? periodicSync = null, ReindexProgress? reindexProgress = null, System.Threading.CancellationTokenSource? reindexCts = null, bool skillAutoImportEnabled = false, Infrastructure.Transcripts.ArchivePass? archivePass = null, Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
+    /// <summary>
+    /// The git sync timer (only in the exact <c>git</c> mode; null in every other composition, the
+    /// <c>sqlite (git failed)</c> fallback included). Built unstarted: only <c>Program.RunServeAsync</c> starts it.
+    /// Disposed first by <see cref="Dispose"/>.
+    /// </summary>
+    public Infrastructure.GitSync.IGitSyncScheduler? GitSync { get; }
+
+    /// <summary>
+    /// The embedder factory the composition put into the git sync runner's environment (a
+    /// <see cref="NonOwningEmbedder"/> over <see cref="GitSyncSharedEmbedder"/>); null outside the git mode. For tests.
+    /// </summary>
+    internal Func<IEmbedder>? GitSyncEmbedderFactory { get; }
+
+    /// <summary>
+    /// The composition's own embedder, the one the handlers get and the git sync factory wraps; null outside the git
+    /// mode. For tests.
+    /// </summary>
+    internal IEmbedder? GitSyncSharedEmbedder { get; }
+
+    internal ServerCompositionHandles(IDisposable resource, ToolRegistry registry, IStore store, string storageMode = "sqlite", Infrastructure.Sync.PeriodicSync? periodicSync = null, ReindexProgress? reindexProgress = null, System.Threading.CancellationTokenSource? reindexCts = null, bool skillAutoImportEnabled = false, Infrastructure.Transcripts.ArchivePass? archivePass = null, Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null, Infrastructure.GitSync.IGitSyncScheduler? gitSync = null, Func<IEmbedder>? gitSyncEmbedderFactory = null, IEmbedder? gitSyncSharedEmbedder = null)
     {
         _resource = resource;
         Registry = registry;
@@ -114,10 +133,16 @@ public sealed class ServerCompositionHandles : IDisposable
         SkillAutoImportEnabled = skillAutoImportEnabled;
         ArchivePass = archivePass;
         TranscriptTasks = transcriptTasks;
+        GitSync = gitSync;
+        GitSyncEmbedderFactory = gitSyncEmbedderFactory;
+        GitSyncSharedEmbedder = gitSyncSharedEmbedder;
     }
 
     public void Dispose()
     {
+        // The git sync timer first: its runner owns its own connection, and disposing it here stops a later tick before
+        // anything below closes. (Program.RunServeAsync has already disposed the run, which waits for a live sync.)
+        try { GitSync?.Dispose(); } catch { /* best-effort */ }
         // Signal the background re-index worker to stop BEFORE tearing down the
         // primary resource. The worker owns its OWN connection (so it isn't using
         // _resource), but RunBatched commits per batch + persists a resume cursor,
@@ -351,7 +376,7 @@ public static class ServerComposition
         foreach (var warning in settings.Warnings)
             Console.Error.WriteLine($"[total-recall] {warning}"); // normalise warnings never quote the remote
 
-        return OpenSqlite(cfg, dbPath, "git", querySource, archivePassOptions);
+        return OpenSqlite(cfg, dbPath, "git", querySource, archivePassOptions, gitPathVariable: pathVariable);
     }
 
     /// <summary>
@@ -515,7 +540,7 @@ public static class ServerComposition
         return new SmokeTestGate(meta, version, run ?? DefaultRun, key).RunIfNeeded;
     }
 
-    private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null)
+    private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, string? gitPathVariable = null)
     {
         var resolvedDbPath = dbPath ?? ConfigLoader.GetDbPath();
         Directory.CreateDirectory(ConfigLoader.GetDataDir());
@@ -526,6 +551,8 @@ public static class ServerComposition
         }
 
         var conn = SqliteConnection.Open(resolvedDbPath);
+        // declared here so a failure after it was built disposes it (an unstarted runner's probe, gate and token source)
+        Infrastructure.GitSync.IGitSyncScheduler? gitSync = null;
         try
         {
             MigrationRunner.RunMigrations(conn);
@@ -665,6 +692,8 @@ public static class ServerComposition
             // (OpenGit passes exactly "git"; its fallback passes "sqlite (git failed)" and gets none). It reads the
             // server's own connection through the one status reader, so it never disagrees with the CLI.
             Func<Core.SyncReport.Block>? gitSyncStatus = null;
+            Func<IEmbedder>? gitSyncEmbedder = null;
+            IEmbedder? gitSyncShared = null;
             if (string.Equals(storageMode, "git", StringComparison.Ordinal))
             {
                 var gitSettings = FSharpOption<Core.Config.GitSyncConfig>.get_IsSome(cfg.GitSync)
@@ -676,6 +705,21 @@ public static class ServerComposition
                     resolvedDbPath, gitRemote, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).CloneDirectory;
                 var gitSource = new Infrastructure.GitSync.SyncStatusSource(gitRemote, gitBranch, gitClone);
                 gitSyncStatus = () => Infrastructure.GitSync.GitSyncStatusReader.Read(conn, gitSource);
+
+                // The git sync timer (D11). Nothing is opened or run here (the boot-path rule, Program.cs): the
+                // environment, the runner and the scheduler are plain objects; the runner opens its own connection and
+                // runs git only on a tick. Only Program.RunServeAsync starts the timer (`ui`, `dump-catalog` and tests
+                // reach this composition too). The runner borrows this composition's embedder (one model in memory).
+                gitSyncShared = embedder;
+                gitSyncEmbedder = () => new NonOwningEmbedder(embedder);
+                var gitEnv = Infrastructure.GitSync.SyncEnvironmentFactory.CreateReview(
+                    cfg, null, resolvedDbPath, Path.Combine(ConfigLoader.GetDataDir(), "config.toml"), McpServer.ResolveServerVersion(),
+                    line => Console.Error.WriteLine("[total-recall] git sync: " + line), gitPathVariable, gitSyncEmbedder, out var gitProbe);
+                var gitRunner = new Infrastructure.GitSync.GitSyncRunner(gitEnv, new Infrastructure.GitSync.GitSyncRunnerOptions(
+                    Infrastructure.GitSync.GitSyncRunnerLifetime.LongLived,
+                    TimeSpan.FromSeconds(Core.SyncRunner.backgroundLockWaitSeconds(gitSettings.SessionStartStallSeconds, gitSettings.SessionStartMaxSeconds)),
+                    "[total-recall] git sync", OwnedProbe: gitProbe));
+                gitSync = new Infrastructure.GitSync.GitSyncScheduler(gitRunner, gitSettings.IntervalSeconds);
             }
 
             // Opt-in transcript archive (off by default; the gate reads the sentinel on every call so the answer
@@ -735,10 +779,11 @@ public static class ServerComposition
             registry.Register(new TranscriptGetHandler(transcriptSentinel.IsEnabled, transcriptReads, transcriptSync));
             registry.Register(new TranscriptSessionsHandler(transcriptSentinel.IsEnabled, transcriptReads, transcriptSync));
 
-            return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass, transcriptTasks: transcriptTasks);
+            return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass, transcriptTasks: transcriptTasks, gitSync: gitSync, gitSyncEmbedderFactory: gitSyncEmbedder, gitSyncSharedEmbedder: gitSyncShared);
         }
         catch
         {
+            try { gitSync?.Dispose(); } catch { /* best-effort */ }
             try { conn.Dispose(); } catch { /* best-effort */ }
             throw;
         }
