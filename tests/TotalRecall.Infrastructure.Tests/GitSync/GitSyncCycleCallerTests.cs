@@ -3,10 +3,10 @@ using Xunit;
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
 /// <summary>
-/// Milestone 1b-i-4, AC 17, tightened by milestone 1b-iii part 6 (D9): the cycle is named only by its own four files
-/// and its one caller, the sync now service; the pusher only by its own five files and the cycle's push step. The
-/// allow-lists are exact repository-relative paths, so a new file whose name merely starts with the class name (a
-/// <c>GitSyncCycleFactory.cs</c>) is an offender. A source scan over the code files, in the style of
+/// Milestone 1b-i-4, AC 17, tightened by milestone 1b-iii part 6 (D9) and milestone 2 part 1 (D12): the cycle is named
+/// only by its own four files and its one composer, the git sync runner; the pusher only by its own five files and the
+/// cycle's push step. The allow-lists are exact repository-relative paths, so a new file whose name merely starts with
+/// the class name (a <c>GitSyncCycleFactory.cs</c>) is an offender. A source scan over the code files, in the style of
 /// <c>StaleLineageReferenceTests</c>; the contributor guides are markdown and are not scanned.
 /// </summary>
 public sealed class GitSyncCycleCallerTests
@@ -21,7 +21,8 @@ public sealed class GitSyncCycleCallerTests
         Dir + "GitSyncCycle.Push.cs",
     ];
 
-    private const string CycleCaller = Dir + "SyncNowService.cs";
+    private const string Composer = Dir + "GitSyncRunner.cs";
+    private const string NowService = Dir + "SyncNowService.cs";
     private const string NowCommand = "src/TotalRecall.Cli/Commands/Sync/NowCommand.cs";
 
     private static readonly string[] PusherFiles =
@@ -67,21 +68,21 @@ public sealed class GitSyncCycleCallerTests
         Assert.True(File.Exists(Path.Combine(FindRepoRoot(), relative)), $"listed file {relative} does not exist");
 
     [Fact]
-    public void NothingOutsideTheCycleAndItsOneCallerNamesTheCycle()
+    public void NothingOutsideTheCycleAndItsOneComposerNamesTheCycle()
     {
         var sources = ReadSources();
         Assert.NotEmpty(sources);
-        foreach (var file in CycleFiles.Append(CycleCaller))
+        foreach (var file in CycleFiles.Append(Composer))
             AssertExists(file);
 
-        var allowed = new HashSet<string>(CycleFiles.Append(CycleCaller), StringComparer.Ordinal);
+        var allowed = new HashSet<string>(CycleFiles.Append(Composer), StringComparer.Ordinal);
         var offenders = Offenders(sources, "GitSyncCycle", allowed);
-        Assert.True(offenders.Count == 0, "code outside the cycle and its one caller names the cycle:\n  " + string.Join("\n  ", offenders));
+        Assert.True(offenders.Count == 0, "code outside the cycle and its one composer names the cycle:\n  " + string.Join("\n  ", offenders));
 
-        var caller = sources.Single(f => f.Relative == CycleCaller);
-        Assert.Contains("GitSyncCycle", caller.Text, StringComparison.Ordinal);
+        var composer = sources.Single(f => f.Relative == Composer);
+        Assert.Contains("GitSyncCycle", composer.Text, StringComparison.Ordinal);
         var nonCycleNaming = Offenders(sources, "GitSyncCycle", new HashSet<string>(CycleFiles, StringComparer.Ordinal));
-        Assert.Equal([CycleCaller], nonCycleNaming);
+        Assert.Equal([Composer], nonCycleNaming);
     }
 
     [Fact]
@@ -99,11 +100,11 @@ public sealed class GitSyncCycleCallerTests
     [Fact]
     public void NothingButTheSyncNowCommandNamesTheSyncNowService()
     {
-        // Criterion 18: the sync now service is the only way to run a cycle, so only the `sync now` command may name it.
+        // Criterion 18: only the `sync now` command may name the sync now service.
         var sources = ReadSources();
         AssertExists(NowCommand);
 
-        var offenders = Offenders(sources, "SyncNowService", new HashSet<string>([CycleCaller, NowCommand], StringComparer.Ordinal));
+        var offenders = Offenders(sources, "SyncNowService", new HashSet<string>([NowService, NowCommand], StringComparer.Ordinal));
         Assert.True(offenders.Count == 0, "code outside the sync now command names the sync now service:\n  " + string.Join("\n  ", offenders));
         Assert.Contains("SyncNowService", sources.Single(f => f.Relative == NowCommand).Text, StringComparison.Ordinal);
     }
@@ -118,7 +119,7 @@ public sealed class GitSyncCycleCallerTests
         };
 
         Assert.Equal(["src/TotalRecall.Cli/Commands/Sync/StatusCommand.cs"],
-            Offenders(files, "SyncNowService", new HashSet<string>([CycleCaller, NowCommand], StringComparer.Ordinal)));
+            Offenders(files, "SyncNowService", new HashSet<string>([NowService, NowCommand], StringComparer.Ordinal)));
     }
 
     [Fact]
@@ -129,7 +130,7 @@ public sealed class GitSyncCycleCallerTests
             (Dir + "GitSyncCycleFactory.cs", "internal static class F { public static object Make() => typeof(GitSyncCycle); }"),
             (Dir + "Other.cs", "internal static class O { }"),
         };
-        var allowed = new HashSet<string>(CycleFiles.Append(CycleCaller), StringComparer.Ordinal);
+        var allowed = new HashSet<string>(CycleFiles.Append(Composer), StringComparer.Ordinal);
 
         Assert.Equal([Dir + "GitSyncCycleFactory.cs"], Offenders(files, "GitSyncCycle", allowed));
     }

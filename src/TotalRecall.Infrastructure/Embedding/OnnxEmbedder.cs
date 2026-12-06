@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using Microsoft.ML.OnnxRuntime;
@@ -25,17 +26,23 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
     /// bge-small-en-v1.5 asymmetric retrieval instruction. Applied to queries only.
     public const string DefaultQueryPrefix = "Represent this sentence for searching relevant passages: ";
 
-    private readonly ModelManager _modelManager;
+    /// <summary>Everything one loaded model needs, published as one unit.</summary>
+    internal sealed record LoadedModel(
+        InferenceSession Session,
+        FSharpMap<string, int> Vocab,
+        ModelSpec Spec,
+        IReadOnlyList<string> InputNames,   // subset of input_ids/attention_mask/token_type_ids the graph declares
+        string OutputName);                 // hidden-state output (prefers last_hidden_state)
+
+    private readonly ModelManager? _modelManager;
+    private readonly Func<LoadedModel>? _load;
+    private readonly EmbedderDescriptor? _descriptor;
     private readonly string _modelName;
     private readonly string _queryPrefix;
     private readonly object _loadLock = new();
     private readonly int? _intraOpThreads;
 
-    private InferenceSession? _session;
-    private FSharpMap<string, int>? _vocab;
-    private ModelSpec? _spec;
-    private IReadOnlyList<string>? _inputNames;   // subset of input_ids/attention_mask/token_type_ids the graph declares
-    private string? _outputName;                  // hidden-state output (prefers last_hidden_state)
+    private LoadedModel? _loaded;
 
     public OnnxEmbedder(ModelManager modelManager, string modelName, string? queryPrefix = null, int? intraOpThreads = null)
     {
@@ -54,12 +61,27 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
         _intraOpThreads = intraOpThreads;
     }
 
+    /// <summary>Model-free seam: the loader and descriptor are supplied by the caller.</summary>
+    internal OnnxEmbedder(Func<LoadedModel> load, EmbedderDescriptor descriptor, string? queryPrefix = null)
+    {
+        ArgumentNullException.ThrowIfNull(load);
+        ArgumentNullException.ThrowIfNull(descriptor);
+        _load = load;
+        _descriptor = descriptor;
+        _modelName = descriptor.Model;
+        _queryPrefix = queryPrefix ?? DefaultQueryPrefix;
+    }
+
     /// <summary>Intra-op thread count the session is built with, or null for the runtime default.</summary>
     internal int? IntraOpThreads => _intraOpThreads;
 
     /// <inheritdoc />
     public EmbedderReadiness CheckReady()
     {
+        if (_modelManager is null)
+        {
+            return new EmbedderReadiness(true, null);
+        }
         var problem = _modelManager.DescribeProblem(_modelName);
         return problem is null ? new EmbedderReadiness(true, null) : new EmbedderReadiness(false, problem);
     }
@@ -68,7 +90,7 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
     /// True once the ONNX session and vocab have been loaded. Exposed for
     /// tests that verify laziness.
     /// </summary>
-    public bool IsLoaded => _session is not null && _vocab is not null && _inputNames is not null && _outputName is not null;
+    public bool IsLoaded => Volatile.Read(ref _loaded) is not null;
 
     /// <inheritdoc />
     public EmbedderDescriptor Descriptor
@@ -80,7 +102,11 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
             // back to a zero-dim descriptor; the fingerprint guard will
             // treat that as a mismatch against any previously-stamped
             // fingerprint and fail loudly rather than silently.
-            var registry = _modelManager.Registry;
+            if (_descriptor is { } d)
+            {
+                return d;
+            }
+            var registry = _modelManager!.Registry;
             if (registry.TryGetSpec(_modelName, out var spec) && spec is not null)
             {
                 return new EmbedderDescriptor(
@@ -97,9 +123,9 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
     public float[] Embed(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        EnsureLoaded();
+        var model = EnsureLoaded();
 
-        var tokenList = Tokenizer.tokenize(_vocab!, text);
+        var tokenList = Tokenizer.tokenize(model.Vocab, text);
         int[] tokenIds = ListModule.ToArray(tokenList);
         int seqLen = tokenIds.Length;
 
@@ -113,7 +139,7 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
             tokenTypeIds[0, i] = 0L;
         }
 
-        var inputNames = _inputNames!;
+        var inputNames = model.InputNames;
         var inputs = new List<NamedOnnxValue>(inputNames.Count);
         foreach (var name in inputNames)
         {
@@ -126,20 +152,20 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
             });
         }
 
-        using var results = _session!.Run(inputs, new[] { _outputName! });
+        using var results = model.Session.Run(inputs, new[] { model.OutputName });
         var hidden = results[0].AsTensor<float>(); // [1, seqLen, hiddenSize]
         var dims = hidden.Dimensions;
         if (dims.Length != 3)
         {
             throw new InvalidOperationException(
-                $"ONNX output '{_outputName}' has rank {dims.Length}; CLS pooling requires a rank-3 " +
+                $"ONNX output '{model.OutputName}' has rank {dims.Length}; CLS pooling requires a rank-3 " +
                 "[batch,seq,hidden] hidden-state output. Wrong model?");
         }
         int hiddenSize = dims[2];
-        if (hiddenSize != _spec!.Dimensions)
+        if (hiddenSize != model.Spec.Dimensions)
         {
             throw new InvalidOperationException(
-                $"ONNX model produced {hiddenSize}-dim hidden states; expected {_spec.Dimensions}. Wrong model?");
+                $"ONNX model produced {hiddenSize}-dim hidden states; expected {model.Spec.Dimensions}. Wrong model?");
         }
 
         var pooled = new float[hiddenSize];
@@ -172,57 +198,62 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
         return Embed(_queryPrefix + text);
     }
 
-    private void EnsureLoaded()
+    internal LoadedModel EnsureLoaded()
     {
-        if (IsLoaded)
+        var current = Volatile.Read(ref _loaded);
+        if (current is not null)
         {
-            return;
+            return current;
         }
 
         lock (_loadLock)
         {
-            if (IsLoaded)
+            current = Volatile.Read(ref _loaded);
+            if (current is not null)
             {
-                return;
+                return current;
             }
 
-            var modelDir = _modelManager.EnsureModelAvailable(_modelName);
-            var spec = _modelManager.Registry.GetSpec(_modelName);
-
-            var onnxPath = Path.Combine(modelDir, ModelFileName);
-            var tokenizerPath = Path.Combine(modelDir, TokenizerFileName);
-
-            using var opts = new SessionOptions
-            {
-                GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-            };
-            if (_intraOpThreads is int threads)
-            {
-                opts.IntraOpNumThreads = threads;
-            }
-            var session = new InferenceSession(onnxPath, opts);
-
-            var declared = session.InputMetadata.Keys.ToHashSet(StringComparer.Ordinal);
-            var wanted = new[] { "input_ids", "attention_mask", "token_type_ids" };
-            var inputNames = wanted.Where(declared.Contains).ToArray();
-            if (!inputNames.Contains("input_ids") || !inputNames.Contains("attention_mask"))
-            {
-                session.Dispose();
-                throw new InvalidOperationException(
-                    $"ONNX model inputs [{string.Join(",", declared)}] do not include the required input_ids + attention_mask.");
-            }
-            var outputName = session.OutputMetadata.ContainsKey("last_hidden_state")
-                ? "last_hidden_state"
-                : session.OutputMetadata.Keys.First();
-
-            var vocab = LoadVocab(tokenizerPath);
-
-            _session = session;
-            _vocab = vocab;
-            _spec = spec;
-            _inputNames = inputNames;
-            _outputName = outputName;
+            var model = _load is not null ? _load() : LoadFromManager(_modelManager!);
+            Volatile.Write(ref _loaded, model);
+            return model;
         }
+    }
+
+    private LoadedModel LoadFromManager(ModelManager manager)
+    {
+        var modelDir = manager.EnsureModelAvailable(_modelName);
+        var spec = manager.Registry.GetSpec(_modelName);
+
+        var onnxPath = Path.Combine(modelDir, ModelFileName);
+        var tokenizerPath = Path.Combine(modelDir, TokenizerFileName);
+
+        using var opts = new SessionOptions
+        {
+            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+        };
+        if (_intraOpThreads is int threads)
+        {
+            opts.IntraOpNumThreads = threads;
+        }
+        var session = new InferenceSession(onnxPath, opts);
+
+        var declared = session.InputMetadata.Keys.ToHashSet(StringComparer.Ordinal);
+        var wanted = new[] { "input_ids", "attention_mask", "token_type_ids" };
+        var inputNames = wanted.Where(declared.Contains).ToArray();
+        if (!inputNames.Contains("input_ids") || !inputNames.Contains("attention_mask"))
+        {
+            session.Dispose();
+            throw new InvalidOperationException(
+                $"ONNX model inputs [{string.Join(",", declared)}] do not include the required input_ids + attention_mask.");
+        }
+        var outputName = session.OutputMetadata.ContainsKey("last_hidden_state")
+            ? "last_hidden_state"
+            : session.OutputMetadata.Keys.First();
+
+        var vocab = LoadVocab(tokenizerPath);
+
+        return new LoadedModel(session, vocab, spec, inputNames, outputName);
     }
 
     private static FSharpMap<string, int> LoadVocab(string tokenizerJsonPath)
@@ -262,12 +293,7 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
 
     public void Dispose()
     {
-        _session?.Dispose();
-        _session = null;
-        _vocab = null;
-        _spec = null;
-        _inputNames = null;
-        _outputName = null;
+        Interlocked.Exchange(ref _loaded, null)?.Session?.Dispose();
     }
 }
 

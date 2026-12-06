@@ -66,6 +66,7 @@ using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.Embedding;
+using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Migration;
 using TotalRecall.Infrastructure.Transcripts;
 using TotalRecall.Infrastructure.WhatsNew;
@@ -243,6 +244,20 @@ internal static class Program
             updateCheck = null;
         }
 
+        // The git sync timer (exact `git` mode only; null otherwise). Started here and nowhere else:
+        // ServerComposition is also reached by `ui`, `dump-catalog` and tests, which build it unstarted.
+        // Start returns at once (the first tick is one interval away, on its own task) and writes nothing
+        // to stdout, so it cannot touch the MCP handshake. Any failure here means no timer.
+        GitSyncSchedulerRun? gitSync = null;
+        try
+        {
+            gitSync = handles.GitSync?.Start();
+        }
+        catch
+        {
+            gitSync = null;
+        }
+
         // Step 4: run the MCP server. Dispose handles on shutdown.
         try
         {
@@ -256,6 +271,8 @@ internal static class Program
         }
         finally
         {
+            // The run first: it waits briefly for a live sync before the handles close anything.
+            gitSync?.Dispose();
             updateCheck?.Dispose();
             handles.Dispose();
         }
