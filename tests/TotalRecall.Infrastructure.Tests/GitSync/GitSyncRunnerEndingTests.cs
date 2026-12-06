@@ -48,6 +48,8 @@ public sealed class GitSyncRunnerEndingTests
 
     private static void AssertEnding(GitSyncRunResult r, string state, string? line)
     {
+        // exactly one of Stop and Cycle (no row here is a paused timer run, which has neither)
+        Assert.True((r.Stop is null) != (r.Cycle is null), "exactly one of Stop and Cycle");
         Assert.Equal(state, SyncRunner.stateName(r.Ending));
         var actual = SyncRunner.lineOf(r.Ending);
         if (line is null)
@@ -58,6 +60,22 @@ public sealed class GitSyncRunnerEndingTests
 
     private static Task<GitSyncRunResult> Run(GitSyncRunner runner, CancellationToken ct = default) =>
         runner.RunAsync(GitSyncRunKind.Manual, ct);
+
+    // a row that reached the cycle: the raw outcome and no stop
+    private static void AssertCycleRow(GitSyncRunResult r)
+    {
+        Assert.Null(r.Stop);
+        Assert.Null(r.StopText);
+        Assert.NotNull(r.Cycle);
+    }
+
+    // a preflight row: a stop and no cycle outcome
+    private static void AssertStopRow(GitSyncRunResult r)
+    {
+        Assert.NotNull(r.Stop);
+        Assert.NotNull(r.StopText);
+        Assert.Null(r.Cycle);
+    }
 
     [GitTheory]
     [InlineData("Auth")]
@@ -96,6 +114,7 @@ public sealed class GitSyncRunnerEndingTests
 
         var result = await Run(runner);
 
+        AssertCycleRow(result);
         var state = kind switch
         {
             "Auth" => "needs-auth",
@@ -127,30 +146,37 @@ public sealed class GitSyncRunnerEndingTests
         }
     }
 
-    [GitFact]
-    public async Task TheOtherCycleOutcomes_GiveTheirEndings()
+    [GitTheory]
+    [InlineData("done")]
+    [InlineData("not-joined")]
+    [InlineData("format-too-new")]
+    [InlineData("refused")]
+    [InlineData("busy")]
+    [InlineData("cancelled")]
+    public async Task TheOtherCycleOutcomes_GiveTheirEndings(string row)
     {
         using var now = new NowRig();
         await now.InitAsync();
         using var runner = now.Runner(GitSyncRunnerLifetime.OneShot);
+        var (outcome, state, line) = row switch
+        {
+            "done" => (RunnerOutcomes.ZeroDone(), "done", (string?)null),
+            "not-joined" => ((CycleOutcome)new CycleOutcome.NotJoined(), "not-joined",
+                SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.NeverJoined)),
+            "format-too-new" => (new CycleOutcome.Refused(SyncCycle.newerFormatReason(4), "fetch"), "format-too-new",
+                SyncCycle.newerFormatReason(4)),
+            "refused" => (new CycleOutcome.Refused("no manifest", "fetch"), "refused", "no manifest"),
+            "busy" => (new CycleOutcome.Busy(), "busy", GitSyncRunner.BusyText),
+            "cancelled" => (new CycleOutcome.Cancelled(), "cancelled", null),
+            _ => throw new ArgumentOutOfRangeException(nameof(row)),
+        };
+        runner.RunCycle = _ => Task.FromResult(outcome);
 
-        runner.RunCycle = _ => Task.FromResult(RunnerOutcomes.ZeroDone());
-        AssertEnding(await Run(runner), "done", null);
+        var result = await Run(runner);
 
-        runner.RunCycle = _ => Task.FromResult<CycleOutcome>(new CycleOutcome.NotJoined());
-        AssertEnding(await Run(runner), "not-joined", SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.NeverJoined));
-
-        runner.RunCycle = _ => Task.FromResult<CycleOutcome>(new CycleOutcome.Refused(SyncCycle.newerFormatReason(4), "fetch"));
-        AssertEnding(await Run(runner), "format-too-new", SyncCycle.newerFormatReason(4));
-
-        runner.RunCycle = _ => Task.FromResult<CycleOutcome>(new CycleOutcome.Refused("no manifest", "fetch"));
-        AssertEnding(await Run(runner), "refused", "no manifest");
-
-        runner.RunCycle = _ => Task.FromResult<CycleOutcome>(new CycleOutcome.Busy());
-        AssertEnding(await Run(runner), "busy", GitSyncRunner.BusyText);
-
-        runner.RunCycle = _ => Task.FromResult<CycleOutcome>(new CycleOutcome.Cancelled());
-        AssertEnding(await Run(runner), "cancelled", null);
+        AssertEnding(result, state, line);
+        AssertCycleRow(result);
+        Assert.Same(outcome, result.Cycle);
     }
 
     [GitFact]
@@ -161,9 +187,13 @@ public sealed class GitSyncRunnerEndingTests
         now.Rig.PathVariable = "";
         using var runner = now.Runner(GitSyncRunnerLifetime.OneShot);
 
-        AssertEnding(await Run(runner), "no-git", "git was not found on the PATH: install git 2.28 or newer");
+        var result = await Run(runner);
+
+        AssertEnding(result, "no-git", "git was not found on the PATH: install git 2.28 or newer");
+        AssertStopRow(result);
     }
 
+    // this row waits the real three-second preflight lock wait (GitSyncRunner.PreflightLockWait); accepted
     [GitFact]
     public async Task AHeldLock_IsBusy()
     {
@@ -174,7 +204,10 @@ public sealed class GitSyncRunnerEndingTests
         using var runner = now.Runner(GitSyncRunnerLifetime.OneShot);
         runner.RunCycle = _ => throw new InvalidOperationException("the cycle must not run");
 
-        AssertEnding(await Run(runner), "busy", GitSyncRunner.BusyText);
+        var result = await Run(runner);
+
+        AssertEnding(result, "busy", GitSyncRunner.BusyText);
+        AssertStopRow(result);
     }
 
     [GitFact]
@@ -186,7 +219,10 @@ public sealed class GitSyncRunnerEndingTests
         SyncDb.CreateMigrated(now.DbPath);
         using var runner = now.Runner(GitSyncRunnerLifetime.OneShot);
 
-        AssertEnding(await Run(runner), "not-joined", SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.NeverJoined));
+        var result = await Run(runner);
+
+        AssertEnding(result, "not-joined", SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.NeverJoined));
+        AssertStopRow(result);
     }
 
     [GitFact]
@@ -203,6 +239,7 @@ public sealed class GitSyncRunnerEndingTests
         var result = await Run(runner);
 
         AssertEnding(result, "failed", "preflight Preflight: " + LegacyDatabaseProbe.RefusalText);
+        AssertStopRow(result);
         var failed = Assert.IsType<SyncRunner.RunEnding.Failed>(result.Ending);
         Assert.Equal("preflight", failed.step);
         Assert.Equal("Preflight", failed.kind);
@@ -223,6 +260,31 @@ public sealed class GitSyncRunnerEndingTests
         Assert.True(result.Ending.IsCancelled);
         Assert.Equal(SyncSetup.Refusal.Cancelled, result.Stop);
         Assert.Equal(GitSyncRunner.CancelText, result.StopText);
+        AssertStopRow(result);
+        Assert.Equal(before, (now.Meta(SyncIdentity.MetaKeys.LastOk), now.Meta(SyncIdentity.MetaKeys.LastError)));
+    }
+
+    [GitFact]
+    public async Task ATokenCancelledInTheCycle_IsCancelled_AndRecordsNothing()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        var before = (now.Meta(SyncIdentity.MetaKeys.LastOk), now.Meta(SyncIdentity.MetaKeys.LastError));
+        using var cts = new CancellationTokenSource();
+        using var runner = now.Runner(GitSyncRunnerLifetime.OneShot);
+        runner.RunCycle = token =>
+        {
+            cts.Cancel();
+            token.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("the linked token was not cancelled");
+        };
+
+        var result = await Run(runner, cts.Token);
+
+        AssertEnding(result, "cancelled", null);
+        Assert.Equal(SyncSetup.Refusal.Cancelled, result.Stop);
+        Assert.Equal(GitSyncRunner.CancelText, result.StopText);
+        AssertStopRow(result);
         Assert.Equal(before, (now.Meta(SyncIdentity.MetaKeys.LastOk), now.Meta(SyncIdentity.MetaKeys.LastError)));
     }
 
@@ -295,6 +357,25 @@ public sealed class GitSyncRunnerEndingTests
         AssertEnding(await Run(runner), "public-repo", PublicText);
         Assert.Equal(1, now.Rig.Probe.Calls);
         Assert.Equal(calls, now.Rig.Recorder.Calls.Count);
+        Assert.False(runner.ConnectionOpen);
+    }
+
+    [GitFact]
+    public async Task APublicVerdict_FollowedByACancel_IsStillStored()
+    {
+        using var now = new NowRig();
+        using var cts = new CancellationTokenSource();
+        GitHubJoined(now, () =>
+        {
+            cts.Cancel();
+            return 200;
+        });
+        using var runner = now.Runner();
+
+        AssertEnding(await Run(runner, cts.Token), "public-repo", PublicText);
+
+        AssertEnding(await Run(runner), "public-repo", PublicText);
+        Assert.Equal(1, now.Rig.Probe.Calls);
         Assert.False(runner.ConnectionOpen);
     }
 

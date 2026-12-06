@@ -98,12 +98,18 @@ public sealed class GitSyncSchedulerIsolationTests
     public void NeitherTheWebUiNorTheCliNamesTheScheduler()
     {
         var root = RepoRoot();
+        // `.GitSync` the handles' property (handles.GitSync?.Start, ...), not the Infrastructure.GitSync namespace
+        var property = new Regex(@"(?<!Infrastructure)\.GitSync\b");
         foreach (var dir in new[] { "TotalRecall.Web", "TotalRecall.Cli" })
         {
             foreach (var file in Sources(Path.Combine(root, "src", dir)))
+            {
+                var text = File.ReadAllText(file);
                 Assert.False(
-                    File.ReadAllText(file).Contains("GitSyncScheduler", StringComparison.Ordinal),
+                    text.Contains("GitSyncScheduler", StringComparison.Ordinal),
                     $"{Rel(root, file)} names GitSyncScheduler");
+                Assert.False(property.IsMatch(text), $"{Rel(root, file)} reads the handles' GitSync");
+            }
         }
     }
 }

@@ -551,6 +551,8 @@ public static class ServerComposition
         }
 
         var conn = SqliteConnection.Open(resolvedDbPath);
+        // declared here so a failure after it was built disposes it (an unstarted runner's probe, gate and token source)
+        Infrastructure.GitSync.IGitSyncScheduler? gitSync = null;
         try
         {
             MigrationRunner.RunMigrations(conn);
@@ -690,7 +692,6 @@ public static class ServerComposition
             // (OpenGit passes exactly "git"; its fallback passes "sqlite (git failed)" and gets none). It reads the
             // server's own connection through the one status reader, so it never disagrees with the CLI.
             Func<Core.SyncReport.Block>? gitSyncStatus = null;
-            Infrastructure.GitSync.IGitSyncScheduler? gitSync = null;
             Func<IEmbedder>? gitSyncEmbedder = null;
             IEmbedder? gitSyncShared = null;
             if (string.Equals(storageMode, "git", StringComparison.Ordinal))
@@ -782,6 +783,7 @@ public static class ServerComposition
         }
         catch
         {
+            try { gitSync?.Dispose(); } catch { /* best-effort */ }
             try { conn.Dispose(); } catch { /* best-effort */ }
             throw;
         }

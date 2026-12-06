@@ -13,7 +13,13 @@ namespace TotalRecall.Infrastructure.GitSync;
 
 public static class SyncEnvironmentFactory
 {
+    /// <summary>The embedder's error when no configuration and no load error were given.</summary>
+    public const string NoConfigText = "the configuration was not loaded";
+
     /// <summary>Builds the setup environment; the caller disposes <paramref name="probe"/> when it is done.</summary>
+    /// <param name="config">The loaded configuration, or null when it could not be read.</param>
+    /// <param name="loadError">Why the configuration could not be read or the paths resolved; required when
+    /// <paramref name="config"/> is null.</param>
     public static SyncSetupEnvironment Create(
         Core.Config.TotalRecallConfig? config,
         string? loadError,
@@ -60,8 +66,9 @@ public static class SyncEnvironmentFactory
     /// The review environment over <see cref="Create"/>: the hot tier limit, the cap of a shown text
     /// (<c>tiers.pinned.max_content_chars</c>, else the pinned default) and the embedder (the given one, else one created
     /// from the configuration on first use). With no configuration the limits are none and the pinned default, and the
-    /// embedder throws the load error.
+    /// embedder throws the load error (<see cref="NoConfigText"/> when none was given).
     /// </summary>
+    /// <param name="loadError">Required when <paramref name="config"/> is null (see <see cref="Create"/>).</param>
     public static ReviewEnvironment CreateReview(
         Core.Config.TotalRecallConfig? config,
         string? loadError,
@@ -76,7 +83,7 @@ public static class SyncEnvironmentFactory
         var setup = Create(config, loadError, databasePath, configFilePath, appVersion, report, pathVariable, out probe);
         if (config is null)
             return new ReviewEnvironment(
-                setup, () => throw new InvalidOperationException(loadError), 0, PinnedTierLimits.DefaultMaxContentChars);
+                setup, () => throw new InvalidOperationException(loadError ?? NoConfigText), 0, PinnedTierLimits.DefaultMaxContentChars);
         var pinnedMax = FSharpOption<Core.Config.PinnedTierConfig>.get_IsSome(config.Tiers.Pinned)
             ? config.Tiers.Pinned.Value.MaxContentChars
             : PinnedTierLimits.DefaultMaxContentChars;

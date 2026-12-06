@@ -131,10 +131,19 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
 
             var interval = TimeSpan.FromSeconds(_intervalSeconds);
             var cts = new CancellationTokenSource();
-            var token = cts.Token;
-            var task = Task.Run(() => LoopAsync(interval, token));
+            Task task;
+            try
+            {
+                var token = cts.Token;
+                task = Task.Run(() => LoopAsync(interval, token));
+            }
+            catch
+            {
+                cts.Dispose();
+                throw;
+            }
             var run = new GitSyncSchedulerRun(task, cts, _delay);
-            Volatile.Write(ref _run, run);
+            Interlocked.Exchange(ref _run, run);
             // a Dispose that ran between the check above and the write must still end the loop
             if (Volatile.Read(ref _disposed) == 1)
                 run.Cancel();

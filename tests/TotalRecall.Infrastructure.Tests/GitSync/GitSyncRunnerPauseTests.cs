@@ -7,7 +7,7 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 
 /// <summary>
 /// Git sync milestone 2 part 1 (#182), D3 and D6: a <see cref="GitSyncRunKind.Timer"/> run inside the ten-minute pause
-/// after a network failure (read from the stored last error) is skipped before anything is opened, and every run that
+/// after a network failure (read from the stored last error) is skipped before any read-write open, lock or git, and every run that
 /// reached the cycle or stopped in the setup sets <see cref="GitSyncRunResult.RetryNotBefore"/> from the stored line.
 /// </summary>
 public sealed class GitSyncRunnerPauseTests
@@ -26,10 +26,17 @@ public sealed class GitSyncRunnerPauseTests
         var t = now.Rig.Now;
         now.StoreLastError(t - 2 * Minute, "fetch", "Network", "could not resolve host");
         var calls = now.Rig.Recorder.Calls.Count;
+        var walBefore = File.Exists(now.DbPath + "-wal");
+        var shmBefore = File.Exists(now.DbPath + "-shm");
         using var runner = now.Runner();
 
         var result = await runner.RunAsync(GitSyncRunKind.Timer, default);
 
+        // no read-write open: a side file that was absent before is still absent
+        if (!walBefore)
+            Assert.False(File.Exists(now.DbPath + "-wal"));
+        if (!shmBefore)
+            Assert.False(File.Exists(now.DbPath + "-shm"));
         var skipped = Assert.IsType<SyncRunner.RunEnding.Skipped>(result.Ending);
         Assert.Equal(SyncRunner.pausedLine(t + 8 * Minute), skipped.line);
         Assert.Equal("offline: waiting until 2026-11-16T10:38:00Z after a network failure", skipped.line);

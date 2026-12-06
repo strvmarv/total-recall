@@ -222,40 +222,38 @@ public sealed class OnnxEmbedder : IEmbedder, IEmbedderReadiness, IDisposable
 
     private LoadedModel LoadFromManager(ModelManager manager)
     {
+        var modelDir = manager.EnsureModelAvailable(_modelName);
+        var spec = manager.Registry.GetSpec(_modelName);
+
+        var onnxPath = Path.Combine(modelDir, ModelFileName);
+        var tokenizerPath = Path.Combine(modelDir, TokenizerFileName);
+
+        using var opts = new SessionOptions
         {
-            var modelDir = manager.EnsureModelAvailable(_modelName);
-            var spec = manager.Registry.GetSpec(_modelName);
-
-            var onnxPath = Path.Combine(modelDir, ModelFileName);
-            var tokenizerPath = Path.Combine(modelDir, TokenizerFileName);
-
-            using var opts = new SessionOptions
-            {
-                GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-            };
-            if (_intraOpThreads is int threads)
-            {
-                opts.IntraOpNumThreads = threads;
-            }
-            var session = new InferenceSession(onnxPath, opts);
-
-            var declared = session.InputMetadata.Keys.ToHashSet(StringComparer.Ordinal);
-            var wanted = new[] { "input_ids", "attention_mask", "token_type_ids" };
-            var inputNames = wanted.Where(declared.Contains).ToArray();
-            if (!inputNames.Contains("input_ids") || !inputNames.Contains("attention_mask"))
-            {
-                session.Dispose();
-                throw new InvalidOperationException(
-                    $"ONNX model inputs [{string.Join(",", declared)}] do not include the required input_ids + attention_mask.");
-            }
-            var outputName = session.OutputMetadata.ContainsKey("last_hidden_state")
-                ? "last_hidden_state"
-                : session.OutputMetadata.Keys.First();
-
-            var vocab = LoadVocab(tokenizerPath);
-
-            return new LoadedModel(session, vocab, spec, inputNames, outputName);
+            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+        };
+        if (_intraOpThreads is int threads)
+        {
+            opts.IntraOpNumThreads = threads;
         }
+        var session = new InferenceSession(onnxPath, opts);
+
+        var declared = session.InputMetadata.Keys.ToHashSet(StringComparer.Ordinal);
+        var wanted = new[] { "input_ids", "attention_mask", "token_type_ids" };
+        var inputNames = wanted.Where(declared.Contains).ToArray();
+        if (!inputNames.Contains("input_ids") || !inputNames.Contains("attention_mask"))
+        {
+            session.Dispose();
+            throw new InvalidOperationException(
+                $"ONNX model inputs [{string.Join(",", declared)}] do not include the required input_ids + attention_mask.");
+        }
+        var outputName = session.OutputMetadata.ContainsKey("last_hidden_state")
+            ? "last_hidden_state"
+            : session.OutputMetadata.Keys.First();
+
+        var vocab = LoadVocab(tokenizerPath);
+
+        return new LoadedModel(session, vocab, spec, inputNames, outputName);
     }
 
     private static FSharpMap<string, int> LoadVocab(string tokenizerJsonPath)

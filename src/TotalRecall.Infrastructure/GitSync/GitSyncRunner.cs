@@ -59,7 +59,7 @@ public sealed record GitSyncRunResult(
 /// released on every path, and a one-shot run disposes its connection and embedder. A long-lived runner keeps a setup
 /// that reached the end (later runs go straight to the cycle), retries one that stopped, asks the public check once and
 /// stores a no-git or public-repo ending for every later run. A timer run within ten minutes of a stored network failure
-/// is skipped before anything is opened (D6). <see cref="RunAsync"/> never
+/// is skipped before any read-write open, lock or git (D6). <see cref="RunAsync"/> never
 /// throws except <see cref="OutOfMemoryException"/>: a cancel and any other exception are stops.
 /// </summary>
 public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions options) : IGitSyncRunner, IDisposable
@@ -161,6 +161,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// D10: later runs are the cancelled result and the lifetime token is cancelled. With the gate free, the cached
     /// connection, the owned probe and the lifetime source are closed (once); with a run holding it, nothing is closed and
     /// <see cref="StillRunningText"/> is written once, and a later <c>Dispose</c> with the gate free closes them. Never throws.
+    /// A run that holds the gate only for the instant between <c>_disposed = true</c> and <c>Wait(0)</c> (it then returns
+    /// the cancelled result) is taken for a running one: the line is written and nothing is closed until a later Dispose.
     /// </summary>
     public void Dispose()
     {
@@ -347,6 +349,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            ExceptionLogger.LogChain(Errors, $"{options.LogLabel} (reading the pause)", ex);
             return null;
         }
     }
@@ -515,13 +518,14 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                     _publicChecked = true; // kept at once, so a setup that stops later is retried without asking again
                 if (pub.Notice is not null)
                     setup.Report(pub.Notice);
-                ct.ThrowIfCancellationRequested();
+                // a public verdict is kept the moment the check returns (D3), before a cancel is looked at
                 if (pub.Verdict.IsPublic)
                 {
                     return (Stop(
                         SyncSetup.Refusal.PublicRepo,
                         "this repository is public: memories must not be synced to a public repository. Make it private, or use another one"), null);
                 }
+                ct.ThrowIfCancellationRequested();
             }
             keepConnection = true;
         }

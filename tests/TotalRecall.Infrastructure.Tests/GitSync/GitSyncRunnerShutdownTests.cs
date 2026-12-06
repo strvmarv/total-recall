@@ -66,24 +66,47 @@ public sealed class GitSyncRunnerShutdownTests
         };
 
         var run = runner.RunAsync(GitSyncRunKind.Timer, default);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
+            runner.Dispose();
+
+            Assert.True(runner.ConnectionOpen);
+            Assert.Equal(GitSyncRunner.StillRunningText + Environment.NewLine, errors.ToString());
+            Assert.Equal(0, probe.Disposed);
+
+            release.SetResult();
+            var result = await run.WaitAsync(TimeSpan.FromSeconds(30));
+            var state = SyncRunner.stateName(result.Ending);
+            Assert.True(state is "cancelled" or "done", state);
+
+            runner.Dispose();
+
+            Assert.False(runner.ConnectionOpen);
+            Assert.Equal(1, probe.Disposed);
+            Assert.Equal(GitSyncRunner.StillRunningText + Environment.NewLine, errors.ToString());
+        }
+        finally
+        {
+            // a failed assertion above must not leave the run pending
+            await ReleaseAndDisposeAsync(release, runner, run);
+        }
+    }
+
+    // releases a held run, waits for it (at most 30 s) and disposes the runner; Dispose is idempotent
+    private static async Task ReleaseAndDisposeAsync(TaskCompletionSource release, GitSyncRunner runner, params Task[] runs)
+    {
+        release.TrySetResult();
+        try
+        {
+            await Task.WhenAll(runs).WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        catch (Exception)
+        {
+            // the test already failed or reported the run's result
+        }
         runner.Dispose();
-
-        Assert.True(runner.ConnectionOpen);
-        Assert.Equal(GitSyncRunner.StillRunningText + Environment.NewLine, errors.ToString());
-        Assert.Equal(0, probe.Disposed);
-
-        release.SetResult();
-        var result = await run.WaitAsync(TimeSpan.FromSeconds(30));
-        var state = SyncRunner.stateName(result.Ending);
-        Assert.True(state is "cancelled" or "done", state);
-
-        runner.Dispose();
-
-        Assert.False(runner.ConnectionOpen);
-        Assert.Equal(1, probe.Disposed);
-        Assert.Equal(GitSyncRunner.StillRunningText + Environment.NewLine, errors.ToString());
     }
 
     [GitFact]
@@ -103,22 +126,31 @@ public sealed class GitSyncRunnerShutdownTests
         };
 
         var live = runner.RunAsync(GitSyncRunKind.Timer, default);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        var queued = runner.RunAsync(GitSyncRunKind.Manual, default);
-        Assert.False(queued.IsCompleted);
+        Task<GitSyncRunResult>? queued = null;
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            queued = runner.RunAsync(GitSyncRunKind.Manual, default);
+            Assert.False(queued.IsCompleted);
 
-        runner.Dispose();
+            runner.Dispose();
 
-        var cancelled = await queued.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.True(cancelled.Ending.IsCancelled, SyncRunner.stateName(cancelled.Ending));
-        Assert.Equal(GitSyncRunner.CancelText, cancelled.StopText);
-        Assert.False(live.IsCompleted);
+            var cancelled = await queued.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.True(cancelled.Ending.IsCancelled, SyncRunner.stateName(cancelled.Ending));
+            Assert.Equal(GitSyncRunner.CancelText, cancelled.StopText);
+            Assert.False(live.IsCompleted);
 
-        release.SetResult();
-        await live.WaitAsync(TimeSpan.FromSeconds(30));
-        runner.Dispose();
-        Assert.False(runner.ConnectionOpen);
-        Assert.Equal(GitSyncRunner.StillRunningText + Environment.NewLine, errors.ToString());
+            release.SetResult();
+            await live.WaitAsync(TimeSpan.FromSeconds(30));
+            runner.Dispose();
+            Assert.False(runner.ConnectionOpen);
+            Assert.Equal(GitSyncRunner.StillRunningText + Environment.NewLine, errors.ToString());
+        }
+        finally
+        {
+            // a failed assertion above must not leave either run pending
+            await ReleaseAndDisposeAsync(release, runner, queued is null ? [live] : [live, queued]);
+        }
     }
 
     /// <summary>Signals its first <c>Embed</c>, then blocks until released (at most 30 s).</summary>
@@ -167,6 +199,7 @@ public sealed class GitSyncRunnerShutdownTests
         await blocking.FirstEmbed.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         await Task.Run(run.Dispose);
+        await run.Completion.WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.Equal(lastOk, b.Meta(SyncIdentity.MetaKeys.LastOk));
         Assert.Equal(lastError, b.Meta(SyncIdentity.MetaKeys.LastError));

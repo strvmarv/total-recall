@@ -77,6 +77,23 @@ public sealed class GitSyncSchedulerTests
     }
 
     [Fact]
+    public void AStartAfterDispose_IsNull_AndTheRunnerIsNeverCalled()
+    {
+        var runner = new FakeRunner();
+        var clock = new StepClock(T0);
+        var errors = new StringWriter();
+        var scheduler = Scheduler(runner, clock, errors);
+
+        scheduler.Dispose();
+
+        Assert.Null(scheduler.Start());
+        Assert.Empty(clock.Delays);
+        Assert.Equal(0, runner.Calls);
+        Assert.Equal(1, runner.Disposed);
+        Assert.Equal("", errors.ToString());
+    }
+
+    [Fact]
     public async Task AGateHeldTick_IsSkipped_AndTheNextWaitIsOneInterval()
     {
         var runner = new FakeRunner(() => null, Returns(RunEnding.Done));

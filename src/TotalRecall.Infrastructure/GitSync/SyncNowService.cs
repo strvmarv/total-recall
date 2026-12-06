@@ -31,6 +31,9 @@ public sealed class SyncNowService(ReviewEnvironment env, string? machineLabel =
                 .ConfigureAwait(false);
         }
 
+        // The mapping below cannot throw. A run that returns a cycle outcome always ran the status hook, and ReadBlock
+        // never throws except on OutOfMemoryException, so `block!` is set whenever Cycle is; a run result always carries
+        // exactly one of Stop and Cycle, so the last arm is unreachable.
         var facts = result switch
         {
             { Cycle: { } cycle } => Facts(cycle, block!),

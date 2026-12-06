@@ -17,7 +17,7 @@ internal static class SyncSetupFactory
     public static SyncSetupEnvironment Create(Action<string> report, out PublicRepoProbe probe)
     {
         Read(out var cfg, out var loadError, out var dbPath, out var configPath);
-        return SyncEnvironmentFactory.Create(cfg, loadError, dbPath, configPath, CliApp.CurrentVersion, report, null, out probe);
+        return SyncEnvironmentFactory.Create(cfg, loadError, dbPath, configPath, CliApp.CurrentVersion, report, pathVariable: null, out probe);
     }
 
     /// <summary>
@@ -30,7 +30,7 @@ internal static class SyncSetupFactory
     public static ReviewEnvironment CreateReview(Action<string> report, out PublicRepoProbe probe)
     {
         Read(out var cfg, out var loadError, out var dbPath, out var configPath);
-        return SyncEnvironmentFactory.CreateReview(cfg, loadError, dbPath, configPath, CliApp.CurrentVersion, report, null, null, out probe);
+        return SyncEnvironmentFactory.CreateReview(cfg, loadError, dbPath, configPath, CliApp.CurrentVersion, report, pathVariable: null, embedder: null, out probe);
     }
 
     /// <summary>The loaded configuration (null when it could not be read), the load error and the resolved paths.</summary>

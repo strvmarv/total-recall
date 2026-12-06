@@ -37,6 +37,8 @@ public sealed class OnnxEmbedderPublishTests
         var embedder = new OnnxEmbedder(() =>
         {
             Interlocked.Increment(ref calls);
+            // Assumption: while A loads, the only place B can be in WaitSleepJoin is the
+            // Monitor wait on _loadLock inside EnsureLoaded, so this state means B is blocked there.
             SpinUntil(() => b is not null && b.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin));
             return Fake();
         }, Desc);

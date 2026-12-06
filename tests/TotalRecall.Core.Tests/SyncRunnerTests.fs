@@ -93,6 +93,8 @@ let tests =
                 Expect.equal (parseErrorHead "2026-13-45T99:00:00.000Z fetch Network: x") None "bad time"
                 Expect.equal (parseErrorHead null) None "null"
                 Expect.equal (parseErrorHead "") None "empty"
+                Expect.equal (parseErrorHead (SyncCycle.okValue t0 + " fetch some text: x")) None "kind with a space"
+                Expect.equal (parseErrorHead (SyncCycle.okValue t0 + "_fetch Network: x")) None "no space at index 24"
         ]
         testList "SyncRunner.networkRetryAt" [
             let now = t0
@@ -104,6 +106,7 @@ let tests =
                 Expect.equal (networkRetryAt now (line (TimeSpan.FromMinutes 2.) "Auth")) None "auth"
                 Expect.equal (networkRetryAt now (line (TimeSpan.FromMinutes 11.) "Network")) None "old"
                 Expect.equal (networkRetryAt now (line (TimeSpan.FromSeconds 599.5) "Network")) None "edge"
+                Expect.equal (networkRetryAt now (line (TimeSpan.FromSeconds 598.5) "Network")) (Some (now - TimeSpan.FromSeconds 598.5 + TimeSpan.FromMinutes 10.)) "inside the tolerance"
                 Expect.equal (networkRetryAt now (Some "garbage")) None "garbage"
                 Expect.equal (networkRetryAt now None) None "none"
             yield testCase "future-dated line is capped at now + 10 min" <| fun () ->

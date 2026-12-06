@@ -54,6 +54,26 @@ public sealed class SyncEnvironmentFactoryTests : IDisposable
     }
 
     [Fact]
+    public void ANullConfigWithNoLoadError_ThrowsAFixedText()
+    {
+        var review = SyncEnvironmentFactory.CreateReview(null, null, Db, Cfg, "1.2.3", _ => { }, null, null, out var p);
+        using (p)
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() => review.Embedder());
+            Assert.Equal(SyncEnvironmentFactory.NoConfigText, ex.Message);
+        }
+    }
+
+    [Fact]
+    public void APinnedMaxContentChars_IsTheShownTextCap()
+    {
+        var review = SyncEnvironmentFactory.CreateReview(
+            Config(GitToml + "[tiers.pinned]\nmax_content_chars = 1234\n"), null, Db, Cfg, "1.2.3", _ => { }, null, null, out var p);
+        using (p)
+            Assert.Equal(1234, review.PinnedMaxContentChars);
+    }
+
+    [Fact]
     public void AGitConfig_GivesGitModeItsSettingsAndThePath()
     {
         var env = SyncEnvironmentFactory.Create(Config(GitToml), null, Db, Cfg, "1.2.3", _ => { }, "/x", out var p);
