@@ -706,6 +706,133 @@ public sealed class StatusCommandTests : IDisposable
         Assert.Null(TaskLine());
     }
 
+    // ---- the automated sessions line ------------------------------------------------------------------------------------
+
+    private const string InvalidPrefix = "automated: \"";
+
+    private void RecordSkipped(params string[] ids)
+    {
+        using (var store = _h.OpenArchive())
+        {
+            foreach (var id in ids)
+                Assert.Equal(SkipWriteOutcome.Written,
+                    store.RecordSkippedAutomated("claude-code", id, "owner/repo", null, 10, 20, null));
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    }
+
+    /// <summary>The line after the embedding block (and its re-embed line, if any).</summary>
+    private string AutomatedLine()
+    {
+        var line = Array.Find(Lines, l => l.StartsWith("automated sessions: ", StringComparison.Ordinal));
+        Assert.True(line is not null, _h.Out.ToString());
+        return line!;
+    }
+
+    [Fact]
+    public void Skip_PrintsTheSkippedAndStoredCounts_AfterTheSearchLine()
+    {
+        EnableArchive();
+        _h.AddSession("claude-code", "s1");
+        RecordSkipped("a1", "a2");
+
+        Assert.Equal(0, Status());
+
+        Assert.Equal("automated sessions: skipped by default; 2 recorded as skipped, 0 stored (kept earlier)", AutomatedLine());
+        var lines = Lines;
+        Assert.True(Array.IndexOf(lines, AutomatedLine()) >
+                    Array.FindIndex(lines, l => l.StartsWith("search:    ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(InvalidPrefix, _h.Out.ToString());
+    }
+
+    [Fact]
+    public void Skip_ShowsAutomatedSessionsStoredEarlier()
+    {
+        EnableArchive();
+        _h.AddSession("claude-code", "s1", kind: "automated");
+        _h.AddSession("pi", "s2", kind: "automated");
+        RecordSkipped("a1");
+
+        Assert.Equal(0, Status());
+
+        Assert.Equal("automated sessions: skipped by default; 1 recorded as skipped, 2 stored (kept earlier)", AutomatedLine());
+    }
+
+    [Fact]
+    public void Keep_PrintsTheStoredCount()
+    {
+        EnableArchive("automated = \"keep\"\n");
+        _h.AddSession("claude-code", "s1", kind: "automated");
+
+        Assert.Equal(0, Status());
+
+        Assert.Equal("automated sessions: kept; 1 stored", AutomatedLine());
+        Assert.DoesNotContain(InvalidPrefix, _h.Out.ToString());
+    }
+
+    [Fact]
+    public void AnInvalidValue_ArchiveOn_SaysSoAndUsesSkip()
+    {
+        EnableArchive("automated = \"words\"\n");
+
+        Assert.Equal(0, Status());
+
+        Assert.Equal("automated sessions: skipped by default; 0 recorded as skipped, 0 stored (kept earlier)", AutomatedLine());
+        Assert.Contains("automated: \"words\" is not \"skip\" or \"keep\"; using skip", Lines);
+    }
+
+    [Fact]
+    public void AnInvalidValue_ArchiveOffButPresent_StillPrintsTheCountsAndTheInvalidLine()
+    {
+        _h.WriteConfig("[transcripts]\nautomated = 3\n");
+        _h.CreateArchive();
+        RecordSkipped("a1");
+
+        Assert.Equal(0, Status());
+
+        Assert.Contains("enabled = false", _h.Out.ToString());
+        Assert.Equal("automated sessions: skipped by default; 1 recorded as skipped, 0 stored (kept earlier)", AutomatedLine());
+        Assert.Contains("automated: \"3\" is not \"skip\" or \"keep\"; using skip", Lines);
+    }
+
+    [Fact]
+    public void AnInvalidValue_NoArchive_PrintsTheCountFreeLineAndTheInvalidLine()
+    {
+        _h.WriteConfig("[transcripts]\nautomated = true\n");
+
+        Assert.Equal(0, Status());
+
+        Assert.Contains("off, nothing stored", Lines);
+        Assert.Equal("automated sessions: skipped by default", AutomatedLine());
+        Assert.Contains("automated: \"true\" is not \"skip\" or \"keep\"; using skip", Lines);
+        Assert.False(File.Exists(_h.DbPath));
+    }
+
+    [Fact]
+    public void AnInvalidValue_LocationUnavailable_PrintsTheInvalidLine_AndExitsOne()
+    {
+        _h.WriteConfig("[transcripts]\ndb_path = \"relative.db\"\nautomated = \"words\"\n");
+
+        Assert.Equal(1, Status());
+
+        Assert.Contains("location: unavailable", Lines);
+        Assert.Contains("automated: \"words\" is not \"skip\" or \"keep\"; using skip", Lines);
+        Assert.Null(Array.Find(Lines, l => l.StartsWith("automated sessions: ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void NoArchive_PrintsTheCountFreeLine()
+    {
+        Assert.Equal(0, Status());
+        Assert.Equal("automated sessions: skipped by default", AutomatedLine());
+        Assert.DoesNotContain(InvalidPrefix, _h.Out.ToString());
+
+        _h.Out.GetStringBuilder().Clear();
+        _h.WriteConfig("[transcripts]\nautomated = \"keep\"\n");
+        Assert.Equal(0, Status());
+        Assert.Equal("automated sessions: kept", AutomatedLine());
+    }
+
     [Fact]
     public void ExtraArguments_AreAUsageError()
     {

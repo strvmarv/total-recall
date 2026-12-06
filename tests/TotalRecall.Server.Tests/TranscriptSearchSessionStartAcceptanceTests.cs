@@ -137,7 +137,10 @@ public sealed class TranscriptSearchSessionStartAcceptanceTests : IDisposable
         Assert.Equal(0, last.Embed.GaveUp);
         var chunks = Scalar("SELECT count(*) FROM tx_chunk");
         Assert.True(chunks > 0);
-        Assert.Equal(corpus.Sessions.Count, Scalar("SELECT count(*) FROM tx_session"));
+        // The default settings skip the corpus's two automated sessions (automated-changelog-sdk and -opening).
+        Assert.Equal(corpus.Sessions.Count - 2, Scalar("SELECT count(*) FROM tx_session"));
+        Assert.Equal(2, Scalar("SELECT count(*) FROM tx_skipped"));
+        Assert.Equal(0, Scalar("SELECT count(*) FROM tx_session WHERE kind = 'automated'"));
         Assert.Equal(chunks, Scalar("SELECT count(*) FROM tx_chunk WHERE embedded = 1"));
         Assert.Equal(chunks, (long)last.Embed.Embedded);
         _output.WriteLine(string.Create(CultureInfo.InvariantCulture,

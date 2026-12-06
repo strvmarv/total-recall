@@ -32,6 +32,12 @@ internal enum SessionIngestStatus
 
     /// <summary>The cutoff or the session row changed under two passes in a row: left for the next run.</summary>
     Retry,
+
+    /// <summary>
+    /// An automated session with no stored row, left out under <c>[transcripts] automated = "skip"</c>: nothing is stored
+    /// but its <c>tx_skipped</c> record, so its unchanged file is not read again.
+    /// </summary>
+    SkippedAutomated,
 }
 
 /// <summary>The status of one session pass and the chunk counts of the write (zero unless the pass wrote).</summary>
@@ -60,14 +66,20 @@ internal sealed class TranscriptIngester
     private readonly ProjectResolver _resolver;
     private readonly string _userHome;
     private readonly DateTimeOffset? _retentionFloor;
+    private readonly bool _skipAutomated;
 
     /// <param name="retentionFloor">
     /// The retention floor (<see cref="TranscriptRetention.Floor"/>): a source last modified before it is excluded
     /// without being opened. Null: retention is off.
     /// </param>
+    /// <param name="skipAutomated">
+    /// True under <c>[transcripts] automated = "skip"</c>: an automated session with no stored row is not stored, only
+    /// recorded in <c>tx_skipped</c> (<see cref="SessionIngestStatus.SkippedAutomated"/>). A stored session is always
+    /// updated, whatever its kind.
+    /// </param>
     public TranscriptIngester(
         ITranscriptStore store, ITranscriptAdapter adapter, ProjectResolver resolver, string userHome,
-        DateTimeOffset? retentionFloor = null)
+        DateTimeOffset? retentionFloor = null, bool skipAutomated = false)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(adapter);
@@ -78,6 +90,7 @@ internal sealed class TranscriptIngester
         _resolver = resolver;
         _userHome = userHome;
         _retentionFloor = retentionFloor;
+        _skipAutomated = skipAutomated;
     }
 
     /// <summary>The stored <c>source_path</c> of a session, or null (how the backfill breaks duplicate-id ties).</summary>
@@ -135,6 +148,16 @@ internal sealed class TranscriptIngester
             return Done(SessionIngestStatus.Unchanged);
         if (cutoff is not null && MtimeAtOrBefore(source.MtimeMs, cutoff.At))
             return Done(SessionIngestStatus.Excluded);
+
+        // Skip-automated step 2: a session left out earlier, whose file and effective cutoff are as recorded, is not
+        // opened. The id exclusion, the retention floor and the cutoff were decided above; a project exclusion needs the
+        // head, so forgetting or unforgetting a project clears the whole table instead.
+        if (_skipAutomated && state is null
+            && _store.SkippedAutomated(host, id) is { } skipped
+            && skipped.SourceSize == source.Size
+            && skipped.SourceMtime == source.MtimeMs
+            && string.Equals(skipped.BuiltUnderCutoff, cutoffRaw, StringComparison.Ordinal))
+            return Done(SessionIngestStatus.SkippedAutomated);
 
         // Step 3: the head (the first read of the file), the project identity, the exclusion check with the key.
         var head = _adapter.ReadHead(source);
@@ -205,6 +228,22 @@ internal sealed class TranscriptIngester
                 // The earlier units' headers carry the old kind: redo once from the start (a whole-file read is final).
                 rewrite = true;
                 continue;
+            }
+
+            // Skip-automated step 4: an automated session with no stored row is recorded, not stored. The write re-checks
+            // the exclusions, the cutoff and that no row appeared, in one transaction.
+            if (_skipAutomated && state is null
+                && string.Equals(kind, SessionKindRule.Automated, StringComparison.Ordinal))
+            {
+                switch (_store.RecordSkippedAutomated(host, id, key, cwd, source.Size, source.MtimeMs, cutoffRaw))
+                {
+                    case SkipWriteOutcome.Written:
+                        return Done(SessionIngestStatus.SkippedAutomated, stats.SkippedLines);
+                    case SkipWriteOutcome.Excluded:
+                        return Done(SessionIngestStatus.Excluded, stats.SkippedLines);
+                    default:   // Stale: the cutoff changed or a row appeared; decided again by the next pass
+                        return new PassOutcome(null, stats.SkippedLines);
+                }
             }
 
             var last = build.Units[^1];

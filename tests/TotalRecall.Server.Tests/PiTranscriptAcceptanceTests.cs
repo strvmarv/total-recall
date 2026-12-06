@@ -76,9 +76,10 @@ public sealed class PiTranscriptAcceptanceTests : IDisposable
     /// <summary>
     /// The archive on in the main database; HOME and USERPROFILE an empty folder, Claude Code's directory the (empty)
     /// Claude fixture home, pi's the pi fixture home: nested (<c>PI_CODING_AGENT_DIR</c>, no session directory) or, with
-    /// <paramref name="flat"/>, the flat <c>PI_CODING_AGENT_SESSION_DIR</c>. No inherited host.
+    /// <paramref name="flat"/>, the flat <c>PI_CODING_AGENT_SESSION_DIR</c>. No inherited host. <paramref name="keepAutomated"/>
+    /// writes <c>automated = "keep"</c> (else the default, "skip").
     /// </summary>
-    private void Setup(bool flat = false)
+    private void Setup(bool flat = false, bool keepAutomated = false)
     {
         _flat = flat;
         Directory.CreateDirectory(DataDir);
@@ -97,7 +98,7 @@ public sealed class PiTranscriptAcceptanceTests : IDisposable
         Set("XDG_CONFIG_HOME", Path.Combine(_dir, "xdg-config"));
         Set("XDG_DATA_HOME", Path.Combine(_dir, "xdg-data"));
         Set("HERMES_HOME", Path.Combine(_dir, "hermes"));
-        File.WriteAllText(Path.Combine(DataDir, "config.toml"), "[transcripts]\nenabled = true\n" + OpenAiEmbedding);
+        File.WriteAllText(Path.Combine(DataDir, "config.toml"), "[transcripts]\nenabled = true\n" + (keepAutomated ? "automated = \"keep\"\n" : "") + OpenAiEmbedding);
         new TranscriptSentinel(DataDir).Write();
         var open = TranscriptStore.Open(MainLocation, create: true, UserHome);
         Assert.Equal(TranscriptOpenStatus.Opened, open.Status);
@@ -436,7 +437,7 @@ public sealed class PiTranscriptAcceptanceTests : IDisposable
     [Fact]
     public async Task ChildAutomated_HiddenUnlessIncludeAutomated()
     {
-        Setup();
+        Setup(keepAutomated: true);   // the child is stored only under keep
         var user = Place("fork-parent", Alpha);
         Assert.Equal(1, Backfill().New);
         _pi.SetMtime(user, DateTimeOffset.UtcNow.AddHours(-2));
@@ -462,6 +463,26 @@ public sealed class PiTranscriptAcceptanceTests : IDisposable
             sessions.GetProperty("sessions").EnumerateArray().Select(x => x.GetProperty("session").GetString()));
         var all = await Call(h, "transcript_sessions", "{\"include_automated\":true}");
         Assert.Contains(Key(child), all.GetProperty("sessions").EnumerateArray().Select(x => x.GetProperty("session").GetString()));
+    }
+
+    [Fact]
+    public async Task ChildAutomated_DefaultSettings_NotStored_NotFoundEvenWithFlag()
+    {
+        Setup();   // automated = "skip" by default
+        var user = Place("fork-parent", Alpha);
+        Assert.Equal(1, Backfill().New);
+        _pi.SetMtime(user, DateTimeOffset.UtcNow.AddHours(-2));
+
+        var child = Place("child", Alpha, parentPath: user.Path);
+        var h = Compose(Sync(new[] { NoMarkerPid }, host: () => Pi));
+
+        var shown = await Search(h, "zqpchildtask", scope: "all", includeAutomated: true);
+        Assert.Equal("guessed", shown.GetProperty("currentSession").GetString());
+        Assert.Equal(Key(child), Opt(shown, "currentSessionRef"));
+        Assert.Empty(Hits(shown));
+        Assert.Equal(0, ChunksWith("zqpchildtask"));
+        Assert.Equal(0, Scalar("SELECT count(*) FROM tx_session WHERE host = 'pi' AND host_session_id = $h", ("$h", child.Id)));
+        Assert.Equal(1, Scalar("SELECT count(*) FROM tx_skipped WHERE host = 'pi' AND host_session_id = $h", ("$h", child.Id)));
     }
 
     // ---- 6: no marker, host pi: the working directory's project -------------------------------------------------------

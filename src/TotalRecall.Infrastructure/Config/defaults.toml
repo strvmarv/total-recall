@@ -164,3 +164,7 @@ retention_days = 0
 # Allow a remote embedding provider to embed transcript text. Off: transcripts
 # are embedded only by the local model.
 allow_remote_embedding = false
+# Automated sessions (subagent runs and one-shot runs such as `claude -p`):
+# "skip" (default) does not archive them, "keep" archives them. Edited by hand
+# only; config_set and `config set` refuse it like every transcripts.* key.
+automated = "skip"

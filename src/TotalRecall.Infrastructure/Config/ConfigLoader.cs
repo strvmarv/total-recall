@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Microsoft.FSharp.Core;
@@ -199,6 +200,8 @@ public sealed class ConfigLoader : IConfigLoader
     /// are on only for the boolean <c>true</c>; <c>retention_days</c> below 1 reads 0.
     /// <c>db_path</c> is validated with the rules of <c>TOTAL_RECALL_DB_PATH</c>: a
     /// non-string or invalid value sets <c>DbPathError</c> and leaves <c>DbPath</c> empty.
+    /// <c>automated</c> is <c>"keep"</c> or <c>"skip"</c> (trimmed, case-folded); a missing
+    /// key is <c>"skip"</c>, any other value is <c>"skip"</c> with <c>AutomatedInvalid</c> set.
     /// </summary>
     public static TranscriptsSettings LoadTranscriptsSettings(string? userConfigPath = null)
     {
@@ -247,13 +250,54 @@ public sealed class ConfigLoader : IConfigLoader
                 }
             }
 
-            return new TranscriptsSettings(enabled, dbPath, dbPathError, retention, allowRemote);
+            var (automated, automatedInvalid) = ReadAutomated(t);
+
+            return new TranscriptsSettings(enabled, dbPath, dbPathError, retention, allowRemote, automated, automatedInvalid);
         }
         catch (Exception)
         {
             // Any read or parse problem leaves the archive off.
             return new TranscriptsSettings(false, string.Empty, null, 0, false);
         }
+    }
+
+    private const int AutomatedInvalidMaxChars = 40;
+
+    private static (string Automated, string? Invalid) ReadAutomated(TomlTable t)
+    {
+        if (!t.TryGetValue("automated", out var value) || value is null)
+        {
+            return ("skip", null);
+        }
+        if (value is string s)
+        {
+            var folded = s.Trim().ToLowerInvariant();
+            if (folded == "keep") return ("keep", null);
+            if (folded == "skip") return ("skip", null);
+        }
+        return ("skip", CleanInvalidText(DescribeTomlValue(value)));
+    }
+
+    // Names a rejected value by its TOML spelling, culture-independent.
+    private static string DescribeTomlValue(object value) => value switch
+    {
+        string str => str,
+        bool b => b ? "true" : "false",
+        TomlArray => "an array",
+        TomlTableArray => "an array",
+        TomlTable => "a table",
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
+    };
+
+    private static string CleanInvalidText(string raw)
+    {
+        var chars = raw.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (char.IsControl(chars[i])) chars[i] = ' ';
+        }
+        var text = new string(chars).Trim();
+        return text.Length > AutomatedInvalidMaxChars ? text[..AutomatedInvalidMaxChars] : text;
     }
 
     /// <summary>

@@ -56,6 +56,23 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
     }
     public bool IsBeforeCutoff(DateTimeOffset timestamp) => _inner.IsBeforeCutoff(timestamp);
 
+    /// <summary>
+    /// Runs before each <see cref="RecordSkippedAutomated"/> is forwarded, with the host and the session id (for example
+    /// to forget the project or create the session row between the decision and the write).
+    /// </summary>
+    public Action<string, string>? BeforeRecordSkippedAutomated { get; set; }
+
+    public SkippedRecord? SkippedAutomated(string host, string hostSessionId) => _inner.SkippedAutomated(host, hostSessionId);
+
+    public SkipWriteOutcome RecordSkippedAutomated(
+        string host, string hostSessionId, string? projectKey, string? cwd, long size, long mtime, string? builtUnderCutoff)
+    {
+        BeforeRecordSkippedAutomated?.Invoke(host, hostSessionId);
+        return _inner.RecordSkippedAutomated(host, hostSessionId, projectKey, cwd, size, mtime, builtUnderCutoff);
+    }
+
+    public int CountSkippedAutomated() => _inner.CountSkippedAutomated();
+
     public IReadOnlyList<EmbedChunk> NextEmbedWork(
         int limit, IReadOnlyCollection<long> exclude, (string Host, string HostSessionId)? preferSession = null) =>
         OnNextEmbedWork is { } f ? f(limit, exclude, preferSession) : _inner.NextEmbedWork(limit, exclude, preferSession);

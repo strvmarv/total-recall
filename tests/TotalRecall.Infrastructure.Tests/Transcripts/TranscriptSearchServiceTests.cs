@@ -321,6 +321,97 @@ public sealed class TranscriptSearchServiceTests : IDisposable
         Assert.Equal("no archived session claude-code:not-archived", r.Note);
     }
 
+    // ---- a current session skipped as automated (skip-automated spec, call 7) ---------------------------------------
+
+    private static CurrentSessionInfo SkippedMarker(string @ref = "claude-code:auto-live") =>
+        new("marker", @ref, "owner/repo", SkippedAutomated: true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SkippedCurrent_ScopeSessionDefaulted_AnswersTheNote(bool populated)
+    {
+        if (populated) Populate();
+        var r = Service(new QueryEmbedder()).Search(Req("database locked", scope: "session", current: SkippedMarker()), default);
+        Assert.Null(r.Error);
+        Assert.Equal("session", r.Scope);
+        Assert.Empty(r.Results);
+        Assert.Equal(TranscriptSearchService.SkippedCurrentNote, r.Note);
+        Assert.Equal(
+            "the current session is an automated one and the archive skips those; set [transcripts] automated = \"keep\"",
+            TranscriptSearchService.SkippedCurrentNote);
+        Assert.Null(r.SyncNote);
+        Assert.Equal("marker", r.CurrentSession);
+        Assert.Equal("claude-code:auto-live", r.CurrentSessionRef);
+    }
+
+    [Theory]
+    [InlineData(false, null, "marker")]
+    [InlineData(true, null, "marker")]
+    [InlineData(false, "session", "marker")]
+    [InlineData(true, "session", "guessed")]
+    [InlineData(false, null, "guessed")]
+    public void SkippedCurrent_ExplicitSessionEqualToTheCurrent_AnswersTheNote(bool populated, string? scope, string kind)
+    {
+        if (populated) Populate();
+        var current = new CurrentSessionInfo(kind, "claude-code:auto-live", null, SkippedAutomated: true);
+        var r = Service(new QueryEmbedder()).Search(
+            Req("database locked", scope: scope, session: "claude-code:auto-live", current: current), default);
+        Assert.Null(r.Error);
+        Assert.Equal("session", r.Scope);
+        Assert.Empty(r.Results);
+        Assert.Equal(TranscriptSearchService.SkippedCurrentNote, r.Note);
+        Assert.Null(r.SyncNote);
+    }
+
+    [Fact]
+    public void SkippedCurrent_AnotherNamedSession_IsUnchanged()
+    {
+        var seed = Populate();
+        var svc = Service(new QueryEmbedder());
+
+        var other = svc.Search(Req("database locked", session: "pi:sess-3", current: SkippedMarker()), default);
+        Assert.Equal(new[] { seed.C3, seed.C3Unembedded }.OrderBy(x => x), Ids(other).OrderBy(x => x));
+        Assert.Null(other.Note);
+
+        var unknown = svc.Search(Req("database locked", session: "claude-code:not-archived", current: SkippedMarker()), default);
+        Assert.Equal("no archived session claude-code:not-archived", unknown.Note);
+    }
+
+    [Fact]
+    public void SkippedCurrent_ScopeProjectAndAll_AreUnchanged()
+    {
+        // Empty archive: the usual "run backfill" note.
+        var svc = Service(new QueryEmbedder());
+        foreach (var scope in new string?[] { null, "project", "all" })
+            Assert.Equal(TranscriptSearchService.NothingArchivedNote,
+                svc.Search(Req("database locked", scope: scope, current: SkippedMarker()), default).Note);
+
+        // Populated: the same hits as for a session that was not skipped.
+        Populate();
+        foreach (var scope in new string?[] { null, "project", "all" })
+        {
+            var skipped = svc.Search(Req("database locked", scope: scope, current: SkippedMarker()), default);
+            var plain = svc.Search(Req("database locked", scope: scope, current: Marker(@ref: "claude-code:auto-live")), default);
+            Assert.Equal(plain.Scope, skipped.Scope);
+            Assert.Equal(plain.Note, skipped.Note);
+            Assert.Equal(Ids(plain), Ids(skipped));
+            Assert.NotEqual(TranscriptSearchService.SkippedCurrentNote, skipped.Note);
+        }
+    }
+
+    [Fact]
+    public void NotSkippedCurrent_ScopeSessionDefaulted_KeepsTheOldNotes()
+    {
+        var svc = Service(new QueryEmbedder());
+        var notSkipped = Marker(@ref: "claude-code:auto-live");
+        Assert.Equal(TranscriptSearchService.NothingArchivedNote,
+            svc.Search(Req("database locked", scope: "session", current: notSkipped), default).Note);
+        Populate();
+        Assert.Equal("no archived session claude-code:auto-live",
+            svc.Search(Req("database locked", scope: "session", current: notSkipped), default).Note);
+    }
+
     [Theory]
     [InlineData("guessed")]
     [InlineData("none")]

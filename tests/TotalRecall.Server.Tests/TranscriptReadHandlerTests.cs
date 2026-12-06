@@ -404,6 +404,17 @@ public sealed class TranscriptReadHandlerTests : IDisposable
         Assert.Equal(new SyncEmbedPlan?[] { null, null }, sync.Plans.ToArray());
         Assert.Equal(new[] { "sync", "service", "sync", "service" }, order);
 
+        // A current session skipped as automated changes neither answer (skip-automated spec, call 7).
+        var skipped = new RecordingSync
+        {
+            Answer = new SyncResult(new CurrentSession(CurrentKind.Marker, "claude-code", "auto", "/p/auto.jsonl", "/p"), true,
+                null, "owner/repo", CurrentSkippedAutomated: true),
+        };
+        var skippedRead = await Data(new TranscriptGetHandler(() => true, Service(), skipped), $"{{\"id\":{ChunkId(1)}}}");
+        var skippedList = await Data(new TranscriptSessionsHandler(() => true, Service(), skipped), null);
+        Assert.Equal(read.GetRawText(), skippedRead.GetRawText());
+        Assert.Equal(list.GetRawText(), skippedList.GetRawText());
+
         // An argument error syncs nothing.
         await ArgumentError(get, "{\"id\":0}");
         await ArgumentError(sessions, "{\"limit\":0}");

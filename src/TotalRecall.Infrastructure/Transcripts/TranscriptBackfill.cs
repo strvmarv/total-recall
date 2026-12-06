@@ -13,7 +13,9 @@ public sealed record BackfillProgress(int Done, int Total);
 /// <summary>
 /// What a backfill run did. <see cref="Seen"/> counts the valid session files and the names the enumeration skipped;
 /// <see cref="Skipped"/> adds the duplicate ids that lost and the files with no complete first line yet;
-/// <see cref="ChangedSessions"/> lists <c>&lt;host&gt;:&lt;id&gt;</c> of each session whose file the host replaced or truncated.
+/// <see cref="ChangedSessions"/> lists <c>&lt;host&gt;:&lt;id&gt;</c> of each session whose file the host replaced or truncated;
+/// <see cref="SkippedAutomated"/> counts the automated sessions left out under <c>[transcripts] automated = "skip"</c>
+/// (they are also counted in <see cref="Seen"/>, never in <see cref="Skipped"/>).
 /// </summary>
 public sealed record BackfillSummary(
     int Seen,
@@ -32,7 +34,8 @@ public sealed record BackfillSummary(
     int ChunksRemoved,
     int SkippedLines,
     IReadOnlyList<string> ChangedSessions,
-    bool Cancelled);
+    bool Cancelled,
+    int SkippedAutomated = 0);
 
 /// <summary>
 /// A loop around <see cref="TranscriptIngester"/> over every session of one adapter, newest file first (spec section 1).
@@ -45,15 +48,16 @@ public sealed class TranscriptBackfill
 
     /// <param name="userHome">The user's home directory; null means the UserProfile folder, resolved here ("" when that is empty).</param>
     /// <param name="retentionFloor">The retention floor handed to the ingester (null: retention is off).</param>
+    /// <param name="skipAutomated">Handed to the ingester: true under <c>[transcripts] automated = "skip"</c>.</param>
     public TranscriptBackfill(
         ITranscriptStore store, ITranscriptAdapter adapter, ProjectResolver? resolver = null, string? userHome = null,
-        DateTimeOffset? retentionFloor = null)
+        DateTimeOffset? retentionFloor = null, bool skipAutomated = false)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(adapter);
         _adapter = adapter;
         var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? string.Empty;
-        _ingester = new TranscriptIngester(store, adapter, resolver ?? new ProjectResolver(), home, retentionFloor);
+        _ingester = new TranscriptIngester(store, adapter, resolver ?? new ProjectResolver(), home, retentionFloor, skipAutomated);
     }
 
     public BackfillSummary Run(CancellationToken ct, Action<BackfillProgress>? progress = null)
@@ -144,7 +148,7 @@ public sealed class TranscriptBackfill
 
     private sealed class Counts
     {
-        public int New, Updated, Unchanged, Excluded, Empty, Skipped, Changed, Retry, Failed;
+        public int New, Updated, Unchanged, Excluded, Empty, Skipped, Changed, Retry, Failed, SkippedAutomated;
         public int ChunksNew, ChunksChanged, ChunksUnchanged, ChunksRemoved, SkippedLines;
         private readonly List<string> _changedSessions = new();
 
@@ -163,6 +167,7 @@ public sealed class TranscriptBackfill
                     _changedSessions.Add(host + ":" + id);
                     break;
                 case SessionIngestStatus.Retry: Retry++; break;
+                case SessionIngestStatus.SkippedAutomated: SkippedAutomated++; break;
             }
 
             ChunksNew += r.ChunksNew;
@@ -174,6 +179,7 @@ public sealed class TranscriptBackfill
 
         public BackfillSummary ToSummary(int seen, bool cancelled) =>
             new(seen, New, Updated, Unchanged, Excluded, Empty, Skipped, Changed, Retry, Failed,
-                ChunksNew, ChunksChanged, ChunksUnchanged, ChunksRemoved, SkippedLines, _changedSessions.ToArray(), cancelled);
+                ChunksNew, ChunksChanged, ChunksUnchanged, ChunksRemoved, SkippedLines, _changedSessions.ToArray(), cancelled,
+                SkippedAutomated);
     }
 }

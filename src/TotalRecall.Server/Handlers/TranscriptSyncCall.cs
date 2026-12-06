@@ -32,7 +32,8 @@ internal static class TranscriptSyncCall
         {
             var plan = embedPlan?.Invoke();
             var result = sync.SyncCurrent(plan, ct);
-            return (new CurrentSessionInfo(result.Current.Wire, result.Current.Ref, result.ProjectKey), result.Note);
+            return (new CurrentSessionInfo(result.Current.Wire, result.Current.Ref, result.ProjectKey,
+                result.CurrentSkippedAutomated), result.Note);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

@@ -16,8 +16,10 @@ namespace TotalRecall.Infrastructure.Transcripts;
 /// <c>none</c>); <paramref name="ProjectKey"/> is the current project: for a <c>marker</c> the key the archive stored for
 /// the session, otherwise the working directory's key under pi (spec 2026-11-27, section 5), null when unknown. A set
 /// key changes the project defaults whatever the kind; only a <c>marker</c> changes the session default.
+/// <paramref name="SkippedAutomated"/> is true when the sync-on-read left the session out as an automated one
+/// (skip-automated spec, call 7); a session-scoped search of it then answers <see cref="TranscriptSearchService.SkippedCurrentNote"/>.
 /// </summary>
-public sealed record CurrentSessionInfo(string Kind, string? Ref, string? ProjectKey);
+public sealed record CurrentSessionInfo(string Kind, string? Ref, string? ProjectKey, bool SkippedAutomated = false);
 
 /// <summary>
 /// One <c>transcript_search</c> call (search the archive, spec section 5). <paramref name="Scope"/> is
@@ -101,6 +103,13 @@ public sealed class TranscriptSearchService
 {
     /// <summary>The note of an absent or empty archive.</summary>
     public const string NothingArchivedNote = "nothing is archived yet; run total-recall transcripts backfill";
+
+    /// <summary>
+    /// The note of a session-scoped search of the current session when the sync-on-read skipped it as automated
+    /// (skip-automated spec, call 7). It replaces <see cref="NothingArchivedNote"/> and the unknown-session note.
+    /// </summary>
+    public const string SkippedCurrentNote =
+        "the current session is an automated one and the archive skips those; set [transcripts] automated = \"keep\"";
 
     /// <summary>The most characters of hit text in one answer.</summary>
     public const int TextCap = 40_000;
@@ -251,6 +260,12 @@ public sealed class TranscriptSearchService
         // window is an Unstamped archive whose first vectors another process commits in between; that one call may
         // then compare the query with those few vectors, and the next call sees the stamp.
         var gate = Gate(context, store.CheckFingerprint, store.ReadEmbedFingerprint);
+
+        // The current session was skipped as automated (skip-automated spec, call 7): it has no stored row, so the
+        // pre-checks below would always answer "nothing archived" or "no archived session". Only a session scope of
+        // that very session (named, or defaulted to the marker's) gets this note.
+        if (IsSkippedCurrent(request, plan))
+            return Empty(request, plan, gate, SkippedCurrentNote);
 
         // A first, short read: an empty archive or an unknown session ends here, before any model is loaded.
         using (var pre = store.BeginSearchReads())
@@ -571,6 +586,13 @@ public sealed class TranscriptSearchService
 
     private static string? CurrentRef(TranscriptSearchRequest r) =>
         CurrentWire(r) == "none" ? null : r.Current!.Ref;
+
+    // The plan's session (named or defaulted to the marker's) is the current session and the sync skipped it.
+    private static bool IsSkippedCurrent(TranscriptSearchRequest r, ScopePlan plan) =>
+        r.Current is { SkippedAutomated: true, Ref: { } currentRef }
+        && plan.Scope == "session"
+        && plan.Session is { } s
+        && string.Equals(s.Host + ":" + s.Id, currentRef, StringComparison.Ordinal);
 
     // Built from the plan's session, not the argument: a scope defaulted to the marker's session has no argument.
     private static string UnknownSession((string Host, string Id) session) => $"no archived session {session.Host}:{session.Id}";

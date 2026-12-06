@@ -98,7 +98,7 @@ public sealed class TranscriptSchemaTests
                 "index:idx_tx_forgotten_project", "index:idx_tx_forgotten_session", "index:idx_tx_session_project_kind",
                 "table:tx_chunk", "table:tx_chunk_fts", "table:tx_chunk_fts_config", "table:tx_chunk_fts_data",
                 "table:tx_chunk_fts_docsize", "table:tx_chunk_fts_idx",
-                "table:tx_forgotten", "table:tx_schema_version", "table:tx_session", "table:tx_state",
+                "table:tx_forgotten", "table:tx_schema_version", "table:tx_session", "table:tx_skipped", "table:tx_state",
                 "trigger:tx_chunk_fts_ad", "trigger:tx_chunk_fts_ai", "trigger:tx_chunk_fts_au",
                 "trigger:tx_chunk_reset_au", "trigger:tx_chunk_vec_ad", "trigger:tx_chunk_vec_au",
                 "trigger:tx_session_vec_ku",
@@ -177,6 +177,21 @@ public sealed class TranscriptSchemaTests
     }
 
     [Fact]
+    public void TxSkipped_HasTheSpecColumns()
+    {
+        using var conn = Migrated();
+
+        Assert.Equal(
+            new[]
+            {
+                new Column("host", "TEXT", true, 1), new Column("host_session_id", "TEXT", true, 2),
+                new Column("source_size", "INTEGER", true, 0), new Column("source_mtime", "INTEGER", true, 0),
+                new Column("built_under_cutoff", "TEXT", false, 0), new Column("at", "TEXT", true, 0),
+            },
+            Columns(conn, "tx_skipped"));
+    }
+
+    [Fact]
     public void ChunkSessionId_ReferencesSessionWithCascade()
     {
         using var conn = Migrated();
@@ -209,10 +224,10 @@ public sealed class TranscriptSchemaTests
     }
 
     [Fact]
-    public void Run_RecordsVersion4_AndIsIdempotent()
+    public void Run_RecordsVersion5_AndIsIdempotent()
     {
         using var conn = Migrated();
-        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(5, TranscriptMigrationRunner.CurrentVersion(conn));
         Assert.True(TranscriptMigrationRunner.IsMigrated(conn));
         var before = SchemaObjects(conn);
         var versions = Rows(conn, "SELECT version, applied_at FROM tx_schema_version");
@@ -221,7 +236,7 @@ public sealed class TranscriptSchemaTests
 
         Assert.Equal(before, SchemaObjects(conn));
         Assert.Equal(versions, Rows(conn, "SELECT version, applied_at FROM tx_schema_version"));
-        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(5, TranscriptMigrationRunner.CurrentVersion(conn));
     }
 
     [Fact]
@@ -235,7 +250,7 @@ public sealed class TranscriptSchemaTests
 
         TranscriptMigrationRunner.Run(conn);
 
-        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(5, TranscriptMigrationRunner.CurrentVersion(conn));
         Assert.Equal(1, Scalar(conn, "SELECT COUNT(*) FROM tx_session"));
         Assert.Equal(1, Scalar(conn, "SELECT COUNT(*) FROM tx_chunk"));
         Assert.Equal(1, FtsHits(conn, "upgradekeeps"));
@@ -274,7 +289,7 @@ public sealed class TranscriptSchemaTests
         Assert.Equal(18, Scalar(conn, "SELECT COUNT(*) FROM _schema_version"));
         Assert.Equal(18, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
         Assert.Equal(meta, Rows(conn, "SELECT key, value FROM _meta ORDER BY key"));
-        Assert.Equal(4, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Equal(5, TranscriptMigrationRunner.CurrentVersion(conn));
     }
 
     [Theory]

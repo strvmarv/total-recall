@@ -34,9 +34,12 @@ public sealed record SyncEmbedPlan(
 /// <see cref="CurrentKind.Marker"/> session, the key the archive stored for it, else (when the session was not excluded)
 /// the key derived from the head of its file, else null; with no marker it is the working directory's key when the host
 /// is pi and that directory lies inside a git repository (spec 2026-11-27, section 5), else null. A guessed session's own
-/// key is never reported.
+/// key is never reported. <paramref name="CurrentSkippedAutomated"/> is true when the ingest of the current session
+/// ended as <see cref="SessionIngestStatus.SkippedAutomated"/> (an automated session left out under
+/// <c>[transcripts] automated = "skip"</c>; skip-automated spec, call 7): the sync is then complete and has no note.
 /// </summary>
-public sealed record SyncResult(CurrentSession Current, bool Complete, string? Note, string? ProjectKey);
+public sealed record SyncResult(
+    CurrentSession Current, bool Complete, string? Note, string? ProjectKey, bool CurrentSkippedAutomated = false);
 
 /// <summary>
 /// Limits and test seams of <see cref="TranscriptSyncService"/>; null means the default: a 2 s ingest budget (also the
@@ -248,7 +251,8 @@ public sealed class TranscriptSyncService : ITranscriptSync
                 // The retention floor (sub-spec section 3): a file last modified before it is not ingested. The sync
                 // prunes nothing; the pruned rows the pass and the command wrote are honoured by the ingester.
                 var floor = TranscriptRetention.Floor(_time.GetUtcNow(), context.Settings.RetentionDays);
-                var ingester = new TranscriptIngester(store, adapter, new ProjectResolver(), UserHome(), floor);
+                var ingester = new TranscriptIngester(store, adapter, new ProjectResolver(), UserHome(), floor,
+                    skipAutomated: context.Settings.Automated == "skip");
                 status = ingester.IngestSession(source, linked.Token).Status;
                 note = NoteFor(status.Value);
             }
@@ -282,7 +286,8 @@ public sealed class TranscriptSyncService : ITranscriptSync
             EmbedTail(store, adapter.Host, source.HostSessionId, embed, deadline, ct);
 
         var key = status == SessionIngestStatus.Excluded ? null : KeyOf(current, adapter, store, source, archiveAbsent: false, deadline);
-        return new SyncResult(current, note is null, note, key);
+        return new SyncResult(current, note is null, note, key,
+            CurrentSkippedAutomated: status == SessionIngestStatus.SkippedAutomated);
     }
 
     /// <summary>
@@ -322,7 +327,10 @@ public sealed class TranscriptSyncService : ITranscriptSync
         }
     }
 
-    /// <summary>Section 3 step 4: Retry, Skipped and Changed are incomplete; the other statuses are complete.</summary>
+    /// <summary>
+    /// Section 3 step 4: Retry, Skipped and Changed are incomplete; the other statuses are complete (SkippedAutomated
+    /// included: the result carries <see cref="SyncResult.CurrentSkippedAutomated"/> instead of a note).
+    /// </summary>
     private static string? NoteFor(SessionIngestStatus status) => status switch
     {
         SessionIngestStatus.Skipped => NoteNoFirstLine,

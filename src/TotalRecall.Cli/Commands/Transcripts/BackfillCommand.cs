@@ -113,6 +113,8 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         var failed = false;
         // The retention floor (sub-spec section 3): a file last modified before it is not ingested (counted as excluded).
         var retentionFloor = TranscriptRetention.Floor(_time.GetUtcNow(), settings.RetentionDays);
+        // [transcripts] automated = "skip" (the default): automated sessions with no stored row are left out.
+        var skipAutomated = settings.Automated == "skip";
         foreach (var host in hosts)
         {
             // Only now: nothing of the host's directory has been touched before this point.
@@ -124,7 +126,7 @@ public sealed class BackfillCommand : TranscriptsCommandBase
                 continue;
             }
 
-            var summary = Run(store, adapter, retentionFloor, ct);
+            var summary = Run(store, adapter, retentionFloor, skipAutomated, ct);
             Print(host, summary);
             failed |= summary.Failed > 0;
             if (summary.Cancelled) // the person asked to stop: no further host, no embed step
@@ -200,8 +202,9 @@ public sealed class BackfillCommand : TranscriptsCommandBase
     }
 
     private BackfillSummary Run(
-        ITranscriptStore store, ITranscriptAdapter adapter, DateTimeOffset? retentionFloor, CancellationToken ct) =>
-        new TranscriptBackfill(store, adapter, retentionFloor: retentionFloor).Run(ct, p =>
+        ITranscriptStore store, ITranscriptAdapter adapter, DateTimeOffset? retentionFloor, bool skipAutomated,
+        CancellationToken ct) =>
+        new TranscriptBackfill(store, adapter, retentionFloor: retentionFloor, skipAutomated: skipAutomated).Run(ct, p =>
         {
             if (p.Done % ProgressEvery == 0)
                 Out.WriteLine($"  {N(p.Done)}/{N(p.Total)} sessions");
@@ -263,6 +266,12 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         Out.WriteLine($"  new {N(s.New)}, updated {N(s.Updated)}, unchanged {N(s.Unchanged)}, excluded {N(s.Excluded)}, " +
                       $"empty {N(s.Empty)}, skipped {N(s.Skipped)}, changed {N(s.Changed)}, retry {N(s.Retry)}, failed {N(s.Failed)}");
         Out.WriteLine($"  chunks: new {N(s.ChunksNew)}, changed {N(s.ChunksChanged)}, unchanged {N(s.ChunksUnchanged)}, removed {N(s.ChunksRemoved)}");
+        // Zero under automated = "keep": the ingester never skips then.
+        if (s.SkippedAutomated > 0)
+        {
+            Out.WriteLine($"  skipped {N(s.SkippedAutomated)} automated sessions (subagent and one-shot runs); " +
+                          "set [transcripts] automated = \"keep\" to archive them.");
+        }
         if (s.SkippedLines > 0)
             Out.WriteLine($"  unreadable lines: {N(s.SkippedLines)}");
         foreach (var id in s.ChangedSessions)

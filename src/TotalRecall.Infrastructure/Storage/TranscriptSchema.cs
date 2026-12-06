@@ -24,6 +24,8 @@ internal static class TranscriptMigrationRunner
         Migration3_Vectors,
         // Migration 4: the pruned flag on exclusion records (a pruned session row's `at` is its record cutoff)
         Migration4_Pruned,
+        // Migration 5: the records of automated sessions left out under [transcripts] automated = "skip"
+        Migration5_Skipped,
     };
 
     private const string VersionDdl = """
@@ -271,6 +273,25 @@ internal static class TranscriptMigrationRunner
         // A session row with pruned = 1 is not an exclusion: its `at` is the cutoff below which that session's records
         // are never ingested again. The tx_state keys reembed.target and reembed.maxid need no DDL.
         Exec(conn, tx, "ALTER TABLE tx_forgotten ADD COLUMN pruned INTEGER NOT NULL DEFAULT 0");
+    }
+
+    private static void Migration5_Skipped(
+        MsSqliteConnection conn,
+        Microsoft.Data.Sqlite.SqliteTransaction tx)
+    {
+        // One row per automated session the ingester left out: no text and no project key, only what the unchanged
+        // check needs (the file's size and mtime and the effective cutoff text the decision was made under).
+        Exec(conn, tx, """
+            CREATE TABLE IF NOT EXISTS tx_skipped (
+                host               TEXT NOT NULL,
+                host_session_id    TEXT NOT NULL,
+                source_size        INTEGER NOT NULL,
+                source_mtime       INTEGER NOT NULL,
+                built_under_cutoff TEXT,
+                at                 TEXT NOT NULL,
+                PRIMARY KEY (host, host_session_id)
+            ) WITHOUT ROWID
+            """);
     }
 
     private static void Exec(

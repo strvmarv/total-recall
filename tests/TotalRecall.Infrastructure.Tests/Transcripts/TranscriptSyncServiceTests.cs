@@ -967,6 +967,66 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     }
 
     // ------------------------------------------------------------------
+    // An automated current session (skip-automated spec, call 7)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public void Sync_LiveAutomated_UnderSkip_IsCompleteAndSkipped_NothingStored()
+    {
+        var s = Home.Place("automated-sdk", _h.Cwd, "live-sdk");
+        Marker(s);
+        var adapter = Adapter();
+        var service = Service(adapter);
+
+        var result = Sync(service);
+
+        Assert.Equal(CurrentKind.Marker, result.Current.Kind);
+        Assert.Equal(Host + ":live-sdk", result.Current.Ref);
+        Assert.True(result.Complete);
+        Assert.Null(result.Note);
+        Assert.True(result.CurrentSkippedAutomated);
+        Assert.Equal(0, Sessions());
+        Assert.Equal(1, Db.Scalar("SELECT count(*) FROM tx_skipped WHERE host_session_id = 'live-sdk'"));
+
+        // A second sync of the unchanged file says the same without ingesting it again: no records are read, and the
+        // one head read is the project lookup's, not the ingester's.
+        var heads = adapter.ReadHeadCalls;
+        var reads = adapter.ReadRecordsCalls;
+        var again = Sync(service);
+        Assert.True(again.Complete);
+        Assert.True(again.CurrentSkippedAutomated);
+        Assert.Equal(heads + 1, adapter.ReadHeadCalls);
+        Assert.Equal(reads, adapter.ReadRecordsCalls);
+    }
+
+    [Fact]
+    public void Sync_LiveAutomated_UnderKeep_IsStored_NotSkipped()
+    {
+        var s = Home.Place("automated-sdk", _h.Cwd, "live-keep");
+        Marker(s);
+        var keep = Settings() with { Automated = "keep" };
+
+        var result = Sync(Service(Adapter(), context: () => new SyncContext(Location, keep)));
+
+        Assert.True(result.Complete);
+        Assert.False(result.CurrentSkippedAutomated);
+        Assert.Equal("automated", Db.Text("SELECT kind FROM tx_session WHERE host_session_id = 'live-keep'"));
+    }
+
+    [Fact]
+    public void Sync_LiveInteractive_UnderSkip_IsNotSkipped()
+    {
+        var s = Home.Place("decision", _h.Cwd, "live-inter");
+        Marker(s);
+
+        var result = Sync(Service(Adapter()));
+
+        Assert.True(result.Complete);
+        Assert.False(result.CurrentSkippedAutomated);
+        Assert.Equal(1, Sessions());
+    }
+
+    // ------------------------------------------------------------------
     // The project key
     // ------------------------------------------------------------------
 

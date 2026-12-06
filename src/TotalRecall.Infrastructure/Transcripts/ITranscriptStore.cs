@@ -81,6 +81,25 @@ public sealed record ReprojectResult(
     bool WalTruncated, string? Warning);
 
 /// <summary>
+/// The record of an automated session left out under <c>[transcripts] automated = "skip"</c> (<c>tx_skipped</c>): the
+/// file's size and modification time (ms) and the effective cutoff text the decision was made under. No text.
+/// </summary>
+public sealed record SkippedRecord(long SourceSize, long SourceMtime, string? BuiltUnderCutoff);
+
+/// <summary>What <see cref="ITranscriptStore.RecordSkippedAutomated"/> did.</summary>
+public enum SkipWriteOutcome
+{
+    /// <summary>The record was written (inserted or updated).</summary>
+    Written,
+
+    /// <summary>The session, its project key or its cwd is excluded; nothing was written.</summary>
+    Excluded,
+
+    /// <summary>The effective cutoff changed or a session row appeared since the decision; nothing was written.</summary>
+    Stale,
+}
+
+/// <summary>
 /// The opt-in transcript archive (spec section 6). Owns its own connection. Every forget is one transaction followed by
 /// the delete hygiene of section 7; exclusion records hold identifiers and directories, never conversation text.
 /// </summary>
@@ -168,6 +187,26 @@ public interface ITranscriptStore : IDisposable
 
     /// <summary>True when a cutoff is set and <paramref name="timestamp"/> is earlier than it.</summary>
     bool IsBeforeCutoff(DateTimeOffset timestamp);
+
+    // ------------------------------------------------------------------
+    // Skipped automated sessions (tx_skipped)
+    // ------------------------------------------------------------------
+
+    /// <summary>The skipped-session record of one session, or null when it has none.</summary>
+    SkippedRecord? SkippedAutomated(string host, string hostSessionId);
+
+    /// <summary>
+    /// Writes (or updates) the skipped-session record in one immediate transaction after checking, inside it, that the
+    /// session, its project key and its cwd are not excluded (<see cref="SkipWriteOutcome.Excluded"/>), and that no
+    /// session row exists and the effective cutoff text still equals <paramref name="builtUnderCutoff"/>
+    /// (<see cref="SkipWriteOutcome.Stale"/> otherwise). <paramref name="projectKey"/> and <paramref name="cwd"/> are
+    /// used for the exclusion check only and are not stored.
+    /// </summary>
+    SkipWriteOutcome RecordSkippedAutomated(
+        string host, string hostSessionId, string? projectKey, string? cwd, long size, long mtime, string? builtUnderCutoff);
+
+    /// <summary>The number of skipped-session records (they can include files the host has since deleted).</summary>
+    int CountSkippedAutomated();
 
     // ------------------------------------------------------------------
     // The embed side (spec sections 2 and 3): queue, one-transaction vector write, lease, fingerprint, counts

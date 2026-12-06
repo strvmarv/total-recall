@@ -97,9 +97,49 @@ public sealed class EnableCommandTests : IDisposable
         Assert.Contains("your Claude Code and pi sessions", prompt);
         Assert.DoesNotContain("agent host", prompt);
         Assert.Contains(
-            "From now on each session start archives your Claude Code and pi sessions in the background. " +
+            "From now on each session start archives your interactive Claude Code and pi sessions in the background; " +
+            "automated sessions are skipped (see [transcripts] automated). " +
             "Run 'total-recall transcripts backfill' to archive the existing ones now.",
             _h.Out.ToString());
+    }
+
+    [Fact]
+    public void TheConfirmation_SaysAutomatedSessionsAreNotArchivedByDefault()
+    {
+        _h.Answer = false;
+
+        Enable();
+
+        var prompt = Assert.Single(_h.Prompts);
+        const string sentence =
+            "Automated sessions (subagent runs and one-shot runs such as \"claude -p\") are not archived by default; " +
+            "set automated = \"keep\" under [transcripts] in config.toml to archive them. ";
+        Assert.Contains(sentence, prompt);
+        // After the sentence about secrets and syncing, before the one about vectors.
+        var at = prompt.IndexOf(sentence, StringComparison.Ordinal);
+        Assert.True(prompt.IndexOf("never synced.", StringComparison.Ordinal) < at);
+        Assert.True(at < prompt.IndexOf("It turns the archived text into vectors", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void UnderKeep_TheConfirmationAndTheClosingMessage_SayAutomatedSessionsAreArchived()
+    {
+        _h.WriteConfig("[transcripts]\nautomated = \"keep\"\n");
+
+        var code = Enable();
+
+        Assert.Equal(0, code);
+        var prompt = Assert.Single(_h.Prompts);
+        Assert.Contains(
+            "Automated sessions (subagent runs and one-shot runs such as \"claude -p\") are archived too, because " +
+            "automated = \"keep\" is set under [transcripts] in config.toml. ", prompt);
+        Assert.DoesNotContain("not archived by default", prompt);
+        var output = _h.Out.ToString();
+        Assert.Contains(
+            "From now on each session start archives your Claude Code and pi sessions in the background, " +
+            "automated sessions included ([transcripts] automated = \"keep\"). " +
+            "Run 'total-recall transcripts backfill' to archive the existing ones now.", output);
+        Assert.DoesNotContain("automated sessions are skipped", output);
     }
 
     [Theory]
@@ -146,7 +186,7 @@ public sealed class EnableCommandTests : IDisposable
         var output = _h.Out.ToString();
         Assert.Contains("enabled", output);
         Assert.Contains(_h.DbPath, output);
-        Assert.Contains("From now on each session start archives your Claude Code and pi sessions in the background. Run 'total-recall transcripts backfill' to archive the existing ones now.", output);
+        Assert.Contains("From now on each session start archives your interactive Claude Code and pi sessions in the background; automated sessions are skipped (see [transcripts] automated). Run 'total-recall transcripts backfill' to archive the existing ones now.", output);
         Assert.DoesNotContain("arrives in a later release", output);
         Assert.DoesNotContain("Nothing is stored yet", output);
     }

@@ -163,4 +163,95 @@ public sealed class ConfigLoaderTranscriptsTests : IDisposable
     {
         Assert.True(ConfigLoader.LoadTranscriptsSettings(Write("[transcripts]\nallow_remote_embedding = true\n")).AllowRemoteEmbedding);
     }
+
+    [Fact]
+    public void Automated_DefaultsToSkip()
+    {
+        var s = ConfigLoader.LoadTranscriptsSettings(Write("[transcripts]\nenabled = true\n"));
+        Assert.Equal("skip", s.Automated);
+        Assert.Null(s.AutomatedInvalid);
+    }
+
+    [Fact]
+    public void Automated_NoTranscriptsTable_IsSkip()
+    {
+        var s = ConfigLoader.LoadTranscriptsSettings(Write("[tiers]\n"));
+        Assert.Equal("skip", s.Automated);
+        Assert.Null(s.AutomatedInvalid);
+        var absent = ConfigLoader.LoadTranscriptsSettings(Path.Combine(_dir, "absent.toml"));
+        Assert.Equal("skip", absent.Automated);
+        Assert.Null(absent.AutomatedInvalid);
+    }
+
+    [Theory]
+    [InlineData("keep")]
+    [InlineData("KEEP")]
+    [InlineData(" keep ")]
+    [InlineData("Keep")]
+    public void Automated_Keep_CaseAndWhitespace(string value)
+    {
+        var s = ConfigLoader.LoadTranscriptsSettings(Write($"[transcripts]\nautomated = \"{value}\"\n"));
+        Assert.Equal("keep", s.Automated);
+        Assert.Null(s.AutomatedInvalid);
+    }
+
+    [Theory]
+    [InlineData("skip")]
+    [InlineData(" SKIP ")]
+    public void Automated_Skip(string value)
+    {
+        var s = ConfigLoader.LoadTranscriptsSettings(Write($"[transcripts]\nautomated = \"{value}\"\n"));
+        Assert.Equal("skip", s.Automated);
+        Assert.Null(s.AutomatedInvalid);
+    }
+
+    [Theory]
+    [InlineData("automated = \"words\"", "words")]
+    [InlineData("automated = \"  words  \"", "words")]
+    [InlineData("automated = \"\"", "")]
+    [InlineData("automated = 3", "3")]
+    [InlineData("automated = 1.5", "1.5")]
+    [InlineData("automated = false", "false")]
+    public void Automated_Invalid_ReadsSkip_WithText(string line, string expected)
+    {
+        var s = ConfigLoader.LoadTranscriptsSettings(Write($"[transcripts]\n{line}\n"));
+        Assert.Equal("skip", s.Automated);
+        Assert.Equal(expected, s.AutomatedInvalid);
+    }
+
+    [Fact]
+    public void Automated_Bool_ReadsSkip_WithText()
+    {
+        var s = ConfigLoader.LoadTranscriptsSettings(Write("[transcripts]\nautomated = true\n"));
+        Assert.Equal("skip", s.Automated);
+        Assert.Equal("true", s.AutomatedInvalid);
+    }
+
+    [Fact]
+    public void Automated_TableOrArray_ReadsSkip_WithText()
+    {
+        var arr = ConfigLoader.LoadTranscriptsSettings(Write("[transcripts]\nautomated = [\"keep\"]\n"));
+        Assert.Equal("skip", arr.Automated);
+        Assert.Equal("an array", arr.AutomatedInvalid);
+        var tbl = ConfigLoader.LoadTranscriptsSettings(Write("[transcripts.automated]\nx = 1\n"));
+        Assert.Equal("skip", tbl.Automated);
+        Assert.Equal("a table", tbl.AutomatedInvalid);
+    }
+
+    [Fact]
+    public void Automated_InvalidText_IsCutTo40Chars()
+    {
+        var value = new string('a', 60);
+        var s = ConfigLoader.LoadTranscriptsSettings(Write($"[transcripts]\nautomated = \"{value}\"\n"));
+        Assert.Equal("skip", s.Automated);
+        Assert.Equal(new string('a', 40), s.AutomatedInvalid);
+    }
+
+    [Fact]
+    public void Automated_InvalidText_ControlCharactersBecomeSpaces()
+    {
+        var s = ConfigLoader.LoadTranscriptsSettings(Write("[transcripts]\nautomated = \"ke\\u0007ep\\tx\"\n"));
+        Assert.Equal("skip", s.Automated);
+        Assert.Equal("ke ep x", s.AutomatedInvalid);
+    }
 }
