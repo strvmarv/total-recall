@@ -121,6 +121,27 @@ public sealed class EnableCommandTests : IDisposable
         Assert.True(at < prompt.IndexOf("It turns the archived text into vectors", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void UnderKeep_TheConfirmationAndTheClosingMessage_SayAutomatedSessionsAreArchived()
+    {
+        _h.WriteConfig("[transcripts]\nautomated = \"keep\"\n");
+
+        var code = Enable();
+
+        Assert.Equal(0, code);
+        var prompt = Assert.Single(_h.Prompts);
+        Assert.Contains(
+            "Automated sessions (subagent runs and one-shot runs such as \"claude -p\") are archived too, because " +
+            "automated = \"keep\" is set under [transcripts] in config.toml. ", prompt);
+        Assert.DoesNotContain("not archived by default", prompt);
+        var output = _h.Out.ToString();
+        Assert.Contains(
+            "From now on each session start archives your Claude Code and pi sessions in the background, " +
+            "automated sessions included ([transcripts] automated = \"keep\"). " +
+            "Run 'total-recall transcripts backfill' to archive the existing ones now.", output);
+        Assert.DoesNotContain("automated sessions are skipped", output);
+    }
+
     [Theory]
     [InlineData("[storage]\nmode = \"postgres\"\nconnection_string = \"Host=h\"\n")]
     [InlineData("[storage]\nconnection_string = \"Host=h\"\n")]
