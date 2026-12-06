@@ -361,6 +361,27 @@ public sealed class GitSyncRunnerEndingTests
     }
 
     [GitFact]
+    public async Task AOneShotRun_CancelledDuringAPublicVerdict_IsCancelled_AsSyncNowAlwaysWas()
+    {
+        // sync now looked at the token before it looked at a public verdict; only the long-lived runner keeps the verdict first
+        using var now = new NowRig();
+        using var cts = new CancellationTokenSource();
+        GitHubJoined(now, () =>
+        {
+            cts.Cancel();
+            return 200;
+        });
+        using var runner = now.Runner(GitSyncRunnerLifetime.OneShot);
+
+        var result = await Run(runner, cts.Token);
+
+        Assert.True(result.Ending.IsCancelled, SyncRunner.stateName(result.Ending));
+        Assert.Equal(SyncSetup.Refusal.Cancelled, result.Stop);
+        Assert.Equal(GitSyncRunner.CancelText, result.StopText);
+        Assert.False(runner.ConnectionOpen);
+    }
+
+    [GitFact]
     public async Task APublicVerdict_FollowedByACancel_IsStillStored()
     {
         using var now = new NowRig();

@@ -523,14 +523,15 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                     _publicChecked = true; // kept at once, so a setup that stops later is retried without asking again
                 if (pub.Notice is not null)
                     setup.Report(pub.Notice);
-                // a public verdict is kept the moment the check returns (D3), before a cancel is looked at
-                if (pub.Verdict.IsPublic)
-                {
-                    return (Stop(
-                        SyncSetup.Refusal.PublicRepo,
-                        "this repository is public: memories must not be synced to a public repository. Make it private, or use another one"), null);
-                }
+                const string publicText =
+                    "this repository is public: memories must not be synced to a public repository. Make it private, or use another one";
+                // a long-lived runner keeps a public verdict the moment the check returns (D3), before a cancel is looked at;
+                // a one-shot run (sync now) keeps its old order: the token first, then the verdict
+                if (LongLived && pub.Verdict.IsPublic)
+                    return (Stop(SyncSetup.Refusal.PublicRepo, publicText), null);
                 ct.ThrowIfCancellationRequested();
+                if (pub.Verdict.IsPublic)
+                    return (Stop(SyncSetup.Refusal.PublicRepo, publicText), null);
             }
             keepConnection = true;
         }
