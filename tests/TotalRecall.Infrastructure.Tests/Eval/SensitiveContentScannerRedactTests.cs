@@ -333,6 +333,18 @@ public sealed class SensitiveContentScannerRedactTests
             Assert.Equal(expected, SensitiveContentScanner.Redact(result.Text).Text);
     }
 
+    [Theory]
+    // A sentence's full stop is not part of the secret.
+    [InlineData("password = \"abc\". Next we restart", "password = \"[redacted:secret-assignment]\". Next we restart")]
+    [InlineData("set PASSWORD='abc'.", "set PASSWORD='[redacted:secret-assignment]'.")]
+    // A '.' with more of the word after it can be the secret going on (shell joins the two).
+    [InlineData("PASSWORD='abc'.def456 next", "PASSWORD='[redacted:secret-assignment] next")]
+    public void Redact_DotAfterAQuotedValue(string input, string expected)
+    {
+        Assert.Equal(expected, SensitiveContentScanner.Redact(input).Text);
+        Assert.Equal(expected, SensitiveContentScanner.Redact(expected).Text);
+    }
+
     // What an earlier pass left behind when a joined shell word took the closing quote with it (4.9.0 writes this
     // shape too). rescan must not read it as an unclosed quote and delete the rest of the line.
     [Theory]

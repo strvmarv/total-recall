@@ -672,6 +672,8 @@ public static class SensitiveContentScanner
     /// </summary>
     private static int JoinShellWord(string text, int close)
     {
+        if (TailIsSurroundingText(text, close + 1)) return close;
+
         var quote = text[close];
         var other = quote == '"' ? '\'' : '"';
         var j = close + 1;
@@ -726,6 +728,20 @@ public static class SensitiveContentScanner
 
         if (j == close + 1) return close;
         return lastClose == j - 1 ? lastClose : j;
+    }
+
+    /// <summary>
+    /// True when what starts at <paramref name="i"/>, right after a value's closing quote, belongs to the sentence or
+    /// code around the value and not to the secret, so the value ends at the quote. A wrong "true" stores part of a
+    /// secret; a wrong "false" removes harmless text from the archive.
+    /// </summary>
+    private static bool TailIsSurroundingText(string text, int i)
+    {
+        // Only a full stop (or an ellipsis) that ends a sentence. "abc".def is one shell word, and a call such as
+        // "abc".Trim() is left to the word rule too: over-redacting it is the safer mistake.
+        var j = i;
+        while (j < text.Length && text[j] == '.') j++;
+        return j > i && (j == text.Length || char.IsWhiteSpace(text[j]));
     }
 
     // Narrow on purpose: after an escaped quote that closes a string come a blank, punctuation or an escape (\n), and
