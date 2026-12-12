@@ -40,11 +40,16 @@ It runs on the `after-the-pr` route when the pull request is open. Merged and cl
    bodies, conversation comments and the checks on the head commit, every page of each, and classify them
    with the script (below). A thread with more comments than one read returns is not guessed at: it is
    listed for the person.
-3. **Nothing to do.** No new item, no failing check and no conflict with the base: report and end with no
-   write. An integrity mismatch and unpushed commits in the worktree are mentioned.
+3. **Nothing to do.** No new item, no failing check, no conflict with the base and no integrity mismatch:
+   report and end with no write. Unpushed commits in the worktree are mentioned. A mismatch is work, so an
+   author who edits the spec or the criteria can get the change in by running again; with no one to ask it
+   is reported and nothing is written.
 4. **Before any write.** If the issue is closed, ask. Run preflight checks 1 and 5 (this route skipped
    them), then pin validation, integrity, the concurrency check and the worktree rules, as any Deliver
    start does. An integrity mismatch goes to Re-approval, which re-enters Deliver as it does elsewhere.
+   A worktree that has diverged from `origin/<branch>` (someone else pushed after a pass left commits) is
+   not blocker 6 in a pass: merge `origin/<branch>` into it, never rebase. A conflict that cannot be
+   resolved within the spec is blocker 5.
 5. **Conflict.** Only when GitHub reports the pull request as conflicting, merge `origin/<base>` into the
    branch (never rebase). A conflict that cannot be resolved within the spec is blocker 5. When GitHub has
    not computed it yet after a second read, report that and do not merge.
@@ -62,9 +67,9 @@ It runs on the `after-the-pr` route when the pull request is open. Merged and cl
 7. **Fix.** As the track does (plan: implementer subagents; small: inline, test first), with commit messages
    in the run's own words. The spec is read-only. A fix that turns out to need the spec changed becomes
    *needs the author*.
-8. **Review.** The final loop's rules, over `origin/<branch>..HEAD`, so every unpushed commit is reviewed,
-   the base merge and any commit left by an earlier stopped pass included. With nothing to push, skip to
-   step 11.
+8. **Review.** The final loop's rules, over every unpushed commit the run or an earlier stopped pass made,
+   and the conflict resolution of each merge among them. Code that only arrived from the base or from
+   `origin/<branch>` through a merge is not under review. With nothing to push, skip to step 11.
 9. **Verify.** The profile's verify commands and the web UI check, as at Finish.
 10. **Push.** Run the spec guard. Read the pull request and fetch again: if it is no longer open, or
     `origin/<branch>` moved since step 2, push nothing and report. Otherwise push once, never forced.
