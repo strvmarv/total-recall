@@ -21,3 +21,22 @@ fetch of [handoff.md](handoff.md#trust) is run, with `number` the pull request's
   or resolved; list them for the person.
 - `pendingReview`, in `outFile`: the account has an unsubmitted review on the pull request, and its comments
   are not read. Report it.
+
+## Reply and resolve
+
+Fetch the four queries again and run `followup.js items`, as in [Gather](#gather), with a new `outFile`:
+the current items. Then run `node <skill dir>/scripts/followup.js plan <jsonFile>` with
+`{itemsFile, currentFile, rulingsFile, unconfirmed, outFile}`:
+
+- `itemsFile` is the items file that was judged, `currentFile` the current one.
+- `rulingsFile` is `[{id, ruling}]`, `ruling` one of `fix`, `already-fixed`, `decline`, `answer`,
+  `needs-author`, `nothing`.
+- `unconfirmed` lists the ids whose claimed fix the review did not confirm.
+
+It answers one action per item that was new, `{id, kind, replyTo, threadId, seen, reply, resolve, why}`.
+Reply only where `reply` is true, resolve only where `resolve` is true, and only after that reply is posted.
+
+For each reply, write the text to a file in your own words and run
+`node <skill dir>/scripts/followup.js reply <jsonFile>` with `{textFile, id, seen, outFile}`, `id` and `seen`
+the action's. Post `outFile` as it is, never `textFile`. On `ok:false` from either command, post nothing for
+what it was asked.

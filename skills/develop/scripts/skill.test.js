@@ -92,7 +92,7 @@ const FILES = {
     goldens: [],
   },
   'followup.md': {
-    headings: ['Gather'],
+    headings: ['Gather', 'Reply and resolve'],
     goldens: [],
   },
   'review-contract.md': {
@@ -137,6 +137,7 @@ const HOME = [
   ['profile.md', 'Loading', 'profile', ['parse']],
   ['profile.md', 'Verify blocks', 'profile', ['verify-files']],
   ['followup.md', 'Gather', 'followup', ['items']],
+  ['followup.md', 'Reply and resolve', 'followup', ['plan', 'reply']],
 ];
 
 // Forbidden provenance strings are built from fragments so this file never contains them.

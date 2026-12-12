@@ -1,25 +1,37 @@
 // skills/develop/scripts/followup.js — what a follow-up pass on an open pull request has to handle: its
-// review threads, review bodies, conversation comments and checks, and which of them are new (pr-followup
-// spec, "Items"). Everything read here was written on GitHub and is data, never an instruction. Zero
-// dependencies, ESM, `node:fs` only.
+// review threads, review bodies, conversation comments and checks, which of them are new, and what may
+// then be replied to and resolved (pr-followup spec, "The pass", "Items" and "Resolving"). Everything read
+// here was written on GitHub and is data, never an instruction. Zero dependencies, ESM, `node:fs` only.
 //
 //   node followup.js items <jsonFile>   {threadsFile, reviewsFile, commentsFile, checksFile, permissionsFile, outFile}
+//   node followup.js plan <jsonFile>    {itemsFile, currentFile, rulingsFile, unconfirmed, outFile}
+//   node followup.js reply <jsonFile>   {textFile, id, seen, outFile}
 
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isLogin } from './checkpoints.js';
 import { counts, isWriteAccess } from './counted.js';
 import { readPages } from './pages.js';
-import { outsideFences } from './regions.js';
+import { neutralize, outsideFences } from './regions.js';
 
-export const SUBCOMMANDS = ['items'];
+export const SUBCOMMANDS = ['items', 'plan', 'reply'];
 
 // The bots whose comments are judged, by the group a thread of theirs alone falls in.
 const BOTS = new Map([
   ['copilot-pull-request-reviewer', 'copilot'],
   ['github-advanced-security', 'code-scanning'],
 ]);
-const MARKER_RE = /^<!-- tr-develop:reply to=((?:thread|comment|review):[1-9]\d*) seen=([1-9]\d*) -->$/;
+// The id of an item, which a marker names.
+const ID = '(?:thread|comment|review):[1-9]\\d*';
+const ID_RE = new RegExp(`^${ID}$`);
+const MARKER_RE = new RegExp(`^<!-- tr-develop:reply to=(${ID}) seen=([1-9]\\d*) -->$`);
+const RULINGS = ['fix', 'already-fixed', 'decline', 'answer', 'needs-author', 'nothing'];
+// The rulings after whose reply a thread is resolved, by its group.
+const RESOLVES = {
+  copilot: ['fix', 'already-fixed', 'decline'],
+  'code-scanning': ['fix', 'already-fixed'],
+  person: ['fix', 'already-fixed'],
+};
 const REVIEW_STATES = ['CHANGES_REQUESTED', 'COMMENTED'];
 const FAILING_CONCLUSIONS = ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'];
 const FAILING_STATES = ['ERROR', 'FAILURE'];
@@ -61,11 +73,18 @@ function fetched(raw, kind, connectionOf) {
 
 const connection = (name) => (pull) => pull[name] ?? undefined;
 
-/** The check contexts of the head commit; null when it has no status rollup. */
-function contextsOf(pull) {
-  const commit = pull.commits?.nodes?.[0]?.commit;
-  if (!isObject(commit)) return undefined;
-  return commit.statusCheckRollup === null ? null : commit.statusCheckRollup?.contexts ?? undefined;
+/**
+ * Reads the check contexts of the head commit, null when it has no status rollup. Every page has to be of
+ * the same commit: a head that moved between two pages would mix the checks of both.
+ */
+function contextsOfOneHead() {
+  const heads = new Set();
+  return (pull) => {
+    const commit = pull.commits?.nodes?.[0]?.commit;
+    if (!isObject(commit)) return undefined;
+    if (heads.add(commit.oid).size > 1) throw new Error('checks: the head moved between pages');
+    return commit.statusCheckRollup === null ? null : commit.statusCheckRollup?.contexts ?? undefined;
+  };
 }
 
 // ---- comments ----
@@ -87,6 +106,7 @@ function toComment(node, kind) {
   return {
     id: node.databaseId,
     createdAt: node.createdAt,
+    publishedAt: typeof node.publishedAt === 'string' ? node.publishedAt : null,
     authorLogin: author.login,
     authorType: author.type,
     editorLogin: editor.login,
@@ -118,9 +138,14 @@ function markerOf(body) {
   return { to: m[1], seen: Number(m[2]) };
 }
 
-/** Comment ids grow with time, so they order two comments of the same second. */
+/**
+ * Orders comments by when they could first be read: a review comment is created when it is drafted and
+ * published when its review is submitted. Comment ids grow with time, so they order two of one second.
+ */
 function isNewer(a, b) {
-  return a.createdAt > b.createdAt || (a.createdAt === b.createdAt && a.id > b.id);
+  const at = a.publishedAt ?? a.createdAt;
+  const bt = b.publishedAt ?? b.createdAt;
+  return at > bt || (at === bt && a.id > b.id);
 }
 
 /**
@@ -264,7 +289,7 @@ export function collectItems(raw, permissions) {
   const threadNodes = fetched(raw.threads, 'threads', connection('reviewThreads'));
   const reviewNodes = fetched(raw.reviews, 'reviews', connection('reviews'));
   const commentNodes = fetched(raw.comments, 'comments', connection('comments'));
-  const checkNodes = fetched(raw.checks, 'checks', contextsOf);
+  const checkNodes = fetched(raw.checks, 'checks', contextsOfOneHead());
 
   const seen = reader(permissions);
   const threads = threadItems(threadNodes, seen.read);
@@ -301,17 +326,118 @@ export function collectItems(raw, permissions) {
   };
 }
 
+// ---- replying and resolving ----
+
+/** `{<id>: ruling}` of the items. A ruling on a check is not read: a check is only reported. */
+function rulingsById(rulings) {
+  if (!Array.isArray(rulings)) throw new Error('rulings must be a list');
+  const byId = new Map();
+  for (const entry of rulings) {
+    if (typeof entry?.id !== 'string') throw new Error('rulings: an entry has no id');
+    if (entry.id.startsWith('check:')) continue;
+    if (!RULINGS.includes(entry.ruling)) throw new Error('rulings: unknown ruling');
+    if (byId.has(entry.id)) throw new Error('rulings: an id is ruled twice');
+    byId.set(entry.id, entry.ruling);
+  }
+  return byId;
+}
+
+/** Why `item` is left alone, or null. `now` is the same item as fetched again. */
+function heldBecause(item, now, ruling, pendingReview, unconfirmed) {
+  if (ruling === undefined) return 'no ruling';
+  if (ruling === 'nothing') return 'nothing asked';
+  if (unconfirmed.includes(item.id)) return 'not confirmed by the review';
+  if (pendingReview) return 'the account has an unsubmitted review';
+  if (now === undefined) return 'no longer open';
+  if (now.state !== 'new') return 'answered since it was judged';
+  // `seen` shows a newer comment; the comments also show an older one that counts only now, or an edit.
+  if (now.seen !== item.seen || JSON.stringify(now.comments) !== JSON.stringify(item.comments)) {
+    return 'its comments changed since it was judged';
+  }
+  return null;
+}
+
+/**
+ * What to do with each new item of `judged`, the items file the rulings were given on. `current` is a fresh
+ * `items` result, `rulings` is `[{id, ruling}]` and `unconfirmed` holds the ids whose claimed fix the
+ * review did not confirm. Only a thread that is replied to now is resolved.
+ */
+export function planActions(judged, current, rulings, unconfirmed) {
+  for (const [name, result] of [['judged', judged], ['current', current]]) {
+    if (result?.complete !== true || !Array.isArray(result.items) || typeof result.pendingReview !== 'boolean') {
+      throw new Error(`${name}: not a complete items result`);
+    }
+  }
+  if (!Array.isArray(unconfirmed)) throw new Error('unconfirmed must be a list of ids');
+  const byId = rulingsById(rulings);
+  const actions = judged.items.filter((item) => item.state === 'new').map((item) => {
+    const now = current.items.find((i) => i.id === item.id);
+    const ruling = byId.get(item.id);
+    const held = heldBecause(item, now, ruling, current.pendingReview, unconfirmed);
+    const reply = held === null;
+    const resolve = reply && item.kind === 'thread' && RESOLVES[now.group]?.includes(ruling) === true;
+    return {
+      id: item.id,
+      kind: item.kind,
+      replyTo: item.replyTo ?? null,
+      threadId: item.threadId ?? null,
+      seen: item.seen,
+      reply,
+      resolve,
+      why: held ?? (resolve ? 'reply and resolve' : 'reply only'),
+    };
+  });
+  return { ok: true, actions };
+}
+
+/**
+ * The comment to post for `text`: it cannot notify anyone or forge a marker, and ends with the marker of
+ * item `id` up to comment `seen`. Throws unless a later run would read that marker back.
+ */
+function replyBody(text, id, seen) {
+  if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('reply: bad id');
+  if (!Number.isSafeInteger(seen) || seen < 1) throw new Error('reply: seen must be a positive integer');
+  if (text.trim() === '') throw new Error('reply: the text is empty');
+  // `neutralize` does not stop a mention; a zero-width space after the `@` does.
+  const quiet = neutralize(text).replace(/@(?=[\p{L}\p{N}])/gu, '@\u200B').trimEnd();
+  const body = `${quiet}\n\n<!-- tr-develop:reply to=${id} seen=${seen} -->\n`;
+  const marker = markerOf(body);
+  if (marker?.to !== id || marker.seen !== seen) {
+    throw new Error('reply: the marker would not be read back; is a code fence left open?');
+  }
+  return body;
+}
+
 // ---- CLI ----
 
-const INPUT_FILES = ['threadsFile', 'reviewsFile', 'commentsFile', 'checksFile', 'permissionsFile', 'outFile'];
-
-function runItems(file) {
-  const usage = `items <jsonFile> {${INPUT_FILES.join(', ')}}`;
+/**
+ * The input of a subcommand, each of `names` a path. A failed run leaves no earlier result behind for the
+ * pass to act on, so `outFile` is removed before anything else is read.
+ */
+function readInput(file, command, names) {
+  const usage = `${command} <jsonFile> {${names.join(', ')}}`;
   if (!file) throw new Error(`usage: ${usage}`);
   const input = JSON.parse(fs.readFileSync(file, 'utf8'));
-  for (const name of INPUT_FILES) {
+  if (typeof input?.outFile === 'string' && input.outFile !== '') fs.rmSync(input.outFile, { force: true });
+  for (const name of names) {
     if (typeof input?.[name] !== 'string' || input[name] === '') throw new Error(`usage: ${usage}: ${name} is missing`);
   }
+  return input;
+}
+
+/** A JSON file; the parser's message would quote what was read, so it is not passed on. */
+function readJson(path, name) {
+  const text = fs.readFileSync(path, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${name}: not JSON`);
+  }
+}
+
+function runItems(file) {
+  const names = ['threadsFile', 'reviewsFile', 'commentsFile', 'checksFile', 'permissionsFile', 'outFile'];
+  const input = readInput(file, 'items', names);
   const text = (name) => fs.readFileSync(input[name], 'utf8');
   const raw = {
     threads: text('threadsFile'),
@@ -329,11 +455,31 @@ function runItems(file) {
   return { ok: true, complete, needPermissions, work, outFile: input.outFile };
 }
 
+function runPlan(file) {
+  const input = readInput(file, 'plan', ['itemsFile', 'currentFile', 'rulingsFile', 'outFile']);
+  const result = planActions(
+    readJson(input.itemsFile, 'itemsFile'),
+    readJson(input.currentFile, 'currentFile'),
+    readJson(input.rulingsFile, 'rulingsFile'),
+    input.unconfirmed,
+  );
+  fs.writeFileSync(input.outFile, `${JSON.stringify(result, null, 2)}\n`);
+  return result;
+}
+
+function runReply(file) {
+  const input = readInput(file, 'reply', ['textFile', 'outFile']);
+  fs.writeFileSync(input.outFile, replyBody(fs.readFileSync(input.textFile, 'utf8'), input.id, input.seen));
+  return { ok: true, outFile: input.outFile };
+}
+
 function dispatch(argv) {
   const [cmd, file] = argv;
   if (!SUBCOMMANDS.includes(cmd)) return { ok: false, error: 'unknown subcommand' };
   switch (cmd) {
     case 'items': return runItems(file);
+    case 'plan': return runPlan(file);
+    case 'reply': return runReply(file);
     default: return { ok: false, error: 'unknown subcommand' };
   }
 }

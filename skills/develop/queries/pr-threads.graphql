@@ -14,6 +14,7 @@ query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
             nodes {
               databaseId
               createdAt
+              publishedAt
               lastEditedAt
               isMinimized
               state

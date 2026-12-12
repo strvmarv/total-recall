@@ -2924,5 +2924,91 @@
    "mallory":{"role_name":"read","permission":"read"}
   },
   "expect":{"complete":false,"needPermissions":["carol","dave","constructor","erin"],"absent":["WAITING-TEXT"]}
+ },
+ {
+  "name":"comment-drafted-before-reply-submitted-after-reopens",
+  "threads":{
+   "data":{
+    "repository":{
+     "pullRequest":{
+      "reviewThreads":{
+       "pageInfo":{"hasNextPage":false,"endCursor":null},
+       "nodes":[
+        {
+         "id":"T_21","isResolved":false,"isOutdated":false,"path":"src/a.js","line":7,
+         "comments":{"pageInfo":{"hasNextPage":false},"nodes":[
+        {
+         "databaseId":21,
+         "createdAt":"2026-12-01T10:00:10Z",
+         "publishedAt":"2026-12-01T10:00:10Z",
+         "lastEditedAt":null,
+         "isMinimized":false,
+         "author":{"__typename":"User","login":"bob"},
+         "editor":null,
+         "body":"Fix this.",
+         "state":"SUBMITTED"
+        },
+        {
+         "databaseId":23,
+         "createdAt":"2026-12-01T10:00:13Z",
+         "publishedAt":"2026-12-01T10:00:13Z",
+         "lastEditedAt":null,
+         "isMinimized":false,
+         "author":{"__typename":"User","login":"bob"},
+         "editor":null,
+         "body":"And this.",
+         "state":"SUBMITTED"
+        },
+        {
+         "databaseId":22,
+         "createdAt":"2026-12-01T10:00:12Z",
+         "publishedAt":"2026-12-01T10:00:20Z",
+         "lastEditedAt":null,
+         "isMinimized":false,
+         "author":{"__typename":"User","login":"bob"},
+         "editor":null,
+         "body":"Drafted before the reply, submitted after it.",
+         "state":"SUBMITTED"
+        },
+        {
+         "databaseId":24,
+         "createdAt":"2026-12-01T10:00:15Z",
+         "publishedAt":"2026-12-01T10:00:15Z",
+         "lastEditedAt":null,
+         "isMinimized":false,
+         "author":{"__typename":"User","login":"alice"},
+         "editor":null,
+         "body":"Fixed.\n\n<!-- tr-develop:reply to=thread:21 seen=23 -->",
+         "state":"SUBMITTED"
+        }
+         ]}
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "reviews":{"data":{"repository":{"pullRequest":{"reviews":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}},
+  "comments":{"data":{"repository":{"pullRequest":{"comments":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}},
+  "checks":{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","statusCheckRollup":null}}]}}}}},
+  "permissions":{
+   "alice":{"role_name":"admin","permission":"admin"},
+   "bob":{"role_name":"write","permission":"write"}
+  },
+  "expect":{
+   "items":[
+    {
+     "id":"thread:21","kind":"thread","state":"new","seen":22,"group":"person","threadId":"T_21","replyTo":21,
+     "path":"src/a.js","line":7,"outdated":false,
+     "comments":[
+      {"author":"bob","body":"Fix this."},
+      {"author":"bob","body":"And this."},
+      {"author":"bob","body":"Drafted before the reply, submitted after it."}
+     ]
+    }
+   ],
+   "answeredOpen":[]
+  }
  }
 ]
