@@ -320,18 +320,23 @@ branch checked out or is rebasing it, whether that is the main checkout, and a r
 directory is gone.
 
 **Worktree rules** (Deliver's integrity and workspace steps, and Re-approval step 1). The worktree for
-a branch is the one `git worktree list --porcelain` shows for `refs/heads/<branch>`, at any path,
-including a Define worktree left on that branch. A small-track start has no branch yet and skips these
-rules.
+a branch is the `dir` that `find` prints, at any path: a Define worktree left on that branch included, and
+one in a rebase of it, which shows as detached. A small-track start has no branch yet and skips these rules.
 
-- The branch is checked out in the person's own main checkout: stop (terminal report, nothing posted)
-  and tell them to switch that checkout off the branch. It is never touched.
-- No worktree (a fresh machine): create one from `origin/<branch>`.
+- `isMain`: the person's own main checkout has the branch checked out, or is rebasing it: stop (terminal
+  report, nothing posted) and tell them to switch that checkout off the branch. It is never touched.
+- No `dir` (a fresh machine): create one from `origin/<branch>`. A `stale` path is first cleared with
+  `git worktree remove <path>`; if git refuses, stop and report it.
+- A `dir`: **take it over** before any commit, fast-forward or merge in it. Run `state` on it first; an
+  unfinished operation, an unmerged path or `ok:false` goes to rule 1 of [Saving work](blockers.md#saving-work).
+  A worktree is **taken over** when the run created it, or found no unfinished operation or unmerged path in it
+  and either found it clean or got an answer about the dirty files that lets the run go on.
 - A clean worktree that is behind is fast-forwarded.
 - A dirty worktree, the usual state after a crash in the middle of a task, is an ask and not a blocker:
-  show `git status` and offer two things: commit the changes as work in progress, or continue with the
-  untracked files left alone. It is never reset, stashed or cleaned. A person who declines, and a run
-  with no one to ask, stop with a terminal report and nothing posted.
+  show `git status` and offer two things: commit the changes as work in progress
+  ([Saving work](blockers.md#saving-work)), or continue with the untracked files left alone. It is never
+  reset, stashed or cleaned. A person who declines, and a run with no one to ask, stop with a terminal report
+  and nothing posted.
 - A dirty worktree that is also behind is committed first and then merged, never fast-forwarded over.
 - The spec at the worktree's HEAD differs from `approvedSha` (a net comparison, not a per-commit one):
   an integrity mismatch, which goes to Re-approval.

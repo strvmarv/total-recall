@@ -571,8 +571,8 @@ checkpoint a pin that fails is re-defined instead (Define), never re-pinned.
 0. Refuse and ask for a fix first if an edit left the criteria markers (on the small track also the approach
    markers) missing or duplicated, since the hash cannot be computed then. Note the pin and the progress
    checkpoint as they are now.
-1. Set up the worktree by the worktree rules (Deliver), which here only fetch, reuse or create, and
-   fast-forward: they never run the spec guard, never push and never raise blocker 6, and an unpushed or
+1. Set up the worktree by the [worktree rules](SKILL.md#worktrees), which here only fetch, take over or create,
+   and fast-forward: they never run the spec guard, never push and never raise blocker 6, and an unpushed or
    diverged worktree is shown and merged under step 4. With no progress checkpoint on the small track there is
    no branch yet, so skip this. Then show what changed, old next to new.
    - **The old body.** Fetch the issue, the `edits` and the `renames` through `ghpin.js run`, then run

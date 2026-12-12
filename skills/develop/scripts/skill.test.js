@@ -95,7 +95,7 @@ const FILES = {
     goldens: [],
   },
   'blockers.md': {
-    headings: ['Stop for these', 'Decide and continue', 'At a blocker'],
+    headings: ['Stop for these', 'Decide and continue', 'At a blocker', 'Saving work'],
     goldens: [],
   },
   'profile.md': {
@@ -725,4 +725,15 @@ test('AGENTS.md and CHANGELOG.md: the parent track is described where contributo
   assert.ok(entry !== undefined, 'the changelog has the parent entry (#103)');
   const text = entry.replace(/\s+/g, ' ');
   assert.ok(/sub-ticket/.test(text) && /need this version/.test(text), 'the parent entry has the compatibility note');
+});
+
+test('saving work carries its rulings', () => {
+  const save = section(read('blockers.md'), 'Saving work').replace(/\s+/g, ' ');
+  for (const term of ['worktree.js state', 'merge', 'abort', 'git add -A', 'resolved base merge']) {
+    assert.ok(save.includes(term), `Saving work mentions ${term}`);
+  }
+  const trees = section(read('SKILL.md'), 'Worktrees').replace(/\s+/g, ' ');
+  for (const term of ['worktree.js find', 'taken over', 'rebase']) {
+    assert.ok(trees.includes(term), `Worktrees mentions ${term}`);
+  }
 });

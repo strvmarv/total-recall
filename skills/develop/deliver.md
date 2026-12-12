@@ -18,7 +18,7 @@ Conventions for every step:
   `ghpin.js run` with `{tool, login, args, out}`. The command arguments (`issue`, `comments`, `edits`,
   `renames`, `comment-post`, `comment-body`, `comment-edit`, `pr-create`, `pr-edit`; for a parent
   also `sub-issues`, `issue-scan`, `stub-create`, `sub-issue-link`, `issue-close`) are in
-  [Trust](handoff.md#trust). Local `git` (`diff`, `status`, `worktree list`) needs no
+  [Trust](handoff.md#trust). Local `git` (`diff`, `status`, `worktree remove`) needs no
   pinning; run it with `git -C <worktree>`. Reachability of `<sha>` from `origin/<branch>` is two calls through
   `ghpin.js run` (`{tool: "git", login, args, ...}`, no shell, no `out`), made only with a `<branch>` and `<sha>` that already passed
   the pattern check of step 1 (so `<sha>` is 40 lowercase hex). First probe that the commit is in the local store (`git rev-parse --verify --quiet`), with `args`
@@ -152,8 +152,8 @@ Every track, in order. Steps 1 to 6 are the same numbers as the spec.
      on purpose after `blocker=1` grants that loop a fresh 6 rounds, and says so. The meaning of each
      position is in [Resume and routing](handoff.md#resume-and-routing).
 4. **Integrity.** First look at the worktree by the worktree rules
-   ([Worktrees](SKILL.md#worktrees)): fetch, and fast-forward an existing clean worktree, so a
-   worktree that is merely behind never reads as a changed spec. Then check
+   ([Worktrees](SKILL.md#worktrees)): fetch, take an existing worktree over and fast-forward it when
+   clean, so a worktree that is merely behind never reads as a changed spec. Then check
    ([Trust](handoff.md#trust)):
    - `regions.js body-json <issueJsonFile> <titleFile> <bodyFile>`, then `regions.js body <titleFile>
      <bodyFile>` and `regions.js ac <bodyFile>`: they equal the pin's `bodyHash` and `acHash`;
@@ -191,19 +191,19 @@ Every track, in order. Steps 1 to 6 are the same numbers as the spec.
    only, never a stop). A stop answer ends the run with nothing posted, and with no one to ask it is a
    stop (the default), nothing posted.
 5. **Workspace.**
-   - *Start, plan or parent track:* a worktree on the pin's `branch`, tracking `origin/<branch>` (Define pushed
-     it). If `origin/<branch>` is ahead of the pin's `approvedSha` (an earlier executor's commits
-     whose checkpoints no longer count), ask before going on.
+   - *Start, plan or parent track:* a worktree on the pin's `branch` by the worktree rules, tracking
+     `origin/<branch>` (Define pushed it). If `origin/<branch>` is ahead of the pin's `approvedSha` (an
+     earlier executor's commits whose checkpoints no longer count), ask before going on.
    - *Start, small track:* create the branch from `origin/<base>` in its worktree and push it at once
      (`git push origin <branch>`, pinned, never force), so `head` exists on the remote before the
      kickoff. If the name is taken (`git ls-remote --heads origin <branch>`) by a branch with commits
      of its own, suffix it (`-2`, `-3`) and record the name in the kickoff; the branch name is derived,
      so this needs no approval. A taken name whose tip is `origin/<base>` or an ancestor of it is
-     reused.
+     reused, and a worktree it already has is taken over by the worktree rules.
    - *Resume, any track:* apply the worktree rules. The remote branch must contain the latest
      counted checkpoint's `head`.
-   - If `origin/<base>` has moved, merge it in (never rebase). A conflict that cannot be resolved within
-     the spec is blocker 5.
+   - If `origin/<base>` has moved, merge it into the taken-over worktree (never rebase). A conflict that
+     cannot be resolved within the spec is blocker 5.
 6. **Kickoff.** Assign the issue to the executor (`POST repos/<owner>/<repo>/issues/<n>/assignees`
    with `-f assignees[]=<login>`; best effort), run the spec guard (spec-bearing tracks:
    `git diff --quiet <approvedSha> HEAD -- <spec>`; exit 1 restores the spec in a new commit holding
