@@ -39,8 +39,9 @@ It runs on the `after-the-pr` route when the pull request is open. Merged and cl
    would change the approved document.
 2. **Gather, read-only.** Read the pull request (state, `mergeable`, head), its review threads, review
    bodies, conversation comments and the checks on the head commit, every page of each, and classify them
-   with the script. Compare the issue body and, on the plan track, the spec on `origin/<branch>` and at the
-   worktree's `HEAD` (when there is a worktree) with the pin, read-only. A thread with more comments than one read returns is not guessed at: it is listed for
+   with the script. Compare, read-only, the issue body and, on the plan track, the spec on `origin/<branch>` with the
+   pin, and check that unpushed commits in the worktree do not change the spec
+   (`git diff --quiet origin/<branch>...HEAD -- <spec>`). A thread with more comments than one read returns is not guessed at: it is listed for
    the person.
 3. **Nothing to do.** No new item, no failing check, no conflict with the base and no integrity mismatch:
    report and end with no write. Unpushed commits in the worktree and answered threads still open are
