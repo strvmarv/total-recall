@@ -7,7 +7,8 @@
 //   <session-uuid>.jsonl                     the session's transcript
 //   <session-uuid>/subagents/**/*.jsonl      its subagents, at any depth;
 //                                            they belong to the session;
-//                                            linked folders are not entered
+//                                            linked folders below
+//                                            subagents/ are not entered
 //
 // Claude Code writes several lines for one message, each with its usage,
 // so lines are gathered by message.id (the line's uuid when there is

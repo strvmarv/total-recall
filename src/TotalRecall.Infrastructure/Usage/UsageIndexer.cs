@@ -14,6 +14,8 @@
 // for that host — the next session_start retries cleanly. Other hosts
 // continue scanning. This matches SessionLifecycle's existing "don't
 // block session init on a single importer failure" policy.
+// A run with a failed scan rolls nothing up: the retry reads the same
+// events again, and only their stored rows stop them counting twice.
 
 using System;
 using System.Collections.Generic;
@@ -69,6 +71,7 @@ public sealed class UsageIndexer
 
     public async Task RunAsync(CancellationToken ct)
     {
+        var scanFailed = false;
         foreach (var importer in _importers)
         {
             if (!importer.Detect()) continue;
@@ -89,6 +92,7 @@ public sealed class UsageIndexer
             }
             catch (Exception ex)
             {
+                scanFailed = true;
                 ExceptionLogger.LogChain(
                     _stderr,
                     $"total-recall: usage indexer: {importer.HostName} scan failed",
@@ -99,7 +103,8 @@ public sealed class UsageIndexer
 
         // Daily rollup — at most once per 24h. Watermark stored against
         // the sentinel "__rollup__" host key in usage_watermarks.
-        if (_rollup is not null)
+        // Skipped without recording it, so the next run tries again.
+        if (_rollup is not null && !scanFailed)
         {
             var lastRollup = _watermarks.GetLastRollupAt(RollupHostKey);
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

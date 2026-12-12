@@ -21,6 +21,7 @@ public sealed class UsageIndexerTests
         public bool DetectResult { get; set; } = true;
         public List<UsageEvent> Events { get; } = new();
         public bool ThrowOnScan { get; set; }
+        public bool ThrowAfterEvents { get; set; }
         public long LastSinceMs { get; private set; }
 
         public string HostName { get; }
@@ -39,6 +40,7 @@ public sealed class UsageIndexerTests
                 if (e.TimestampMs > sinceMs)
                     yield return e;
             }
+            if (ThrowAfterEvents) throw new InvalidOperationException("simulated scan failure");
             await Task.CompletedTask;
         }
     }
@@ -115,6 +117,32 @@ public sealed class UsageIndexerTests
         Assert.Equal(0L, watermarks.GetLastIndexedTs("claude-code")); // failed host NOT advanced
         Assert.Equal(100L, watermarks.GetLastIndexedTs("copilot-cli"));
         Assert.Contains("claude-code scan failed", stderr.ToString());
+    }
+
+    [Fact]
+    public async Task RunAsync_ScanFailedPartway_TheRetriedEventIsRolledUpOnce()
+    {
+        using var conn = OpenMigrated();
+        var eventLog = new UsageEventLog(conn);
+        var watermarks = new UsageWatermarkStore(conn);
+        // Older than the retention, and yielded again because the failed
+        // scan did not move the watermark.
+        var fake = new FakeImporter("copilot-cli") { ThrowAfterEvents = true };
+        fake.Events.Add(E("copilot-cli", "old", 1000));
+        var stderr = new StringWriter();
+        var indexer = new UsageIndexer(
+            [fake], eventLog, watermarks, stderr, rollup: new UsageDailyRollup(conn));
+
+        await indexer.RunAsync(CancellationToken.None);
+        Assert.Contains("copilot-cli scan failed", stderr.ToString());
+
+        fake.ThrowAfterEvents = false;
+        // A day later: the rollup is due, whatever the first run recorded.
+        watermarks.SetLastRollupAt("__rollup__", 0);
+        await indexer.RunAsync(CancellationToken.None);
+
+        Assert.Equal(["1|10|5"], Query(conn, "SELECT turn_count, input_tokens, output_tokens FROM usage_daily"));
+        Assert.Equal(0, eventLog.CountForHost("copilot-cli"));
     }
 
     [Fact]
