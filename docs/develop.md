@@ -3,9 +3,9 @@
 The plugin ships a `develop` skill (`/develop`) that takes a change from an idea to an open pull request, with a GitHub issue as the ticket.
 
 - **Define** is interactive: you and the model brainstorm, agree a spec (or a short approach), have it reviewed, and publish a GitHub issue that meets the ticket standard. A `defined` comment pins the issue body the run will build.
-- **Deliver** is hands-off: from that issue it writes a plan, builds with review at every step, verifies, and opens a PR that closes the issue. It then stops. It never merges, rebases or force-pushes, and it works in its own git worktree, so your checkout is untouched.
+- **Deliver** is hands-off: from that issue it writes a plan (for a larger change), builds with review at every step, verifies, and opens a PR that closes the issue. It then stops. It never merges, rebases or force-pushes, and it works in its own git worktree, so your checkout is untouched.
 
-`/develop 123` (or an issue URL) delivers an existing issue, `/develop <description>` starts a Define, and `/develop initialize` writes the repository profile with you. On Claude Code the command may be namespaced by the plugin name (for example `/total-recall:develop`); this is unverified.
+`/develop 123` (or an issue URL) delivers an existing issue, `/develop <description>` starts a Define, and `/develop initialize` writes the repository profile with you and runs its verify commands before it opens a pull request for it. On Claude Code the command may be namespaced by the plugin name (for example `/total-recall:develop`); this is unverified.
 
 A fork is refused (`origin` must not be a fork), and a host with no way to ask you a question cannot run Define.
 
@@ -36,9 +36,21 @@ $e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; tr
 
 - the skill's own scripts: `node <skill dir>/scripts/ghpin.js scratch`, `node <skill dir>/scripts/ghpin.js run *`, and the other CLIs in that directory (`node <skill dir>/scripts/*.js *`), where `<skill dir>` is the directory that holds the skill's `SKILL.md` (`ghpin.js run` spawns `gh` or `git` with no shell and applies the pin itself);
 - the pinned `gh` and `git` forms shown above, as written;
-- the local `git` calls a run makes: `remote get-url origin`, `status`, `diff`, `add`, `commit`, `worktree` (`add`, `list`, `remove`), `branch -d`, `rev-parse`, `check-ref-format`, `show`, `ls-tree`, `merge-base --is-ancestor` and the reachability probe `rev-parse --verify --quiet` (the last four are run through `ghpin.js run`);
+- the local `git` calls a run makes (many as `git -C <dir> ...`, which a pattern that starts at the subcommand does not match): `remote get-url origin`, `status`, `diff`, `add`, `commit`, `merge` (the base branch, a fast-forward, and `merge --abort` for a merge the run started), `worktree` (`add`, `remove`), `branch -d`, `rev-parse`, `check-ref-format`, `show`, `ls-tree`, `merge-base --is-ancestor` and the reachability probe `rev-parse --verify --quiet` (the last four are run through `ghpin.js run`);
 - the network `git` calls, `fetch`, `push` and `ls-remote`, which go through `ghpin.js run` or the pinned `git` form above;
-- the `sh verify` commands of the repository profile.
+- the `git add` calls that save work (`git --literal-pathspecs -C <worktree> add -u -- <files>` and `add -- <files>`), which go through `ghpin.js run`;
+- the `sh verify` commands of the repository profile (run as `sh -e <file>`);
+- for a change that alters a web page, the command that starts the app and the host's browser tool (the web UI check below).
+
+## Saving work and pausing
+
+**Pause.** You can ask a Deliver run to stop. It also pauses when the host has told it of a usage or context limit that will end or block the session (a warning that compaction handles is not one). It first waits for, or stops, the agents it dispatched. A run that is under way (it has passed the check for another active run and taken its worktree over) then saves its work and records the stop as at a blocker: a `blocked` checkpoint with `blocker=pause` that says where it stopped, the next step, how to resume and any open blocker or major finding. Before that point it only reports and stops. `/develop <n>` resumes; a review loop that was in progress starts again, with no extra rounds. Define has no pause.
+
+**What is saved.** At a blocker or a pause the run commits the modified and deleted tracked files and the untracked files it knows it created, then pushes. It never uses `git add -A` or `git add .`, and it never resets, stashes or cleans; other untracked files stay where they are and are listed in the report. Some stops save less: a stop on a changed spec or changed pinned text pushes nothing, a stop inside a re-approval saves none of the re-approval's work, and nothing is saved from a worktree the run has not taken over.
+
+**A dirty or unfinished worktree.** Before it commits or merges in an existing worktree, the run reads its state. With changes left there (usual after a crash) it asks whether to commit them or to go on with untracked files left alone; if you decline, or there is no one to ask, it stops. Nothing is committed while a merge, rebase, cherry-pick or similar is unfinished, or a path is unmerged: a merge this session started is aborted, a merge it found is yours to abort or leave, and anything else is reported and left. If your own main checkout holds the branch, the run stops and asks you to switch it off the branch.
+
+**Web UI check.** On the plan and small tracks, when the change alters what a web page renders, the run views the affected screens in a browser before the final review, if it can start the app without touching existing data outside the worktree. What was viewed, and what was not and why, goes in the PR body; not viewing is not a blocker.
 
 ## Larger work: parent tickets and sub-tickets
 

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **A `/develop` Deliver run can be paused.** When you ask it to stop, or the host has told it of a usage or context limit that will end or block the session, it stops the agents it dispatched and, once under way, saves its work and posts a `blocked` checkpoint with `blocker=pause` that says where it stopped and how to resume. Before that point it only reports and stops. See `docs/develop.md#saving-work-and-pausing`.
+- **A worktree state script for `/develop`.** `skills/develop/scripts/worktree.js` (read-only) reports a worktree's unfinished git operation, unmerged, changed and untracked files, and which worktree holds a branch.
+- **A web UI check in `/develop`.** On the plan and small tracks, a change that alters what a web page renders is viewed in a browser before the final review, when the app can be started without touching existing data outside the worktree; the PR body says what was and was not viewed.
+- **`/develop initialize` tries the verify commands** before it opens the profile's pull request; after a failure it asks whether to change the profile, open the pull request anyway or stop.
+- Behaviour evals for the skill under `evals/`, a development check for this repository run by hand with `claude plugin eval`.
+
+### Changed
+
+- **One rule for saving work in `/develop`.** A run commits only the tracked changes, the untracked files it created and any you name, never with `git add -A` or `git add .`; it commits nothing while a merge or other operation is unfinished or a path is unmerged, and nothing from a worktree it has not taken over. A worktree in a rebase of the branch now counts as holding it.
+- **Reviews in `/develop`.** Task reviews reply in the same verdict-and-findings format as the other reviews; the final review also checks every way out of the procedures a change adds or edits; and blocker or major findings of a `counterexample-reviewer` that dropped out must still be confirmed closed before sign-off.
+- The script test cases moved out of `handoff.md` and `profile.md` into `skills/develop/scripts/fixtures/`, so a run reads much less text.
+
 ## 4.9.0 - 2026-12-12
 
 The transcript archive, marked internal in the entries below while it was being built, is announced with this release. It stays off until you turn it on. Git sync stays experimental.
