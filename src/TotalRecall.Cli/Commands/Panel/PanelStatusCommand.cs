@@ -1,0 +1,83 @@
+// src/TotalRecall.Cli/Commands/Panel/PanelStatusCommand.cs
+//
+// `total-recall panel status [--json] [--project-dir <dir>]`: the read-only
+// values the Claude Code panel draws. Exits 0 whatever could be read; a value
+// that could not be read is null (plain output: "unavailable").
+
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using TotalRecall.Infrastructure.Config;
+using TotalRecall.Infrastructure.Panel;
+
+namespace TotalRecall.Cli.Commands.Panel;
+
+public sealed class PanelStatusCommand : ICliCommand
+{
+    private const string Usage = "Usage: total-recall panel status [--json] [--project-dir <dir>]";
+
+    private readonly Func<Core.Config.TotalRecallConfig> _loadConfig;
+    private readonly Func<string> _dbPath;
+    private readonly TextWriter? _out;
+    private readonly TextWriter? _err;
+
+    public PanelStatusCommand()
+    {
+        _loadConfig = static () => new ConfigLoader().LoadEffectiveConfig();
+        _dbPath = ConfigLoader.GetDbPath; // not called here: a bad path must not fail the registry
+    }
+
+    public PanelStatusCommand(
+        Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, TextWriter output, TextWriter error)
+    {
+        _loadConfig = loadConfig ?? throw new ArgumentNullException(nameof(loadConfig));
+        _dbPath = dbPath ?? throw new ArgumentNullException(nameof(dbPath));
+        _out = output ?? throw new ArgumentNullException(nameof(output));
+        _err = error ?? throw new ArgumentNullException(nameof(error));
+    }
+
+    public string Name => "status";
+    public string? Group => "panel";
+    public string Description => "Print the values the Claude Code panel shows (read-only)";
+
+    // user documentation arrives with the panel's last part
+    public bool Hidden => true;
+
+    public Task<int> RunAsync(string[] args) => Task.FromResult(Execute(args));
+
+    private int Execute(string[] args)
+    {
+        var json = false;
+        var projectDir = "."; // the working directory; the resolver fails soft if it is gone
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--json")
+            {
+                json = true;
+            }
+            else if (args[i] == "--project-dir" && i + 1 < args.Length)
+            {
+                projectDir = args[++i];
+            }
+            else
+            {
+                (_err ?? Console.Error).WriteLine(Usage);
+                return 2;
+            }
+        }
+
+        var status = PanelStatusReader.Read(_loadConfig, _dbPath, projectDir);
+        var output = _out ?? Console.Out;
+        if (json)
+        {
+            output.WriteLine(PanelStatusReader.ToJson(status));
+            return 0;
+        }
+
+        output.WriteLine($"storage: {status.Storage ?? "unavailable"}");
+        output.WriteLine(status.Pins is { } pins
+            ? $"pins: {pins.Count} (~{pins.Tokens} tokens each injection)"
+            : "pins: unavailable");
+        return 0;
+    }
+}
