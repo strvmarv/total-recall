@@ -1,0 +1,18 @@
+// What the panel mod (hooks/panel/register.tsx) keeps in `$.state`.
+
+export type PanelCounts = { searches: number; stored: number }
+
+/** The last answer from the engine, and when it came (milliseconds). */
+export type PanelEngine = {
+  state: 'ready' | 'missing' | 'failed'
+  status: { storage: string | null; pins: { count: number; tokens: number } | null } | null
+  at: number
+}
+
+export type PanelChoice = 'sidebar' | 'line' | 'off'
+
+declare module 'claude-code' {
+  interface PluginState {
+    'total-recall': { counts: PanelCounts; engine: PanelEngine | null; choice: PanelChoice | null }
+  }
+}
