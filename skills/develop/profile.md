@@ -126,7 +126,16 @@ from `origin`'s default branch, with every GitHub call pinned to the chosen acco
    questions in the scope: are the commands what the repository's own CI runs, and does any command
    write outside the worktree. Triage and re-run until a `GO`, within the 6-round cap. If the loop reaches the cap without sign-off,
    the run stops with a terminal report: there is no issue to post a `blocked` checkpoint to.
-5. **Commit and PR.** Commit the file on the branch `develop-profile/<date>` (`<date>` is the day as
+5. **Trial run.** Run the verify commands of the worktree's `.github/develop.md` from that worktree, as
+   [Finish](deliver.md#finish-and-close-out) step 2 runs them (`profile.js verify-files`, then `sh -e <file>`
+   for each, up to the first failure). This is the one exception to [Loading](#loading): the profile run
+   here is the one just reviewed, not the default branch's. A failure here is not blocker 5: name the failing
+   block and ask the person to choose one:
+   - change the profile: back to step 3, so it is reviewed again (the 6-round cap counts on) and run again;
+   - open the pull request anyway: step 6, and its body names the failing block and the blocks not run;
+   - stop, also the choice when there is no one to ask: a terminal report with the worktree's path, and
+     nothing is committed or pushed.
+6. **Commit and PR.** Commit only that file on the branch `develop-profile/<date>` (`<date>` is the day as
    `YYYY-MM-DD`; if that branch exists locally or on origin, suffix it and say so) with a message that
    follows the repository's own conventions. The commit message, the PR title and the PR body carry no
    AI attribution unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one. Push it and open a PR against the default branch, with the title and body written

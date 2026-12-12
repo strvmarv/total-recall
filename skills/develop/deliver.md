@@ -248,7 +248,8 @@ floor, not the exact position ([Resume and routing](handoff.md#resume-and-routin
 5. About every 5 tasks: spec guard, push, post a `tasks` checkpoint (`tasksDone`, `deferred`, a
    refreshed `planSha`, whose first `tasksDone` headings are unchanged; a plan edit is pushed before the
    checkpoint), then the memory snapshot.
-6. **Final loop**, at most 6 rounds, over `git diff origin/<base>...HEAD`, with fixes dispatched to an
+6. **Final loop.** First the [Web UI check](#web-ui-check). Then at most 6 rounds, over
+   `git diff origin/<base>...HEAD`, with fixes dispatched to an
    implementer (the paired review at 600 changed lines is in `review-contract.md`). Copy the deferred
    findings to the checkpoint first (O7). Then spec guard, push, and post `final-approved` with
    `rounds.final`.
@@ -265,7 +266,8 @@ There is no spec, so the spec guard does not apply.
 2. Implement inline, in the main session, with `superpowers:test-driven-development`: one failing
    test, the code that passes it, refactor, next cycle. No subagent per task. Push after each cycle,
    and every 3 cycles post a `tasks` checkpoint with `cyclesDone`, then the memory snapshot.
-3. **Final loop**, at most 6 rounds, over `git diff origin/<base>...HEAD`, with fixes made inline
+3. **Final loop.** First the [Web UI check](#web-ui-check). Then at most 6 rounds, over
+   `git diff origin/<base>...HEAD`, with fixes made inline
    (`review-contract.md`). Push, and post `final-approved` with `rounds.final`.
 
 A resume at `cycle:<n>` enters at step 2 (first checking whether that cycle's behaviour is already on
@@ -295,6 +297,24 @@ that PR. A start (`start`) and a resume (`finish`) both begin at step 1.
    until the PR merges. Never merge. Then clean up the scratch directory
    ([Preflight](SKILL.md#preflight)).
 
+## Web UI check
+
+Plan and small tracks, before the final loop, when `git diff origin/<base>...HEAD` changes what a web page
+renders: view the affected screens in a browser, so a fix made from what is seen is reviewed.
+
+- Start the app only when it can run without touching data outside the worktree, for example with a
+  temporary data directory under `<dir>`. Screenshots go in `<dir>` too. Stop what was started before
+  leaving this step, however it is left.
+- A defect seen is fixed as a final-loop fix is (plan track: an implementer; small track: inline) and
+  committed before the loop starts.
+- Record `UI viewed: <screens>`, and for what was not seen `UI not viewed: <screens>: <why>` (no browser
+  tool, the app would not start, or it could not run safely). Not viewing is never a blocker, and an app
+  that cannot run safely is not blocker 4: do not start it.
+- These lines go in the `final-approved` summary and the PR body. For such a change, a run that reaches
+  Finish without having done this step (a resume) does not view the app then: it copies the lines from the
+  newest `final-approved` comment in `select`'s `counted`, or, with none there, writes
+  `UI not viewed: no record of the check`.
+
 ## Finish and close-out
 
 The plan and small tracks; the parent track has its own steps ([Parent track](#parent-track)).
@@ -317,8 +337,9 @@ The plan and small tracks; the parent track has its own steps ([Parent track](#p
    - **Title:** the issue's title as pinned by `bodyHash` (the snapshot's title file).
    - **Body:** `Closes #<n>`, for a sub-ticket (the pin carries `parent`) a line `Part of #<parent>`
      straight after it, a summary, the acceptance criteria with their results, the spec link at
-     `approvedSha` (plan track; `https://github.com/<owner>/<repo>/blob/<approvedSha>/<spec>`) and the
-     deferred findings.
+     `approvedSha` (plan track; `https://github.com/<owner>/<repo>/blob/<approvedSha>/<spec>`), the
+     deferred findings and, when the change alters what a page renders, the
+     [Web UI check](#web-ui-check) lines.
    - **Original issue.** A `Tracks #<original>` line in the body ([Define](define.md#draft-the-ticket))
      names an earlier issue; the target is only ever a number in this repository. The body says
      `Refs #<original>` by default, and `Closes #<original>` only when **all** of these hold, so the PR

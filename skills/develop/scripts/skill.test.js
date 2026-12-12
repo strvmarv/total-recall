@@ -82,6 +82,7 @@ const FILES = {
       'Plan track',
       'Small track',
       'Parent track',
+      'Web UI check',
       'Finish and close-out',
       'Merged close-out',
       'Ensure-stubs',
@@ -754,5 +755,23 @@ test('review rules carry their rulings', () => {
   const final = section(text, 'The final loop').replace(/\s+/g, ' ');
   for (const term of ['not itself confirmed closed', 'every way out', 'another actor', 'excuses no finding']) {
     assert.ok(final.includes(term), `The final loop mentions ${term}`);
+  }
+});
+
+test('the web UI check carries its rulings', () => {
+  const deliver = read('deliver.md');
+  const check = section(deliver, 'Web UI check').replace(/\s+/g, ' ');
+  for (const term of ['not viewed', 'temporary data directory', 'final-approved', 'never a blocker']) {
+    assert.ok(check.includes(term), `Web UI check mentions ${term}`);
+  }
+  for (const name of ['Plan track', 'Small track', 'Finish and close-out']) {
+    assert.ok(section(deliver, name).includes('(#web-ui-check)'), `${name} links the Web UI check`);
+  }
+});
+
+test('Initialize carries the trial run rulings', () => {
+  const init = section(read('profile.md'), 'Initialize').replace(/\s+/g, ' ');
+  for (const term of ['verify-files', 'change the profile', 'open the pull request anyway', 'no one to ask']) {
+    assert.ok(init.includes(term), `Initialize mentions ${term}`);
   }
 });
