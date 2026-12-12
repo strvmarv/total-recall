@@ -1,21 +1,32 @@
 // src/TotalRecall.Infrastructure/Usage/ClaudeCodeUsageImporter.cs
 //
-// Parses Claude Code transcript files (~/.claude/projects/<encoded-cwd>/
-// <session-uuid>.jsonl) into host-neutral UsageEvent records. Only
-// records with a message.usage object are emitted — those are the
-// "assistant turns" that count for token accounting. Malformed JSON
-// lines are skipped silently to match Claude Code's own resilience
-// policy (partial writes during a crash).
+// Parses Claude Code transcript files into host-neutral UsageEvent
+// records, one per assistant message. Files read, per project folder
+// (~/.claude/projects/<encoded-cwd>/):
+//
+//   <session-uuid>.jsonl                     the session's transcript
+//   <session-uuid>/subagents/**/*.jsonl      its subagents, at any depth;
+//                                            they belong to the session
+//
+// Claude Code writes several lines for one message, each with its usage,
+// so lines are gathered by message.id (the line's uuid when there is
+// none) and each token field is the largest value any of them carries.
+// Only records with a message.usage object count. Malformed JSON lines
+// are skipped silently to match Claude Code's own resilience policy
+// (partial writes during a crash).
+//
+// The watermark selects files by modification time, not lines.
 //
 // Fidelity: Claude Code provides the full Anthropic usage object so
-// every token field on UsageEvent is populated. ProjectRepo/Branch/Commit
-// are left null — Claude Code only gives us the cwd via the encoded
-// directory name.
+// every token field on UsageEvent is populated. ProjectRepo/Commit are
+// left null. ProjectPath and ProjectBranch come from the records' own
+// cwd/gitBranch, with the encoded folder name as the path's fallback.
 
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
@@ -23,17 +34,19 @@ using System.Threading.Tasks;
 
 namespace TotalRecall.Infrastructure.Usage;
 
-public sealed class ClaudeCodeUsageImporter : IUsageImporter
+public sealed class ClaudeCodeUsageImporter : IMessageUsageImporter
 {
     private const string HostConst = "claude-code";
 
     private readonly string _projectsDir;
+    private readonly Func<long> _nowMs;
 
-    public ClaudeCodeUsageImporter(string? projectsDir = null)
+    public ClaudeCodeUsageImporter(string? projectsDir = null, Func<long>? nowMs = null)
     {
         _projectsDir = projectsDir ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             ".claude", "projects");
+        _nowMs = nowMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
     public string HostName => HostConst;
@@ -44,45 +57,118 @@ public sealed class ClaudeCodeUsageImporter : IUsageImporter
         long sinceMs,
         [EnumeratorCancellation] CancellationToken ct)
     {
-        if (!Detect()) yield break;
+        var scan = await ScanMessagesAsync(sinceMs, ct).ConfigureAwait(false);
+        foreach (var message in scan.Messages)
+            yield return message.Event;
+    }
 
-        foreach (var projectDir in Directory.EnumerateDirectories(_projectsDir))
+    public async Task<UsageScan> ScanMessagesAsync(long sinceMs, CancellationToken ct)
+    {
+        if (!Detect()) return new UsageScan([], sinceMs, []);
+
+        // Read the clock before listing, so a file written during the scan
+        // is opened again next time.
+        var scanStartMs = _nowMs();
+
+        var unlistable = new List<string>();
+        var files = ListTranscripts(unlistable, ct);
+        files.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
+
+        var unreadable = new List<string>(unlistable);
+        var nextWatermarkMs = scanStartMs;
+        var messages = new OrderedMessages();
+
+        foreach (var file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            long? mtimeMs = null;
+            try
+            {
+                mtimeMs = new DateTimeOffset(
+                    File.GetLastWriteTimeUtc(file.Path), TimeSpan.Zero).ToUnixTimeMilliseconds();
+                if (mtimeMs < sinceMs) continue;
+
+                await ReadTranscriptAsync(file, messages, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                unreadable.Add(file.Path);
+                nextWatermarkMs = Math.Min(nextWatermarkMs, mtimeMs ?? sinceMs);
+            }
+        }
+
+        // Nobody saw the files under an unlistable folder, so their
+        // modification times are unknown.
+        if (unlistable.Count > 0) nextWatermarkMs = sinceMs;
+
+        return new UsageScan(messages.ToList(), nextWatermarkMs, unreadable);
+    }
+
+    private readonly record struct Transcript(string Path, string SessionId, string FallbackCwd);
+
+    private List<Transcript> ListTranscripts(List<string> unlistable, CancellationToken ct)
+    {
+        var files = new List<Transcript>();
+
+        // A failure to list the root propagates: nothing can be scanned.
+        foreach (var projectDir in Directory.GetDirectories(_projectsDir))
         {
             ct.ThrowIfCancellationRequested();
             var cwd = DecodeProjectDirName(Path.GetFileName(projectDir));
 
-            foreach (var jsonlPath in Directory.EnumerateFiles(projectDir, "*.jsonl"))
-            {
-                // Skip files whose mtime is strictly older than the watermark.
-                // This saves opening files that can't possibly have new events.
-                var mtimeMs = new DateTimeOffset(
-                    File.GetLastWriteTimeUtc(jsonlPath), TimeSpan.Zero).ToUnixTimeMilliseconds();
-                if (mtimeMs < sinceMs) continue;
+            foreach (var path in ListOrReport(projectDir, d => Directory.GetFiles(d, "*.jsonl"), unlistable))
+                files.Add(new Transcript(path, Path.GetFileNameWithoutExtension(path), cwd));
 
-                await foreach (var evt in ParseTranscriptAsync(jsonlPath, cwd, sinceMs, ct))
-                    yield return evt;
+            foreach (var sessionDir in ListOrReport(projectDir, Directory.GetDirectories, unlistable))
+            {
+                var sessionId = Path.GetFileName(sessionDir);
+                var pending = new Stack<string>(
+                    ListOrReport(sessionDir, d => Directory.GetDirectories(d, "subagents"), unlistable));
+                while (pending.TryPop(out var dir))
+                {
+                    foreach (var path in ListOrReport(dir, d => Directory.GetFiles(d, "*.jsonl"), unlistable))
+                        files.Add(new Transcript(path, sessionId, cwd));
+                    foreach (var child in ListOrReport(dir, Directory.GetDirectories, unlistable))
+                        pending.Push(child);
+                }
             }
+        }
+
+        return files;
+    }
+
+    private static string[] ListOrReport(
+        string dir, Func<string, string[]> list, List<string> unlistable)
+    {
+        try
+        {
+            return list(dir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // One folder is listed for both files and folders; report it once.
+            if (!unlistable.Contains(dir)) unlistable.Add(dir);
+            return [];
         }
     }
 
-    private static async IAsyncEnumerable<UsageEvent> ParseTranscriptAsync(
-        string jsonlPath,
-        string cwd,
-        long sinceMs,
-        [EnumeratorCancellation] CancellationToken ct)
+    private static async Task ReadTranscriptAsync(
+        Transcript file,
+        OrderedMessages messages,
+        CancellationToken ct)
     {
-        var sessionId = Path.GetFileNameWithoutExtension(jsonlPath);
         int turnIndex = 0;
 
         // Authoritative project context comes from top-level cwd/gitBranch
         // fields carried on most record types in the transcript. The
-        // constructor-supplied decoded directory name is only a fallback
-        // for transcripts that somehow surface no cwd before the first
-        // assistant turn.
-        string lastKnownCwd = cwd;
+        // decoded directory name is only a fallback for transcripts that
+        // surface no cwd before the first assistant turn.
+        string lastKnownCwd = file.FallbackCwd;
         string? lastKnownGitBranch = null;
 
-        await using var stream = File.OpenRead(jsonlPath);
+        // Claude Code may be appending to the file while it is read.
+        await using var stream = new FileStream(
+            file.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var reader = new StreamReader(stream);
 
         string? line;
@@ -97,10 +183,10 @@ public sealed class ClaudeCodeUsageImporter : IUsageImporter
             using (doc)
             {
                 var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) continue;
 
                 // Update running project context from every record that
-                // carries it, regardless of whether this record will emit
-                // a UsageEvent.
+                // carries it, regardless of whether this record counts.
                 var recCwd = GetStringOrNull(root, "cwd");
                 if (!string.IsNullOrEmpty(recCwd)) lastKnownCwd = recCwd!;
                 var recBranch = GetStringOrNull(root, "gitBranch");
@@ -117,19 +203,19 @@ public sealed class ClaudeCodeUsageImporter : IUsageImporter
                 var model = GetStringOrNull(msg, "model");
                 if (model == "<synthetic>") continue;
 
-                var tsMs = ParseTimestampMs(root);
-                if (tsMs <= sinceMs) continue;
+                if (ParseTimestampMs(root) is not { } tsMs) continue;
 
-                var hostEventId = root.TryGetProperty("uuid", out var u) && u.ValueKind == JsonValueKind.String
-                    ? u.GetString() ?? Guid.NewGuid().ToString()
-                    : Guid.NewGuid().ToString();
+                var lineId = GetStringOrNull(root, "uuid");
+                var key = GetStringOrNull(msg, "id");
+                if (string.IsNullOrEmpty(key)) key = lineId;
+                if (string.IsNullOrEmpty(key)) continue;
 
-                yield return new UsageEvent(
+                var read = new UsageEvent(
                     Host: HostConst,
-                    HostEventId: hostEventId,
-                    SessionId: sessionId,
+                    HostEventId: key,
+                    SessionId: file.SessionId,
                     TimestampMs: tsMs,
-                    TurnIndex: turnIndex++,
+                    TurnIndex: turnIndex,
                     Model: model,
                     ProjectPath: lastKnownCwd,
                     ProjectRepo: null,
@@ -144,8 +230,53 @@ public sealed class ClaudeCodeUsageImporter : IUsageImporter
                     ServiceTier: GetStringOrNull(usage, "service_tier"),
                     ServerToolUseJson: GetRawJsonOrNull(usage, "server_tool_use"),
                     HostRequestId: null);
+
+                if (messages.Add(read, lineId)) turnIndex++;
             }
         }
+    }
+
+    /// <summary>Lines gathered by message key, in the order first seen.</summary>
+    private sealed class OrderedMessages
+    {
+        private readonly Dictionary<string, int> _indexByKey = new(StringComparer.Ordinal);
+        private readonly List<(UsageEvent Event, List<string> LineIds)> _messages = [];
+
+        /// <summary>True when the line starts a message not seen before.</summary>
+        public bool Add(UsageEvent line, string? lineId)
+        {
+            var isNew = !_indexByKey.TryGetValue(line.HostEventId, out var index);
+            if (isNew)
+            {
+                index = _messages.Count;
+                _indexByKey.Add(line.HostEventId, index);
+                _messages.Add((line, []));
+            }
+
+            var (first, lineIds) = _messages[index];
+            if (!isNew)
+            {
+                _messages[index] = (first with
+                {
+                    InputTokens = Larger(first.InputTokens, line.InputTokens),
+                    CacheCreation5m = Larger(first.CacheCreation5m, line.CacheCreation5m),
+                    CacheCreation1h = Larger(first.CacheCreation1h, line.CacheCreation1h),
+                    CacheRead = Larger(first.CacheRead, line.CacheRead),
+                    OutputTokens = Larger(first.OutputTokens, line.OutputTokens),
+                    ServiceTier = first.ServiceTier ?? line.ServiceTier,
+                    ServerToolUseJson = first.ServerToolUseJson ?? line.ServerToolUseJson,
+                }, lineIds);
+            }
+
+            if (!string.IsNullOrEmpty(lineId) && !lineIds.Contains(lineId)) lineIds.Add(lineId);
+            return isNew;
+        }
+
+        public List<UsageMessage> ToList() =>
+            _messages.Select(m => new UsageMessage(m.Event, m.LineIds)).ToList();
+
+        private static int? Larger(int? a, int? b) =>
+            a is null ? b : b is null ? a : Math.Max(a.Value, b.Value);
     }
 
     // --- helpers ---------------------------------------------------------
@@ -176,7 +307,7 @@ public sealed class ClaudeCodeUsageImporter : IUsageImporter
         return step3;
     }
 
-    private static long ParseTimestampMs(JsonElement root)
+    private static long? ParseTimestampMs(JsonElement root)
     {
         if (root.TryGetProperty("timestamp", out var t) && t.ValueKind == JsonValueKind.String)
         {
@@ -188,7 +319,7 @@ public sealed class ClaudeCodeUsageImporter : IUsageImporter
                 return dto.ToUnixTimeMilliseconds();
             }
         }
-        return 0;
+        return null;
     }
 
     private static int? GetIntOrNull(JsonElement obj, string key)
