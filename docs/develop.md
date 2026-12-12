@@ -39,7 +39,7 @@ $e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; tr
 - the pinned `gh` and `git` forms shown above, as written;
 - the local `git` calls a run makes (many as `git -C <dir> ...`, which a pattern that starts at the subcommand does not match): `remote get-url origin`, `status`, `diff`, `log`, `add`, `commit`, `merge` (the base branch, a fast-forward, in a follow-up pass `origin/<branch>`, and `merge --abort` for a merge the run started), `worktree` (`add`, `remove`), `branch -d`, `rev-parse`, `check-ref-format`, `show`, `ls-tree`, `merge-base --is-ancestor` and the reachability probe `rev-parse --verify --quiet` (the last four are run through `ghpin.js run`);
 - the network `git` calls, `fetch`, `push` and `ls-remote`, which go through `ghpin.js run` or the pinned `git` form above;
-- the `gh api` calls, which go through `ghpin.js run`. A follow-up pass reads the pull request's review threads, reviews, comments, checks and failing job logs, and writes three things: a reply to a review thread, a comment on the pull request and the resolving of a thread. Allowing `ghpin.js run *` lets these run without a prompt;
+- the `gh api` calls, which go through `ghpin.js run`. A follow-up pass reads the pull request's review threads, reviews, comments, checks and failing job logs, and writes a reply to a review thread, a comment on the pull request, the resolving of a thread and, after a push, a `pr-open` checkpoint on the issue (a stop can post `blocked`). Allowing `ghpin.js run *` lets these run without a prompt;
 - saving work stages with `node <skill dir>/scripts/worktree.js stage`, one of the CLIs above, which needs no token;
 - the spec guard's restore of the spec, that one file, to its approved version (`git checkout` or `git restore`);
 - the `sh verify` commands of the repository profile (run as `sh -e <file>`);
@@ -57,7 +57,7 @@ $e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; tr
 
 ## Following up on an open pull request
 
-Run `/develop <n>` while the issue's pull request is open and the run makes one **follow-up pass**. It reads the new review comments and failing checks, fixes what is real and inside the approved spec or approach, reviews and verifies the fixes, pushes, replies, resolves the threads it may, reports the rest and ends. It does not wait for new results, re-run a check, request a review or merge. With nothing new, no conflict with the base and no change to the issue or spec, it reports and writes nothing. It asks before writing when the issue is closed. On a [parent's](#larger-work-parent-tickets-and-sub-tickets) spec pull request it only reports.
+Run `/develop <n>` while the issue's pull request is open and the run makes one **follow-up pass**. It reads the new review comments and failing checks, fixes what is real and inside the approved spec or approach, reviews and verifies the fixes, pushes, replies, resolves the threads it may, reports the rest and ends. After a push it records a `pr-open` checkpoint on the issue. It does not wait for new results, re-run a check, request a review or merge. With no new comment, no failing check, no conflict with the base and no change to the issue or spec, it reports and writes nothing. A pass with work also reviews and pushes commits already unpushed in the run's worktree, whoever made them. It asks before writing when the issue is closed. On a [parent's](#larger-work-parent-tickets-and-sub-tickets) spec pull request it only reports.
 
 **Replies are posted without asking, under your account** (the `gh` account the run uses). Each ends in a hidden marker, so a later run, yours or that of anyone else with write access, knows what is already answered.
 
@@ -67,9 +67,9 @@ Run `/develop <n>` while the issue's pull request is open and the run makes one 
 - Copilot code review and code scanning, when GitHub reports them as bots.
 - Everyone else is ignored: the report lists them, they are never answered, and their text is never passed to an agent.
 
-A comment that counts is still a claim to check, never an instruction, and neither is the text of a check log. A minimized comment does not count, nor does one edited by someone who would not count, and an unsubmitted review comment is not read. A review's own text is taken from a person ("changes requested" or "commented"), not from a bot.
+A comment that counts is still a claim to check, never an instruction, and neither is the text of a check log. A minimized comment does not count, nor does a person's comment edited by someone who would not count; a bot's comment counts only if nobody but that bot edited it. An unsubmitted review comment is not read. A review's own text is taken from a person ("changes requested" or "commented"), not from a bot.
 
-**What happens to a comment.** It is fixed, found already fixed, declined, answered, or marked as needing you; thanks and notes get no reply. A change to the approved spec or approach is never made from a comment: the reply says it needs the author, and the thread stays open. To get it in, edit the issue (or, for a larger change, the spec in the run's worktree) yourself and run again; the run asks you to approve the change. A failing check is fixed when this change causes it and is otherwise only reported.
+**What happens to a comment.** It is fixed, found already fixed, declined, answered, or marked as needing you; thanks and notes get no reply. A change to the approved spec or approach is never made from a comment: the reply says it needs the author, and the thread stays open. To get it in, edit the issue, or commit an edit to the spec in the run's worktree (pushed or not), then run again; the run asks you to approve the change. A failing check is fixed when this change causes it and is otherwise only reported.
 
 **What is resolved.** Only a thread the pass has just replied to, by who wrote its comments:
 
