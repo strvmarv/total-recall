@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
@@ -286,5 +287,248 @@ public sealed class UsageIndexerTests
 
         Assert.Equal(500L, watermarks.GetLastIndexedTs("claude-code"));
         Assert.Equal(string.Empty, stderr.ToString());  // silent when no new events
+    }
+
+    // ----- whole-message hosts -------------------------------------------
+
+    private const string RepairKey = "__repair__:claude-code";
+    private const string RepairLine = "usage repair:";
+
+    private sealed class FakeMessageImporter : IMessageUsageImporter
+    {
+        public bool DetectResult { get; set; } = true;
+        public bool ThrowOnScan { get; set; }
+        public List<UsageMessage> Messages { get; } = new();
+        public List<string> Unreadable { get; } = new();
+        public long NextWatermarkMs { get; set; } = 1000;
+        public List<long> ScannedSince { get; } = new();
+
+        public string HostName => "claude-code";
+        public bool Detect() => DetectResult;
+
+        public IAsyncEnumerable<UsageEvent> ScanAsync(long sinceMs, CancellationToken ct) =>
+            throw new NotSupportedException("a message importer is read as messages");
+
+        public Task<UsageScan> ScanMessagesAsync(long sinceMs, CancellationToken ct)
+        {
+            ScannedSince.Add(sinceMs);
+            if (ThrowOnScan) throw new InvalidOperationException("simulated scan failure");
+            return Task.FromResult(new UsageScan(Messages.ToList(), NextWatermarkMs, Unreadable.ToList()));
+        }
+    }
+
+    private static int LinesContaining(StringWriter writer, string text) =>
+        writer.ToString().Split('\n').Count(line => line.Contains(text));
+
+    private static List<string> Query(Microsoft.Data.Sqlite.SqliteConnection conn, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        using var r = cmd.ExecuteReader();
+        var rows = new List<string>();
+        while (r.Read())
+        {
+            rows.Add(string.Join("|", Enumerable.Range(0, r.FieldCount)
+                .Select(i => r.IsDBNull(i) ? "-" : r.GetValue(i).ToString())));
+        }
+        return rows;
+    }
+
+    private static List<string> EventRows(Microsoft.Data.Sqlite.SqliteConnection conn) =>
+        Query(conn, @"
+SELECT id, host, host_event_id, session_id, ts, input_tokens, output_tokens
+FROM usage_events ORDER BY host_event_id");
+
+    [Fact]
+    public async Task Run_FirstMessagePass_ReadsEverythingAndRecordsIt()
+    {
+        using var conn = OpenMigrated();
+        var watermarks = new UsageWatermarkStore(conn);
+        watermarks.SetLastIndexedTs("claude-code", 500);
+        var fake = new FakeMessageImporter { NextWatermarkMs = 1000 };
+        fake.Messages.Add(new UsageMessage(E("claude-code", "m1", 100), []));
+        var stderr = new StringWriter();
+        var indexer = new UsageIndexer([fake], new UsageEventLog(conn), watermarks, stderr);
+
+        await indexer.RunAsync(CancellationToken.None);
+
+        Assert.Equal(1000L, watermarks.GetLastIndexedTsOrNull(RepairKey));
+        Assert.Equal(1000L, watermarks.GetLastIndexedTs("claude-code"));
+        Assert.Contains("usage repair: kept 0, removed 0, added 1 rows", stderr.ToString());
+
+        watermarks.SetLastIndexedTs("claude-code", 999999); // as an older version would
+        await indexer.RunAsync(CancellationToken.None);
+
+        Assert.Equal([0L, 1000L], fake.ScannedSince);
+        Assert.Equal(999999L, watermarks.GetLastIndexedTs("claude-code"));
+        Assert.Equal(1, LinesContaining(stderr, RepairLine));
+    }
+
+    [Fact]
+    public async Task Run_RepairRecordOfZero_IsStillARecord()
+    {
+        using var conn = OpenMigrated();
+        var watermarks = new UsageWatermarkStore(conn);
+        watermarks.SetLastIndexedTs("claude-code", 500);
+        var fake = new FakeMessageImporter { NextWatermarkMs = 0 };
+        fake.Unreadable.Add("/projects/locked");
+        var stderr = new StringWriter();
+        var indexer = new UsageIndexer([fake], new UsageEventLog(conn), watermarks, stderr);
+
+        await indexer.RunAsync(CancellationToken.None);
+        await indexer.RunAsync(CancellationToken.None);
+
+        Assert.Equal(0L, watermarks.GetLastIndexedTsOrNull(RepairKey));
+        Assert.Equal(500L, watermarks.GetLastIndexedTs("claude-code"));
+        Assert.Equal(1, LinesContaining(stderr, RepairLine));
+        Assert.Equal(2, LinesContaining(stderr, "could not read /projects/locked"));
+    }
+
+    [Fact]
+    public async Task Run_FailedPass_IsNotRecordedAndNothingIsRolledUp()
+    {
+        using var conn = OpenMigrated();
+        var eventLog = new UsageEventLog(conn);
+        var watermarks = new UsageWatermarkStore(conn);
+        eventLog.InsertOrIgnore(E("claude-code", "old", 1000));
+        var fake = new FakeMessageImporter { ThrowOnScan = true };
+        var stderr = new StringWriter();
+        var indexer = new UsageIndexer(
+            [fake], eventLog, watermarks, stderr, rollup: new UsageDailyRollup(conn));
+
+        await indexer.RunAsync(CancellationToken.None);
+
+        Assert.Null(watermarks.GetLastIndexedTsOrNull(RepairKey));
+        Assert.Equal(1, eventLog.CountForHost("claude-code"));
+        Assert.Empty(Query(conn, "SELECT * FROM usage_daily"));
+        Assert.Equal(0L, watermarks.GetLastRollupAt("__rollup__"));
+        Assert.Contains("claude-code scan failed", stderr.ToString());
+
+        fake.ThrowOnScan = false;
+        await indexer.RunAsync(CancellationToken.None);
+
+        Assert.Equal([0L, 0L], fake.ScannedSince);
+        Assert.Equal(0, eventLog.CountForHost("claude-code"));
+        Assert.Single(Query(conn, "SELECT * FROM usage_daily"));
+        Assert.NotEqual(0L, watermarks.GetLastRollupAt("__rollup__"));
+    }
+
+    [Fact]
+    public async Task Run_UndetectedMessageImporter_DoesNotBlockTheRollup()
+    {
+        using var conn = OpenMigrated();
+        var eventLog = new UsageEventLog(conn);
+        var watermarks = new UsageWatermarkStore(conn);
+        eventLog.InsertOrIgnore(E("claude-code", "old", 1000));
+        var fake = new FakeMessageImporter { DetectResult = false };
+        var indexer = new UsageIndexer(
+            [fake], eventLog, watermarks, new StringWriter(), rollup: new UsageDailyRollup(conn));
+
+        await indexer.RunAsync(CancellationToken.None);
+
+        Assert.Empty(fake.ScannedSince);
+        Assert.Equal(0, eventLog.CountForHost("claude-code"));
+        Assert.Single(Query(conn, "SELECT * FROM usage_daily"));
+    }
+
+    [Fact]
+    public async Task Run_FirstPass_CollapsesCopiesBeforeTheyAreRolledUp()
+    {
+        using var conn = OpenMigrated();
+        var eventLog = new UsageEventLog(conn);
+        eventLog.InsertOrIgnore(E("claude-code", "u1", 1000));
+        eventLog.InsertOrIgnore(E("claude-code", "u2", 1001));
+        var fake = new FakeMessageImporter();
+        fake.Messages.Add(new UsageMessage(E("claude-code", "m1", 1000), ["u1", "u2"]));
+        var indexer = new UsageIndexer(
+            [fake], eventLog, new UsageWatermarkStore(conn), new StringWriter(),
+            rollup: new UsageDailyRollup(conn));
+
+        await indexer.RunAsync(CancellationToken.None);
+
+        Assert.Equal(["1|10|5"], Query(conn, "SELECT turn_count, input_tokens, output_tokens FROM usage_daily"));
+    }
+
+    [Fact]
+    public async Task Run_WithSyncQueue_QueuesOnlyAddedMessages()
+    {
+        using var conn = OpenMigrated();
+        var eventLog = new UsageEventLog(conn);
+        var syncQueue = new SyncQueue(conn);
+        eventLog.InsertOrIgnore(E("claude-code", "u1", 100));
+        var fake = new FakeMessageImporter();
+        fake.Messages.Add(new UsageMessage(E("claude-code", "m1", 100), ["u1"]));
+        fake.Messages.Add(new UsageMessage(
+            E("claude-code", "m2", 200) with { SessionId = "new-session" }, ["u2"]));
+        var indexer = new UsageIndexer(
+            [fake], eventLog, new UsageWatermarkStore(conn), new StringWriter(), syncQueue: syncQueue);
+
+        await indexer.RunAsync(CancellationToken.None);
+
+        var item = Assert.Single(syncQueue.Drain(10));
+        Assert.Equal("usage", item.EntityType);
+        Assert.Equal("push", item.Operation);
+        using var doc = JsonDocument.Parse(item.Payload);
+        Assert.Equal("new-session", doc.RootElement[0].GetProperty("session_id").GetString());
+        Assert.Equal(2, eventLog.CountForHost("claude-code"));
+    }
+
+    [Fact]
+    public async Task Run_RealTranscripts_SecondRunChangesNothing()
+    {
+        var projectsDir = Path.Combine(Path.GetTempPath(), "tr-usage-index-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var project = Directory.CreateDirectory(Path.Combine(projectsDir, "-p")).FullName;
+            var subagents = Directory.CreateDirectory(Path.Combine(project, "s1", "subagents")).FullName;
+            File.WriteAllLines(Path.Combine(project, "s1.jsonl"),
+            [
+                Line("u1", "msg_1", "10:00:00", output: 2),
+                Line("u2", "msg_1", "10:00:01", output: 40),
+                Line("u3", "msg_2", "10:00:02", output: 7),
+            ]);
+            File.WriteAllLines(Path.Combine(subagents, "agent-a.jsonl"),
+            [
+                Line("a1", "msg_3", "10:00:03", output: 5),
+                Line("a2", "msg_3", "10:00:04", output: 9),
+            ]);
+
+            using var conn = OpenMigrated();
+            var eventLog = new UsageEventLog(conn);
+            var syncQueue = new SyncQueue(conn);
+            // One row per line, as stored before, and one no transcript names.
+            eventLog.InsertOrIgnore(E("claude-code", "u1", 100) with { OutputTokens = 2 });
+            eventLog.InsertOrIgnore(E("claude-code", "u2", 101) with { OutputTokens = 40 });
+            eventLog.InsertOrIgnore(E("claude-code", "u3", 102) with { OutputTokens = 7 });
+            eventLog.InsertOrIgnore(E("claude-code", "gone", 103));
+            var indexer = new UsageIndexer(
+                [new ClaudeCodeUsageImporter(projectsDir)], eventLog, new UsageWatermarkStore(conn),
+                new StringWriter(), syncQueue: syncQueue);
+
+            await indexer.RunAsync(CancellationToken.None);
+
+            var rows = EventRows(conn);
+            Assert.Equal(
+                ["gone|5", "msg_1|40", "msg_2|7", "msg_3|9"],
+                Query(conn, "SELECT host_event_id, output_tokens FROM usage_events ORDER BY host_event_id"));
+            Assert.Equal(1, syncQueue.PendingCount()); // msg_3 alone was never counted
+
+            using (var forget = conn.CreateCommand())
+            {
+                forget.CommandText = "DELETE FROM usage_watermarks WHERE host = '" + RepairKey + "'";
+                Assert.Equal(1, forget.ExecuteNonQuery());
+            }
+            await indexer.RunAsync(CancellationToken.None);
+
+            Assert.Equal(rows, EventRows(conn));
+            Assert.Equal(1, syncQueue.PendingCount());
+        }
+        finally
+        {
+            if (Directory.Exists(projectsDir)) Directory.Delete(projectsDir, recursive: true);
+        }
+
+        static string Line(string uuid, string messageId, string time, int output) =>
+            $$$$"""{"type":"assistant","uuid":"{{{{uuid}}}}","timestamp":"2026-12-01T{{{{time}}}}Z","cwd":"/p","message":{"id":"{{{{messageId}}}}","model":"claude-x","usage":{"input_tokens":10,"output_tokens":{{{{output}}}}}}}""";
     }
 }
