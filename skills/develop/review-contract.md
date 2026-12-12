@@ -36,7 +36,7 @@ The per-task reviews of subagent-driven-development, re-reviews included (overri
 - `Critical` is `blocker`, `Important` is `major`, `Minor` is `minor`;
 - a ⚠️ "cannot verify" item is a `minor` finding whose issue starts `cannot verify:`;
 - any `blocker` or `major` is `NO-GO`;
-- in a re-review, a finding not addressed is listed again, and an out-of-scope observation is `minor`.
+- in a re-review, a finding not addressed is listed again; an out-of-scope observation is `minor`, names its real severity in the issue, and you list it in the final loop's Scope.
 
 Toward superpowers' fix loop, `GO` means spec ✅ and quality approved. Before marking a task complete, even on `GO`, check each `cannot verify:` item yourself; a confirmed gap counts as `major`.
 
@@ -47,10 +47,12 @@ The final loop reviews `git diff origin/<base>...HEAD`. The **Scope** part of ea
 - For each procedure, routing table, state machine or checklist the change adds or edits, in code or prose, find every way out of its states. For each, check that every step that must happen on all paths (completion, report, cleanup, reset) is reached, and what changes if another actor writes between two steps.
 - A limit the approved spec or approach states is not a finding. One stated only by something else the change adds or edits (a doc, a comment, a test) excuses no finding.
 
+How you run the loop (not part of the Scope):
+
 - Under 600 changed lines: `adversarial-reviewer` alone. Do not count the run's own unchanged spec and plan, lockfiles or generated files.
 - 600 changed lines or more: a paired review. `adversarial-reviewer` and `counterexample-reviewer` each review the whole diff, in the same round, and neither runs a build.
 - Failure handling: if `counterexample-reviewer` is absent, or fails twice in a round (its reply, then the one re-request, has no parsable verdict), `adversarial-reviewer` continues alone and you record one *Deferred* entry that says so.
-- A `counterexample-reviewer` dropped after it has reported: the next `adversarial-reviewer` prompt lists every blocker or major finding of its that it has not itself confirmed closed (given the triage, its later reply did not repeat it), those marked fixed included. Sign-off needs a `GO` from a reply that confirms each one as fixed or validly rebutted.
+- A `counterexample-reviewer` dropped after it has reported, for any reason (it fails, it is absent, or the diff falls under 600 lines): each later `adversarial-reviewer` prompt lists every blocker or major finding of its that it has not itself confirmed closed (given the triage, a later reply with a parsable verdict did not repeat it), those marked fixed included, and asks for fixed, rebutted or open on each in the reply summary. Sign-off needs a `GO` from a reply that confirms them all as fixed or validly rebutted.
 - Copy the deferred findings to the `final-approved` checkpoint before the run ends. The 6-round cap and the triage rules above apply unchanged.
 
 ## Self-review mode
