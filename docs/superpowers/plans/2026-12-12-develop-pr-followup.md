@@ -39,11 +39,11 @@ item        { id: "<kind>:<databaseId>", kind, state: "new"|"handled"|"escalated
               group: "copilot"|"code-scanning"|"person",
               threadId?: <node id>, replyTo?: <databaseId of the thread's first comment>,
               path?, line?, outdated?, comments: [{ author, body }] }
-items file  { ok, complete, needPermissions: [login], items: [item], checks: [{ id: "check:<name>", name, conclusion, jobId, url }],
+items file  { ok, complete, needPermissions: [login], items: [item], checks: [{ id: "check:<n>", name, conclusion, jobId, url }],
               running: [name], ignored: [login], truncated: [id], answeredOpen: [id], pendingReview: bool }
 ```
 
-`group` is read from the item's counting comments, ours left out: all from `copilot-pull-request-reviewer` is `copilot`, all from `github-advanced-security` is `code-scanning`, anything else (a person, or both bots) is `person`. `jobId` is the last number in a `detailsUrl` of the form `/actions/runs/<n>/job/<m>`, else `null`. `answeredOpen` holds the ids of handled threads that are unresolved.
+`group` is read from the item's counting comments, ours left out: all from `copilot-pull-request-reviewer` is `copilot`, all from `github-advanced-security` is `code-scanning`, anything else (a person, or both bots) is `person`. A check id is numbered from 1 in file order, because names repeat across workflows. `jobId` is the last number in a `detailsUrl` of the form `/actions/runs/<n>/job/<m>`, else `null`. `answeredOpen` holds the ids of handled threads that are unresolved.
 
 Ruling tokens, used by the judging dispatch and the rulings file: `fix`, `already-fixed`, `decline`, `answer`, `needs-author`, `nothing` (the spec's "already fixed", "needs the author", "nothing asked"). Items and failing checks both get one, by `id`.
 
