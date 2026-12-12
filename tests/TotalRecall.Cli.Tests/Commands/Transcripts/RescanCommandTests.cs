@@ -62,7 +62,7 @@ public sealed class RescanCommandTests : IDisposable
     public void NothingBelowVersion_StillChecksTitles()
     {
         Seed();
-        Exec("UPDATE tx_chunk SET redaction_version = 1");
+        Exec($"UPDATE tx_chunk SET redaction_version = {TotalRecall.Infrastructure.Eval.SensitiveContentScanner.RedactionVersion}");
 
         var code = Rescan();
 

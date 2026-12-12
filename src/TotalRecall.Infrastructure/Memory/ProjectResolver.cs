@@ -80,9 +80,9 @@ public sealed class ProjectResolver
             var slug = SlugFromConfig(Path.Combine(commonDir, "config"));
             if (slug is not null) return slug;
 
-            // No remote: repo-root folder = parent of the common git dir.
-            var repoRoot = ParentOf(commonDir);
-            var folder = repoRoot is null ? null : Path.GetFileName(repoRoot);
+            // No remote: the repo-root folder's name. Not the parent of the common git dir, which for a submodule
+            // is <super>/.git/modules and would give every such submodule the key "modules".
+            var folder = Path.GetFileName(repo.Root);
             return string.IsNullOrEmpty(folder) ? null : folder.ToLowerInvariant();
         }
         catch

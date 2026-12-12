@@ -39,6 +39,14 @@ public sealed class ForgetCommand : TranscriptsCommandBase
         if (selector is null)
             return 2;
 
+        // "--project --all" is a missing key, not a project called "--all". unforget still takes such a key, so a
+        // record made before this check can be removed.
+        if (selector.Kind == SelectorKind.Project && selector.Key.StartsWith("--", StringComparison.Ordinal))
+        {
+            UsageError("--project needs a value");
+            return 2;
+        }
+
         if (RequireTerminal() is { } noTerminal)
             return noTerminal;
 

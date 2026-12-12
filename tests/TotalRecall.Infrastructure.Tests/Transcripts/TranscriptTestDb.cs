@@ -67,7 +67,8 @@ internal sealed class TranscriptTestDb : IDisposable
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             "INSERT INTO tx_chunk (session_id, exchange_start, exchange_end, part, chunk_type, redaction_version, content) " +
-            "VALUES ($s, $e, $e, $p, 'dialogue', 1, $c); SELECT last_insert_rowid();";
+            "VALUES ($s, $e, $e, $p, 'dialogue', $v, $c); SELECT last_insert_rowid();";
+        cmd.Parameters.AddWithValue("$v", TotalRecall.Infrastructure.Eval.SensitiveContentScanner.RedactionVersion);
         cmd.Parameters.AddWithValue("$s", sessionId);
         cmd.Parameters.AddWithValue("$e", exchangeStart);
         cmd.Parameters.AddWithValue("$p", part);

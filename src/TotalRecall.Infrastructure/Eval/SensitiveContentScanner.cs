@@ -159,7 +159,7 @@ public static class SensitiveContentScanner
     // ------------------------------------------------------------------------------------------------------------
 
     /// <summary>Written to every archived chunk; bump it when the detectors change what is redacted.</summary>
-    public const int RedactionVersion = 1;
+    public const int RedactionVersion = 2;
 
     private static readonly TimeSpan RedactMatchTimeout = TimeSpan.FromSeconds(5);
     private static readonly RedactionPatterns _redaction = new(RedactMatchTimeout);
@@ -521,13 +521,40 @@ public static class SensitiveContentScanner
             // A name inside a marker this redaction wrote ("[redacted:token]: value") is not a secret name.
             if (InsideMarker(markers, m.Index)) continue;
 
-            if (ReadValue(text, pos, stopAtQuotes: false, out var value) && value.Length > 0 && !IsExempt(text, value))
+            if (ReadValue(text, pos, stopAtQuotes: false, out var value) && value.Length > 0 && !IsExempt(text, value)
+                && !LostItsClosingQuote(text, value))
             {
                 spans.Add(new Span(value.Start, value.End, CatSecretAssignment));
                 pos = Math.Max(pos, value.End);
             }
         }
     }
+
+    /// <summary>
+    /// True for what an earlier pass leaves when a joined shell word took the closing quote with it: a quoted value
+    /// that starts with our marker, followed at once by something that is not the value's own quote, and whose quote
+    /// is never properly closed (an apostrophe inside a word, as in "don't", does not close it). Reading it as an
+    /// unclosed quote would delete the rest of the line on the next rescan. A marker followed by its own quote is not
+    /// this: more of the word can still follow (a tail an older detector set left), and it is redacted.
+    /// </summary>
+    private static bool LostItsClosingQuote(string text, Value value)
+    {
+        if (value.Quote == QuoteKind.None) return false;
+        var length = MarkerLengthAt(text.AsSpan(value.Start, value.Length), 0);
+        if (length == 0 || length == value.Length) return false;
+        var next = text[value.Start + length];
+        var own = value.Quote is QuoteKind.Double or QuoteKind.EscapedDouble ? '"' : '\'';
+        if (next == own || !CanFollowAValue(next)) return false;
+
+        var close = CloseQuote(text, value.Start, value.Quote);
+        if (close >= text.Length || text[close] is '\n' or '\r') return true;
+        if (text[close - 1] is ' ' or '=' or '(' or ',') return true; // a later opening quote, as in -F ','
+        var after = close + (value.Quote is QuoteKind.EscapedDouble or QuoteKind.EscapedSingle ? 2 : 1);
+        return after < text.Length && !CanFollowAValue(text[after]);
+    }
+
+    // What may stand right after a value: a blank, a shell operator or closing structure, a quote or a backslash.
+    private static bool CanFollowAValue(char c) => char.IsWhiteSpace(c) || EndsShellWord(c) || c is '"' or '\'' or '\\';
 
     // ---- value grammar ----
 
@@ -633,11 +660,13 @@ public static class SensitiveContentScanner
     /// <summary>
     /// From the closing quote at <paramref name="close"/> of a plain quoted value: where the value ends when the shell word
     /// goes on (<paramref name="close"/> itself when it does not). The word takes quoted pieces of the same kind (single
-    /// to the next <c>'</c>, double to the next <c>"</c> not preceded by a backslash), backslash escapes and any other
+    /// to the next <c>'</c>, double to the next <c>"</c> not preceded by a backslash), backslash escapes (an escaped quote of the other kind only when
+    /// more of the word follows it) and any other
     /// character up to a blank, a shell operator or closing structure (<see cref="EndsShellWord"/>) or the end of the
     /// line. It ends before a quote of the other kind (or a backslash and one), which usually closes an enclosing string (<c>sh -c "PASSWORD='x'" &amp;&amp; ...</c>), and before a
-    /// quoted piece with no closing quote on the line. The one piece of the other kind it takes is one that holds only the
-    /// value's own quote character (<c>'It'"'"'s-long'</c>, the shlex.quote form, and its double-quoted mirror). A word that ends in a quoted piece ends before that piece's closing
+    /// quoted piece with no closing quote on the line. The pieces of the other kind it takes are one that holds only the
+    /// value's own quote character (<c>'It'"'"'s-long'</c>, the shlex.quote form, its double-quoted mirror, and the same
+    /// inside a JSON string) and an empty one that another quoted piece follows (<c>'abc'""'def'</c>). A word that ends in a quoted piece ends before that piece's closing
     /// quote, so the marker keeps the outer quotes. Linear: the index only moves forward, and a piece found unclosed leaves
     /// no quote of its kind later on the line for another value to scan to.
     /// </summary>
@@ -655,7 +684,9 @@ public static class SensitiveContentScanner
             {
                 var k = j + 1;
                 while (k < text.Length && text[k] == quote) k++;
-                if (k == j + 1 || k >= text.Length || text[k] != other) break; // more than the value's own quote: an enclosing string
+                if (k >= text.Length || text[k] != other) break; // more than the value's own quote: an enclosing string
+                // An empty piece is part of the word only when another quoted piece follows it (x'""'y).
+                if (k == j + 1 && (k + 1 >= text.Length || text[k + 1] != quote)) break;
                 j = k + 1;
             }
             else if (c == quote)
@@ -670,7 +701,21 @@ public static class SensitiveContentScanner
             }
             else if (c == '\\')
             {
-                if (j + 1 < text.Length && text[j + 1] == other) break;
+                if (j + 1 < text.Length && text[j + 1] == other)
+                {
+                    // \"'\": the shlex.quote piece as it looks inside a JSON string.
+                    var k = j + 2;
+                    while (k < text.Length && text[k] == quote) k++;
+                    if (k > j + 2 && k + 1 < text.Length && text[k] == '\\' && text[k + 1] == other)
+                    {
+                        j = k + 2;
+                        continue;
+                    }
+
+                    // Otherwise a literal quote when more of the word follows, else the end of an enclosing string.
+                    if (!ContinuesAfterEscapedQuote(text, j + 2)) break;
+                }
+
                 j += j + 1 < text.Length && text[j + 1] is not ('\n' or '\r') ? 2 : 1;
             }
             else
@@ -682,6 +727,11 @@ public static class SensitiveContentScanner
         if (j == close + 1) return close;
         return lastClose == j - 1 ? lastClose : j;
     }
+
+    // Narrow on purpose: after an escaped quote that closes a string come a blank, punctuation or an escape (\n), and
+    // running past it would swallow the next assignment's name.
+    private static bool ContinuesAfterEscapedQuote(string text, int i) =>
+        i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] is '_' or '-');
 
     // A shell operator or closing structure (a backtick closes a substitution or a markdown code span).
     private static bool EndsShellWord(char c) => c is ';' or '&' or '|' or ')' or '}' or ']' or ',' or '>' or '<' or '`';
