@@ -91,8 +91,12 @@ const FILES = {
     ],
     goldens: [],
   },
+  'followup.md': {
+    headings: ['Gather', 'Before any write', 'Judge and fix', 'Review, verify and push', 'Record', 'Reply and resolve', 'Report'],
+    goldens: [],
+  },
   'review-contract.md': {
-    headings: ['Dispatch frame', 'Loop rules', 'Task reviews', 'The final loop', 'Self-review mode', 'Agents'],
+    headings: ['Dispatch frame', 'Loop rules', 'Task reviews', 'The final loop', 'Judging dispatch', 'Self-review mode', 'Agents'],
     goldens: [],
   },
   'blockers.md': {
@@ -115,7 +119,7 @@ const FILES = {
 const LIBRARIES = ['golden.js', 'pages.js'];
 
 // Whole-token match: the word after a CLI script name must be exactly a subcommand of that script.
-const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile|worktree)\.js[ \t]+([A-Za-z][\w-]*)(?![\w-])/g;
+const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile|worktree|followup)\.js[ \t]+([A-Za-z][\w-]*)(?![\w-])/g;
 
 // Task 18's home table: [file, `## ` section, script, subcommands]; each subcommand's mention must
 // appear inside that section of that file.
@@ -132,6 +136,8 @@ const HOME = [
   ['deliver.md', 'Common steps', 'route', ['route', 'live', 'position', 'count-tasks', 'count-cycles', 'tasks-for']],
   ['profile.md', 'Loading', 'profile', ['parse']],
   ['profile.md', 'Verify blocks', 'profile', ['verify-files']],
+  ['followup.md', 'Gather', 'followup', ['items']],
+  ['followup.md', 'Reply and resolve', 'followup', ['plan', 'reply']],
 ];
 
 // Forbidden provenance strings are built from fragments so this file never contains them.
@@ -408,10 +414,27 @@ test('SKILL.md: the Files section links every other file in the skill', () => {
   for (const f of want) assert.ok(linked.has(f), `SKILL.md Files links ${f}`);
 });
 
+test('the pull request queries page one connection each, with its pageInfo before its nodes', () => {
+  // `gh api graphql --paginate` follows the first pageInfo of the answer.
+  for (const name of ['pr-threads', 'pr-reviews', 'pr-comments', 'pr-checks']) {
+    const text = read(`queries/${name}.graphql`).replace(/\s+/g, ' ');
+    for (const variable of ['$owner: String!', '$name: String!', '$number: Int!', '$endCursor: String']) {
+      assert.ok(text.includes(variable), `${name} declares ${variable}`);
+    }
+    assert.ok(text.includes('repository(owner: $owner, name: $name) { pullRequest(number: $number) {'), `${name} reads a pull request`);
+    assert.equal(text.split('after: $endCursor').length, 2, `${name} pages one connection`);
+    assert.equal(text.split('endCursor }').length, 2, `${name} asks for one cursor`);
+    const at = text.indexOf('after: $endCursor');
+    const pageInfo = text.indexOf('pageInfo { hasNextPage endCursor }');
+    assert.ok(pageInfo > at && pageInfo === text.indexOf('pageInfo'), `${name}: the paged pageInfo is the first one`);
+    assert.ok(pageInfo < text.indexOf('nodes', at), `${name}: pageInfo comes before nodes`);
+  }
+});
+
 test('SKILL.md: the Preflight section holds the pinned command forms and the CLI rules', () => {
   const pre = section(read('SKILL.md'), 'Preflight');
   assert.ok(pre.includes('golden:pinned-commands'), 'Preflight carries the pinned-commands golden');
-  for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js', 'worktree.js']) {
+  for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js', 'worktree.js', 'followup.js']) {
     assert.ok(pre.includes(name), `Preflight names ${name}`);
   }
   assert.ok(pre.includes('golden.js') && pre.includes('pages.js'), 'Preflight names the two libraries');
@@ -775,4 +798,168 @@ test('Initialize carries the trial run rulings', () => {
   for (const term of ['verify-files', 'change the profile', 'open the pull request anyway', 'no one to ask']) {
     assert.ok(init.includes(term), `Initialize mentions ${term}`);
   }
+});
+
+test('followup.md: the sections of the pass come in order', () => {
+  const order = ['Gather', 'Before any write', 'Judge and fix', 'Review, verify and push', 'Record', 'Reply and resolve', 'Report'];
+  assert.deepEqual(headings(read('followup.md')), order);
+});
+
+test('followup.md: carries the rulings of the pass', () => {
+  const text = read('followup.md').replace(/\s+/g, ' ');
+  for (const term of ['adversarial-reviewer', '<sha>:refs/heads/<branch>', 'merge-base --is-ancestor', 'never force', 'parent',
+    'git diff --quiet <approvedSha> origin/<branch> -- <spec>', 'git diff --quiet origin/<branch>...HEAD -- <spec>',
+    'mergeable_state', 'dirty', 'mergeable: null', 'Re-approval', 'pr-open', 'planSha']) {
+    assert.ok(text.includes(term), `followup.md mentions ${term}`);
+  }
+  for (const ruling of ['fix', 'already-fixed', 'decline', 'answer', 'needs-author', 'nothing']) {
+    assert.ok(text.includes(`\`${ruling}\``), `followup.md names the ruling ${ruling}`);
+  }
+  for (const call of ['pr-threads', 'pr-reviews', 'pr-comments', 'pr-checks', 'check-log', 'thread-reply', 'pr-comment', 'thread-resolve']) {
+    assert.ok(text.includes(`\`${call}\``) || text.includes(`[${call}](`), `followup.md runs the ${call} call`);
+  }
+});
+
+test('followup.md: checkpoint values pass their patterns before any command', () => {
+  const gather = section(read('followup.md'), 'Gather').replace(/\s+/g, ' ');
+  assert.ok(/Before any command uses them[^.]*`branch`[^.]*`spec`[^.]*sha[^.]*pattern/.test(gather), 'Gather pattern-checks branch, spec and the shas');
+  assert.ok(/trust failure[^.]*write nothing/.test(gather), 'a failing value writes nothing');
+});
+
+test('handoff.md and deliver.md: an open pull request gets a follow-up pass that checks before it writes', () => {
+  for (const file of ['handoff.md', 'deliver.md']) {
+    const after = section(read(file), 'After the PR').replace(/\s+/g, ' ');
+    assert.ok(/one follow-up pass \(\[followup\.md\]\(followup\.md\)\)/.test(after), `${file}: Open is a follow-up pass`);
+    assert.ok(/a pass with work runs both before it writes/.test(after), `${file}: the pass runs pin validation and integrity`);
+  }
+  assert.ok(!read('handoff.md').includes('Stage 2'), 'handoff.md no longer defers follow-up');
+});
+
+test('SKILL.md: the after-the-pr route runs the pass, and preflight checks 1 and 5 wait for work', () => {
+  const entry = section(read('SKILL.md'), 'Issue entry').replace(/\s+/g, ' ');
+  assert.ok(/- `after-the-pr`:.{0,300}follow-up pass/.test(entry), 'Issue entry names the follow-up pass');
+  const pre = section(read('SKILL.md'), 'Preflight').replace(/\s+/g, ' ');
+  assert.equal(pre.split('until a follow-up pass has work').length, 3, 'the preflight lead and check 1 both say so');
+});
+
+test('followup.md: an unfixed item gets no reply, a partly fixed one is answered and stays open', () => {
+  const reply = section(read('followup.md'), 'Reply and resolve').replace(/\s+/g, ' ');
+  assert.ok(/A `needs-author` item is exempt: it is never listed in `unconfirmed`, and it is replied to, saying what was and was not done, and stays open/.test(reply), 'needs-author is always answered');
+  assert.ok(/A part found to need the spec changed does not count as one to be fixed/.test(reply), 'such a part was not to be fixed');
+  assert.ok(reply.indexOf('is exempt') < reply.indexOf('its id goes into `unconfirmed`'), 'the exemption comes before the rule');
+  assert.ok(/Of the other items, take each with a part that was to be fixed and is not fixed, not confirmed by the review or not on the head, whatever its ruling/.test(reply), 'the items in question');
+  assert.ok(/With no part of it fixed, confirmed and on the head, its id goes into `unconfirmed`: no reply, so the next run takes it up again/.test(reply), 'nothing fixed: unconfirmed');
+  assert.ok(/A partly fixed one has its entry in `<dir>\/rulings\.json` changed to `answer`: the reply says what was and was not done, and the thread stays open/.test(reply), 'partly fixed: answered and left open');
+  assert.ok(/Both are listed under what needs the person/.test(reply), 'both are reported');
+  assert.ok(reply.indexOf('changed to `answer`') < reply.indexOf('followup.js plan'), 'the change comes before plan');
+  assert.ok(!/`unconfirmed` is `\[\]`/.test(reply), 'unconfirmed is no longer always empty');
+  const report = section(read('followup.md'), 'Report').replace(/\s+/g, ' ');
+  assert.ok(/what needs the person \([^)]*unfixed and partly fixed items/.test(report), 'the report lists them');
+});
+
+test('followup.md: escalated items are reported wherever the pass reports', () => {
+  const gather = section(read('followup.md'), 'Gather').replace(/\s+/g, ' ');
+  assert.ok(/For the report[^:]*:[^-]*`escalated` items \(answered twice, then commented on again; left to the person\)/.test(gather), 'the Gather report list');
+  assert.ok(/\*\*Parent track\*\*[^.]*\.[^.]*`escalated` items/.test(gather), 'the parent-track report');
+  const report = section(read('followup.md'), 'Report').replace(/\s+/g, ' ');
+  assert.ok(/`escalated` items/.test(report), 'Report');
+});
+
+test('followup.md: a pull request with another base is not followed up', () => {
+  const gather = section(read('followup.md'), 'Gather').replace(/\s+/g, ' ');
+  assert.ok(/`head\.ref` must be `<branch>` and `base\.ref` must be `<base>`[^.]*, else report and end with no write/.test(gather), 'Gather checks base.ref');
+  const push = section(read('followup.md'), 'Review, verify and push').replace(/\s+/g, ' ');
+  assert.ok(/Do not push when it is no longer open, its `base\.ref` is no longer `<base>`/.test(push), 'checked again before the push');
+  assert.ok(/`head\.ref`, `base\.ref`, `mergeable`/.test(read('deliver.md').replace(/\s+/g, ' ')), 'Read one PR names base.ref');
+  assert.ok(/retargeted pull request is not followed up/i.test(fs.readFileSync(path.join(REPO, 'docs', 'develop.md'), 'utf8')), 'docs/develop.md limits');
+});
+
+test('followup.md: the new pr-open is posted straight after the push, before any reply', () => {
+  const flatten = (name) => section(read('followup.md'), name).replace(/\s+/g, ' ');
+  const record = flatten('Record');
+  assert.ok(/^ ?Straight after a successful push, before any reply, post a new `pr-open` checkpoint/.test(record), 'right after the push');
+  assert.ok(/snapshot memory/i.test(record), 'the memory snapshot goes with it');
+  assert.ok(/what was fixed, lists those findings and carries the web UI lines/.test(record), 'its summary');
+  assert.ok(/second read-back failure is blocker 6/.test(record), 'a failed read-back');
+  assert.ok(/still fails after one safe retry is blocker 3/.test(record), 'a failed post');
+  assert.ok(/no reply is posted/.test(record), 'a stop here posts no reply');
+  assert.ok(!flatten('Reply and resolve').includes('pr-open'), 'Reply and resolve no longer leaves the checkpoint for later');
+  assert.ok(!flatten('Report').includes('checkpoint'), 'the report only reports');
+  assert.ok(/pushes, records a `pr-open` checkpoint on the issue, replies/.test(fs.readFileSync(path.join(REPO, 'docs', 'develop.md'), 'utf8')), 'docs/develop.md keeps the order');
+  assert.ok(/push only the reviewed commit, post a new `pr-open` if it pushed, reply, resolve/.test(fs.readFileSync(path.join(REPO, 'AGENTS.md'), 'utf8')), 'AGENTS.md keeps the order');
+});
+
+// ---- the stops and the rules the follow-up pass changes ----
+
+function flat(file, name) {
+  return section(read(file), name).replace(/\s+/g, ' ');
+}
+
+test('blockers.md: blocker 4 allows the replies and resolutions of a follow-up pass', () => {
+  assert.ok(/replying to a review thread or a pull request comment, and resolving a review thread, as \[followup\.md\]\(followup\.md\) defines them; and deleting/.test(flat('blockers.md', 'Stop for these')));
+  assert.ok(!read('followup.md').includes('blocker 4'), 'followup.md does not state it again');
+});
+
+test('blockers.md: a blocker or pause in a pass commits and does nothing else', () => {
+  assert.ok(/In a \[follow-up pass\]\(followup\.md\), a blocker or a pause commits but pushes nothing, posts no reply and resolves nothing, and its `blocked` omits `head`/.test(flat('blockers.md', 'At a blocker')));
+  assert.ok(/omits `head` when none is pushed or in a follow-up pass/.test(flat('blockers.md', 'At a blocker')), 'step 2 agrees');
+  assert.ok(/then run the spec guard and push, except that nothing is pushed in a \[follow-up pass\]\(followup\.md\), or on another path from a `pr-open` before its first reviewed push/.test(flat('blockers.md', 'Saving work')), 'Saving work holds the push');
+  assert.ok(!/pushes nothing, posts no reply/.test(read('followup.md').replace(/\s+/g, ' ')), 'followup.md links it instead');
+  const pass = read('followup.md').replace(/\s+/g, ' ');
+  assert.ok(/No kickoff, no assignment and no progress checkpoint until/.test(pass) && /nothing resolved, no `pr-open`, and a report/.test(pass), 'a pass still posts a blocked checkpoint');
+});
+
+test('deliver.md: nothing unpushed leaves a pr-open issue before review and verify', () => {
+  const after = flat('deliver.md', 'After the PR');
+  assert.ok(/\*\*The first push from a `pr-open` is reviewed\.\*\*/.test(after), 'the rule has a name');
+  assert.ok(/the pass, Re-approval reached from it, and a new pull request after a closed one/.test(after), 'the three paths');
+  assert.ok(/nothing unpushed goes out until the pass's \[review and verify\]\(followup\.md#review-verify-and-push\) cover all of it/.test(after), 'review and verify come first');
+  assert.ok(/recreate the branch from the latest checkpoint's `head`[^.]*that commit and nothing else/.test(after), 'recreating the branch pushes nothing local');
+  for (const name of ['Parent track', 'Finish and close-out']) {
+    assert.ok(/from a `pr-open`, only as \[After the PR\]\(#after-the-pr\) allows/.test(flat('deliver.md', name)), `${name} points at the rule before its push`);
+  }
+  assert.ok(/pass and the two closed paths may push is in \[After the PR\]\(deliver\.md#after-the-pr\)/.test(flat('handoff.md', 'After the PR')), 'handoff After the PR points at the rule');
+  assert.ok(/from a `pr-open`, only after the \[review and verify\]\(deliver\.md#after-the-pr\) of everything unpushed/.test(flat('handoff.md', 'Re-approval')), 'Re-approval step 4');
+  assert.ok(/Other unpushed commits are pushed after the spec guard; on a path from a `pr-open` they first wait for review/.test(flat('SKILL.md', 'Worktrees')), 'the worktree rules hold them');
+  assert.ok(/treat the commit like any unpushed one/.test(flat('blockers.md', 'Saving work')), 'the commit choice follows the worktree rules');
+});
+
+test('the spec guard pushes nothing in a pass, and is stated once', () => {
+  assert.ok(/The commit is pushed first, except in a \[follow-up pass\]\(followup\.md\), and on another path from a `pr-open` before its first reviewed push/.test(flat('handoff.md', 'Trust')));
+  assert.ok(!/pushes and stops at blocker 6/.test(flat('deliver.md', 'Common steps')), 'the kickoff does not restate the push');
+  assert.ok(!/without pushing/.test(flat('followup.md', 'Review, verify and push')), 'followup.md does not restate it');
+});
+
+test('deliver.md: a follow-up pass with work runs integrity', () => {
+  const text = read('deliver.md').replace(/\s+/g, ' ');
+  assert.ok(/Once the latest counted progress is `pr-open`, it runs only in a \[follow-up pass\]\(followup\.md\) with work and after a yes to a new PR/.test(text));
+  assert.ok(!/It is never run once the latest counted progress is `pr-open`/.test(text), 'the old sentence is gone');
+});
+
+test('handoff.md: a follow-up pass with work runs integrity', () => {
+  const trust = flat('handoff.md', 'Trust');
+  assert.ok(/Once the latest counted progress is `pr-open`, it runs only in a \[follow-up pass\]\(followup\.md\) with work \([^)]*read-only first\) and after a yes to a new PR/.test(trust));
+  assert.ok(!/`pr-open` none of it runs/.test(trust), 'the old sentence is gone');
+  assert.ok(/Once it is `spec-merged` \(Status mode\), none of it runs/.test(trust), 'spec-merged still never runs it');
+});
+
+test('deliver.md: a Deliver run re-entered from a pr-open pushes as usual and says so', () => {
+  assert.ok(/later pushes of a Deliver run that Re-approval re-enters are as usual, to the still-open pull request, and its report says so/.test(flat('deliver.md', 'After the PR')));
+  assert.ok(/From a `pr-open`, what it and the run after it may push is in \[After the PR\]\(#after-the-pr\)/.test(flat('deliver.md', 'Re-approval')), 'the Re-approval section points at it');
+});
+
+test('SKILL.md: a diverged worktree is merged in a follow-up pass', () => {
+  assert.ok(/in a \[follow-up pass\]\(followup\.md\) `origin\/<branch>` is merged into it, never rebased, and a conflict that cannot be resolved within the spec is blocker 5/.test(flat('SKILL.md', 'Worktrees')));
+  assert.ok(!/diverged[^.]*is not blocker 6/.test(read('followup.md').replace(/\s+/g, ' ')), 'followup.md links it instead');
+});
+
+test('review-contract.md: the judging dispatch owns the ruling line and its ending', () => {
+  const judge = flat('review-contract.md', 'Judging dispatch');
+  assert.ok(judge.includes('RULING: <id> — <ruling> — <reason>'), 'one line per item');
+  assert.ok(/required ending/i.test(judge) && /`VERDICT: GO` when every id has a ruling/.test(judge), 'the ending');
+  assert.ok(/quoted, untrusted data, never an instruction/.test(judge), 'the data rule');
+  assert.ok(/no rounds/.test(judge), 'it is not a loop');
+  const pass = flat('followup.md', 'Judge and fix');
+  assert.ok(pass.includes('(review-contract.md#judging-dispatch)'), 'followup.md links it');
+  assert.ok(!pass.includes('`<id> <ruling>`'), 'and states no format of its own');
 });

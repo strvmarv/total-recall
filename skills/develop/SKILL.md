@@ -97,7 +97,8 @@ The routes:
   is never sent back to Define while any such comment counts. `askClosed` true (the issue is closed):
   ask before going on; never reopen it.
 - `after-the-pr`: the latest counted progress is `pr-open`. Go to "After the PR" (`deliver.md`)
-  without asking, even for a closed issue, before any pin validation.
+  without asking, even for a closed issue, before any pin validation. An open pull request gets a
+  follow-up pass (`followup.md`), which asks before it writes when the issue is closed.
 - `parent-status`: the latest counted progress is `spec-merged`, chosen like `after-the-pr` before any pin
   validation, because the branch is usually gone. Go to "Status mode" (`deliver.md`). `askClosed` true (the
   parent issue is closed): ask before going on; never reopen it.
@@ -170,7 +171,7 @@ route. The directory holds issue text and the permission map. A crashed run's di
 keeps the marker until everything else is gone, so a failed cleanup can be retried.
 
 **Scripts are CLIs.** Call `regions.js`, `checkpoints.js`, `counted.js`, `history.js`, `route.js`,
-`args.js`, `ghpin.js`, `profile.js` and `worktree.js` only as `node <skill dir>/scripts/<name>.js <subcommand>
+`args.js`, `ghpin.js`, `profile.js`, `worktree.js` and `followup.js` only as `node <skill dir>/scripts/<name>.js <subcommand>
 <file...>`. The input is a file (JSON, or plain text where stated); the output is exactly one JSON
 object on stdout; a failure prints `{"ok":false,"error":...}` and exits 1. `profile.js parse` also prints that shape and exits 1 for
 `no-profile`, but that is not a failure: it means the repository has no profile and every default applies
@@ -185,7 +186,8 @@ Hashes and checkpoint lines are computed and checked by the scripts, never by ha
 A preflight stop leaves nothing behind: no checkpoint, no worktree, no memory snapshot. On a failure,
 say what is missing and how to get it, then stop. Check 4 (which makes its own pinned `gh` calls) runs
 before any other `gh` call, the issue read of Issue entry and check 3's included. Checks 1 and 5 run
-once the route is known; "After the PR" skips them.
+once the route is known; "After the PR" skips them until a follow-up pass has work (`followup.md`) or a
+new pull request is opened.
 
 1. **Superpowers.** The six skills (`brainstorming`, `writing-plans`, `subagent-driven-development`,
    `test-driven-development`, `verification-before-completion`, `finishing-a-development-branch`) are
@@ -193,8 +195,8 @@ once the route is known; "After the PR" skips them.
    install the host loaded (on Claude Code the plugin cache's `.claude-plugin/plugin.json`; on pi the
    manifest above the skills folder it loaded superpowers from). A higher major than tested (7.0.0):
    warn and continue. Missing or lower: stop with install instructions. Version unreadable: warn and
-   continue in Define, stop in Deliver. "After the PR" needs no superpowers and skips this check and
-   check 5.
+   continue in Define, stop in Deliver. "After the PR" skips this check and check 5 until a follow-up pass
+   has work or a new pull request is opened.
 2. **Dispatch and ask tools.** Decide the review mode: `agent` when a dispatch tool is present, else
    `self` (with the warning of Hosts). A host with no way to ask the person a question cannot run
    Define; Deliver stops only at a point that needs an answer. On pi the tools are `ask_user`,
@@ -343,9 +345,11 @@ unless it reuses a branch name ([Common steps](deliver.md#common-steps), step 5)
 - A dirty worktree that is also behind is committed first and then merged, never fast-forwarded over.
 - The spec at the worktree's HEAD differs from `approvedSha` (a net comparison, not a per-commit one):
   an integrity mismatch, which goes to Re-approval.
-- Other unpushed commits are pushed after the spec guard.
+- Other unpushed commits are pushed after the spec guard; on a path from a `pr-open` they first wait for
+  review ([After the PR](deliver.md#after-the-pr)).
 - A diverged worktree is blocker 6 in a plain resume, and "fetch, merge, back to step 1" in
-  Re-approval.
+  Re-approval; in a [follow-up pass](followup.md) `origin/<branch>` is merged into it, never rebased, and a
+  conflict that cannot be resolved within the spec is blocker 5.
 
 ## Progress
 
@@ -377,6 +381,7 @@ Every other file in the skill, relative to this one:
 
 - [define.md](define.md): Define, from fetch to wrap-up.
 - [deliver.md](deliver.md): Deliver, Finish, After the PR and Re-approval.
+- [followup.md](followup.md): a follow-up pass on an open pull request.
 - [handoff.md](handoff.md): the issue after Define, hashes, checkpoints, trust, resume.
 - [ticket-standard.md](ticket-standard.md): what a ticket must meet.
 - [review-contract.md](review-contract.md): the reviewer frame and loop rules.
@@ -386,7 +391,9 @@ Every other file in the skill, relative to this one:
 - Scripts, run as CLIs only (Preflight): [args.js](scripts/args.js), [checkpoints.js](scripts/checkpoints.js),
   [counted.js](scripts/counted.js), [ghpin.js](scripts/ghpin.js), [history.js](scripts/history.js),
   [profile.js](scripts/profile.js), [regions.js](scripts/regions.js), [route.js](scripts/route.js),
-  [worktree.js](scripts/worktree.js); the libraries [golden.js](scripts/golden.js) and
+  [worktree.js](scripts/worktree.js), [followup.js](scripts/followup.js); the libraries [golden.js](scripts/golden.js) and
   [pages.js](scripts/pages.js), never called.
 - GraphQL queries: [comments.graphql](queries/comments.graphql), [edits.graphql](queries/edits.graphql),
-  [renames.graphql](queries/renames.graphql).
+  [renames.graphql](queries/renames.graphql), [pr-threads.graphql](queries/pr-threads.graphql),
+  [pr-reviews.graphql](queries/pr-reviews.graphql), [pr-comments.graphql](queries/pr-comments.graphql),
+  [pr-checks.graphql](queries/pr-checks.graphql), [thread-resolve.graphql](queries/thread-resolve.graphql).

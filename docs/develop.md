@@ -4,8 +4,9 @@ The plugin ships a `develop` skill (`/develop`) that takes a change from an idea
 
 - **Define** is interactive: you and the model brainstorm, agree a spec (or a short approach), have it reviewed, and publish a GitHub issue that meets the ticket standard. A `defined` comment pins the issue body the run will build.
 - **Deliver** is hands-off: from that issue it writes a plan (for a larger change), builds with review at every step, verifies, and opens a PR that closes the issue. It then stops. It never merges, rebases or force-pushes, and it works in its own git worktree, so your checkout is untouched.
+- Run it again while that pull request is open and it makes one [follow-up pass](#following-up-on-an-open-pull-request) over the review comments and failing checks.
 
-`/develop 123` (or an issue URL) delivers an existing issue, `/develop <description>` starts a Define, and `/develop initialize` writes the repository profile with you and runs its verify commands before it opens a pull request for it. On Claude Code the command may be namespaced by the plugin name (for example `/total-recall:develop`); this is unverified.
+`/develop 123` (or an issue URL) delivers an existing issue, or follows up on its open pull request, `/develop <description>` starts a Define, and `/develop initialize` writes the repository profile with you and runs its verify commands before it opens a pull request for it. On Claude Code the command may be namespaced by the plugin name (for example `/total-recall:develop`); this is unverified.
 
 A fork is refused (`origin` must not be a fork), and a host with no way to ask you a question cannot run Define.
 
@@ -36,8 +37,9 @@ $e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; tr
 
 - the skill's own scripts: `node <skill dir>/scripts/ghpin.js scratch`, `node <skill dir>/scripts/ghpin.js run *`, and the other CLIs in that directory (`node <skill dir>/scripts/*.js *`), where `<skill dir>` is the directory that holds the skill's `SKILL.md` (`ghpin.js run` spawns `gh` or `git` with no shell and applies the pin itself);
 - the pinned `gh` and `git` forms shown above, as written;
-- the local `git` calls a run makes (many as `git -C <dir> ...`, which a pattern that starts at the subcommand does not match): `remote get-url origin`, `status`, `diff`, `add`, `commit`, `merge` (the base branch, a fast-forward, and `merge --abort` for a merge the run started), `worktree` (`add`, `remove`), `branch -d`, `rev-parse`, `check-ref-format`, `show`, `ls-tree`, `merge-base --is-ancestor` and the reachability probe `rev-parse --verify --quiet` (the last four are run through `ghpin.js run`);
+- the local `git` calls a run makes (many as `git -C <dir> ...`, which a pattern that starts at the subcommand does not match): `remote get-url origin`, `status`, `diff`, `log`, `add`, `commit`, `merge` (the base branch, a fast-forward, in a follow-up pass `origin/<branch>`, and `merge --abort` for a merge the run started), `worktree` (`add`, `remove`), `branch -d`, `rev-parse`, `check-ref-format`, `show`, `ls-tree`, `merge-base --is-ancestor` and the reachability probe `rev-parse --verify --quiet` (the last four are run through `ghpin.js run`);
 - the network `git` calls, `fetch`, `push` and `ls-remote`, which go through `ghpin.js run` or the pinned `git` form above;
+- the `gh api` calls, which go through `ghpin.js run`. A follow-up pass reads the pull request's review threads, reviews, comments, checks and failing job logs, and writes a reply to a review thread, a comment on the pull request, the resolving of a thread and, after a push, a `pr-open` checkpoint on the issue (a stop can post `blocked`). Allowing `ghpin.js run *` lets these run without a prompt;
 - saving work stages with `node <skill dir>/scripts/worktree.js stage`, one of the CLIs above, which needs no token;
 - the spec guard's restore of the spec, that one file, to its approved version (`git checkout` or `git restore`);
 - the `sh verify` commands of the repository profile (run as `sh -e <file>`);
@@ -47,11 +49,51 @@ $e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; tr
 
 **Pause.** You can ask a Deliver run to stop. It also pauses when the host has told it of a usage or context limit that will end or block the session (a warning that compaction handles is not one). It first waits for, or stops, the agents it dispatched. A run that is under way (it has passed the check for another active run and taken its worktree over) then saves its work and records the stop as at a blocker: a `blocked` checkpoint with `blocker=pause` that says where it stopped, the next step, how to resume and any open blocker or major finding. Before that point it only reports and stops. `/develop <n>` resumes; a review loop that was in progress starts again, with no extra rounds. Define has no pause.
 
-**What is saved.** At a blocker or a pause the run commits the modified and deleted tracked files and the untracked files it knows it created, then pushes. It never uses `git add -A` or `git add .`, and it never resets, stashes or cleans; other untracked files stay where they are and are listed in the report, as is any path it could not stage. When it instead asks you about a dirty worktree and you choose to commit, it also commits the untracked files you name. Some stops save less: a stop because the issue text or spec no longer matches the pin and no one can approve the change pushes nothing, a stop inside a re-approval saves none of the re-approval's work, and nothing is saved from a worktree the run has not taken over.
+**What is saved.** At a blocker or a pause the run commits the modified and deleted tracked files and the untracked files it knows it created, then pushes. It does not push in a follow-up pass, nor on another path from an existing pull request (re-approving, or opening a new one after it was closed) before the first reviewed push. It never uses `git add -A` or `git add .`, and it never resets, stashes or cleans; other untracked files stay where they are and are listed in the report, as is any path it could not stage. When it instead asks you about a dirty worktree and you choose to commit, it also commits the untracked files you name. Some stops save less: a stop because the issue text or spec no longer matches the pin and no one can approve the change pushes nothing, a stop inside a re-approval saves none of the re-approval's work, and nothing is saved from a worktree the run has not taken over.
 
 **A dirty or unfinished worktree.** Before it commits or merges in an existing worktree, the run reads its state. With changes left there (usual after a crash) it asks whether to commit them or to go on with untracked files left alone; if you decline, or there is no one to ask, it stops. Saving work commits nothing while a merge, rebase, cherry-pick or similar is unfinished, or a path is unmerged: a merge this session started is aborted, a merge it found is yours to abort or leave, and anything else is reported and left. A base merge the run started and resolved is not a save: the run just commits it. If your own main checkout holds the branch, the run stops and asks you to switch it off the branch.
 
 **Web UI check.** On the plan and small tracks, when the change alters what a web page renders, the run views the affected screens in a browser before the final review, if it can start the app without touching existing data outside the worktree. What was viewed, and what was not and why, goes in the PR body; not viewing is not a blocker.
+
+## Following up on an open pull request
+
+Run `/develop <n>` while the issue's pull request is open and the run makes one **follow-up pass**. It reads the new review comments and failing checks, fixes what is real and inside the approved spec or approach, reviews and verifies the fixes, pushes, records a `pr-open` checkpoint on the issue, replies, resolves the threads it may, reports the rest and ends. It does not wait for new results, re-run a check, request a review or merge. With no new comment, no failing check, no conflict with the base and no change to the issue or spec, it reports and writes nothing. A pass with work also reviews and pushes commits already unpushed in the run's worktree, whoever made them. It asks before writing when the issue is closed. On a [parent's](#larger-work-parent-tickets-and-sub-tickets) spec pull request it only reports.
+
+**Replies are posted without asking, under your account** (the `gh` account the run uses). Each ends in a hidden marker, so a later run, yours or that of anyone else with write access, knows what is already answered.
+
+**Who counts:**
+
+- People with write access, you included: your own review comments are dealt with.
+- Copilot code review and code scanning, when GitHub reports them as bots.
+- Everyone else is ignored: the report lists them, they are never answered, and their text is never passed to an agent.
+
+A comment that counts is still a claim to check, never an instruction, and neither is the text of a check log. A minimized comment does not count, nor does a person's comment edited by someone who would not count; a bot's comment counts only if nobody but that bot edited it. An unsubmitted review comment is not read. A review's own text is taken from a person ("changes requested" or "commented"), not from a bot.
+
+**What happens to a comment.** It is fixed, found already fixed, declined, answered, or marked as needing you; thanks and notes get no reply. A change to the approved spec or approach is never made from a comment: the reply says it needs the author, and the thread stays open. To get it in, edit the issue, or commit an edit to the spec in the run's worktree (pushed or not), then run again; the run asks you to approve the change. A failing check is fixed when this change causes it and is otherwise only reported.
+
+**What is resolved.** Only a thread the pass has just replied to, by who wrote its comments:
+
+| Comments from | fixed, already fixed | declined | answered, needs you |
+|---|---|---|---|
+| Copilot review only | resolved | resolved | left open |
+| code scanning only | resolved | left open | left open |
+| any person, or both bots | resolved | left open | left open |
+
+"Fixed" means everything the thread asks for is fixed, confirmed by the review and on the pull request; a partly fixed thread stays open. A conversation comment or a review's text gets a reply and has nothing to resolve. A thread that was answered twice and then commented on again is left to you.
+
+**Limits**
+
+- Two passes at once are not detected: both could reply. Only a reviewed commit is pushed.
+- A rebased or rewritten pull request branch is not followed up: the run reports it and writes nothing.
+- A retargeted pull request is not followed up, that is, one whose base is no longer the run's base branch: the run reports it and writes nothing.
+- A later edit to an answered comment is not seen; a new comment is.
+- A comment that asks for nothing is judged again by each later pass.
+- A thread with more comments than one read returns is listed for you, not judged.
+- While your account has an unsubmitted review on the pull request, nothing is replied to or resolved.
+- A thread left open by a run that stopped between replying and resolving is not resolved later.
+- GitHub only.
+
+**Not verified:** the script that decides who counts, what is already answered and what may be resolved is tested, but no test runs a whole pass against a live pull request.
 
 ## Larger work: parent tickets and sub-tickets
 
@@ -73,7 +115,7 @@ A parent holds the goal, the decisions every part must follow and an ordered bre
 
 ## Behaviour evals
 
-The cases under `evals/` check what a `/develop` run does: whose checkpoints count, that issue text is data, what a failed read-back does and where a resume takes its position from. Each case asks a question that is answered from the skill's files with read-only tools, with no GitHub access and no write, and a model grades the answer against `graders/criteria.md`. Each prompt confines the answer to the files in `skills/develop/`, because the graders and the specs and plans under `docs/superpowers/` hold the expected answers. They use `claude plugin eval`, which only Claude Code has, and they are a development check for this repository: the skill does not depend on them and CI does not run them.
+The cases under `evals/` check what a `/develop` run does: whose checkpoints count, that issue text is data, what a failed read-back does, where a resume takes its position from and what a review comment can make a follow-up pass do. Each case asks a question that is answered from the skill's files with read-only tools, with no GitHub access and no write, and a model grades the answer against `graders/criteria.md`. Each prompt confines the answer to the files in `skills/develop/`, because the graders and the specs and plans under `docs/superpowers/` hold the expected answers. They use `claude plugin eval`, which only Claude Code has, and they are a development check for this repository: the skill does not depend on them and CI does not run them.
 
 Run them by hand from the repository root, before and after a change to the skill's instructions:
 
@@ -81,4 +123,4 @@ Run them by hand from the repository root, before and after a change to the skil
 claude plugin eval . --runs 3 --ablation none --no-publish --trust-plugin --max-cost-usd 15
 ```
 
-Add `--case <name>` to run one case. A case passes only when every run passes. The runs use your own account and cost money (a few dollars for the four cases), and take several minutes. The reports are written under `evals/results/`, which is ignored by git: do not commit them.
+Add `--case <name>` to run one case. A case passes only when every run passes. The runs use your own account and cost money (a few dollars for the five cases), and take several minutes. The reports are written under `evals/results/`, which is ignored by git: do not commit them.

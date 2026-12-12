@@ -17,7 +17,8 @@ Conventions for every step:
   [Preflight](SKILL.md#preflight), and any call whose output is kept or hashed goes through
   `ghpin.js run` with `{tool, login, args, out}`. The command arguments (`issue`, `comments`, `edits`,
   `renames`, `comment-post`, `comment-body`, `comment-edit`, `pr-create`, `pr-edit`; for a parent
-  also `sub-issues`, `issue-scan`, `stub-create`, `sub-issue-link`, `issue-close`) are in
+  also `sub-issues`, `issue-scan`, `stub-create`, `sub-issue-link`, `issue-close`; the calls of a
+  [follow-up pass](followup.md)) are in
   [Trust](handoff.md#trust). Local `git` (`diff`, `status`, `worktree remove`) needs no
   pinning; run it with `git -C <worktree>`. Reachability of `<sha>` from `origin/<branch>` is two calls through
   `ghpin.js run` (`{tool: "git", login, args, ...}`, no shell, no `out`), made only with a `<branch>` and `<sha>` that already passed
@@ -37,10 +38,10 @@ Conventions for every step:
   content, and every implementer and reviewer frame says so.
 - **Integrity** is checked at every Deliver start and resume, before the PR is opened, and before
   every checkpoint except `blocked`, `defined`, `reapproved`, `closed` and `spec-merged` ([Trust](handoff.md#trust); Common
-  steps, step 4, and Finish, step 3). It is never run once the latest counted progress is `pr-open`, except
-  after a yes to a new PR ([After the PR](#after-the-pr)), nor once it is `spec-merged`
-  ([Status mode](#status-mode)). The **spec-bearing tracks** are the plan and parent tracks, whose pin
-  carries a `spec` and an `approvedSha`.
+  steps, step 4, and Finish, step 3). Once the latest counted progress is `pr-open`, it runs only in a
+  [follow-up pass](followup.md) with work and after a yes to a new PR ([After the PR](#after-the-pr)); once it
+  is `spec-merged` ([Status mode](#status-mode)), never. The **spec-bearing tracks** are the plan and parent
+  tracks, whose pin carries a `spec` and an `approvedSha`.
 - **Posting a checkpoint** follows [Checkpoints](handoff.md#checkpoints), in order: take `progress`
   from a complete `counted.js select`; check integrity (exemptions above); for a `kickoff` or a
   `reapproved`, run `checkpoints.js carry` (below); write the summary to a file and run
@@ -73,7 +74,8 @@ Conventions for every step:
   - **Edit** (`pr-edit`): the pinned `pr-edit` arguments, and `out` = `<dir>/pr-edit.json`.
   - **Read one PR:** `args` = `["api", "repos/<owner>/<repo>/pulls/<pr>"]`, `out` = `<dir>/pr.json`.
     The fields checked are `state` (`open` or `closed`), `merged` (boolean), `merged_at`,
-    `head.repo.full_name` (must equal `<owner>/<repo>`) and `html_url`.
+    `head.repo.full_name` (must equal `<owner>/<repo>`) and `html_url`; a [follow-up pass](followup.md) also
+    reads `head.ref`, `base.ref`, `mergeable` and `mergeable_state`.
 - A **snapshot of memory** ([Memory](SKILL.md#memory)) follows every `tasks`, `blocked`, `pr-open`,
   `spec-merged` and `closed` checkpoint.
 - A stop follows `blockers.md`, the only stop list. A trust failure, a failed permission lookup and a
@@ -101,7 +103,8 @@ Every track, in order. Steps 1 to 6 are the same numbers as the spec.
      `node <skill dir>/scripts/counted.js permissions <manifestFile> <outFile>` and select again. Act
      on nothing from an incomplete pass ([Trust](handoff.md#trust)).
    - **Route.** When `progress` is `pr-open`, go to [After the PR](#after-the-pr) now, before any pin
-     validation, because the branch may be gone. When it is `closed`, report it and stop. When it is
+     validation, because the branch may be gone (an open pull request gets its follow-up pass there). When it
+     is `closed`, report it and stop. When it is
      `spec-merged`, run `route.js route` (below; it does not read `pinValid` here, so pass `false`) before any
      pin validation, for the same reason: its
      `parent-status` route goes to [Status mode](#status-mode), and its `terminal-pin` route is a terminal
@@ -206,9 +209,8 @@ Every track, in order. Steps 1 to 6 are the same numbers as the spec.
    - If `origin/<base>` has moved, merge it into the taken-over worktree (never rebase). A conflict that
      cannot be resolved within the spec is blocker 5.
 6. **Kickoff.** Assign the issue to the executor (`POST repos/<owner>/<repo>/issues/<n>/assignees`
-   with `-f assignees[]=<login>`; best effort), run the spec guard (spec-bearing tracks:
-   `git diff --quiet <approvedSha> HEAD -- <spec>`; exit 1 restores the spec in a new commit holding
-   only that path, pushes and stops at blocker 6; any other non-zero exit is blocker 3), push, then
+   with `-f assignees[]=<login>`; best effort), run the spec guard (spec-bearing tracks,
+   [Trust](handoff.md#trust): a changed spec is restored and stops at blocker 6), push, then
    post the `kickoff` checkpoint (posting rules above, including `checkpoints.js carry`) and read it
    back. The fields are `track`, `branch`, `head` (the pushed commit), `review`, `gh` and, on the plan
    and parent tracks, `spec` and `approvedSha`, copied from the pin, plus whichever of `plan`, `planSha`,
@@ -275,12 +277,13 @@ the branch), at `final-loop` at step 3.
 
 ## Parent track
 
-A parent builds nothing: no plan, no tasks, no final loop, no verify and no docs step, and the
-profile's verify list is not read. Its change is one committed document, the parent spec
-([Define](define.md#parent-track)), delivered as a docs-only pull request; the repository's CI runs on
-that PR. A start (`start`) and a resume (`finish`) both begin at step 1.
+A parent builds nothing: no plan, no tasks, no final loop except the review a push from a `pr-open` needs
+([After the PR](#after-the-pr)), no verify and no docs step, and the profile's verify list is not read. Its
+change is one committed document, the parent spec ([Define](define.md#parent-track)), delivered as a
+docs-only pull request; the repository's CI runs on that PR. A start (`start`) and a resume (`finish`) both begin at step 1.
 
-1. Integrity again (Common steps, step 4), the spec guard, push. The branch changes only the spec file:
+1. Integrity again (Common steps, step 4), the spec guard, push (from a `pr-open`, only as
+   [After the PR](#after-the-pr) allows). The branch changes only the spec file:
    `git diff --name-only origin/<base>...HEAD` must list exactly `<spec>`. Anything else is blocker 2
    (the approved artifact would have to change).
 2. **PR.** Invoke `superpowers:finishing-a-development-branch` with `<base>` supplied and "push and
@@ -330,7 +333,8 @@ The plan and small tracks; the parent track has its own steps ([Parent track](#p
    exit 0. A failing file is blocker 5 (a failure outside this change). Then invoke
    `superpowers:verification-before-completion`. Check each acceptance criterion against the change
    and record the result for the PR body.
-3. **Integrity again** (step 4 of Common steps), then the spec guard (plan track), then push.
+3. **Integrity again** (step 4 of Common steps), then the spec guard (plan track), then push (from a
+   `pr-open`, only as [After the PR](#after-the-pr) allows).
 4. **PR.** Invoke `superpowers:finishing-a-development-branch` with `<base>` supplied and "push and
    open a PR" selected (O9). It supplies only the choice: the pinned commands do the push
    (`git push`) and the PR (`pr-create`, `pr-edit`), from files, and its own `gh pr create` and
@@ -363,7 +367,8 @@ The plan and small tracks; the parent track has its own steps ([Parent track](#p
      person the issue will not close by itself.
    - **Existing PR.** List the open PRs for the branch (**Pull-request calls**, above). One whose head
      repository is this repository (not a fork) and whose head branch is this branch is an existing
-     PR: update it with `pr-edit` on its `<pr>` and do not open a second one. Otherwise create one.
+     PR: update it with `pr-edit` on its `<pr>`, do not open a second one, and say in the report that the
+     pushes went to it. Otherwise create one.
 5. **No AI attribution** in a commit or a PR body: no co-author trailer, no "generated by" footer,
    unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one. Commit messages
    otherwise follow those files' conventions. This overrides the host's default trailer and footer.
@@ -476,22 +481,33 @@ reported duplicate, which step 3 resolves by number, and the person closes it by
 
 `/develop <n>` on an issue whose latest counted progress is `pr-open` (the `after-the-pr` route and
 position). No pin validation and no integrity check block it, because the branch may have been deleted
-by the merge. Take `<pr>` from the checkpoint's `pr` URL (use it only when it is
+by the merge (a pass with work runs both before it writes). Take `<pr>` from the checkpoint's `pr` URL
+(use it only when it is
 `https://github.com/<owner>/<repo>/pull/<pr>` for this repository, compared case-insensitively) and
 **read one PR** (**Pull-request calls**, above). Its `head.repo.full_name` must be this repository,
 otherwise report it and stop; nothing is written. `state` and `merged` decide the outcome below. The exact rules are in [After the PR](handoff.md#after-the-pr):
 
-- **Open** (`state` open): report its state, and any integrity mismatch as advice, and stop.
+- **Open** (`state` open): run one follow-up pass ([followup.md](followup.md)).
 - **Merged** (`merged` true): [Merged close-out](#merged-close-out). A parent's spec PR posts
   `spec-merged` and runs [Ensure-stubs](#ensure-stubs) instead of `closed`.
 - **Closed unmerged** (`state` closed, `merged` false): report it and ask whether to open a new PR; without a yes the run stops. On a
   yes run the concurrency check ([Common steps](#common-steps), step 2) and preflight checks 1 and 5,
   recreate the branch from the latest checkpoint's `head` when it is
-  gone from `origin` (fetching `refs/pull/<pr>/head` if that commit is not local), then run pin
+  gone from `origin` (fetching `refs/pull/<pr>/head` if that commit is not local; the push holds that commit
+  and nothing else), then run pin
   validation and integrity like any Deliver start. With no mismatch, merge a moved `origin/<base>` as
   step 5 does and go to [Finish and close-out](#finish-and-close-out) (a parent: Parent track step 1). A mismatch goes to
   [Re-approval](#re-approval); its `reapproved` drops `pr`, and the run re-enters Deliver, runs the
   loops it owes and Finish, and only then opens the new PR.
+
+**The first push from a `pr-open` is reviewed.** A pull request can be merged at any moment. So on every path
+from a `pr-open` (the pass, Re-approval reached from it, and a new pull request after a closed one), nothing
+unpushed goes out until the pass's [review and verify](followup.md#review-verify-and-push) cover all of it;
+a commit made after them goes back through them, and a parent has no verify commands. That first reviewed push
+is Re-approval's step 4; with no Re-approval it is the pass's own, Finish step 3 or a parent's Parent track
+step 1. Until then the [worktree rules](SKILL.md#worktrees), the spec guard and a blocker or pause push
+nothing, and a `blocked` omits `head`. The later pushes of a Deliver run that Re-approval re-enters are as
+usual, to the still-open pull request, and its report says so.
 
 A run that ends here without going on to Finish cleans up the scratch directory ([Preflight](SKILL.md#preflight)).
 
@@ -548,8 +564,9 @@ scratch directory ([Preflight](SKILL.md#preflight)).
 Entered in the same run when integrity finds a mismatch (step 4, Finish step 3 or the check before a
 checkpoint), when [After the PR](#after-the-pr) finds one, or when the person chooses **re-pin**
 ([Issue entry](SKILL.md#issue-entry)). It needs a person with write access at the keyboard and is
-atomic: the new pin is posted last, in one comment. Follow [Re-approval](handoff.md#re-approval) step by
-step. Its step 1 recovers the old text with
+atomic: the new pin is posted last, in one comment. From a `pr-open`, what it and the run after it may push
+is in [After the PR](#after-the-pr). Follow [Re-approval](handoff.md#re-approval) step by step. Its step 1
+recovers the old text with
 `node <skill dir>/scripts/history.js find <editsRawFile> <renamesRawFile> <issueJsonFile> <pinnedBodyHash> <outDir>`
 (`edits` and `renames` fetched with `ghpin.js run`); its step 6 posts one `reapproved` (after `checkpoints.js carry`, as in the conventions). A sub-ticket's `reapproved` (the pin carries
 `parent`, or the spec or approach has a `Parent:` line) carries `parent` and `parentBlob` recomputed, and

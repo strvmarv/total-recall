@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **`/develop <n>` follows up on an open pull request.** One pass takes the new review comments (from people with write access, Copilot review and code scanning) and failing checks, fixes what is real and inside the approved spec or approach, reviews, verifies and pushes, posts replies under your account without asking, resolves threads by fixed rules, reports the rest and ends. It does not wait for new results, re-run a check or merge. Before, a run on an open pull request only reported its state. See `docs/develop.md#following-up-on-an-open-pull-request`.
+
 ## 4.9.1 - 2026-12-12
 
 A patch for the transcript archive: 4.9.0 could store some secrets in plain text. **If you have the archive on, run `total-recall transcripts rescan` after updating** to redact what is already stored. Also corrects Claude Code token usage figures.
