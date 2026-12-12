@@ -399,6 +399,12 @@ integer (the string form `-f` is refused with a 422). `issue-close` closes issue
 parent, or a part's issue in Status mode, on a yes). The parent is closed only when every part is
 settled.
 
+Eight calls serve a [follow-up pass](followup.md). `pr-threads`, `pr-reviews`, `pr-comments` and `pr-checks`
+read the pull request's review threads, review bodies, conversation comments and head checks. `check-log`
+reads the log of one failing job, `<job>` the check's `jobId`. `thread-reply` answers a review thread, `<id>`
+the database id of its first comment, and `pr-comment` posts in the pull request's conversation.
+`thread-resolve` resolves a thread, `<threadId>` its node id.
+
 ```json golden:fetch-commands
 [
   {"name":"issue","args":["api","repos/<owner>/<repo>/issues/<n>"]},
@@ -416,7 +422,15 @@ settled.
   {"name":"issue-scan","args":["api","repos/<owner>/<repo>/issues?state=open&since=<definedAt>&per_page=100&page=<N>"]},
   {"name":"stub-create","args":["api","repos/<owner>/<repo>/issues","-F","title=@<titleFile>","-F","body=@<bodyFile>"]},
   {"name":"sub-issue-link","args":["api","repos/<owner>/<repo>/issues/<parent>/sub_issues","-F","sub_issue_id=<id>"]},
-  {"name":"issue-close","args":["api","-X","PATCH","repos/<owner>/<repo>/issues/<n>","-F","state=closed","-F","state_reason=completed"]}
+  {"name":"issue-close","args":["api","-X","PATCH","repos/<owner>/<repo>/issues/<n>","-F","state=closed","-F","state_reason=completed"]},
+  {"name":"pr-threads","args":["api","graphql","--paginate","-F","query=@<skill>/queries/pr-threads.graphql","-f","owner=<owner>","-f","name=<repo>","-F","number=<pr>"]},
+  {"name":"pr-reviews","args":["api","graphql","--paginate","-F","query=@<skill>/queries/pr-reviews.graphql","-f","owner=<owner>","-f","name=<repo>","-F","number=<pr>"]},
+  {"name":"pr-comments","args":["api","graphql","--paginate","-F","query=@<skill>/queries/pr-comments.graphql","-f","owner=<owner>","-f","name=<repo>","-F","number=<pr>"]},
+  {"name":"pr-checks","args":["api","graphql","--paginate","-F","query=@<skill>/queries/pr-checks.graphql","-f","owner=<owner>","-f","name=<repo>","-F","number=<pr>"]},
+  {"name":"check-log","args":["api","repos/<owner>/<repo>/actions/jobs/<job>/logs"]},
+  {"name":"thread-reply","args":["api","repos/<owner>/<repo>/pulls/<pr>/comments/<id>/replies","-F","body=@<commentFile>"]},
+  {"name":"pr-comment","args":["api","repos/<owner>/<repo>/issues/<pr>/comments","-F","body=@<commentFile>"]},
+  {"name":"thread-resolve","args":["api","graphql","-F","query=@<skill>/queries/thread-resolve.graphql","-f","id=<threadId>"]}
 ]
 ```
 
@@ -649,11 +663,12 @@ run's worktree (pushed or not), then run `/develop <n>`.
 ## After the PR
 
 This route is taken when the latest counted progress is `pr-open` (the `after-the-pr` route and position).
-No pin validation and no integrity check block it, because the branch may have been deleted by the merge: the
-PR is found by the checkpoint's `pr` URL, read through `ghpin.js run`, and its head repository must be this
-repository (otherwise report it and stop; nothing is written). Its three outcomes:
+No pin validation and no integrity check block it, because the branch may have been deleted by the merge (a
+pass with work runs both before it writes): the PR is found by the checkpoint's `pr` URL, read through
+`ghpin.js run`, and its head repository must be this repository (otherwise report it and stop; nothing is
+written). Its three outcomes:
 
-- **Open.** Report its state, and any integrity mismatch as advice, and stop. Follow-up is Stage 2.
+- **Open.** Run one follow-up pass ([followup.md](followup.md)).
 - **Merged.** Merged close-out: run `worktree.js state` on the worktree first, and keep and report one with
   an unfinished operation or an `ok:false` answer; else remove it (never `--force`); delete the local branch with
   `git branch -d` (never `-D`), post the `closed` checkpoint, snapshot memory. Each step tolerates a thing

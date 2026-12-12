@@ -17,7 +17,8 @@ Conventions for every step:
   [Preflight](SKILL.md#preflight), and any call whose output is kept or hashed goes through
   `ghpin.js run` with `{tool, login, args, out}`. The command arguments (`issue`, `comments`, `edits`,
   `renames`, `comment-post`, `comment-body`, `comment-edit`, `pr-create`, `pr-edit`; for a parent
-  also `sub-issues`, `issue-scan`, `stub-create`, `sub-issue-link`, `issue-close`) are in
+  also `sub-issues`, `issue-scan`, `stub-create`, `sub-issue-link`, `issue-close`; the calls of a
+  [follow-up pass](followup.md)) are in
   [Trust](handoff.md#trust). Local `git` (`diff`, `status`, `worktree remove`) needs no
   pinning; run it with `git -C <worktree>`. Reachability of `<sha>` from `origin/<branch>` is two calls through
   `ghpin.js run` (`{tool: "git", login, args, ...}`, no shell, no `out`), made only with a `<branch>` and `<sha>` that already passed
@@ -73,7 +74,8 @@ Conventions for every step:
   - **Edit** (`pr-edit`): the pinned `pr-edit` arguments, and `out` = `<dir>/pr-edit.json`.
   - **Read one PR:** `args` = `["api", "repos/<owner>/<repo>/pulls/<pr>"]`, `out` = `<dir>/pr.json`.
     The fields checked are `state` (`open` or `closed`), `merged` (boolean), `merged_at`,
-    `head.repo.full_name` (must equal `<owner>/<repo>`) and `html_url`.
+    `head.repo.full_name` (must equal `<owner>/<repo>`) and `html_url`; a [follow-up pass](followup.md) also
+    reads `head.ref`, `mergeable` and `mergeable_state`.
 - A **snapshot of memory** ([Memory](SKILL.md#memory)) follows every `tasks`, `blocked`, `pr-open`,
   `spec-merged` and `closed` checkpoint.
 - A stop follows `blockers.md`, the only stop list. A trust failure, a failed permission lookup and a
@@ -101,7 +103,8 @@ Every track, in order. Steps 1 to 6 are the same numbers as the spec.
      `node <skill dir>/scripts/counted.js permissions <manifestFile> <outFile>` and select again. Act
      on nothing from an incomplete pass ([Trust](handoff.md#trust)).
    - **Route.** When `progress` is `pr-open`, go to [After the PR](#after-the-pr) now, before any pin
-     validation, because the branch may be gone. When it is `closed`, report it and stop. When it is
+     validation, because the branch may be gone (an open pull request gets its follow-up pass there). When it
+     is `closed`, report it and stop. When it is
      `spec-merged`, run `route.js route` (below; it does not read `pinValid` here, so pass `false`) before any
      pin validation, for the same reason: its
      `parent-status` route goes to [Status mode](#status-mode), and its `terminal-pin` route is a terminal
@@ -476,12 +479,13 @@ reported duplicate, which step 3 resolves by number, and the person closes it by
 
 `/develop <n>` on an issue whose latest counted progress is `pr-open` (the `after-the-pr` route and
 position). No pin validation and no integrity check block it, because the branch may have been deleted
-by the merge. Take `<pr>` from the checkpoint's `pr` URL (use it only when it is
+by the merge (a pass with work runs both before it writes). Take `<pr>` from the checkpoint's `pr` URL
+(use it only when it is
 `https://github.com/<owner>/<repo>/pull/<pr>` for this repository, compared case-insensitively) and
 **read one PR** (**Pull-request calls**, above). Its `head.repo.full_name` must be this repository,
 otherwise report it and stop; nothing is written. `state` and `merged` decide the outcome below. The exact rules are in [After the PR](handoff.md#after-the-pr):
 
-- **Open** (`state` open): report its state, and any integrity mismatch as advice, and stop.
+- **Open** (`state` open): run one follow-up pass ([followup.md](followup.md)).
 - **Merged** (`merged` true): [Merged close-out](#merged-close-out). A parent's spec PR posts
   `spec-merged` and runs [Ensure-stubs](#ensure-stubs) instead of `closed`.
 - **Closed unmerged** (`state` closed, `merged` false): report it and ask whether to open a new PR; without a yes the run stops. On a

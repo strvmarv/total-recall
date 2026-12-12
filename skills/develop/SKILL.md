@@ -97,7 +97,8 @@ The routes:
   is never sent back to Define while any such comment counts. `askClosed` true (the issue is closed):
   ask before going on; never reopen it.
 - `after-the-pr`: the latest counted progress is `pr-open`. Go to "After the PR" (`deliver.md`)
-  without asking, even for a closed issue, before any pin validation.
+  without asking, even for a closed issue, before any pin validation. An open pull request gets a
+  follow-up pass (`followup.md`), which asks before it writes when the issue is closed.
 - `parent-status`: the latest counted progress is `spec-merged`, chosen like `after-the-pr` before any pin
   validation, because the branch is usually gone. Go to "Status mode" (`deliver.md`). `askClosed` true (the
   parent issue is closed): ask before going on; never reopen it.
@@ -185,7 +186,8 @@ Hashes and checkpoint lines are computed and checked by the scripts, never by ha
 A preflight stop leaves nothing behind: no checkpoint, no worktree, no memory snapshot. On a failure,
 say what is missing and how to get it, then stop. Check 4 (which makes its own pinned `gh` calls) runs
 before any other `gh` call, the issue read of Issue entry and check 3's included. Checks 1 and 5 run
-once the route is known; "After the PR" skips them.
+once the route is known; "After the PR" skips them until a follow-up pass has work (`followup.md`) or a
+new pull request is opened.
 
 1. **Superpowers.** The six skills (`brainstorming`, `writing-plans`, `subagent-driven-development`,
    `test-driven-development`, `verification-before-completion`, `finishing-a-development-branch`) are
@@ -193,8 +195,8 @@ once the route is known; "After the PR" skips them.
    install the host loaded (on Claude Code the plugin cache's `.claude-plugin/plugin.json`; on pi the
    manifest above the skills folder it loaded superpowers from). A higher major than tested (7.0.0):
    warn and continue. Missing or lower: stop with install instructions. Version unreadable: warn and
-   continue in Define, stop in Deliver. "After the PR" needs no superpowers and skips this check and
-   check 5.
+   continue in Define, stop in Deliver. "After the PR" skips this check and check 5 until a follow-up pass
+   has work or a new pull request is opened.
 2. **Dispatch and ask tools.** Decide the review mode: `agent` when a dispatch tool is present, else
    `self` (with the warning of Hosts). A host with no way to ask the person a question cannot run
    Define; Deliver stops only at a point that needs an answer. On pi the tools are `ask_user`,
@@ -392,4 +394,4 @@ Every other file in the skill, relative to this one:
 - GraphQL queries: [comments.graphql](queries/comments.graphql), [edits.graphql](queries/edits.graphql),
   [renames.graphql](queries/renames.graphql), [pr-threads.graphql](queries/pr-threads.graphql),
   [pr-reviews.graphql](queries/pr-reviews.graphql), [pr-comments.graphql](queries/pr-comments.graphql),
-  [pr-checks.graphql](queries/pr-checks.graphql).
+  [pr-checks.graphql](queries/pr-checks.graphql), [thread-resolve.graphql](queries/thread-resolve.graphql).

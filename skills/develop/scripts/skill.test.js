@@ -92,7 +92,7 @@ const FILES = {
     goldens: [],
   },
   'followup.md': {
-    headings: ['Gather', 'Reply and resolve'],
+    headings: ['Gather', 'Before any write', 'Judge and fix', 'Review, verify and push', 'Reply and resolve', 'Record and report'],
     goldens: [],
   },
   'review-contract.md': {
@@ -798,4 +798,46 @@ test('Initialize carries the trial run rulings', () => {
   for (const term of ['verify-files', 'change the profile', 'open the pull request anyway', 'no one to ask']) {
     assert.ok(init.includes(term), `Initialize mentions ${term}`);
   }
+});
+
+test('followup.md: the six steps of the pass come in order', () => {
+  const order = ['Gather', 'Before any write', 'Judge and fix', 'Review, verify and push', 'Reply and resolve', 'Record and report'];
+  assert.deepEqual(headings(read('followup.md')), order);
+});
+
+test('followup.md: carries the rulings of the pass', () => {
+  const text = read('followup.md').replace(/\s+/g, ' ');
+  for (const term of ['adversarial-reviewer', '<sha>:refs/heads/<branch>', 'merge-base --is-ancestor', 'never force', 'parent',
+    'git diff --quiet <approvedSha> origin/<branch> -- <spec>', 'git diff --quiet origin/<branch>...HEAD -- <spec>',
+    'mergeable_state', 'dirty', 'mergeable: null', 'Re-approval', 'pr-open', 'planSha']) {
+    assert.ok(text.includes(term), `followup.md mentions ${term}`);
+  }
+  for (const ruling of ['fix', 'already-fixed', 'decline', 'answer', 'needs-author', 'nothing']) {
+    assert.ok(text.includes(`\`${ruling}\``), `followup.md names the ruling ${ruling}`);
+  }
+  for (const call of ['pr-threads', 'pr-reviews', 'pr-comments', 'pr-checks', 'check-log', 'thread-reply', 'pr-comment', 'thread-resolve']) {
+    assert.ok(text.includes(`\`${call}\``) || text.includes(`[${call}](`), `followup.md runs the ${call} call`);
+  }
+});
+
+test('followup.md: checkpoint values pass their patterns before any command', () => {
+  const gather = section(read('followup.md'), 'Gather').replace(/\s+/g, ' ');
+  assert.ok(/Before any command uses them[^.]*`branch`[^.]*`spec`[^.]*sha[^.]*pattern/.test(gather), 'Gather pattern-checks branch, spec and the shas');
+  assert.ok(/trust failure[^.]*write nothing/.test(gather), 'a failing value writes nothing');
+});
+
+test('handoff.md and deliver.md: an open pull request gets a follow-up pass that checks before it writes', () => {
+  for (const file of ['handoff.md', 'deliver.md']) {
+    const after = section(read(file), 'After the PR').replace(/\s+/g, ' ');
+    assert.ok(/one follow-up pass \(\[followup\.md\]\(followup\.md\)\)/.test(after), `${file}: Open is a follow-up pass`);
+    assert.ok(/a pass with work runs both before it writes/.test(after), `${file}: the pass runs pin validation and integrity`);
+  }
+  assert.ok(!read('handoff.md').includes('Stage 2'), 'handoff.md no longer defers follow-up');
+});
+
+test('SKILL.md: the after-the-pr route runs the pass, and preflight checks 1 and 5 wait for work', () => {
+  const entry = section(read('SKILL.md'), 'Issue entry').replace(/\s+/g, ' ');
+  assert.ok(/- `after-the-pr`:.{0,300}follow-up pass/.test(entry), 'Issue entry names the follow-up pass');
+  const pre = section(read('SKILL.md'), 'Preflight').replace(/\s+/g, ' ');
+  assert.equal(pre.split('until a follow-up pass has work').length, 3, 'the preflight lead and check 1 both say so');
 });
