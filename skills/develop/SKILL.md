@@ -314,7 +314,7 @@ worktree never uses `--force`. A throwaway `wip/` branch, or the branch of a mer
 
 Two read-only subcommands report what a worktree holds. `node <skill dir>/scripts/worktree.js state <jsonFile>`,
 with `{dir}` (a worktree's root), prints the unfinished operation and, for a rebase, its branch, the unmerged
-paths, the changed tracked files (`toStage`: those that differ from the index) and the untracked files.
+paths, the changed tracked files (`toStage`: those with something to stage) and the untracked files.
 `node <skill dir>/scripts/worktree.js find <jsonFile>`, with `{main, branch}`, prints the worktree that has the
 branch checked out or is rebasing it, whether that is the main checkout, and a registration of the branch whose
 directory is gone.

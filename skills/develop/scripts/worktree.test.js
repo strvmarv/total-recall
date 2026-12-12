@@ -110,18 +110,40 @@ test('state: unstaged change, staged deletion, staged rename and an untracked pa
   assert.equal(out.operation, null);
 });
 
-test('state: toStage holds what differs from the index, and staging it with the untracked files leaves nothing over', () => {
+/**
+ * Stages the way a run does: the tracked paths with `add -u`, then the untracked files the session created.
+ * An empty list is no call at all, because `add -u` without a path takes every tracked change.
+ */
+function stage(dir, toStage, created) {
+  if (toStage.length) git(dir, ['--literal-pathspecs', 'add', '-u', '--', ...toStage]);
+  if (created.length) git(dir, ['--literal-pathspecs', 'add', '--', ...created]);
+}
+
+const staged = (dir) => git(dir, ['diff', '--cached', '--name-only', '--no-renames', '-z']).split('\0').filter(Boolean).sort();
+
+test('state: staging toStage and the created files takes those and nothing else', () => {
   const dir = repo();
+  write(dir, 'build/kept', 'one\n');
+  write(dir, '.gitignore', 'build/\n');
+  git(dir, ['add', '-f', '--', 'build/kept', '.gitignore']);
+  git(dir, ['commit', '-q', '-m', 'a tracked file in an ignored directory']);
+
   git(dir, ['mv', 'g', 'g2']);
   fs.appendFileSync(path.join(dir, 'g2'), 'more\n');
   fs.rmSync(path.join(dir, 'h'));
+  write(dir, 'build/kept', 'two\n');
+  fs.rmSync(path.join(dir, 'f'));
+  write(dir, 'f/theirs', 'a directory where a tracked file was\n');
   write(dir, 'new', 'new\n');
+
   const out = state(dir);
-  assert.deepEqual([...out.toStage].sort(), ['g2', 'h']);
-  git(dir, ['--literal-pathspecs', 'add', '--', ...out.toStage, ...out.untracked]);
-  const staged = state(dir);
-  assert.deepEqual(staged.toStage, []);
-  assert.deepEqual(staged.untracked, []);
+  assert.deepEqual([...out.toStage].sort(), ['build/kept', 'f', 'g2', 'h']);
+  assert.deepEqual([...out.untracked].sort(), ['f/theirs', 'new']);
+  stage(dir, out.toStage, ['new']);
+  assert.deepEqual(staged(dir), ['build/kept', 'f', 'g', 'g2', 'h', 'new']);
+  const left = state(dir);
+  assert.deepEqual(left.toStage, []);
+  assert.deepEqual(left.untracked, ['f/theirs']);
 });
 
 test('state: a rename seen only in the working tree stages both paths', () => {
@@ -131,6 +153,30 @@ test('state: a rename seen only in the working tree stages both paths', () => {
   const out = state(dir);
   assert.deepEqual([...out.tracked].sort(), ['g', 'g2']);
   assert.deepEqual([...out.toStage].sort(), ['g', 'g2']);
+});
+
+test('state: a submodule with only dirty content is tracked and has nothing to stage', () => {
+  const source = repo();
+  const dir = repo();
+  const names = ['modified', 'untracked', 'both', 'moved-on', 'moved-and-dirty', 'deleted'];
+  for (const name of names) git(dir, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, name]);
+  git(dir, ['commit', '-q', '-m', 'submodules']);
+  const at = (name, file) => path.join(dir, name, file);
+  fs.writeFileSync(at('modified', 'f'), 'dirty\n');
+  fs.writeFileSync(at('untracked', 'extra'), 'dirty\n');
+  fs.writeFileSync(at('both', 'f'), 'dirty\n');
+  fs.writeFileSync(at('both', 'extra'), 'dirty\n');
+  commit(path.join(dir, 'moved-on'), 'f', 'further\n');
+  commit(path.join(dir, 'moved-and-dirty'), 'f', 'further\n');
+  fs.writeFileSync(at('moved-and-dirty', 'h'), 'dirty\n');
+  fs.rmSync(path.join(dir, 'deleted'), { recursive: true, force: true });
+
+  const out = state(dir);
+  assert.deepEqual([...out.tracked].sort(), [...names].sort());
+  assert.deepEqual([...out.toStage].sort(), ['deleted', 'moved-and-dirty', 'moved-on']);
+  stage(dir, out.toStage, []);
+  git(dir, ['commit', '-q', '-m', 'saved']);
+  assert.deepEqual(state(dir).toStage, []);
 });
 
 test('state: a conflicted merge', () => {
@@ -238,6 +284,39 @@ for (const operation of ['cherry-pick', 'revert']) {
     assert.equal(out.operation, operation);
     assert.deepEqual(out.unmerged, []);
     assert.deepEqual(out.tracked, []);
+  });
+}
+
+// With reftable CHERRY_PICK_HEAD and REVERT_HEAD are refs, with no file in the git dir.
+const probe = spawnSync('git', ['init', '-q', '--ref-format=reftable', tempDir()], { env: ENV });
+const noReftable = probe.status === 0 ? false : 'this git has no reftable';
+
+for (const [operation, head] of [['cherry-pick', 'CHERRY_PICK_HEAD'], ['revert', 'REVERT_HEAD']]) {
+  test(`state: reftable, ${operation} stopped by a conflict and then resolved but not committed`, { skip: noReftable }, () => {
+    const dir = tempDir();
+    git(dir, ['init', '-q', '--ref-format=reftable']);
+    git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+    commit(dir, 'f', 'base\n');
+    git(dir, ['checkout', '-q', '-b', 'topic']);
+    commit(dir, 'f', 'topic\n');
+    if (operation === 'cherry-pick') {
+      git(dir, ['checkout', '-q', 'main']);
+      commit(dir, 'f', 'main\n');
+      git(dir, ['cherry-pick', 'topic'], { fails: true });
+    } else {
+      commit(dir, 'f', 'later\n');
+      git(dir, ['revert', '--no-edit', 'HEAD~1'], { fails: true });
+    }
+    assert.ok(!fs.existsSync(path.join(dir, '.git', head)), `${head} is not a file`);
+    assert.equal(state(dir).operation, operation);
+    assert.deepEqual(state(dir).unmerged, ['f']);
+
+    write(dir, 'f', 'resolved\n');
+    git(dir, ['add', '--', 'f']);
+    const out = state(dir);
+    assert.equal(out.operation, operation);
+    assert.deepEqual(out.unmerged, []);
+    assert.deepEqual(out.tracked, ['f']);
   });
 }
 

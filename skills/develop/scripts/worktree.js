@@ -62,18 +62,23 @@ function rebaseOrAm(gitDir) {
   return null;
 }
 
+/** Whether a pseudo-ref exists. Asked of git: with reftable it is a ref and not a file in the git dir. */
+function hasRef(dir, name) {
+  return git(dir, ['rev-parse', '-q', '--verify', name], [1]).trim() !== '';
+}
+
 /**
  * The unfinished operation. The order matters: a rebase that stopped on a merge or a pick also has that
- * head file, and it is the rebase that has to be finished.
+ * head, and it is the rebase that has to be finished.
  */
-function operationIn(gitDir) {
+function operationIn(dir, gitDir) {
   const rebase = rebaseOrAm(gitDir);
   if (rebase) return rebase;
-  const has = (name) => fs.existsSync(path.join(gitDir, name));
   let operation = null;
-  if (has('MERGE_HEAD')) operation = 'merge';
-  else if (has('CHERRY_PICK_HEAD')) operation = 'cherry-pick';
-  else if (has('REVERT_HEAD')) operation = 'revert';
+  // MERGE_HEAD is a file in every ref format.
+  if (fs.existsSync(path.join(gitDir, 'MERGE_HEAD'))) operation = 'merge';
+  else if (hasRef(dir, 'CHERRY_PICK_HEAD')) operation = 'cherry-pick';
+  else if (hasRef(dir, 'REVERT_HEAD')) operation = 'revert';
   else {
     // Between the commits of a multi-commit cherry-pick or revert only the todo list is left.
     const todo = readIfPresent(path.join(gitDir, 'sequencer', 'todo'));
@@ -91,6 +96,15 @@ function after(record, n) {
   return record.split(' ').slice(n).join(' ');
 }
 
+/**
+ * A submodule whose commit is unchanged and that only holds modified or untracked files (`S.M.`, `S..U`):
+ * `git add` stages nothing for it.
+ */
+function onlyDirtySubmodule(record) {
+  const [, xy, sub] = record.split(' ', 3);
+  return xy[1] === 'M' && sub[0] === 'S' && sub[1] === '.' && sub.slice(2) !== '..';
+}
+
 /** Sorts the records of `git status --porcelain=v2 -z` into the lists of `state`. */
 function parseStatus(text) {
   const unmerged = [];
@@ -106,7 +120,7 @@ function parseStatus(text) {
     if (kind === '1 ') {
       const file = after(record, 8);
       tracked.add(file);
-      if (tree !== '.') toStage.add(file);
+      if (tree !== '.' && !onlyDirtySubmodule(record)) toStage.add(file);
     } else if (kind === '2 ') {
       // A rename or a copy: the original path is the next record. A rename changes it, a copy does not.
       const file = after(record, 9);
@@ -115,7 +129,7 @@ function parseStatus(text) {
       if (index === 'R' || tree === 'R') tracked.add(original);
       tracked.add(file);
       if (tree === 'R') toStage.add(original);
-      if (tree !== '.') toStage.add(file);
+      if (tree !== '.' && !onlyDirtySubmodule(record)) toStage.add(file);
     } else if (kind === 'u ') {
       unmerged.push(after(record, 10));
     } else if (kind === '? ') {
@@ -132,7 +146,7 @@ export function state(dir) {
   const gitDir = git(dir, ['rev-parse', '--absolute-git-dir']).replace(/\r?\n$/, '');
   const head = git(dir, ['symbolic-ref', '-q', 'HEAD'], [1]).trim();
   const status = git(dir, ['status', '--porcelain=v2', '-z', '--untracked-files=all']);
-  const { operation, rebaseBranch } = operationIn(gitDir);
+  const { operation, rebaseBranch } = operationIn(dir, gitDir);
   return { operation, branch: shortBranch(head), rebaseBranch, ...parseStatus(status) };
 }
 
