@@ -1,168 +1,67 @@
-# Claude Code panel
+# A panel in Claude Code that shows total-recall at work
 
-A Claude Code mod that ships in the total-recall plugin: a docked sidebar, a one-line bar, and `/total-recall-panel`.
+Detail for the parts is in `2026-12-12-claude-code-panel-notes.md`, and what each state of the panel contains is in `../mockups/2026-12-12-claude-code-panel.md`.
 
-Mockup (approved): `../mockups/2026-12-12-claude-code-panel.md`. It is the reference for what each state contains and in what order. This document says where the data comes from and how things behave.
+## Goal
 
-## Intent
+total-recall does its work out of sight. A person using it in Claude Code gets a panel, as a docked sidebar or a one-line bar, that shows what it did this session, what it holds, what it costs in tokens, and what needs their attention.
 
-total-recall does its work out of sight. The panel shows it working during a session, shows what it costs (pin tokens, token usage), and puts problems in front of the person who would otherwise only learn of them by asking.
-
-## Goals
-
-- Session activity, memory and knowledge counts, pin cost, token usage, problems needing attention, git sync and the session's tasks, visible without asking.
-- The person chooses sidebar, line or off, and the choice persists.
-- Opening, drawing and refreshing the panel never blocks a prompt, a tool call or startup.
+Success: the person learns of a problem (a failed backend, sync items waiting, an available update) from the panel without asking, and can read pin cost and token usage at a glance, with numbers that are right.
 
 ## Non-goals
 
 - The transcript archive: no section and no status for it.
-- Pin text, unpin, insights, retrieval hit rate, and a web UI button.
-- Hosts other than Claude Code. Their manifests and hooks do not change.
-- A count of pin injections.
-- Live token usage. The numbers are as of the engine's last usage import.
+- Showing pin text, unpinning, insights, retrieval hit rate, or a button that opens the web UI.
+- A panel in any host other than Claude Code.
+- A count of how often pins are injected.
+- Live token usage: the numbers are as of the engine's last usage import.
 
-## Anti-goals
+## Shared decisions
 
-- A panel that writes to the database, runs a migration or downloads the engine by being visible.
-- A number shown as 0 because it could not be read.
-- A panel that adds text to the model's context. Nothing goes to the model except the fixed prompt of a button the person pressed.
+- **Reference.** A part follows the design notes and the mockup. Where it has to differ, its own spec says so under a deviation heading.
+- **Switched off until complete.** Only the last part makes Claude Code load the mod (the `modules` entry of `hooks/hooks.json`). Earlier parts merge to `main` without it, and test and check the mod from a temporary copy that adds it. No part bumps the version or releases.
+- **One read-only source.** The panel's engine values come from one command, `total-recall panel status --json`. Each part adds the values it draws. The command never writes to the database, migrates it, creates a file or uses the network.
+- **Unknown is not zero.** A value that cannot be read is absent, and what depends on it is left out.
+- **Never in the way.** No hook waits on the engine before letting a prompt or tool call through. Every hook catches its own errors, and blocks and rewrites nothing.
+- **Nothing reaches the model** except the fixed prompt of a button the person pressed. No such prompt carries text that came from memory, a sync repository or a release.
+- **Own engine only.** The mod runs the already provisioned engine of its own plugin. It never provisions one and never runs a `total-recall` found on PATH.
+- **Other hosts unchanged.** No manifest, hook or behaviour of another host changes.
+- **Toolchain.** The mod's logic is plain JavaScript tested by zero-dependency Node tests on Node 20. Engine code stays NativeAOT-safe.
+- **Documentation.** Each part keeps the contributor notes current. User documentation for the panel arrives with the last part; a fix users see on its own is documented with its part.
 
-## Constraints
+## Breakdown
 
-- The engine is .NET NativeAOT: the new command must use no reflection-based JSON.
-- Only an already provisioned engine from this plugin is run, found the way `hooks/engine-path.js` finds it. Never `bin/start.js` (it provisions), never a `total-recall` on PATH.
-- A mod has no Node APIs and imports only `claude-code` and files of the plugin.
-- Node tests run on Node 20 with no dependencies.
-- `hooks/hooks.json` keeps its existing hooks unchanged.
-- Claude Code builds without mod support must still load the plugin's hooks and MCP server without an error. This is checked on such a build before the merge to `main`.
+### Part 1: A one-line bar and command show total-recall in Claude Code
+Scope: the read-only status command with storage and pin values, the line bar with session search and stored counts, `/total-recall-panel` and the saved sidebar, line or off choice, and the harness that loads the switched-off mod for tests and live checks. The sidebar, tasks, token usage, attention and git sync belong to other parts.
+Depends on: none
+Done when: with the mod loaded from the temporary copy, the bar shows the pin count and token cost and counts searches and stores, and the command changes and reports the choice.
 
-## Approaches
+### Part 2: A docked sidebar shows the session, memory, knowledge and tasks
+Scope: the sidebar and its docking rules, the sections for this session, memory, pins, knowledge and tasks, the tasks chip on the bar, the Compact and Clear buttons and the first-time card.
+Depends on: Part 1
+Done when: in a wide terminal the sidebar docks with those sections, and in a narrow one the bar shows instead.
 
-1. **A read-only engine command that the mod runs (chosen).** `total-recall panel status --json` returns everything the panel draws in one call. It works when the MCP server is down, it is testable in C#, and it cannot migrate or write. It costs one short process per refresh, and it cannot see state held only in the server process.
-2. **The mod calls the running server's MCP tools.** No new process, and live in-process state (re-embed progress, storage fallback). But the `status` tool reads every knowledge chunk on each call, several values (pin cost, usage since midnight) do not exist in any tool, and the panel goes blank when the server is not connected.
-3. **The engine writes a snapshot file that the mod reads.** Cheap to read, but stale between writes, and it adds a writer to the server.
+### Part 3: Claude Code token usage is counted correctly
+Scope: the usage import counts each assistant message once and includes subagent transcripts, and a one-time repair corrects stored rows that a transcript proves wrong. No panel work.
+Depends on: none
+Done when: `total-recall usage` reports each message once, with subagent usage included, and running the repair again changes nothing.
 
-Approach 1 wins because the panel polls, so the read must be cheap and must not depend on the server. The few facts only the server has are taken from the `session_start` result the mod sees pass by.
+### Part 4: The sidebar shows token usage for today, 7 days and 30 days
+Scope: the token values in the status command and the TOKENS USED section.
+Depends on: Part 2, Part 3
+Done when: the section shows input (cache included) and output totals for today since local midnight and for the last 7 and 30 days, matching the usage tables.
 
-## Engine: `total-recall panel status --json [--project-dir <dir>]`
+### Part 5: The panel shows what needs attention
+Scope: the NEEDS ATTENTION section and the bar's attention count, for storage fallback, embeddings out of date, retrieval regression, self-test failure and an available update with its Update button. Sync rows belong to Part 6.
+Depends on: Part 2
+Done when: each condition produces its row and raises the bar's count, and with none of them the section is absent.
 
-Read-only. It opens the database the way `GitSync/ReadOnlyDatabase.cs` does: no migration, no pragma, no file created. It exits 0 and prints one line of JSON. Each value it cannot read is `null`; one failing part never drops the others. No database file, a pending write-ahead log, or a missing table give `null` parts, not an error.
+### Part 6: The panel shows git sync state and can sync
+Scope: the SYNC section, Sync now, and the attention rows for review items, held-back memories and failing sync, with the Review button.
+Depends on: Part 5
+Done when: with git sync set up the section shows its last success and Sync now runs one sync; without it nothing about sync appears.
 
-| Part | Content | Source |
-|---|---|---|
-| `storage` | configured mode: `sqlite`, `git`, `cortex`, `postgres` | config |
-| `memory` | `hot` (without pinned), `warm`, `cold` memory counts | count queries |
-| `pins` | `count`, `tokens` | the pinned block as `PinnedBlockRenderer` renders it for the project of `--project-dir`, estimated with the engine's existing token heuristic |
-| `knowledge` | `collections`, `chunks` | count queries, never loading chunk rows |
-| `tokens` | `today`, `week`, `month`, each `{in, out}` | usage tables. `today` starts at local midnight; `week` and `month` are the last 7 and 30 days. `in` is input plus cache writes plus cache reads |
-| `update` | newer version or `null` | the update checker's saved `latest-<channel>.json` against the running version. `null` when `updates.notice` or `updates.check` is off, or for a dev build. No network request, and nothing is marked as seen |
-| `reembed` | whether the stored embedder fingerprint differs from the configured one | the existing read-only stamp reader |
-| `sync` | `null` unless the mode is `git`; else last success, whether there is a last error, and the open review and blocked counts | `GitSyncStatusReader` |
-
-In `postgres` mode `memory`, `pins`, `knowledge` and `tokens` are `null`: the command does not connect to a server.
-
-Without `--json` it prints a short plain-text summary.
-
-## Engine: correct the Claude Code usage import
-
-Token usage is only worth showing if it is right. Today `ClaudeCodeUsageImporter` records one event per transcript line, and Claude Code writes several lines for one assistant message, each repeating the same `usage`. In one project's transcripts that counted 10.4M tokens for 4.0M. It also reads only top-level transcript files, so subagent usage is missing.
-
-- One event per message (the message id), however many lines carry it.
-- Subagent transcripts (`<session>/subagents/*.jsonl`) are imported and counted under their parent session.
-- A one-time repair runs with the next usage import, over every transcript still on disk: it removes the stored rows that a transcript proves to be extra copies of a message already counted, and imports the subagent usage that was never read.
-- A row whose transcript is gone stays as it is. Daily totals already rolled up stay as they are. Usage already pushed to Cortex is not recalled.
-
-The fix applies to every reader of the usage tables (`total-recall usage`, `usage_status`), not only the panel. Other hosts' importers are not changed.
-
-## Mod
-
-Files: `hooks/panel/` (`register.tsx`, and the logic in plain `.js` so Node tests can load it), `types/index.d.ts`, `"modules"` in `hooks/hooks.json`, `"types"` in `.claude-plugin/plugin.json`, and `types/` in the `files` list of `package.json`.
-
-### Where values come from
-
-- **Engine status:** refreshed at session start, on each prompt and at the end of each turn; at most once a minute, or after ten seconds following a failure. Never awaited by a hook. None in a non-interactive session.
-- **Session counters:** successful calls of this session, under both the plugin and the standalone server prefixes. `searches` counts `memory_search` and `kb_search`; `stored` counts `memory_store`; `used` counts `memory_feedback` unless its `used` argument is false.
-- **From the `session_start` result:** storage fallback (the `storage` text says a backend failed), retrieval regression (`regressionAlerts`), self-test failure (`smokeTest.passed` is false). If the mod saw no `session_start` result, these three are not shown.
-- **Tasks:** folded from the successful `TaskCreate`, `TaskUpdate` and `TodoWrite` calls of the main loop. Subagent calls are ignored. `Clear` empties the panel's view only.
-
-### Sidebar
-
-A 34-column pane titled `total-recall`. `Bar`, `Hide` and the status line stay put; the sections below scroll, so height is not a limit. Order: NEEDS ATTENTION, THIS SESSION, MEMORY, PINS, KNOWLEDGE, TOKENS USED, SYNC, TASKS.
-
-It opens by itself from 144 columns in a fullscreen terminal and from 110 when the person asks. Below that, the line bar shows instead and a press that cannot dock says so. Closing the pane with its own close control selects `line`.
-
-A first-time card (mockup D) replaces the body the first time the pane docks, once ever.
-
-Status line: `● ready · <storage>` with `checked <ago>`. Other states: `engine not installed yet`, `status unavailable`. Without a status, the session counters and tasks still show.
-
-A section with nothing readable is left out. SYNC shows only when `sync` is not null. NEEDS ATTENTION and TASKS show only when they have rows.
-
-### Needs attention
-
-| Row | When | Button |
-|---|---|---|
-| `storage fell back to sqlite` | session start reported a failed backend | none |
-| `embeddings out of date` | `reembed` is true | none |
-| `retrieval quality dropped` | `regressionAlerts` is not empty | none |
-| `startup self-test failed` | `smokeTest.passed` is false | none |
-| `<n> sync items to review` | open review items are over 0 | Review |
-| `<n> memories held back from sync` | blocked entries are over 0 | none |
-| `sync failing for <n> days` | there is a last error and the last success is over a day old, or there was never one | none |
-| `<version> is available` | `update` is not null | Update |
-
-The embeddings row says only what is known from the database. A difference can mean a re-embed is running, waiting for a server, failed, or turned off (`on_model_change` `warn` or `block`), so the row does not claim one is in progress.
-
-Blocked entries have no button: `sync status` lists them, and releasing one (`sync unblock`) can release a detected secret, so the person does it deliberately.
-
-### Line bar
-
-One line above the prompt, as in mockup E. It reads `● total-recall`, then pins and their tokens, searches, stored and the tasks chip. When anything needs attention, `! <n> need attention` takes the place of the pin part. Its buttons are `Sidebar` (only while the choice is `line`) and `Hide`. The end of the text is cut first in a narrow terminal.
-
-### Buttons
-
-| Button | Does |
-|---|---|
-| Compact | submits a fixed prompt asking for hot-tier compaction. Drawn only when the hot count is over 0 |
-| Review | submits a fixed prompt asking the model to list the sync review items with the plugin's own CLI and to answer none without the person's say-so |
-| Update | submits the fixed prompt `/total-recall:commands update` |
-| Sync now | runs the engine's `sync now` in the background; a toast says it started and another how it ended |
-| Clear | empties the task view |
-| Bar, Hide, Sidebar, Got it | change the choice or close the card |
-
-No fixed prompt carries text that came from memory, a sync repository or a release.
-
-### Command
-
-`/total-recall-panel sidebar | line | off | status`. The first three set the choice; `status` prints the engine's plain-text summary; anything else prints the usage line. The answer is shown to the person and not sent to the model.
-
-The choice is kept in the mod's own store (`$.store`), default `sidebar`. It works before the engine is installed, and needs no engine command that writes.
-
-### Failures
-
-Every hook catches its own errors, logs one line with the error's name only, and blocks and rewrites nothing. A missing engine, a non-zero exit, a timeout or unreadable JSON give the states above and never a toast on a background refresh.
-
-## Testing
-
-- C#: the usage import counts a multi-line message once and reads subagent files; the repair removes only proven copies, keeps rows with no transcript, and does nothing when run again.
-- C#: `panel status` over seeded, empty, missing and write-ahead-log-pending databases; it leaves the database files byte-identical and creates none.
-- Node (`test:shim`): the pure logic (parsing, the due rule, counters, task folding, which rows and sections each state has).
-- `claude plugin validate` and `claude plugin test` for the hooks and drawn trees. CI has no Claude Code, so these run locally and their result goes in the PR.
-- A live check in a real terminal for each slice that draws something. A published release engine lacks the new command, so live checks use a locally published engine placed in the plugin's `binaries/<rid>/`.
-
-## Delivery
-
-No release until the person is satisfied with the whole panel. The marketplace installs from `main`, so the work collects on `feat/claude-code-panel`, each slice as its own PR into that branch, with no version bump in between. When the person is satisfied, the branch merges to `main` once and that release is cut right away by the normal release flow: without it, a new install would get the panel with an engine that lacks `panel status`. An engine that lacks the command shows `status unavailable`.
-
-1. `panel status`, the line bar and the command.
-2. The sidebar: session, memory, pins, knowledge, tasks, the first-time card.
-3. The usage import fix and repair.
-4. Token usage.
-5. Needs attention.
-6. Git sync: the SYNC section, `Sync now`, `Review` and the two sync attention rows.
-
-User documentation goes with the slice that adds the behaviour.
-
-## Left to the builder
-
-The JSON field names, the module split inside `hooks/panel/`, the exact wording of fixed prompts, toasts and the plain-text summary, number formatting, and timeouts.
+### Part 7: The panel is switched on for Claude Code users
+Scope: the `modules` entry, user documentation, a check that a Claude Code build without mod support still loads the plugin, and a full live check. The release that follows is the person's to cut.
+Depends on: Part 4, Part 6
+Done when: a session of the plugin in Claude Code shows the panel, and a build without mod support loads the plugin's hooks and MCP server with no error.
