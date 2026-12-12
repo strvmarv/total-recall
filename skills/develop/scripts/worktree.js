@@ -1,16 +1,18 @@
 // skills/develop/scripts/worktree.js — the state of a worktree (an unfinished git operation, the changed
-// and untracked files) and the worktree that holds a branch (safer-stops spec, "Saving work (Deliver)").
-// Read-only: it never writes to a repository. Zero dependencies, ESM.
+// and untracked files), the worktree that holds a branch and the staging of work to save (safer-stops spec,
+// "Saving work (Deliver)"). Only `stage` writes, and only to the index; none of them needs a GitHub token.
+// Zero dependencies, ESM.
 //
 //   node worktree.js state <jsonFile>   {dir}
 //   node worktree.js find <jsonFile>    {main, branch}
+//   node worktree.js stage <jsonFile>   {dir, tracked, untracked}
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const SUBCOMMANDS = ['state', 'find'];
+export const SUBCOMMANDS = ['state', 'find', 'stage'];
 
 const MAX_BUFFER = 512 * 1024 * 1024;
 // Inherited from a hook or a wrapper, any of these would make git answer for another repository than `-C`.
@@ -20,16 +22,16 @@ const HEADS = 'refs/heads/';
 // ---- git ----
 
 /** Runs git in `dir` with no shell and returns its stdout. An exit status in `allow` returns it too. */
-function git(dir, args, allow = []) {
+function git(dir, args, allow = [], input = undefined) {
   const env = { ...process.env };
   for (const name of REPOSITORY_VARS) delete env[name];
   const r = spawnSync('git', ['--no-optional-locks', '-C', dir, ...args], {
-    env, maxBuffer: MAX_BUFFER, shell: false, windowsHide: true,
+    env, input, maxBuffer: MAX_BUFFER, shell: false, windowsHide: true,
   });
   if (r.error) throw new Error(`cannot run git: ${r.error.code || r.error.message}`);
   if (r.status !== 0 && !allow.includes(r.status)) {
     const why = r.stderr.toString().trim().split('\n')[0] || `exit ${r.status}`;
-    throw new Error(`git ${args[0]} failed: ${why}`);
+    throw new Error(`git ${args.find((a) => !a.startsWith('-'))} failed: ${why}`);
   }
   return r.stdout.toString();
 }
@@ -150,6 +152,28 @@ export function state(dir) {
   return { operation, branch: shortBranch(head), rebaseBranch, ...parseStatus(status) };
 }
 
+// ---- stage ----
+
+/** `git add` with the paths on stdin, so no command-line limit applies. No paths is no call: `add -u` would take all. */
+function add(dir, options, paths) {
+  if (paths.length === 0) return;
+  const args = ['--literal-pathspecs', 'add', ...options, '--pathspec-from-file=-', '--pathspec-file-nul'];
+  git(dir, args, [], paths.map((p) => `${p}\0`).join(''));
+}
+
+/**
+ * Stages the changes of `tracked` and the files of `untracked`, and says whether the index then differs from
+ * HEAD. Nothing is staged over an unfinished operation or an unmerged path.
+ */
+export function stage(dir, tracked, untracked) {
+  const { operation, unmerged } = state(dir);
+  if (operation !== null) throw new Error(`an unfinished ${operation}: nothing staged`);
+  if (unmerged.length) throw new Error('unmerged paths: nothing staged');
+  add(dir, ['-u'], tracked);
+  add(dir, [], untracked);
+  return { staged: git(dir, ['diff', '--cached', '--name-only', '--ignore-submodules=none']) !== '' };
+}
+
 // ---- find ----
 
 /** `git worktree list --porcelain`; the first entry is the main checkout. */
@@ -227,6 +251,18 @@ function dispatch(argv) {
     case 'find': {
       const { main, branch } = readInput(file, 'find <jsonFile> {main, branch}', ['main', 'branch']);
       return { ok: true, ...find(main, branch) };
+    }
+    case 'stage': {
+      const usage = 'stage <jsonFile> {dir, tracked, untracked}';
+      const input = readInput(file, usage, ['dir']);
+      for (const name of ['tracked', 'untracked']) {
+        // A NUL would split one path into two.
+        const paths = input[name];
+        if (!Array.isArray(paths) || !paths.every((p) => typeof p === 'string' && p !== '' && !p.includes('\0'))) {
+          throw new Error(`usage: ${usage}: ${name} is not a list of paths`);
+        }
+      }
+      return { ok: true, ...stage(input.dir, input.tracked, input.untracked) };
     }
     default: return { ok: false, error: 'unknown subcommand' };
   }

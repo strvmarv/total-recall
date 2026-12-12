@@ -379,7 +379,7 @@ parent (the `pr-open` checkpoint's `track=parent`) follows [Parent track close-o
 instead, which reuses steps 1 and 2 and never posts `closed`.
 
 1. Remove the worktree (`git worktree remove <path>`, never `--force`). While it still exists, run
-   `worktree.js state` on it first: with an unfinished operation, keep it and report it.
+   `worktree.js state` on it first: with an unfinished operation or `ok:false`, keep it and report it.
 2. Delete the local branch with `git branch -d <branch>`, from the main checkout (never `-D`).
 3. Post the `closed` checkpoint (`branch`, `head`, `gh`, `pr`); no integrity check runs for it.
 4. Snapshot memory.
@@ -485,7 +485,8 @@ otherwise report it and stop; nothing is written. `state` and `merged` decide th
 - **Merged** (`merged` true): [Merged close-out](#merged-close-out). A parent's spec PR posts
   `spec-merged` and runs [Ensure-stubs](#ensure-stubs) instead of `closed`.
 - **Closed unmerged** (`state` closed, `merged` false): report it and ask whether to open a new PR; without a yes the run stops. On a
-  yes run preflight checks 1 and 5, recreate the branch from the latest checkpoint's `head` when it is
+  yes run the concurrency check ([Common steps](#common-steps), step 2) and preflight checks 1 and 5,
+  recreate the branch from the latest checkpoint's `head` when it is
   gone from `origin` (fetching `refs/pull/<pr>/head` if that commit is not local), then run pin
   validation and integrity like any Deliver start. With no mismatch, merge a moved `origin/<base>` as
   step 5 does and go to [Finish and close-out](#finish-and-close-out) (a parent: Parent track step 1). A mismatch goes to

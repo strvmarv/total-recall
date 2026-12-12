@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A `/develop` Deliver run can be paused.** When you ask it to stop, or the host has told it of a usage or context limit that will end or block the session, it stops the agents it dispatched and, once under way, saves its work and posts a `blocked` checkpoint with `blocker=pause` that says where it stopped and how to resume. Before that point it only reports and stops. See `docs/develop.md#saving-work-and-pausing`.
-- **A worktree state script for `/develop`.** `skills/develop/scripts/worktree.js` (read-only) reports a worktree's unfinished git operation, unmerged, changed and untracked files, and which worktree holds a branch.
+- **A worktree script for `/develop`.** `skills/develop/scripts/worktree.js` reports a worktree's unfinished git operation, unmerged, changed and untracked files, and which worktree holds a branch, and its `stage` subcommand stages the work to save without a GitHub token.
 - **A web UI check in `/develop`.** On the plan and small tracks, a change that alters what a web page renders is viewed in a browser before the final review, when the app can be started without touching existing data outside the worktree; the PR body says what was and was not viewed.
 - **`/develop initialize` tries the verify commands** before it opens the profile's pull request; after a failure it asks whether to change the profile, open the pull request anyway or stop.
 - Behaviour evals for the skill under `evals/`, a development check for this repository run by hand with `claude plugin eval`.

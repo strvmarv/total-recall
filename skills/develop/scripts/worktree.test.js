@@ -110,18 +110,12 @@ test('state: unstaged change, staged deletion, staged rename and an untracked pa
   assert.equal(out.operation, null);
 });
 
-/**
- * Stages the way a run does: the tracked paths with `add -u`, then the untracked files the session created.
- * An empty list is no call at all, because `add -u` without a path takes every tracked change.
- */
-function stage(dir, toStage, created) {
-  if (toStage.length) git(dir, ['--literal-pathspecs', 'add', '-u', '--', ...toStage]);
-  if (created.length) git(dir, ['--literal-pathspecs', 'add', '--', ...created]);
-}
+/** Stages the way a run does, with the `stage` subcommand. */
+const stage = (dir, tracked, untracked) => cli('stage', { dir, tracked, untracked });
 
 const staged = (dir) => git(dir, ['diff', '--cached', '--name-only', '--no-renames', '-z']).split('\0').filter(Boolean).sort();
 
-test('state: staging toStage and the created files takes those and nothing else', () => {
+test('stage: toStage and the created files are taken and nothing else, under an ignored or replaced directory too', () => {
   const dir = repo();
   write(dir, 'build/kept', 'one\n');
   write(dir, '.gitignore', 'build/\n');
@@ -139,7 +133,7 @@ test('state: staging toStage and the created files takes those and nothing else'
   const out = state(dir);
   assert.deepEqual([...out.toStage].sort(), ['build/kept', 'f', 'g2', 'h']);
   assert.deepEqual([...out.untracked].sort(), ['f/theirs', 'new']);
-  stage(dir, out.toStage, ['new']);
+  assert.deepEqual(stage(dir, out.toStage, ['new']), { ok: true, staged: true });
   assert.deepEqual(staged(dir), ['build/kept', 'f', 'g', 'g2', 'h', 'new']);
   const left = state(dir);
   assert.deepEqual(left.toStage, []);
@@ -174,7 +168,7 @@ test('state: a submodule with only dirty content is tracked and has nothing to s
   const out = state(dir);
   assert.deepEqual([...out.tracked].sort(), [...names].sort());
   assert.deepEqual([...out.toStage].sort(), ['deleted', 'moved-and-dirty', 'moved-on']);
-  stage(dir, out.toStage, []);
+  assert.deepEqual(stage(dir, out.toStage, []), { ok: true, staged: true });
   git(dir, ['commit', '-q', '-m', 'saved']);
   assert.deepEqual(state(dir).toStage, []);
 });
@@ -357,6 +351,96 @@ test('state: a directory that is not a repository, a subdirectory and a missing 
 
 test('an unknown subcommand is an error', () => {
   assert.equal(cli('clean', {}).ok, false);
+});
+
+// ---- stage ----
+
+const STAGED = { ok: true, staged: true };
+const NOTHING = { ok: true, staged: false };
+const porcelain = (dir) => git(dir, ['status', '--porcelain', '--untracked-files=all', '-z']);
+
+test('stage: paths with spaces, non-ASCII and pathspec characters are taken literally', () => {
+  const dir = repo();
+  commit(dir, 'dir é/a b', 'one\n');
+  commit(dir, '[x].txt', 'one\n');
+  commit(dir, 'x.txt', 'one\n');
+  write(dir, 'dir é/a b', 'two\n');
+  write(dir, '[x].txt', 'two\n');
+  write(dir, 'x.txt', 'two\n');
+  write(dir, 'new é/-n f', 'new\n');
+  write(dir, '[y]', 'new\n');
+  write(dir, 'y', 'theirs\n');
+
+  assert.deepEqual(stage(dir, ['dir é/a b', '[x].txt'], ['new é/-n f', '[y]']), STAGED);
+  assert.deepEqual(staged(dir), ['[x].txt', '[y]', 'dir é/a b', 'new é/-n f']);
+  const left = state(dir);
+  assert.deepEqual(left.toStage, ['x.txt']);
+  assert.deepEqual(left.untracked, ['y']);
+});
+
+test('stage: empty lists stage nothing, and staged says whether the index differs from HEAD', () => {
+  const dir = repo();
+  assert.deepEqual(stage(dir, [], []), NOTHING);
+  write(dir, 'f', 'changed\n');
+  write(dir, 'new', 'new\n');
+  assert.deepEqual(stage(dir, [], []), NOTHING);
+  assert.deepEqual(staged(dir), []);
+  assert.deepEqual(stage(dir, [], ['new']), STAGED);
+  assert.deepEqual(staged(dir), ['new']);
+  assert.deepEqual(stage(dir, [], []), STAGED);
+  assert.deepEqual(state(dir).toStage, ['f']);
+});
+
+test('stage: an unfinished merge is refused, conflicted or resolved, and the index is left alone', () => {
+  const dir = diverged();
+  git(dir, ['merge', 'topic'], { fails: true });
+  write(dir, 'new', 'new\n');
+  const refused = () => {
+    const before = porcelain(dir);
+    const out = stage(dir, [], ['new']);
+    assert.equal(out.ok, false);
+    assert.match(out.error, /unfinished merge|unmerged/);
+    assert.equal(porcelain(dir), before);
+  };
+  refused();
+  write(dir, 'f', 'resolved\n');
+  refused();
+  git(dir, ['add', '--', 'f']);
+  refused();
+});
+
+test('stage: unmerged paths with no operation are refused', () => {
+  const dir = diverged();
+  git(dir, ['merge', '--squash', 'topic'], { fails: true });
+  const before = porcelain(dir);
+  const out = stage(dir, ['f'], []);
+  assert.equal(out.ok, false);
+  assert.match(out.error, /unmerged/);
+  assert.equal(porcelain(dir), before);
+});
+
+test('stage: a dir that state refuses, a missing list and a bad path are errors', () => {
+  const dir = repo();
+  write(dir, 'sub/x', 'x\n');
+  write(dir, 'f', 'changed\n');
+  const lists = { tracked: [], untracked: [] };
+  const inputs = [
+    { dir: path.join(dir, 'sub'), ...lists },
+    { dir: tempDir(), ...lists },
+    { ...lists },
+    { dir, untracked: [] },
+    { dir, tracked: [] },
+    { dir, tracked: 'f', untracked: [] },
+    { dir, tracked: [''], untracked: [] },
+    { dir, tracked: [], untracked: [1] },
+    { dir, tracked: ['f\0sub/x'], untracked: [] },
+  ];
+  for (const input of inputs) {
+    const out = cli('stage', input);
+    assert.equal(out.ok, false, JSON.stringify(input));
+    assert.match(out.error, /root of a worktree|^usage: stage/, JSON.stringify(input));
+  }
+  assert.deepEqual(staged(dir), []);
 });
 
 // ---- find ----

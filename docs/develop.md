@@ -38,7 +38,7 @@ $e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; tr
 - the pinned `gh` and `git` forms shown above, as written;
 - the local `git` calls a run makes (many as `git -C <dir> ...`, which a pattern that starts at the subcommand does not match): `remote get-url origin`, `status`, `diff`, `add`, `commit`, `merge` (the base branch, a fast-forward, and `merge --abort` for a merge the run started), `worktree` (`add`, `remove`), `branch -d`, `rev-parse`, `check-ref-format`, `show`, `ls-tree`, `merge-base --is-ancestor` and the reachability probe `rev-parse --verify --quiet` (the last four are run through `ghpin.js run`);
 - the network `git` calls, `fetch`, `push` and `ls-remote`, which go through `ghpin.js run` or the pinned `git` form above;
-- the `git add` calls that save work (`git --literal-pathspecs -C <worktree> add -u -- <files>` and `add -- <files>`), which go through `ghpin.js run`;
+- saving work stages with `node <skill dir>/scripts/worktree.js stage`, one of the CLIs above, which needs no token;
 - the spec guard's restore of the spec, that one file, to its approved version (`git checkout` or `git restore`);
 - the `sh verify` commands of the repository profile (run as `sh -e <file>`);
 - for a change that alters a web page, the command that starts the app and the host's browser tool (the web UI check below).

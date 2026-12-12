@@ -114,7 +114,8 @@ The routes:
   `tr-develop/v1` line, with no counted progress checkpoint): offer **re-define this issue** (Define,
   which posts a new `defined` comment) or **stop**.
 - `repin-or-stop` (the same, with a counted progress checkpoint): offer **re-pin** or **stop**. A
-  re-pin is a re-approval (`deliver.md`, Re-approval) whose new pin is rebuilt from the latest counted
+  re-pin first runs the concurrency check (`deliver.md`, Common steps, step 2) and is a re-approval
+  (`deliver.md`, Re-approval) whose new pin is rebuilt from the latest counted
   progress checkpoint's `track`, `spec` and `branch` (each pattern-checked first; its other fields are not used,
   since they may be unreachable); its `approvedSha` is that checkpoint's copy, or
   the tip of `origin/<branch>` when the copy is unreachable, and the person approves it either way. A

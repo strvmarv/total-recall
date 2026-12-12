@@ -654,7 +654,8 @@ PR is found by the checkpoint's `pr` URL, read through `ghpin.js run`, and its h
 repository (otherwise report it and stop; nothing is written). Its three outcomes:
 
 - **Open.** Report its state, and any integrity mismatch as advice, and stop. Follow-up is Stage 2.
-- **Merged.** Merged close-out: remove the worktree (never `--force`), delete the local branch with
+- **Merged.** Merged close-out: run `worktree.js state` on the worktree first, and keep and report one with
+  an unfinished operation or an `ok:false` answer; else remove it (never `--force`); delete the local branch with
   `git branch -d` (never `-D`), post the `closed` checkpoint, snapshot memory. Each step tolerates a thing
   that is already gone, so a crash in the middle just reruns. A worktree or branch that git refuses to remove
   is kept and reported. On the parent track the checkpoint is `spec-merged`, not `closed`: Merged close-out
@@ -663,8 +664,9 @@ repository (otherwise report it and stop; nothing is written). Its three outcome
   older skill version closed out with `closed` has no `spec-merged`: minimize that `closed` comment (a
   minimized checkpoint is retired) and run again.
 - **Closed unmerged.** Report it and ask whether to open a new PR; a person may have closed it on purpose,
-  and without a yes the run stops. Opening a new PR is a Deliver write, so on a yes run preflight checks 1 and
-  5 first. That one yes also covers recreating the branch from the latest checkpoint's `head` when it is gone
+  and without a yes the run stops. Opening a new PR is a Deliver write, so on a yes first run the concurrency
+  check ([Common steps](deliver.md#common-steps), step 2) and preflight checks 1 and 5. That one yes also
+  covers recreating the branch from the latest checkpoint's `head` when it is gone
   from `origin` (fetch `refs/pull/<pr>/head` if that commit is not local); pushing a feature branch is already
   allowed by blocker 4. Then run pin validation and integrity like any other Deliver start.
   - No mismatch: merge a moved `origin/<base>` as Deliver step 5 does, then go to Finish (a parent: Parent track step 1).

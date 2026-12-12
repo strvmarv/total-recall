@@ -123,6 +123,7 @@ const HOME = [
   ['SKILL.md', 'Preflight', 'ghpin', ['scratch', 'cleanup', 'pick', 'command', 'run']],
   ['SKILL.md', 'Issue entry', 'args', ['parse']],
   ['SKILL.md', 'Worktrees', 'worktree', ['state', 'find']],
+  ['blockers.md', 'Saving work', 'worktree', ['stage']],
   ['define.md', 'Plan track', 'regions', ['neutralize', 'fence']],
   ['handoff.md', 'Hashing and regions', 'regions', ['body-json', 'body', 'ac', 'approach']],
   ['handoff.md', 'Checkpoints', 'checkpoints', ['validate', 'carry', 'format', 'readback']],
