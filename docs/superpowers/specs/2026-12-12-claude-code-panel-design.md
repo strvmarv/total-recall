@@ -44,7 +44,7 @@ Done when: in a wide fullscreen terminal the sidebar docks with those sections, 
 ### Part 3: Claude Code token usage is counted correctly
 Scope: the usage import counts each assistant message once and includes subagent transcripts, the daily rollup no longer replaces a day's total with part of it, and a one-time repair corrects stored rows that a transcript proves wrong. Daily totals already rolled up are not corrected. No panel work.
 Depends on: none
-Done when: `total-recall usage` reports each message once, with subagent usage included, no rolled-up day changes when the repair or a later rollup runs, nothing already counted is sent to Cortex again, and running the repair again changes nothing.
+Done when: for usage recorded from now on, and stored usage not yet rolled up whose transcript is still on disk, `total-recall usage` reports each message once with subagent usage included, no rolled-up day changes when the repair or a later rollup runs, nothing already counted is sent to Cortex again, and running the repair again changes nothing.
 
 ### Part 4: The sidebar shows token usage for today, 7 days and 30 days
 Scope: the token values in the status command and the TOKENS USED section.

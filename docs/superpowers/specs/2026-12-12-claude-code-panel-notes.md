@@ -60,7 +60,7 @@ Read-only. It opens the database the way `GitSync/ReadOnlyDatabase.cs` does: no 
 | `tokens` | `today`, `week`, `month`, each `{in, out}` | usage tables. All hosts, as `total-recall usage` reports them (Copilot CLI records output only). `today` starts at local midnight; `week` and `month` are the last 7 and 30 days. `in` is input plus cache writes plus cache reads |
 | `update` | newer version or `null` | the update checker's saved `latest-<channel>.json` against the running version. `null` when `updates.notice` or `updates.check` is off, when `TOTAL_RECALL_NO_UPDATE_CHECK` switches the check off, or for a dev build. No network request, and nothing is marked as seen |
 | `reembed` | whether the stored embedder fingerprint differs from the configured one | the existing read-only stamp reader |
-| `sync` | `null` unless the mode is `git`; or this machine has not joined a sync repository; else last success, whether there is a last error, and the open review and blocked counts | `GitSyncStatusReader` |
+| `sync` | `null` when the mode is not `git` or this machine has not joined a sync repository (the identity check `sync status` uses; `GitSyncStatusReader` does not report it); else last success, whether there is a last error, and the open review and blocked counts | `GitSyncStatusReader` |
 
 In `postgres` mode `memory`, `pins`, `knowledge` and `tokens` are `null`: the command does not connect to a server.
 
@@ -72,9 +72,9 @@ Token usage is only worth showing if it is right. Today `ClaudeCodeUsageImporter
 
 - One event per message (the message id), however many lines carry it.
 - Subagent transcripts (`<session>/subagents/*.jsonl`) are imported and counted under their parent session.
-- **A second fault to fix with it:** the daily rollup cuts off mid-day and writes each day with `INSERT OR REPLACE` (`UsageDailyRollup.cs`), so a later run replaces a day's total with only the rows that expired since. The rollup cuts off on a UTC day boundary and never lowers an existing day's total.
+- **A second fault to fix with it:** the daily rollup cuts off mid-day and writes each day with `INSERT OR REPLACE` (`UsageDailyRollup.cs`), so a later run replaces a day's total with only the rows that expired since. The rollup cuts off on a UTC day boundary and adds the expiring rows to the day's existing total. This also covers the half-rolled day an existing database already has.
 - A one-time repair runs with the next usage import, over every transcript still on disk. First, the row kept for each stored message is given the message key (stored rows are keyed by line), and the rows a transcript proves to be extra copies are removed. Only then is anything inserted: the subagent usage that was never read.
-- Neither the repair nor the import adds an event from a day that already has a rolled-up total.
+- Neither the repair nor the import adds an event for a host from a day that already has a rolled-up total for that host.
 - Only usage never counted before is queued for Cortex: never a message already stored or rolled up.
 
 Three things stay as they are: rows whose transcript is gone, daily totals already rolled up, and usage already pushed to Cortex.
