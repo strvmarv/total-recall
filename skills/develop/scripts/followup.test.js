@@ -359,6 +359,15 @@ test('plan needs two complete items results and a list of unconfirmed ids', () =
   planRefused(without);
 });
 
+test('an unconfirmed entry that is no item or check id is ok:false', () => {
+  const rulings = [{ id: 'thread:11', ruling: 'fix' }];
+  for (const entry of [{ id: 'thread:11' }, '11', 'thread:011', ' thread:11', 11, null]) {
+    assert.throws(() => planOne(threadItem(), 'fix', { unconfirmed: [entry] }), /unconfirmed/);
+    planRefused(planFiles(rulings), [entry]);
+  }
+  assert.equal(planOne(threadItem(), 'fix', { unconfirmed: ['comment:5', 'review:6', 'check:1'] }).reply, true);
+});
+
 // ---- reply ----
 
 /** Runs `followup.js reply` for `text`; `over` replaces fields of the input. */
@@ -389,6 +398,12 @@ test('reply leaves no mention', () => {
   assert.doesNotMatch(r.written, /@[\p{L}\p{N}]/u);
   assert.ok(r.written.startsWith('@\u200Balice and @\u200Borg/team, (@\u200Bbob) a@\u200Bb.com'));
   assert.ok(r.written.includes('a lone @ stays.'));
+});
+
+test('reply leaves no mention written as an entity', () => {
+  const r = reply('&#64;name &#x40;name &commat;name @&#97;lice, a & b &lt;c');
+  assert.equal(r.status, 0);
+  assert.ok(r.written.startsWith('&amp;#64;name &amp;#x40;name &amp;commat;name @&amp;#97;lice, a & b &lt;c\n\n'), r.written);
 });
 
 /** `collectItems` over a thread by bob that alice has answered with `body`. */

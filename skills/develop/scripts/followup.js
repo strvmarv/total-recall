@@ -368,7 +368,11 @@ export function planActions(judged, current, rulings, unconfirmed) {
       throw new Error(`${name}: not a complete items result`);
     }
   }
-  if (!Array.isArray(unconfirmed)) throw new Error('unconfirmed must be a list of ids');
+  // An entry that names nothing would let the reply it was meant to stop go out.
+  if (!Array.isArray(unconfirmed)
+    || !unconfirmed.every((id) => typeof id === 'string' && (ID_RE.test(id) || id.startsWith('check:')))) {
+    throw new Error('unconfirmed must be a list of item or check ids');
+  }
   const byId = rulingsById(rulings);
   const actions = judged.items.filter((item) => item.state === 'new').map((item) => {
     const now = current.items.find((i) => i.id === item.id);
@@ -398,8 +402,12 @@ function replyBody(text, id, seen) {
   if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('reply: bad id');
   if (!Number.isSafeInteger(seen) || seen < 1) throw new Error('reply: seen must be a positive integer');
   if (text.trim() === '') throw new Error('reply: the text is empty');
-  // `neutralize` does not stop a mention; a zero-width space after the `@` does.
-  const quiet = neutralize(text).replace(/@(?=[\p{L}\p{N}])/gu, '@\u200B').trimEnd();
+  // `neutralize` does not stop a mention. A zero-width space after the `@` does, and an `@` or a name
+  // written as an entity is left as the characters that were typed.
+  const quiet = neutralize(text)
+    .replace(/&(?=#|commat;)/g, '&amp;')
+    .replace(/@(?=[\p{L}\p{N}])/gu, '@\u200B')
+    .trimEnd();
   const body = `${quiet}\n\n<!-- tr-develop:reply to=${id} seen=${seen} -->\n`;
   const marker = markerOf(body);
   if (marker?.to !== id || marker.seen !== seen) {
