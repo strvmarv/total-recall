@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Claude Code token usage is now counted once per message, subagents included (#197).** Usage was counted once per transcript line, several per message, so the figures were too high, subagent transcripts were left out, and the daily rollup could lose part of a day. The first session start after the update corrects the stored usage where the transcript still exists; totals already rolled up and data already sent to Cortex stay as they are.
+- **The git sync settings are documented.** `docs/configuration.md` lists the `[git_sync]` keys and says which ones do nothing yet, and the built-in config no longer says that sync is not available.
 
 ## 4.9.0 - 2026-12-12
 

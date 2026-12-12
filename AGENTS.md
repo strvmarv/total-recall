@@ -305,9 +305,10 @@ cd ~/dev/total-recall-marketplace
 # Why github source (not npm source): the npm install path on Windows
 # trips EPERM on the temp-dir rename when Defender holds a handle on a
 # freshly-extracted .exe inside the temp dir. The github source is a
-# pure git clone with no rename window, and bin/start.js downloads the
-# binary on first launch via fetch-binary.js — the download path doesn't
-# trigger the same Defender lock.
+# git clone, so npm's rename is not involved (see "Windows EPERM
+# workaround" below for what it may not avoid), and bin/start.js downloads
+# the binary on first launch via fetch-binary.js — the download path
+# doesn't trigger the same Defender lock.
 
 # 3. Register the local clone in ~/.claude/settings.json. Find the
 #    "extraKnownMarketplaces" entry for strvmarv-total-recall-marketplace
@@ -368,7 +369,7 @@ mv /mnt/c/Users/<you>/.claude/plugins/cache/temp_npm_<id> \
 # Restart Claude Code
 ```
 
-The root cause is Windows Defender mid-scanning the freshly-extracted `total-recall.exe` at the moment of rename. Switching the marketplace to `source: github` avoids the issue entirely (the github path doesn't have the rename window). Tracked in `docs/TODO.md`.
+The root cause is Windows Defender mid-scanning the freshly-extracted `total-recall.exe` at the moment of rename. Switching the marketplace to a git source avoids npm's temp-dir rename, but it may not avoid the failure: the open upstream report, [anthropics/claude-code#81774](https://github.com/anthropics/claude-code/issues/81774), comes from a GitHub-source marketplace. Tracked in `docs/TODO.md`.
 
 ---
 
