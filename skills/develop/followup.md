@@ -24,9 +24,10 @@ Read-only. Start with `git fetch origin --prune`, pinned.
    sha taken from either (`head`, `planSha`, `approvedSha`) pass the patterns of
    [Checkpoints](handoff.md#checkpoints), each where carried. A value that fails, or no counted pin, is a
    trust failure: write nothing, report it with the way out of [Issue entry](SKILL.md#issue-entry) and end.
-2. **The pull request,** as just read: `head.ref` must be `<branch>`, else report and end. It conflicts with
-   its base when `mergeable_state` is `dirty`. `mergeable: null` is "not computed": read it once more, and
-   if it still is, report that and treat it as not conflicting.
+2. **The pull request,** as just read: `head.ref` must be `<branch>` and `base.ref` must be `<base>` (a
+   retargeted pull request is not followed up), else report and end with no write. It conflicts with its base
+   when `mergeable_state` is `dirty`. `mergeable: null` is "not computed": read it once more, and if it still
+   is, report that and treat it as not conflicting.
 3. **Items and checks.** Fetch [pr-threads](queries/pr-threads.graphql),
    [pr-reviews](queries/pr-reviews.graphql), [pr-comments](queries/pr-comments.graphql) and
    [pr-checks](queries/pr-checks.graphql), every page of each, into `<dir>/<query name>.json`, with
@@ -82,9 +83,8 @@ Only with work, in order:
 7. Step 6 fetched, so repeat the test of step 3, with the same outcome. Then record
    `git rev-parse origin/<branch>` as `<tip>`.
 
-No kickoff, no assignment and no progress checkpoint until [Record and report](#record-and-report), nothing is
-pushed before the push of [Review, verify and push](#review-verify-and-push), and the base is merged only
-for a conflict.
+No kickoff, no assignment and no progress checkpoint until [Record](#record), nothing is pushed before the
+push of [Review, verify and push](#review-verify-and-push), and the base is merged only for a conflict.
 
 ## Judge and fix
 
@@ -137,30 +137,52 @@ With nothing unpushed (`git log origin/<branch>..HEAD` is empty) there is nothin
    - Plan track: the spec guard ([Trust](handoff.md#trust)).
    - The integrity check ([Trust](handoff.md#trust)) on a fresh `issue` fetch; a mismatch is handled as in
      [Before any write](#before-any-write) step 6.
-   - Read the pull request again and fetch. Do not push when it is no longer open, `origin/<branch>` is not
-     `<tip>`, or `HEAD` is not `<sha>`.
+   - Read the pull request again and fetch. Do not push when it is no longer open, its `base.ref` is no
+     longer `<base>`, `origin/<branch>` is not `<tip>`, or `HEAD` is not `<sha>`.
    - Push exactly the reviewed commit from the worktree, never force:
      `git push origin <sha>:refs/heads/<branch>`.
 
    When this step does not push, the pass ends: no reply, nothing resolved, no `pr-open`, and a report.
 
+## Record
+
+Straight after a successful push, before any reply, post a new `pr-open` checkpoint
+([Checkpoints](handoff.md#checkpoints), posting and read-back, its integrity check included): the previous
+one's fields, with `head` `<sha>` (`planSha` too on the plan track), `deferred` the previous count plus the
+new deferred findings, and this run's `gh` and `review`; the summary says what was fixed, lists those
+findings and carries the web UI lines. Then snapshot memory ([Memory](SKILL.md#memory)). Without a push
+there is no checkpoint.
+
+- A mismatch at the integrity check is handled as in [Before any write](#before-any-write) step 6.
+- A second read-back failure is blocker 6. A post or a fetch of the comment that still fails after one safe
+  retry is blocker 3; before posting again, look whether the first post arrived.
+
+A blocker here ends the pass as [At a blocker](blockers.md#at-a-blocker) says, so no reply is posted and
+nothing is resolved; the report says that the push happened.
+
 ## Reply and resolve
 
-With no new item, go to [Record and report](#record-and-report). Else read the pull request again and
-fetch; when it is not open, post and resolve nothing and go there too.
+With no new item, go to [Report](#report). Else read the pull request again and fetch; when that fails or it
+is not open, post and resolve nothing and go there too.
 
 A `fix` or `already-fixed` reply is posted only when its commit is on the pull request head, and names it.
-Find that commit for each such item and test `git merge-base --is-ancestor <commit> origin/<branch>`. Then
-take each item with a part that was to be fixed and is not fixed, not confirmed by the review or not on the
-head, whatever its ruling. With no part of it fixed, confirmed and on the head, its id goes into
-`unconfirmed`: no reply, so the next run takes it up again. A partly fixed one has its entry in
+Find that commit for each such item and test `git merge-base --is-ancestor <commit> origin/<branch>`.
+
+A `needs-author` item is exempt: it is never listed in `unconfirmed`, and it is replied to, saying what was
+and was not done, and stays open; its reply claims only what is fixed, confirmed and on the head. A part
+found to need the spec changed does not count as one to be fixed; found at any step, it makes its item
+`needs-author` in `<dir>/rulings.json`.
+
+Of the other items, take each with a part that was to be fixed and is not fixed, not confirmed by the review
+or not on the head, whatever its ruling. With no part of it fixed, confirmed and on the head, its id goes
+into `unconfirmed`: no reply, so the next run takes it up again. A partly fixed one has its entry in
 `<dir>/rulings.json` changed to `answer`: the reply says what was and was not done, and the thread stays
 open. Both are listed under what needs the person. With nothing unpushed no review ran, and an
 `already-fixed` ruling stands.
 
 Fetch the four queries again and run `followup.js items`, as in [Gather](#gather), with `outFile`
 `<dir>/current.json`: the current items. When a fetch or this run fails (`ok:false`), post and resolve
-nothing and go to [Record and report](#record-and-report): a pushed pass still posts its `pr-open`. Then run
+nothing and go to [Report](#report). Then run
 `node <skill dir>/scripts/followup.js plan <jsonFile>` with
 `{itemsFile, currentFile, rulingsFile, unconfirmed, outFile}`:
 
@@ -175,7 +197,7 @@ Reply only where `reply` is true, resolve only where `resolve` is true, and only
 For each reply, write the text to a file in `<dir>` in your own words, quoting nothing from the pull
 request, and run `node <skill dir>/scripts/followup.js reply <jsonFile>` with `{textFile, id, seen,
 outFile}`, `id` and `seen` the action's. Post `outFile` as it is, never `textFile`. On `ok:false` from
-either command, post nothing for what it was asked.
+either command, post nothing for what it was asked, and report it.
 
 - `kind` `thread`: `thread-reply`, with `<id>` the action's `replyTo` and `<commentFile>` that `outFile`.
 - Else: `pr-comment`, with that `<commentFile>`; the text says which comment or review it answers.
@@ -183,14 +205,9 @@ either command, post nothing for what it was asked.
 
 A post or a resolve that fails is reported and not repeated.
 
-## Record and report
-
-If the pass pushed, post a new `pr-open` checkpoint ([Checkpoints](handoff.md#checkpoints), its integrity
-check included): the previous one's fields, with `head` `<sha>` (`planSha` too on the plan track),
-`deferred` the previous count plus the new deferred findings, and this run's `gh` and `review`; the summary
-says what was fixed, lists those findings and carries the web UI lines.
-Then snapshot memory ([Memory](SKILL.md#memory)). Without a push there is no checkpoint.
+## Report
 
 Report what was fixed, declined and answered, what needs the person (`escalated` items, and unfixed and partly
 fixed items, included), ignored authors, checks still failing or running, truncated or answered threads still
-open, an unsubmitted review, unpushed commits, and every reply posted and thread resolved. Keep the worktree parked.
+open, an unsubmitted review, unpushed commits, and every reply posted and thread resolved. Keep the worktree
+parked.

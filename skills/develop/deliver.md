@@ -75,7 +75,7 @@ Conventions for every step:
   - **Read one PR:** `args` = `["api", "repos/<owner>/<repo>/pulls/<pr>"]`, `out` = `<dir>/pr.json`.
     The fields checked are `state` (`open` or `closed`), `merged` (boolean), `merged_at`,
     `head.repo.full_name` (must equal `<owner>/<repo>`) and `html_url`; a [follow-up pass](followup.md) also
-    reads `head.ref`, `mergeable` and `mergeable_state`.
+    reads `head.ref`, `base.ref`, `mergeable` and `mergeable_state`.
 - A **snapshot of memory** ([Memory](SKILL.md#memory)) follows every `tasks`, `blocked`, `pr-open`,
   `spec-merged` and `closed` checkpoint.
 - A stop follows `blockers.md`, the only stop list. A trust failure, a failed permission lookup and a

@@ -92,7 +92,7 @@ const FILES = {
     goldens: [],
   },
   'followup.md': {
-    headings: ['Gather', 'Before any write', 'Judge and fix', 'Review, verify and push', 'Reply and resolve', 'Record and report'],
+    headings: ['Gather', 'Before any write', 'Judge and fix', 'Review, verify and push', 'Record', 'Reply and resolve', 'Report'],
     goldens: [],
   },
   'review-contract.md': {
@@ -800,8 +800,8 @@ test('Initialize carries the trial run rulings', () => {
   }
 });
 
-test('followup.md: the six steps of the pass come in order', () => {
-  const order = ['Gather', 'Before any write', 'Judge and fix', 'Review, verify and push', 'Reply and resolve', 'Record and report'];
+test('followup.md: the sections of the pass come in order', () => {
+  const order = ['Gather', 'Before any write', 'Judge and fix', 'Review, verify and push', 'Record', 'Reply and resolve', 'Report'];
   assert.deepEqual(headings(read('followup.md')), order);
 });
 
@@ -844,22 +844,49 @@ test('SKILL.md: the after-the-pr route runs the pass, and preflight checks 1 and
 
 test('followup.md: an unfixed item gets no reply, a partly fixed one is answered and stays open', () => {
   const reply = section(read('followup.md'), 'Reply and resolve').replace(/\s+/g, ' ');
-  assert.ok(/not fixed, not confirmed by the review or not on the head, whatever its ruling/.test(reply), 'the items in question');
+  assert.ok(/A `needs-author` item is exempt: it is never listed in `unconfirmed`, and it is replied to, saying what was and was not done, and stays open/.test(reply), 'needs-author is always answered');
+  assert.ok(/A part found to need the spec changed does not count as one to be fixed/.test(reply), 'such a part was not to be fixed');
+  assert.ok(reply.indexOf('is exempt') < reply.indexOf('its id goes into `unconfirmed`'), 'the exemption comes before the rule');
+  assert.ok(/Of the other items, take each with a part that was to be fixed and is not fixed, not confirmed by the review or not on the head, whatever its ruling/.test(reply), 'the items in question');
   assert.ok(/With no part of it fixed, confirmed and on the head, its id goes into `unconfirmed`: no reply, so the next run takes it up again/.test(reply), 'nothing fixed: unconfirmed');
   assert.ok(/A partly fixed one has its entry in `<dir>\/rulings\.json` changed to `answer`: the reply says what was and was not done, and the thread stays open/.test(reply), 'partly fixed: answered and left open');
   assert.ok(/Both are listed under what needs the person/.test(reply), 'both are reported');
   assert.ok(reply.indexOf('changed to `answer`') < reply.indexOf('followup.js plan'), 'the change comes before plan');
   assert.ok(!/`unconfirmed` is `\[\]`/.test(reply), 'unconfirmed is no longer always empty');
-  const record = section(read('followup.md'), 'Record and report').replace(/\s+/g, ' ');
-  assert.ok(/what needs the person \([^)]*unfixed and partly fixed items/.test(record), 'the report lists them');
+  const report = section(read('followup.md'), 'Report').replace(/\s+/g, ' ');
+  assert.ok(/what needs the person \([^)]*unfixed and partly fixed items/.test(report), 'the report lists them');
 });
 
 test('followup.md: escalated items are reported wherever the pass reports', () => {
   const gather = section(read('followup.md'), 'Gather').replace(/\s+/g, ' ');
   assert.ok(/For the report[^:]*:[^-]*`escalated` items \(answered twice, then commented on again; left to the person\)/.test(gather), 'the Gather report list');
   assert.ok(/\*\*Parent track\*\*[^.]*\.[^.]*`escalated` items/.test(gather), 'the parent-track report');
-  const record = section(read('followup.md'), 'Record and report').replace(/\s+/g, ' ');
-  assert.ok(/`escalated` items/.test(record), 'Record and report');
+  const report = section(read('followup.md'), 'Report').replace(/\s+/g, ' ');
+  assert.ok(/`escalated` items/.test(report), 'Report');
+});
+
+test('followup.md: a pull request with another base is not followed up', () => {
+  const gather = section(read('followup.md'), 'Gather').replace(/\s+/g, ' ');
+  assert.ok(/`head\.ref` must be `<branch>` and `base\.ref` must be `<base>`[^.]*, else report and end with no write/.test(gather), 'Gather checks base.ref');
+  const push = section(read('followup.md'), 'Review, verify and push').replace(/\s+/g, ' ');
+  assert.ok(/Do not push when it is no longer open, its `base\.ref` is no longer `<base>`/.test(push), 'checked again before the push');
+  assert.ok(/`head\.ref`, `base\.ref`, `mergeable`/.test(read('deliver.md').replace(/\s+/g, ' ')), 'Read one PR names base.ref');
+  assert.ok(/retargeted pull request is not followed up/i.test(fs.readFileSync(path.join(REPO, 'docs', 'develop.md'), 'utf8')), 'docs/develop.md limits');
+});
+
+test('followup.md: the new pr-open is posted straight after the push, before any reply', () => {
+  const flatten = (name) => section(read('followup.md'), name).replace(/\s+/g, ' ');
+  const record = flatten('Record');
+  assert.ok(/^ ?Straight after a successful push, before any reply, post a new `pr-open` checkpoint/.test(record), 'right after the push');
+  assert.ok(/snapshot memory/i.test(record), 'the memory snapshot goes with it');
+  assert.ok(/what was fixed, lists those findings and carries the web UI lines/.test(record), 'its summary');
+  assert.ok(/second read-back failure is blocker 6/.test(record), 'a failed read-back');
+  assert.ok(/still fails after one safe retry is blocker 3/.test(record), 'a failed post');
+  assert.ok(/no reply is posted/.test(record), 'a stop here posts no reply');
+  assert.ok(!flatten('Reply and resolve').includes('pr-open'), 'Reply and resolve no longer leaves the checkpoint for later');
+  assert.ok(!flatten('Report').includes('checkpoint'), 'the report only reports');
+  assert.ok(/pushes, records a `pr-open` checkpoint on the issue, replies/.test(fs.readFileSync(path.join(REPO, 'docs', 'develop.md'), 'utf8')), 'docs/develop.md keeps the order');
+  assert.ok(/push only the reviewed commit, post a new `pr-open` if it pushed, reply, resolve/.test(fs.readFileSync(path.join(REPO, 'AGENTS.md'), 'utf8')), 'AGENTS.md keeps the order');
 });
 
 // ---- the stops and the rules the follow-up pass changes ----

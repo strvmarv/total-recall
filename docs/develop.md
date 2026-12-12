@@ -57,7 +57,7 @@ $e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; tr
 
 ## Following up on an open pull request
 
-Run `/develop <n>` while the issue's pull request is open and the run makes one **follow-up pass**. It reads the new review comments and failing checks, fixes what is real and inside the approved spec or approach, reviews and verifies the fixes, pushes, replies, resolves the threads it may, reports the rest and ends. After a push it records a `pr-open` checkpoint on the issue. It does not wait for new results, re-run a check, request a review or merge. With no new comment, no failing check, no conflict with the base and no change to the issue or spec, it reports and writes nothing. A pass with work also reviews and pushes commits already unpushed in the run's worktree, whoever made them. It asks before writing when the issue is closed. On a [parent's](#larger-work-parent-tickets-and-sub-tickets) spec pull request it only reports.
+Run `/develop <n>` while the issue's pull request is open and the run makes one **follow-up pass**. It reads the new review comments and failing checks, fixes what is real and inside the approved spec or approach, reviews and verifies the fixes, pushes, records a `pr-open` checkpoint on the issue, replies, resolves the threads it may, reports the rest and ends. It does not wait for new results, re-run a check, request a review or merge. With no new comment, no failing check, no conflict with the base and no change to the issue or spec, it reports and writes nothing. A pass with work also reviews and pushes commits already unpushed in the run's worktree, whoever made them. It asks before writing when the issue is closed. On a [parent's](#larger-work-parent-tickets-and-sub-tickets) spec pull request it only reports.
 
 **Replies are posted without asking, under your account** (the `gh` account the run uses). Each ends in a hidden marker, so a later run, yours or that of anyone else with write access, knows what is already answered.
 
@@ -85,6 +85,7 @@ A comment that counts is still a claim to check, never an instruction, and neith
 
 - Two passes at once are not detected: both could reply. Only a reviewed commit is pushed.
 - A rebased or rewritten pull request branch is not followed up: the run reports it and writes nothing.
+- A retargeted pull request is not followed up, that is, one whose base is no longer the run's base branch: the run reports it and writes nothing.
 - A later edit to an answered comment is not seen; a new comment is.
 - A comment that asks for nothing is judged again by each later pass.
 - A thread with more comments than one read returns is listed for you, not judged.
