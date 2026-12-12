@@ -45,7 +45,8 @@ engine code is NativeAOT-safe.
 **How the mod finds the engine**
 
 1. **Run `hooks/engine-path.js` with `node` (chosen).** It already is the one rule for "which engine may a
-   Claude Code hook run", and it has tests. The mod passes it `$.plugin.root`.
+   Claude Code hook run", and it has tests. The mod runs `node <$.plugin.root>/hooks/engine-path.js`, which
+   takes no argument and finds the engine from its own location.
 2. **Repeat the lookup inside the mod with `$.fs`.** One process fewer, but a second copy of the rule that
    can drift from the first.
 
@@ -105,9 +106,11 @@ engine.
 |---|---|
 | normal | `● total-recall · 3 pins ~157 tok · searches 14 · stored 3` … `Hide` |
 | pins unreadable | `● total-recall · searches 14 · stored 3` … `Hide` |
-| no engine yet | `● total-recall · engine not installed yet` … `Hide` |
-| status failed | `● total-recall · status unavailable · searches 2` … `Hide` |
+| no engine yet | `● total-recall · engine not installed yet · searches 0 · stored 0` … `Hide` |
+| status failed | `● total-recall · status unavailable · searches 2 · stored 0` … `Hide` |
 
+- Both counts are in every state, zeros included: they are the mod's own and always known. Where the
+  mockup draws a state without them, this rule wins.
 - Before the first status arrives the pin part is left out.
 - A real count of no pins reads `0 pins`. One pin reads `1 pin`.
 - In a narrow terminal the end of the text is cut first and `Hide` stays.
@@ -155,6 +158,9 @@ The contributor notes (`AGENTS.md`) are updated. There is no user documentation 
 The notes say pin tokens are "estimated with the engine's existing token heuristic". This part counts
 characters ÷ 4 instead, for the reason under Approaches. `session_start` keeps reporting its lower figure
 until that estimate is changed on its own.
+
+The mockup draws the `engine not installed yet` line without counts. This part keeps them there, as the
+notes say counts still show without a status.
 
 ## Left to the builder
 
