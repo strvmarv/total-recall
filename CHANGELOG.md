@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Reviews in `/develop`.** Task reviews reply in the same verdict-and-findings format as the other reviews; the final review also checks every way out of the procedures a change adds or edits; and blocker or major findings of a `counterexample-reviewer` that dropped out must still be confirmed closed before sign-off. In the final review, a limit stated only by something the change itself adds or edits (a doc, a comment, a test) excuses no finding; one the approved spec or approach states is not a finding.
 - The script test cases moved out of `handoff.md` and `profile.md` into `skills/develop/scripts/fixtures/`, so a run reads much less text.
 
+### Fixed
+
+- **Claude Code token usage is now counted once per message, subagents included (#197).** Usage was counted once per transcript line, several per message, so the figures were too high, subagent transcripts were left out, and the daily rollup could lose part of a day. The first session start after the update corrects the stored usage where the transcript still exists; totals already rolled up and data already sent to Cortex stay as they are.
+
 ## 4.9.0 - 2026-12-12
 
 The transcript archive, marked internal in the entries below while it was being built, is announced with this release. It stays off until you turn it on. Git sync stays experimental.

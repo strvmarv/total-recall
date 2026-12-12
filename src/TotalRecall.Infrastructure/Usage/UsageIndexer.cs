@@ -4,15 +4,23 @@
 // their events into UsageEventLog, and advances per-host watermarks
 // on success. Invoked once per session_start.
 //
+// A host read as whole messages (IMessageUsageImporter) is written with
+// UsageEventLog.ApplyMessages. Its first pass reads every transcript,
+// which corrects the rows stored once per line before, and the daily
+// rollup waits until that pass has finished.
+//
 // Failure isolation: per-host exceptions are caught, logged via the
 // existing ExceptionLogger pattern, and DO NOT advance the watermark
 // for that host — the next session_start retries cleanly. Other hosts
 // continue scanning. This matches SessionLifecycle's existing "don't
 // block session init on a single importer failure" policy.
+// A run with a failed scan rolls nothing up: the retry reads the same
+// events again, and only their stored rows stop them counting twice.
 
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Diagnostics;
@@ -34,6 +42,11 @@ public sealed class UsageIndexer
     // Sentinel host used to store the global rollup watermark in the
     // usage_watermarks table — avoids adding a separate singleton table.
     private const string RollupHostKey = "__rollup__";
+
+    // Sentinel host, one per message importer: its watermark, and by
+    // existing the record that the one-time repair ran. Older versions know
+    // only the plain host row, so they cannot move this one.
+    private const string RepairKeyPrefix = "__repair__:";
 
     public UsageIndexer(
         IReadOnlyList<IUsageImporter> importers,
@@ -58,33 +71,17 @@ public sealed class UsageIndexer
 
     public async Task RunAsync(CancellationToken ct)
     {
+        var scanFailed = false;
         foreach (var importer in _importers)
         {
             if (!importer.Detect()) continue;
 
-            var since = _watermarks.GetLastIndexedTs(importer.HostName);
-            var newMax = since;
-            var inserted = 0;
-
             try
             {
-                await foreach (var evt in importer.ScanAsync(since, ct).ConfigureAwait(false))
-                {
-                    var inserted1 = _eventLog.InsertOrIgnore(evt);
-                    if (inserted1 == 1 && _syncQueue is not null)
-                    {
-                        // Side-channel: push the event upstream to cortex. Only
-                        // newly-inserted rows (not dedup hits) are enqueued so
-                        // cortex never sees duplicates from a replayed scan.
-                        _syncQueue.Enqueue(
-                            entityType: "usage",
-                            operation: "push",
-                            entityId: null,
-                            payload: UsageSyncPayload.Event(evt));
-                    }
-                    if (evt.TimestampMs > newMax) newMax = evt.TimestampMs;
-                    inserted++;
-                }
+                if (importer is IMessageUsageImporter messageImporter)
+                    await IndexMessagesAsync(messageImporter, ct).ConfigureAwait(false);
+                else
+                    await IndexEventsAsync(importer, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -95,28 +92,19 @@ public sealed class UsageIndexer
             }
             catch (Exception ex)
             {
+                scanFailed = true;
                 ExceptionLogger.LogChain(
                     _stderr,
                     $"total-recall: usage indexer: {importer.HostName} scan failed",
                     ex);
-                continue; // other hosts still run; watermark for this host stays put
-            }
-
-            if (newMax > since)
-            {
-                _watermarks.SetLastIndexedTs(importer.HostName, newMax);
-            }
-
-            if (inserted > 0)
-            {
-                _stderr.WriteLine(
-                    $"total-recall: usage indexer: scanned {inserted} new events from {importer.HostName}");
+                // other hosts still run; watermark for this host stays put
             }
         }
 
         // Daily rollup — at most once per 24h. Watermark stored against
         // the sentinel "__rollup__" host key in usage_watermarks.
-        if (_rollup is not null)
+        // Skipped without recording it, so the next run tries again.
+        if (_rollup is not null && !scanFailed)
         {
             var lastRollup = _watermarks.GetLastRollupAt(RollupHostKey);
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -125,15 +113,19 @@ public sealed class UsageIndexer
             {
                 try
                 {
-                    var cutoff = DateTimeOffset.UtcNow
-                        .AddDays(-_retentionDays).ToUnixTimeMilliseconds();
-                    var result = _rollup.RollupOlderThan(cutoff);
-                    _watermarks.SetLastRollupAt(RollupHostKey, nowMs);
-                    if (result.EventsAggregated > 0)
+                    // Copies must not be rolled into a total for good.
+                    if (!RepairPending())
                     {
-                        _stderr.WriteLine(
-                            $"total-recall: usage rollup: {result.EventsAggregated} raw events " +
-                            $"aged past cutoff, consolidated into {result.DailyRowsWritten} daily rows");
+                        var cutoff = DateTimeOffset.UtcNow
+                            .AddDays(-_retentionDays).ToUnixTimeMilliseconds();
+                        var result = _rollup.RollupOlderThan(cutoff);
+                        _watermarks.SetLastRollupAt(RollupHostKey, nowMs);
+                        if (result.EventsAggregated > 0)
+                        {
+                            _stderr.WriteLine(
+                                $"total-recall: usage rollup: {result.EventsAggregated} raw events " +
+                                $"aged past cutoff, consolidated into {result.DailyRowsWritten} daily rows");
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -144,4 +136,78 @@ public sealed class UsageIndexer
             }
         }
     }
+
+    private bool RepairPending() =>
+        _importers.Any(i => i is IMessageUsageImporter
+            && i.Detect()
+            && _watermarks.GetLastIndexedTsOrNull(RepairKeyPrefix + i.HostName) is null);
+
+    private async Task IndexMessagesAsync(IMessageUsageImporter importer, CancellationToken ct)
+    {
+        var repairKey = RepairKeyPrefix + importer.HostName;
+        var recorded = _watermarks.GetLastIndexedTsOrNull(repairKey);
+
+        var scan = await importer.ScanMessagesAsync(recorded ?? 0, ct).ConfigureAwait(false);
+        foreach (var path in scan.UnreadableFiles)
+            _stderr.WriteLine($"total-recall: usage indexer: could not read {path}");
+
+        var result = _eventLog.ApplyMessages(
+            scan.Messages, _syncQueue is null ? null : Enqueue);
+
+        // Only older versions read the plain row. It moves forward only, so
+        // that they do not read old lines again.
+        _watermarks.SetLastIndexedTs(
+            importer.HostName,
+            Math.Max(_watermarks.GetLastIndexedTs(importer.HostName), scan.NextWatermarkMs));
+        // Last: writing it records that the pass finished.
+        _watermarks.SetLastIndexedTs(repairKey, scan.NextWatermarkMs);
+
+        if (recorded is null)
+        {
+            _stderr.WriteLine(
+                $"total-recall: usage repair: kept {result.Kept}, removed {result.Removed}, " +
+                $"added {result.Added} rows");
+        }
+        else if (result.Added > 0)
+        {
+            _stderr.WriteLine(
+                $"total-recall: usage indexer: scanned {result.Added} new events from {importer.HostName}");
+        }
+    }
+
+    private async Task IndexEventsAsync(IUsageImporter importer, CancellationToken ct)
+    {
+        var since = _watermarks.GetLastIndexedTs(importer.HostName);
+        var newMax = since;
+        var inserted = 0;
+
+        await foreach (var evt in importer.ScanAsync(since, ct).ConfigureAwait(false))
+        {
+            // Only newly-inserted rows (not dedup hits) are enqueued so
+            // cortex never sees duplicates from a replayed scan.
+            if (_eventLog.InsertOrIgnore(evt) == 1 && _syncQueue is not null)
+                Enqueue(evt);
+            if (evt.TimestampMs > newMax) newMax = evt.TimestampMs;
+            inserted++;
+        }
+
+        if (newMax > since)
+        {
+            _watermarks.SetLastIndexedTs(importer.HostName, newMax);
+        }
+
+        if (inserted > 0)
+        {
+            _stderr.WriteLine(
+                $"total-recall: usage indexer: scanned {inserted} new events from {importer.HostName}");
+        }
+    }
+
+    /// <summary>Side-channel: push a newly added event upstream to cortex.</summary>
+    private void Enqueue(UsageEvent evt) =>
+        _syncQueue!.Enqueue(
+            entityType: "usage",
+            operation: "push",
+            entityId: null,
+            payload: UsageSyncPayload.Event(evt));
 }

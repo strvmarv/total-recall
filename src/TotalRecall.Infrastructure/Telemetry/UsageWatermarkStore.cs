@@ -20,14 +20,17 @@ public sealed class UsageWatermarkStore
         _conn = conn;
     }
 
-    public long GetLastIndexedTs(string host)
+    public long GetLastIndexedTs(string host) => GetLastIndexedTsOrNull(host) ?? 0L;
+
+    /// <summary>The stored watermark; null when the host has no row.</summary>
+    public long? GetLastIndexedTsOrNull(string host)
     {
         ArgumentNullException.ThrowIfNull(host);
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = "SELECT last_indexed_ts FROM usage_watermarks WHERE host = $h";
         cmd.Parameters.AddWithValue("$h", host);
         var v = cmd.ExecuteScalar();
-        return v is long l ? l : 0L;
+        return v is long l ? l : null;
     }
 
     public void SetLastIndexedTs(string host, long tsMs)
