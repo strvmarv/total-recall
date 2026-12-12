@@ -531,11 +531,14 @@ public static class SensitiveContentScanner
 
             // The search goes on inside a redacted value: a run with no blank holds a literal \n and can hold the next
             // key's name, whose own value lies beyond it. A value that starts inside is read only when it can reach
-            // further, so that one line of many keys stays linear.
-            if (pos < covered && !QuotedValueClosesAfter(text, pos, covered)) continue;
+            // further: a quoted one that closes beyond, and that of the last key inside, which may go on past the blank
+            // (shell-joined pieces, $(...)). At most one such read per redacted value, so a line of many keys stays linear.
+            if (pos < covered && (OpensOnABlank(text, pos)
+                || !QuotedValueClosesAfter(text, pos, covered) && !IsLastKeyBefore(text, pattern, pos, covered)))
+                continue;
 
-            if (ReadValue(text, pos, stopAtQuotes: false, out var value) && value.Length > 0 && !IsExempt(text, value)
-                && !LostItsClosingQuote(text, value))
+            if (ReadValue(text, pos, stopAtQuotes: false, out var value) && value.Length > 0 && value.End > covered
+                && !IsExempt(text, value) && !LostItsClosingQuote(text, value))
             {
                 // Read from inside another value, the two become one marker, which takes this value's closing quote
                 // with it: left behind, the quote would sit alone against the marker.
@@ -557,11 +560,22 @@ public static class SensitiveContentScanner
     }
 
     // A quoted value that starts with a blank is the end of an enclosing string (printf "PASSWORD=" >> f), not a value.
+    private static bool OpensOnABlank(string text, int pos) =>
+        OpenQuote(text, ref pos) != QuoteKind.None && pos < text.Length && char.IsWhiteSpace(text[pos]);
+
     private static bool QuotedValueClosesAfter(string text, int pos, int end)
     {
         var quote = OpenQuote(text, ref pos);
-        return quote != QuoteKind.None && pos < text.Length && !char.IsWhiteSpace(text[pos])
-            && CloseQuote(text, pos, quote) > end;
+        return quote != QuoteKind.None && CloseQuote(text, pos, quote) > end;
+    }
+
+    // Only a value cut off at a blank can have left part of the inner one behind: one that ended at its closing quote
+    // is whole, and reading past it would take the rest of a minified line ({"cache_key":"user_key=1","ttl":60}).
+    private static bool IsLastKeyBefore(string text, Regex pattern, int pos, int end)
+    {
+        if (end >= text.Length || !char.IsWhiteSpace(text[end])) return false;
+        var next = pattern.Match(text, pos);
+        return !next.Success || next.Index + next.Length >= end;
     }
 
     /// <summary>
