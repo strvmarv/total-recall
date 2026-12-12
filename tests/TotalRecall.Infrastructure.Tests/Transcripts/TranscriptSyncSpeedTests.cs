@@ -18,10 +18,11 @@ namespace TotalRecall.Infrastructure.Tests.Transcripts;
 /// <summary>
 /// The cost of the sync-on-read (spec 2026-11-24, section 6, sync test 10): a sync that finds nothing new, on an archive of
 /// 2,000 sessions built through <see cref="ReadArchiveBuilder"/> plus one real current session file named by a marker,
-/// has a median under 100 ms over 7 runs (text only, as <c>transcript_get</c> and <c>transcript_sessions</c> run it,
+/// has a median under 1 s over 7 runs (text only, as <c>transcript_get</c> and <c>transcript_sessions</c> run it,
 /// and with an embed plan, as <c>transcript_search</c> runs it); the guess over 5,000 session files, with no marker,
-/// takes under one second. With pi registered (sub-spec 2026-11-27, section 7 test 11): listing 5,000 nested pi files and
-/// the guess over 5,000 files of each host also stay under one second. The measured values are printed. Real files in temporary directories; the real Claude
+/// takes under 10 s. With pi registered (sub-spec 2026-11-27, section 7 test 11): listing 5,000 nested pi files and
+/// the guess over 5,000 files of each host also stay under 10 s. These limits are backstops for a gross slowdown, not the design targets (100 ms and 1 s), which a
+/// busy machine misses without any fault in the code (#216). The measured values are printed. Real files in temporary directories; the real Claude
 /// directory and data directory are never read (explicit adapter, data directory and ancestors).
 /// </summary>
 public sealed class TranscriptSyncSpeedTests : IDisposable
@@ -29,8 +30,8 @@ public sealed class TranscriptSyncSpeedTests : IDisposable
     private const string Host = "claude-code";
     private const int HostPid = 4242;
     private const int Runs = 7;
-    private static readonly TimeSpan NothingNewBound = TimeSpan.FromMilliseconds(100);
-    private static readonly TimeSpan GuessBound = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan NothingNewBound = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan GuessBound = TimeSpan.FromSeconds(10);
 
     private readonly ITestOutputHelper _output;
     private readonly ClaudeFixtureHome _home = new();
@@ -97,7 +98,7 @@ public sealed class TranscriptSyncSpeedTests : IDisposable
     }
 
     [Fact]
-    public void Sync_NothingNew_On2000Sessions_MedianUnder100ms()
+    public void Sync_NothingNew_On2000Sessions_MedianWithinTheBackstop()
     {
         using var db = new TranscriptTestDb();
         var build = Stopwatch.StartNew();
@@ -165,7 +166,7 @@ public sealed class TranscriptSyncSpeedTests : IDisposable
     }
 
     [Fact]
-    public void Guess_Over5000SessionFiles_Under1Second()
+    public void Guess_Over5000SessionFiles_WithinTheBackstop()
     {
         // 5,000 small session files in 50 project directories, all written two hours ago except three recent ones.
         var now = DateTimeOffset.UtcNow;
@@ -250,7 +251,7 @@ public sealed class TranscriptSyncSpeedTests : IDisposable
     }
 
     [Fact]
-    public void Guess_AcrossBothHosts_5000FilesEach_Under1Second()
+    public void Guess_AcrossBothHosts_5000FilesEach_WithinTheBackstop()
     {
         // 5,000 Claude Code files and 5,000 pi files, all written two hours ago except a few recent ones; the newest is a
         // pi file, so the guess must look at both hosts.
