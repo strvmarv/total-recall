@@ -841,3 +841,19 @@ test('SKILL.md: the after-the-pr route runs the pass, and preflight checks 1 and
   const pre = section(read('SKILL.md'), 'Preflight').replace(/\s+/g, ' ');
   assert.equal(pre.split('until a follow-up pass has work').length, 3, 'the preflight lead and check 1 both say so');
 });
+
+test('followup.md: a partly fixed item is answered, so its thread stays open', () => {
+  const reply = section(read('followup.md'), 'Reply and resolve').replace(/\s+/g, ' ');
+  assert.ok(/not fixed, not confirmed by the review or not on the head, whatever its ruling, has its entry in `<dir>\/rulings\.json` changed to `answer`/.test(reply), 'such an item is ruled answer');
+  assert.ok(/what was and was not done, and the thread stays open/.test(reply), 'it is replied to and left open');
+  assert.ok(reply.indexOf('changed to `answer`') < reply.indexOf('followup.js plan'), 'the change comes before plan');
+  assert.ok(/`unconfirmed` is `\[\]`/.test(reply), 'no item is left out of the replies');
+});
+
+test('followup.md: escalated items are reported wherever the pass reports', () => {
+  const gather = section(read('followup.md'), 'Gather').replace(/\s+/g, ' ');
+  assert.ok(/For the report[^:]*:[^-]*`escalated` items \(answered twice, then commented on again; left to the person\)/.test(gather), 'the Gather report list');
+  assert.ok(/\*\*Parent track\*\*[^.]*\.[^.]*`escalated` items/.test(gather), 'the parent-track report');
+  const record = section(read('followup.md'), 'Record and report').replace(/\s+/g, ' ');
+  assert.ok(/`escalated` items/.test(record), 'Record and report');
+});

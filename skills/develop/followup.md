@@ -22,7 +22,7 @@ Until it ends, this holds:
 
 ## Gather
 
-Read-only.
+Read-only. Start with `git fetch origin --prune`, pinned.
 
 1. **Patterns.** Before any command uses them, `branch` (the checkpoint's), `spec` (the pin's) and every
    sha taken from either (`head`, `planSha`, `approvedSha`) pass the patterns of
@@ -43,12 +43,13 @@ Read-only.
      `node <skill dir>/scripts/counted.js permissions <manifestFile> <outFile>` (its `<outFile>` is
      `permissionsFile`), and run `items` again.
    - `work`: an item is new or a check failed. Both lists are in `outFile`.
-   - For the report, from `outFile`: `ignored` authors, `running` checks, `answeredOpen` threads,
+   - For the report, from `outFile`: `escalated` items (answered twice, then commented on again; left to the
+     person), `ignored` authors, `running` checks, `answeredOpen` threads,
      `truncated` threads (more comments than one read returns; they are not judged, answered or resolved)
      and `pendingReview` (the account has an unsubmitted review, whose comments are not read).
 
-**Parent track** (`<track>` is `parent`): end here. Report the pull request's state, its new items and its
-failing checks, and write nothing: fixing them would change the approved document.
+**Parent track** (`<track>` is `parent`): end here. Report the pull request's state, its new items, its
+`escalated` items and its failing checks, and write nothing: fixing them would change the approved document.
 
 4. **Compare with the pin.**
    - The issue file's body and criteria, by the hashes of [Integrity](handoff.md#trust).
@@ -61,7 +62,8 @@ failing checks, and write nothing: fixing them would change the approved documen
    mismatch is work (running again is how an author gets an edit in), but with no one to ask it is reported,
    nothing is written and the pass ends.
 5. **Nothing to do.** `work` is false, it does not conflict and nothing mismatches: report (step 3's lists
-   and any unpushed commits, `git log origin/<branch>..<branch>`) and end, with no write.
+   and any unpushed commits, `git log origin/<branch>..<branch>`; with no local branch there are none, so do
+   not run it) and end, with no write.
 
 ## Before any write
 
@@ -84,7 +86,8 @@ Only with work, in order:
    An integrity mismatch goes to [Re-approval](deliver.md#re-approval) and the pass is over: Deliver takes
    over, and before the first push of that path, Re-approval's included, the review and verify of
    [Review, verify and push](#review-verify-and-push) cover everything unpushed.
-7. Record `git rev-parse origin/<branch>` as `<tip>`.
+7. Step 6 fetched, so repeat the test of step 3, with the same outcome. Then record
+   `git rev-parse origin/<branch>` as `<tip>`.
 
 No kickoff, no assignment and no checkpoint until [Record and report](#record-and-report), nothing is
 pushed before the push of [Review, verify and push](#review-verify-and-push), and the base is merged only
@@ -122,7 +125,8 @@ for a conflict.
 4. **Fix** what is ruled `fix` and the other parts of step 3, as the track does (plan: implementer
    subagents, with the prompt rules of [deliver.md](deliver.md)'s conventions; small: inline, test first),
    giving agents the file paths, with commit messages in your own words. The spec is read-only: a fix that
-   turns out to need it changed is not made, and its ruling becomes `needs-author`. Then the
+   turns out to need it changed is not made, and its entry in `<dir>/rulings.json` is rewritten as
+   `needs-author`. Then the
    [Web UI check](deliver.md#web-ui-check); its lines go in the report and the `pr-open` summary.
 
 ## Review, verify and push
@@ -153,21 +157,26 @@ With nothing unpushed (`git log origin/<branch>..HEAD` is empty), go to
 
 ## Reply and resolve
 
-With no new item, go to [Record and report](#record-and-report).
+With no new item, go to [Record and report](#record-and-report). Else read the pull request again and
+fetch; when it is not open, post and resolve nothing and go there too.
 
 A `fix` or `already-fixed` reply is posted only when its commit is on the pull request head, and names it.
-Find that commit for each such item and test `git merge-base --is-ancestor <commit> origin/<branch>`.
+Find that commit for each such item and test `git merge-base --is-ancestor <commit> origin/<branch>`. Then
+any item with a part that was to be fixed and is not fixed, not confirmed by the review or not on the head,
+whatever its ruling, has its entry in `<dir>/rulings.json` changed to `answer`: the reply says what was and
+was not done, and the thread stays open. With nothing unpushed no review ran, and an `already-fixed` ruling
+stands.
 
 Fetch the four queries again and run `followup.js items`, as in [Gather](#gather), with `outFile`
-`<dir>/current.json`: the current items. Then run `node <skill dir>/scripts/followup.js plan <jsonFile>` with
+`<dir>/current.json`: the current items. When a fetch or this run fails (`ok:false`), post and resolve
+nothing and go to [Record and report](#record-and-report): a pushed pass still posts its `pr-open`. Then run
+`node <skill dir>/scripts/followup.js plan <jsonFile>` with
 `{itemsFile, currentFile, rulingsFile, unconfirmed, outFile}`:
 
 - `itemsFile` is `<dir>/items.json`, which was judged, `currentFile` is `<dir>/current.json` and `outFile`
   is `<dir>/actions.json`.
 - `rulingsFile` is `<dir>/rulings.json`.
-- `unconfirmed` is the list of ids of the `fix` and `already-fixed` items whose fix the review did not
-  confirm or has no commit on the head, `[]` when there is none (with nothing unpushed no review ran, and
-  the ruling stands). Any other item is not listed: its reply just does not claim an unconfirmed part.
+- `unconfirmed` is `[]`: what was not confirmed is ruled `answer` by now.
 
 It answers one action per item that was new, `{id, kind, replyTo, threadId, seen, reply, resolve, why}`.
 Reply only where `reply` is true, resolve only where `resolve` is true, and only after that reply is posted.
@@ -186,10 +195,11 @@ A post or a resolve that fails is reported and not repeated.
 ## Record and report
 
 If the pass pushed, post a new `pr-open` checkpoint ([Checkpoints](handoff.md#checkpoints), its integrity
-check included): the previous one's fields, with `head` `<sha>` (`planSha` too on the plan track) and this
-run's `gh` and `review`; the summary says what was fixed, any new deferred finding and the web UI lines.
+check included): the previous one's fields, with `head` `<sha>` (`planSha` too on the plan track),
+`deferred` the previous count plus the new deferred findings, and this run's `gh` and `review`; the summary
+says what was fixed, lists those findings and carries the web UI lines.
 Then snapshot memory ([Memory](SKILL.md#memory)). Without a push there is no checkpoint.
 
-Report what was fixed, declined and answered, what needs the person, ignored authors, checks still failing
-or running, truncated or answered threads still open, an unsubmitted review, unpushed commits, and every
-reply posted and thread resolved. Keep the worktree parked.
+Report what was fixed, declined and answered, what needs the person (`escalated` items included), ignored
+authors, checks still failing or running, truncated or answered threads still open, an unsubmitted review,
+unpushed commits, and every reply posted and thread resolved. Keep the worktree parked.
