@@ -41,6 +41,7 @@ export const SHIM_TEST_TARGETS = [
   'hooks/session-start/whats-new.test.js',
   'hooks/live-marker/',
   'hooks/compaction-breadcrumb/',
+  'hooks/panel/',
 ];
 
 const TEST_FILE = /\.test\.(?:js|mjs|cjs)$/;
