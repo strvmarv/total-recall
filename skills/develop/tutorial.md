@@ -14,6 +14,11 @@
 A run that stops (a crash, a blocker, a closed laptop) can be resumed by anyone with write access:
 run `/develop <n>` again and it picks up from the issue.
 
+Run `/develop <n>` again while the pull request is open for one **follow-up pass** over new review
+comments and failing checks: it fixes what is real and inside what you approved, pushes, **posts replies
+under your account without asking** and resolves the threads it may. It takes comments from people with
+write access (yours too), Copilot review and code scanning, and ignores everyone else.
+
 You can also ask a Deliver run to stop. Once under way, it saves its own work and records on the issue
 where it stopped; earlier than that, it only reports and stops.
 
@@ -30,7 +35,7 @@ goes through Define and Deliver on its own, against the parent spec.
 |---|---|
 | `/develop` | prints this page |
 | `/develop add a retry to the sync command` | Define, seeded with your text, ends in a published issue |
-| `/develop 123` or `/develop #123` | on issue 123: Define if it was never defined, else Deliver, resume, or report its PR |
+| `/develop 123` or `/develop #123` | on issue 123: Define if it was never defined, else Deliver, resume, or follow up on its PR |
 | `/develop https://github.com/<owner>/<repo>/issues/123` | the same, for an issue in this repository |
 | `/develop initialize` | writes this repository's profile (`.github/develop.md`), tries its verify commands and opens a PR for it |
 

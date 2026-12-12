@@ -121,7 +121,7 @@ for a conflict.
 
 ## Review, verify and push
 
-With nothing unpushed (`git log origin/<branch>..HEAD` is empty), go to
+With nothing unpushed (`git log origin/<branch>..HEAD` is empty) there is nothing to review; in a pass, go to
 [Reply and resolve](#reply-and-resolve).
 
 1. **Review.** The rules of [the final loop](review-contract.md#the-final-loop), over
