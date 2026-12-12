@@ -227,11 +227,16 @@ public sealed class PanelStatusReaderTests : IDisposable
     {
         SeedOnePin();
         var before = SyncDb.Snapshot(_plainDir);
-        var data = SyncDb.Snapshot(Path.GetDirectoryName(_db)!);
+        var directory = Path.GetDirectoryName(_db)!;
+        var data = SyncDb.Snapshot(directory);
+        // a read-write open creates -wal and -shm and removes them on close: only the directory's time shows that
+        var past = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(directory, past);
 
         Assert.Equal(1, Read().Pins!.Count);
 
-        Assert.Equal(data, SyncDb.Snapshot(Path.GetDirectoryName(_db)!));
+        Assert.Equal(past, Directory.GetLastWriteTimeUtc(directory));
+        Assert.Equal(data, SyncDb.Snapshot(directory));
         Assert.Equal(before, SyncDb.Snapshot(_plainDir));
         Assert.False(File.Exists(_db + "-wal"));
         Assert.False(File.Exists(_db + "-shm"));

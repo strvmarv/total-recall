@@ -8,6 +8,7 @@ using System;
 using System.Text;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Json;
 using TotalRecall.Infrastructure.Memory;
@@ -19,7 +20,7 @@ namespace TotalRecall.Infrastructure.Panel;
 /// <summary>The pinned entries that would be injected: how many, and the estimated tokens of their rendered block.</summary>
 public sealed record PanelPins(int Count, int Tokens);
 
-/// <summary>The panel's values; each is null when it could not be read.</summary>
+/// <summary>The panel's values; each is null when it could not be read, and the cause goes to stderr.</summary>
 public sealed record PanelStatus(string? Storage, PanelPins? Pins);
 
 public static class PanelStatusReader
@@ -49,6 +50,7 @@ public static class PanelStatusReader
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            ExceptionLogger.LogChain("[total-recall] panel status: the config could not be read", ex);
             return new PanelStatus(null, null);
         }
 
@@ -89,7 +91,12 @@ public static class PanelStatusReader
         {
             var open = ReadOnlyDatabase.Open(dbPath());
             if (open.Connection is null)
+            {
+                // no reason means there is no database file yet, which is not a fault
+                if (open.Unknown is not null)
+                    Console.Error.WriteLine($"[total-recall] panel status: the database was not opened: {open.Unknown}");
                 return null;
+            }
 
             using var connection = open.Connection;
             var store = new SqliteStore(connection);
@@ -103,6 +110,7 @@ public static class PanelStatusReader
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            ExceptionLogger.LogChain("[total-recall] panel status: the pins could not be read", ex);
             return null;
         }
     }

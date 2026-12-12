@@ -7,6 +7,7 @@ using TotalRecall.Cli;
 using TotalRecall.Cli.Commands.Panel;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
+using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Storage;
 using Xunit;
 
@@ -104,10 +105,23 @@ public sealed class PanelStatusCommandTests : IDisposable
     [Fact]
     public async Task ProjectDir_SelectsThePins()
     {
-        var code = await Command().RunAsync(["--json", "--project-dir", Path.Combine(_root, "data")]);
+        // a repository the working directory is not in, with a pin of its own
+        var gadgets = Path.Combine(_root, "gadgets");
+        Directory.CreateDirectory(Path.Combine(gadgets, ".git"));
+        File.WriteAllText(
+            Path.Combine(gadgets, ".git", "config"),
+            "[remote \"origin\"]\n\turl = https://github.com/acme/gadgets.git\n");
+        using (var conn = SqliteConnection.Open(_db, pooling: false))
+        {
+            var store = new SqliteStore(conn);
+            var id = store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts("gadgets rule", Project: "acme/gadgets"));
+            store.SetSticky(ContentType.Memory, id, true);
+        }
+
+        var code = await Command().RunAsync(["--json", "--project-dir", gadgets]);
 
         Assert.Equal(0, code);
-        Assert.Equal(1, PinCount()); // outside a repository: the global pin only
+        Assert.Equal(2, PinCount()); // the global pin and gadgets'; an ignored flag would count the global one only
     }
 
     [Fact]
@@ -127,6 +141,54 @@ public sealed class PanelStatusCommandTests : IDisposable
         {
             Environment.CurrentDirectory = before;
         }
+    }
+
+    /// <summary>Runs <paramref name="command"/> and returns what it wrote to the process's stderr.</summary>
+    private static async Task<string> Stderr(PanelStatusCommand command)
+    {
+        var before = Console.Error;
+        var captured = new StringWriter();
+        Console.SetError(captured);
+        try
+        {
+            Assert.Equal(0, await command.RunAsync(["--json"]));
+        }
+        finally
+        {
+            Console.SetError(before);
+        }
+
+        return captured.ToString();
+    }
+
+    [Fact]
+    public async Task UnreadableConfig_NamesTheCauseOnStderrOnly()
+    {
+        var stderr = await Stderr(new PanelStatusCommand(
+            () => throw new InvalidDataException("bad toml"), () => _db, _out, _err));
+
+        Assert.Contains("InvalidDataException: bad toml", stderr);
+        Assert.Equal(["{\"storage\":null,\"pins\":null}"], Lines());
+    }
+
+    [Fact]
+    public async Task FailedPinRead_NamesTheCauseOnStderrOnly()
+    {
+        var stderr = await Stderr(Command(() => throw new SqliteDbPathException("bad database path")));
+
+        Assert.Contains("SqliteDbPathException: bad database path", stderr);
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null}"], Lines());
+    }
+
+    [Fact]
+    public async Task DatabaseLeftUnopened_NamesTheReasonOnStderrOnly()
+    {
+        File.WriteAllText(_db + "-wal", "pending");
+
+        var stderr = await Stderr(Command());
+
+        Assert.Contains(ReadOnlyDatabase.PendingWalText, stderr);
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null}"], Lines());
     }
 
     [Theory]
