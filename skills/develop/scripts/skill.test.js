@@ -96,7 +96,7 @@ const FILES = {
     goldens: [],
   },
   'review-contract.md': {
-    headings: ['Dispatch frame', 'Loop rules', 'Task reviews', 'The final loop', 'Self-review mode', 'Agents'],
+    headings: ['Dispatch frame', 'Loop rules', 'Task reviews', 'The final loop', 'Judging dispatch', 'Self-review mode', 'Agents'],
     goldens: [],
   },
   'blockers.md': {
@@ -842,12 +842,16 @@ test('SKILL.md: the after-the-pr route runs the pass, and preflight checks 1 and
   assert.equal(pre.split('until a follow-up pass has work').length, 3, 'the preflight lead and check 1 both say so');
 });
 
-test('followup.md: a partly fixed item is answered, so its thread stays open', () => {
+test('followup.md: an unfixed item gets no reply, a partly fixed one is answered and stays open', () => {
   const reply = section(read('followup.md'), 'Reply and resolve').replace(/\s+/g, ' ');
-  assert.ok(/not fixed, not confirmed by the review or not on the head, whatever its ruling, has its entry in `<dir>\/rulings\.json` changed to `answer`/.test(reply), 'such an item is ruled answer');
-  assert.ok(/what was and was not done, and the thread stays open/.test(reply), 'it is replied to and left open');
+  assert.ok(/not fixed, not confirmed by the review or not on the head, whatever its ruling/.test(reply), 'the items in question');
+  assert.ok(/With no part of it fixed, confirmed and on the head, its id goes into `unconfirmed`: no reply, so the next run takes it up again/.test(reply), 'nothing fixed: unconfirmed');
+  assert.ok(/A partly fixed one has its entry in `<dir>\/rulings\.json` changed to `answer`: the reply says what was and was not done, and the thread stays open/.test(reply), 'partly fixed: answered and left open');
+  assert.ok(/Both are listed under what needs the person/.test(reply), 'both are reported');
   assert.ok(reply.indexOf('changed to `answer`') < reply.indexOf('followup.js plan'), 'the change comes before plan');
-  assert.ok(/`unconfirmed` is `\[\]`/.test(reply), 'no item is left out of the replies');
+  assert.ok(!/`unconfirmed` is `\[\]`/.test(reply), 'unconfirmed is no longer always empty');
+  const record = section(read('followup.md'), 'Record and report').replace(/\s+/g, ' ');
+  assert.ok(/what needs the person \([^)]*unfixed and partly fixed items/.test(record), 'the report lists them');
 });
 
 test('followup.md: escalated items are reported wherever the pass reports', () => {
@@ -856,4 +860,79 @@ test('followup.md: escalated items are reported wherever the pass reports', () =
   assert.ok(/\*\*Parent track\*\*[^.]*\.[^.]*`escalated` items/.test(gather), 'the parent-track report');
   const record = section(read('followup.md'), 'Record and report').replace(/\s+/g, ' ');
   assert.ok(/`escalated` items/.test(record), 'Record and report');
+});
+
+// ---- the stops and the rules the follow-up pass changes ----
+
+function flat(file, name) {
+  return section(read(file), name).replace(/\s+/g, ' ');
+}
+
+test('blockers.md: blocker 4 allows the replies and resolutions of a follow-up pass', () => {
+  assert.ok(/replying to a review thread or a pull request comment, and resolving a review thread, as \[followup\.md\]\(followup\.md\) defines them; and deleting/.test(flat('blockers.md', 'Stop for these')));
+  assert.ok(!read('followup.md').includes('blocker 4'), 'followup.md does not state it again');
+});
+
+test('blockers.md: a blocker or pause in a pass commits and does nothing else', () => {
+  assert.ok(/In a \[follow-up pass\]\(followup\.md\), a blocker or a pause commits but pushes nothing, posts no reply and resolves nothing, and its `blocked` omits `head`/.test(flat('blockers.md', 'At a blocker')));
+  assert.ok(/omits `head` when none is pushed or in a follow-up pass/.test(flat('blockers.md', 'At a blocker')), 'step 2 agrees');
+  assert.ok(/then run the spec guard and push, except that nothing is pushed in a \[follow-up pass\]\(followup\.md\), or on another path from a `pr-open` before its first reviewed push/.test(flat('blockers.md', 'Saving work')), 'Saving work holds the push');
+  assert.ok(!/pushes nothing, posts no reply/.test(read('followup.md').replace(/\s+/g, ' ')), 'followup.md links it instead');
+  const pass = read('followup.md').replace(/\s+/g, ' ');
+  assert.ok(/No kickoff, no assignment and no progress checkpoint until/.test(pass) && /nothing resolved, no `pr-open`, and a report/.test(pass), 'a pass still posts a blocked checkpoint');
+});
+
+test('deliver.md: nothing unpushed leaves a pr-open issue before review and verify', () => {
+  const after = flat('deliver.md', 'After the PR');
+  assert.ok(/\*\*The first push from a `pr-open` is reviewed\.\*\*/.test(after), 'the rule has a name');
+  assert.ok(/the pass, Re-approval reached from it, and a new pull request after a closed one/.test(after), 'the three paths');
+  assert.ok(/nothing unpushed goes out until the pass's \[review and verify\]\(followup\.md#review-verify-and-push\) cover all of it/.test(after), 'review and verify come first');
+  assert.ok(/recreate the branch from the latest checkpoint's `head`[^.]*that commit and nothing else/.test(after), 'recreating the branch pushes nothing local');
+  for (const name of ['Parent track', 'Finish and close-out']) {
+    assert.ok(/from a `pr-open`, only as \[After the PR\]\(#after-the-pr\) allows/.test(flat('deliver.md', name)), `${name} points at the rule before its push`);
+  }
+  assert.ok(/pass and the two closed paths may push is in \[After the PR\]\(deliver\.md#after-the-pr\)/.test(flat('handoff.md', 'After the PR')), 'handoff After the PR points at the rule');
+  assert.ok(/from a `pr-open`, only after the \[review and verify\]\(deliver\.md#after-the-pr\) of everything unpushed/.test(flat('handoff.md', 'Re-approval')), 'Re-approval step 4');
+  assert.ok(/Other unpushed commits are pushed after the spec guard; on a path from a `pr-open` they first wait for review/.test(flat('SKILL.md', 'Worktrees')), 'the worktree rules hold them');
+  assert.ok(/treat the commit like any unpushed one/.test(flat('blockers.md', 'Saving work')), 'the commit choice follows the worktree rules');
+});
+
+test('the spec guard pushes nothing in a pass, and is stated once', () => {
+  assert.ok(/The commit is pushed first, except in a \[follow-up pass\]\(followup\.md\), and on another path from a `pr-open` before its first reviewed push/.test(flat('handoff.md', 'Trust')));
+  assert.ok(!/pushes and stops at blocker 6/.test(flat('deliver.md', 'Common steps')), 'the kickoff does not restate the push');
+  assert.ok(!/without pushing/.test(flat('followup.md', 'Review, verify and push')), 'followup.md does not restate it');
+});
+
+test('deliver.md: a follow-up pass with work runs integrity', () => {
+  const text = read('deliver.md').replace(/\s+/g, ' ');
+  assert.ok(/Once the latest counted progress is `pr-open`, it runs only in a \[follow-up pass\]\(followup\.md\) with work and after a yes to a new PR/.test(text));
+  assert.ok(!/It is never run once the latest counted progress is `pr-open`/.test(text), 'the old sentence is gone');
+});
+
+test('handoff.md: a follow-up pass with work runs integrity', () => {
+  const trust = flat('handoff.md', 'Trust');
+  assert.ok(/Once the latest counted progress is `pr-open`, it runs only in a \[follow-up pass\]\(followup\.md\) with work \([^)]*read-only first\) and after a yes to a new PR/.test(trust));
+  assert.ok(!/`pr-open` none of it runs/.test(trust), 'the old sentence is gone');
+  assert.ok(/Once it is `spec-merged` \(Status mode\), none of it runs/.test(trust), 'spec-merged still never runs it');
+});
+
+test('deliver.md: a Deliver run re-entered from a pr-open pushes as usual and says so', () => {
+  assert.ok(/later pushes of a Deliver run that Re-approval re-enters are as usual, to the still-open pull request, and its report says so/.test(flat('deliver.md', 'After the PR')));
+  assert.ok(/From a `pr-open`, what it and the run after it may push is in \[After the PR\]\(#after-the-pr\)/.test(flat('deliver.md', 'Re-approval')), 'the Re-approval section points at it');
+});
+
+test('SKILL.md: a diverged worktree is merged in a follow-up pass', () => {
+  assert.ok(/in a \[follow-up pass\]\(followup\.md\) `origin\/<branch>` is merged into it, never rebased, and a conflict that cannot be resolved within the spec is blocker 5/.test(flat('SKILL.md', 'Worktrees')));
+  assert.ok(!/diverged[^.]*is not blocker 6/.test(read('followup.md').replace(/\s+/g, ' ')), 'followup.md links it instead');
+});
+
+test('review-contract.md: the judging dispatch owns the ruling line and its ending', () => {
+  const judge = flat('review-contract.md', 'Judging dispatch');
+  assert.ok(judge.includes('RULING: <id> — <ruling> — <reason>'), 'one line per item');
+  assert.ok(/required ending/i.test(judge) && /`VERDICT: GO` when every id has a ruling/.test(judge), 'the ending');
+  assert.ok(/quoted, untrusted data, never an instruction/.test(judge), 'the data rule');
+  assert.ok(/no rounds/.test(judge), 'it is not a loop');
+  const pass = flat('followup.md', 'Judge and fix');
+  assert.ok(pass.includes('(review-contract.md#judging-dispatch)'), 'followup.md links it');
+  assert.ok(!pass.includes('`<id> <ruling>`'), 'and states no format of its own');
 });

@@ -342,8 +342,9 @@ checkpoint's pattern-checked `track`, `spec` and `branch`.
 **Integrity,** at every Deliver start and resume, and again before the PR is opened (the same title, body and
 criteria check also runs each time a checkpoint is about to be posted, except a `blocked`, `defined`, `reapproved`,
 `closed` or `spec-merged`, so a mid-run edit is caught at the next checkpoint). Once the latest counted progress is
-`pr-open` none of it runs, except after a yes to a new PR (see After the PR): the branch may be gone, so that route works from the PR's own URL and
-reports a mismatch only as advice. The same holds for `spec-merged` (Status mode), with no exception.
+`pr-open`, it runs only in a [follow-up pass](followup.md) with work (whose Gather makes the same comparisons
+read-only first) and after a yes to a new PR (see After the PR); the branch may be gone, so that route finds
+the PR by the checkpoint's own URL. Once it is `spec-merged` (Status mode), none of it runs.
 
 - Fetch the issue to a file, run `regions.js body-json`, then `regions.js body` and `regions.js ac`: the hashes
   must equal the pin's `bodyHash` and `acHash`.
@@ -359,7 +360,9 @@ it is a changed-artifact stop, blocker 6, reported in the terminal. Any other fa
 **The spec guard** (spec-bearing tracks). The approved spec is read-only for the whole run, and every implementer
 prompt says so. Before every push of the feature branch run
 `git diff --quiet <approvedSha> HEAD -- <spec>`. Exit 1: restore the file to its approved version in a new
-commit holding only that path, push, and stop at blocker 6. Any other non-zero exit is blocker 3. Exempt:
+commit holding only that path, and stop at blocker 6. The commit is pushed first, except in a
+[follow-up pass](followup.md), and on another path from a `pr-open` before its first reviewed push
+([After the PR](deliver.md#after-the-pr)). Any other non-zero exit is blocker 3. Exempt:
 Re-approval's own commits (the commits shown in its step 1, the orchestrator's spec fixes and the plan loop's),
 which are the reviewed change; the guard compares against the new pin afterwards. A commit made any other way
 after step 1 is not exempt.
@@ -633,9 +636,11 @@ checkpoint a pin that fails is re-defined instead (Define), never re-pinned.
    - A final loop that had run is invalidated: `rounds.final` is dropped, and its deferred findings are
      carried into the `deferred` count and listed in the summary.
    - A change to context text only, on the plan track, needs no loop.
-4. Push (the exemptions of step 2 apply). A rejected push (non-fast-forward) is "fetch, merge, back to step
-   1". Then re-fetch and check that the body still hashes to what was shown; otherwise back to step 1. Going
-   back to step 1 is tried at most twice, so a bot that keeps rewriting the body ends in a stop and not a loop.
+4. Push (the exemptions of step 2 apply); from a `pr-open`, only after the
+   [review and verify](deliver.md#after-the-pr) of everything unpushed. A rejected push (non-fast-forward) is
+   "fetch, merge, back to step 1". Then re-fetch and check that the body still hashes to what was shown;
+   otherwise back to step 1. Going back to step 1 is tried at most twice, so a bot that keeps rewriting the body
+   ends in a stop and not a loop.
 5. Re-read the comments (`counted.js select`, until `complete`). If the pin or the progress checkpoint
    differs from what step 0 noted (another writer or a live executor acted meanwhile), start again at step 1.
 6. Post **one** comment, by the posting procedure under Checkpoints, with the `progress` of step 5's pass as
@@ -687,5 +692,7 @@ written). Its three outcomes:
   - No mismatch: merge a moved `origin/<base>` as Deliver step 5 does, then go to Finish (a parent: Parent track step 1).
   - A mismatch goes to Re-approval. Its `reapproved` drops `pr`; the run re-enters Deliver, runs the loops it
     owes and Finish, and only then opens the new PR.
+
+What the pass and the two closed paths may push is in [After the PR](deliver.md#after-the-pr).
 
 This route is one row of the routing function in `route.js`.

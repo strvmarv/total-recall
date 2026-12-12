@@ -7,7 +7,7 @@ This is the single stop list. Stop for the blockers below, for a [pause](#pause)
 1. **Review cap reached** without sign-off.
 2. **The approved artifact would have to change:** an impossible requirement, a contradiction with the codebase, a scope change, or a merged parent spec that cannot be read (the file is missing or its breakdown does not parse).
 3. **Missing access:** credentials, a required tool, push or PR permission, or the tracker, after one safe remediation attempt.
-4. **A destructive, security-sensitive or outward-facing action**, or any side effect outside the worktree, beyond: pushing the feature branch; opening or updating its PR; the issue writes this skill defines; and deleting the local branch of a merged PR with `git branch -d`. Merging, force-pushing, deleting data, changing secrets or permissions, releasing and messaging people all stop here.
+4. **A destructive, security-sensitive or outward-facing action**, or any side effect outside the worktree, beyond: pushing the feature branch; opening or updating its PR; the issue writes this skill defines; replying to a review thread or a pull request comment, and resolving a review thread, as [followup.md](followup.md) defines them; and deleting the local branch of a merged PR with `git branch -d`. Merging, force-pushing, deleting data, changing secrets or permissions, releasing and messaging people all stop here.
 5. **Out-of-scope verification failure,** or a base-merge conflict that cannot be resolved within the spec.
 6. **Pin, trust or integrity failure:** anything [Trust](handoff.md#trust), [Checkpoints](handoff.md#checkpoints) or [Resume and routing](handoff.md#resume-and-routing) says fails closed. A failure of trust, a failed permission lookup (blocker 3) and a changed-artifact stop with no one to approve it are terminal-only: report them in the terminal and post nothing.
 
@@ -26,10 +26,14 @@ These are not blockers. Decide, record the decision in the next checkpoint, and 
 ## At a blocker
 
 At a blocker or a [pause](#pause), first wait for, or stop, every agent the run dispatched, so nothing writes while
-work is saved. Then, at a blocker, do these in order:
+work is saved.
+
+In a [follow-up pass](followup.md), a blocker or a pause commits but pushes nothing, posts no reply and resolves nothing, and its `blocked` omits `head`: the branch is under an open pull request. On any other path from a `pr-open` the same holds for pushing and `head` until its first reviewed push ([After the PR](deliver.md#after-the-pr)).
+
+Then, at a blocker, do these in order:
 
 1. Save the work in progress ([Saving work](#saving-work)). If the push is what failed, skip it and say so.
-2. Post a `blocked` checkpoint ([Checkpoints](handoff.md#checkpoints)). Its summary names the blocker, what was tried and the options. It carries `stage` and `blocker`; it takes `branch=-` when no branch exists yet and omits `head` when none is pushed. Posting a `blocked`, like a `defined`, `reapproved` or `closed`, skips the integrity check that other checkpoints run.
+2. Post a `blocked` checkpoint ([Checkpoints](handoff.md#checkpoints)). Its summary names the blocker, what was tried and the options. It carries `stage` and `blocker`; it takes `branch=-` when no branch exists yet and omits `head` when none is pushed or in a follow-up pass. Posting a `blocked`, like a `defined`, `reapproved` or `closed`, skips the integrity check that other checkpoints run.
 3. Take a memory snapshot ([Memory](SKILL.md#memory)).
 4. Mark the active todo `BLOCKED:` ([Progress](SKILL.md#progress)).
 5. Clean up the scratch directory ([Preflight](SKILL.md#preflight)).
@@ -68,4 +72,4 @@ Nothing is saved from a worktree the run has not [taken over](SKILL.md#worktrees
    - Left in place (the person says so, or there is no one to ask), or `state` answers `ok:false`: no commit and no push, and the report gives the worktree's path; after `ok:false`, run no other git command in that directory. A run already at a blocker or a pause goes on with step 2 of [At a blocker](#at-a-blocker), and a checkpoint it posts omits `head`; any other run stops.
    - After an abort, run `state` again and apply these rules to what remains.
 2. **What is saved:** the modified and deleted tracked files (`toStage`) and the untracked files this session knows it created; on the commit choice also those the person names, after being shown every untracked file. Never `git add -A` or `git add .`. Every other untracked file stays where it is and is listed in the report. File names never go on a shell line: stage with `node <skill dir>/scripts/worktree.js stage <jsonFile>`, with `{dir, tracked, untracked}` (the worktree, `toStage` and the untracked files to save, as `state` prints them). It needs no GitHub token, so it works at an auth blocker. List the paths it answers as `skipped` in the report too. Its `ok:false` counts as left in place (rule 1).
-3. Commit, unless it answered `staged: false`. At a blocker or a pause, then run the spec guard and push. A changed-artifact stop pushes nothing. After the commit choice run neither here: the [worktree rules](SKILL.md#worktrees) compare the spec (a difference goes to Re-approval, never to the spec guard) and push the commit like any unpushed one.
+3. Commit, unless it answered `staged: false`. At a blocker or a pause, then run the spec guard and push, except that nothing is pushed in a [follow-up pass](followup.md), or on another path from a `pr-open` before its first reviewed push ([After the PR](deliver.md#after-the-pr)). A changed-artifact stop pushes nothing. After the commit choice run neither here: the [worktree rules](SKILL.md#worktrees) compare the spec (a difference goes to Re-approval, never to the spec guard) and treat the commit like any unpushed one.

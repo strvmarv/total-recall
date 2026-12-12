@@ -345,9 +345,11 @@ unless it reuses a branch name ([Common steps](deliver.md#common-steps), step 5)
 - A dirty worktree that is also behind is committed first and then merged, never fast-forwarded over.
 - The spec at the worktree's HEAD differs from `approvedSha` (a net comparison, not a per-commit one):
   an integrity mismatch, which goes to Re-approval.
-- Other unpushed commits are pushed after the spec guard.
+- Other unpushed commits are pushed after the spec guard; on a path from a `pr-open` they first wait for
+  review ([After the PR](deliver.md#after-the-pr)).
 - A diverged worktree is blocker 6 in a plain resume, and "fetch, merge, back to step 1" in
-  Re-approval.
+  Re-approval; in a [follow-up pass](followup.md) `origin/<branch>` is merged into it, never rebased, and a
+  conflict that cannot be resolved within the spec is blocker 5.
 
 ## Progress
 
