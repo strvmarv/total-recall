@@ -108,7 +108,9 @@ Finish runs the `verify` list in order, from the worktree ([Finish and close-out
 
 `/develop initialize` writes the profile with the person. No issue is involved, so there is no `defined`
 comment and no checkpoint. Like every run it works in a worktree ([Worktrees](SKILL.md#worktrees)), cut
-from `origin`'s default branch, with every GitHub call pinned to the chosen account ([Preflight](SKILL.md#preflight)).
+from `origin`'s default branch on `develop-profile/<date>` (`<date>` is the day as `YYYY-MM-DD`), with every
+GitHub call pinned to the chosen account ([Preflight](SKILL.md#preflight)). A branch, local or on origin, or a
+worktree left by an earlier Initialize is never reused: suffix the name and tell the person.
 
 1. **Read.** Read the repository's own docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md` and the
    like), its CI workflows (`.github/workflows/`) and its issue templates (`.github/ISSUE_TEMPLATE/`).
@@ -129,14 +131,14 @@ from `origin`'s default branch, with every GitHub call pinned to the chosen acco
 5. **Trial run.** Run the verify commands of the worktree's `.github/develop.md` from that worktree, as
    [Finish](deliver.md#finish-and-close-out) step 2 runs them (`profile.js verify-files`, then `sh -e <file>`
    for each, up to the first failure). This is the one exception to [Loading](#loading): the profile run
-   here is the one just reviewed, not the default branch's. A failure here is not blocker 5: name the failing
-   block and ask the person to choose one:
+   here is the one just reviewed, not the default branch's. If the review changed a verify command, show it
+   and get a yes before running (no yes: choose as for a failure). A command that does not finish has failed.
+   A failure here is not blocker 5: name the failing block and ask the person to choose one:
    - change the profile: back to step 3, so it is reviewed again (the 6-round cap counts on) and run again;
    - open the pull request anyway: step 6, and its body names the failing block and the blocks not run;
    - stop, also the choice when there is no one to ask: a terminal report with the worktree's path, and
      nothing is committed or pushed.
-6. **Commit and PR.** Commit only that file on the branch `develop-profile/<date>` (`<date>` is the day as
-   `YYYY-MM-DD`; if that branch exists locally or on origin, suffix it and say so) with a message that
+6. **Commit and PR.** Commit only that file on the worktree's branch with a message that
    follows the repository's own conventions. The commit message, the PR title and the PR body carry no
    AI attribution unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one. Push it and open a PR against the default branch, with the title and body written
    to files and sent from them. The PR is never

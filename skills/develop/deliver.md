@@ -302,18 +302,20 @@ that PR. A start (`start`) and a resume (`finish`) both begin at step 1.
 Plan and small tracks, before the final loop, when `git diff origin/<base>...HEAD` changes what a web page
 renders: view the affected screens in a browser, so a fix made from what is seen is reviewed.
 
-- Start the app only when it can run without touching data outside the worktree, for example with a
-  temporary data directory under `<dir>`. Screenshots go in `<dir>` too. Stop what was started before
-  leaving this step, however it is left.
-- A defect seen is fixed as a final-loop fix is (plan track: an implementer; small track: inline) and
-  committed before the loop starts.
+- Start the app only when it can run without touching any existing data outside the worktree (new files
+  under `<dir>` are fine), for example with a temporary data directory there. Screenshots go in `<dir>`
+  too. Stop what was started before leaving this step, however it is left.
+- A defect seen that this change causes is fixed as a final-loop fix is (plan track: an implementer; small
+  track: inline) and committed before the loop starts; any other is only reported.
 - Record `UI viewed: <screens>`, and for what was not seen `UI not viewed: <screens>: <why>` (no browser
   tool, the app would not start, or it could not run safely). Not viewing is never a blocker, and an app
   that cannot run safely is not blocker 4: do not start it.
+- A final-loop fix that changes what a page renders, the first such change included, adds
+  `UI not viewed: <screens>: changed after the check`.
 - These lines go in the `final-approved` summary and the PR body. For such a change, a run that reaches
   Finish without having done this step (a resume) does not view the app then: it copies the lines from the
-  newest `final-approved` comment in `select`'s `counted`, or, with none there, writes
-  `UI not viewed: no record of the check`.
+  newest `final-approved` entry in `select`'s `checkpoints` (its body is in the fetched comments file, by
+  `id`), or, with none there, writes `UI not viewed: no record of the check`.
 
 ## Finish and close-out
 
