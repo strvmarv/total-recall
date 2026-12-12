@@ -304,6 +304,13 @@ public static class SensitiveContentScanner
         // After a secret name: an optional closing quote (escaped or not) and ], blanks, an optionally escaped
         // separator (:=, =>, = to ===, or a single :), blanks. The blank runs are unbounded but unambiguous: nothing
         // that follows them can be a blank, so aligned code (terraform fmt, gofmt) with any number of blanks matches.
+        // What may not stand right before a name: a letter or digit (with _ for a variable, _ and - for a flag), unless
+        // it is the letter of an escape. Inside a JSON string a line break is the two characters \n, so a name at the
+        // start of a line follows an n.
+        private const string NameStart = @"(?<![A-Za-z0-9](?<!\\[nrt]))";
+        private const string VariableStart = @"(?<![A-Za-z0-9_](?<!\\[nrt]))";
+        private const string FlagStart = @"(?<![A-Za-z0-9_\-](?<!\\[nrt]))";
+
         private const string NameTail = @"(?![A-Za-z0-9_])(?:\\?[""'])?\]?[ \t]*\\?(?::=|=>|={1,3}|:(?!:))[ \t]*";
 
         // After an Authorization or x-api-key header name: either a closing quote (escaped or not), an optional ] and
@@ -325,7 +332,7 @@ public static class SensitiveContentScanner
                 new Regex(@"glpat-[A-Za-z0-9_\-]{16,}", Cs, timeout),
                 new Regex(@"xox[baprs]-[A-Za-z0-9\-]{10,}", Cs, timeout),
                 new Regex(@"AKIA[0-9A-Z]{16}", Cs, timeout),
-                new Regex(@"(?<![A-Za-z0-9])sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}|(?!(?:ant|proj|svcacct|admin)-)[A-Za-z0-9_\-]{20,}|[A-Za-z0-9]{16,})", Cs, timeout),
+                new Regex(NameStart + @"sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}|(?!(?:ant|proj|svcacct|admin)-)[A-Za-z0-9_\-]{20,}|[A-Za-z0-9]{16,})", Cs, timeout),
             };
 
             // The BEGIN line; the END line with the same label is found by an ordinal search.
@@ -333,11 +340,11 @@ public static class SensitiveContentScanner
 
             // An Authorization or x-api-key header name and its separator (see HeaderTail). The optional opening
             // quote, scheme and value are read by hand.
-            Authorization = new Regex(@"(?<![A-Za-z0-9])authorization" + HeaderTail, Ci, timeout);
-            ApiKeyHeader = new Regex(@"(?<![A-Za-z0-9])x-api-key" + HeaderTail, Ci, timeout);
+            Authorization = new Regex(NameStart + @"authorization" + HeaderTail, Ci, timeout);
+            ApiKeyHeader = new Regex(NameStart + @"x-api-key" + HeaderTail, Ci, timeout);
 
             // A bare Bearer and the blanks after it (a trailing run: nothing follows it in the pattern).
-            BareBearer = new Regex(@"(?<![A-Za-z0-9])bearer[ \t]+", Ci, timeout);
+            BareBearer = new Regex(NameStart + @"bearer[ \t]+", Ci, timeout);
 
             // A secret-named variable and its separator. A name ending in _KEY/_TOKEN/_SECRET/_PASSWORD/_PASSWD is
             // found by its suffix only, so the name's length is unlimited and the match is unambiguous; the bare names
@@ -349,12 +356,12 @@ public static class SensitiveContentScanner
                 new Regex(@"_token" + NameTail, Ci, timeout),
                 new Regex(@"_secret" + NameTail, Ci, timeout),
                 new Regex(@"_passw(?:or)?d" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])passw(?:or)?d" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])secret" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])token" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])apikey" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])passphrase" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_\-])--(?:password|passwd|token|api-key|secret|auth-token)(?:=|[ \t]+)", Ci, timeout),
+                new Regex(VariableStart + @"passw(?:or)?d" + NameTail, Ci, timeout),
+                new Regex(VariableStart + @"secret" + NameTail, Ci, timeout),
+                new Regex(VariableStart + @"token" + NameTail, Ci, timeout),
+                new Regex(VariableStart + @"apikey" + NameTail, Ci, timeout),
+                new Regex(VariableStart + @"passphrase" + NameTail, Ci, timeout),
+                new Regex(FlagStart + @"--(?:password|passwd|token|api-key|secret|auth-token)(?:=|[ \t]+)", Ci, timeout),
             };
         }
 
@@ -512,6 +519,7 @@ public static class SensitiveContentScanner
     private static void FindSecretAssignments(string text, Regex pattern, List<(int Start, int End)> markers, List<Span> spans)
     {
         var pos = 0;
+        var covered = 0; // the end of the last value redacted here
         while (pos < text.Length)
         {
             var m = pattern.Match(text, pos);
@@ -521,13 +529,39 @@ public static class SensitiveContentScanner
             // A name inside a marker this redaction wrote ("[redacted:token]: value") is not a secret name.
             if (InsideMarker(markers, m.Index)) continue;
 
+            // The search goes on inside a redacted value: a run with no blank holds a literal \n and can hold the next
+            // key's name, whose own value lies beyond it. A value that starts inside is read only when it can reach
+            // further, so that one line of many keys stays linear.
+            if (pos < covered && !QuotedValueClosesAfter(text, pos, covered)) continue;
+
             if (ReadValue(text, pos, stopAtQuotes: false, out var value) && value.Length > 0 && !IsExempt(text, value)
                 && !LostItsClosingQuote(text, value))
             {
-                spans.Add(new Span(value.Start, value.End, CatSecretAssignment));
-                pos = Math.Max(pos, value.End);
+                // Read from inside another value, the two become one marker, which takes this value's closing quote
+                // with it: left behind, the quote would sit alone against the marker.
+                var end = pos < covered ? PastClosingQuote(text, value) : value.End;
+                spans.Add(new Span(value.Start, end, CatSecretAssignment));
+                covered = Math.Max(covered, end);
             }
         }
+    }
+
+    private static int PastClosingQuote(string text, Value value)
+    {
+        if (value.Quote == QuoteKind.None) return value.End;
+        var own = value.Quote is QuoteKind.Double or QuoteKind.EscapedDouble ? '"' : '\'';
+        var i = value.End;
+        if (value.Quote is QuoteKind.EscapedDouble or QuoteKind.EscapedSingle && i < text.Length && text[i] == '\\') i++;
+        if (i >= text.Length || text[i] != own) return value.End;
+        return i + 1;
+    }
+
+    // A quoted value that starts with a blank is the end of an enclosing string (printf "PASSWORD=" >> f), not a value.
+    private static bool QuotedValueClosesAfter(string text, int pos, int end)
+    {
+        var quote = OpenQuote(text, ref pos);
+        return quote != QuoteKind.None && pos < text.Length && !char.IsWhiteSpace(text[pos])
+            && CloseQuote(text, pos, quote) > end;
     }
 
     /// <summary>
@@ -806,6 +840,9 @@ public static class SensitiveContentScanner
         // tried with up to four trailing characters dropped one at a time (so ${NAME}; keeps its own brace) and with
         // all of them dropped; a bounded number of checks keeps this linear.
         if (value.Quote != QuoteKind.None) return false;
+        // Our marker with only quotes and closing structure stuck to it holds nothing more to hide.
+        var marker = MarkerLengthAt(s, 0);
+        if (marker > 0 && s[marker..].TrimStart("\"'`\\,;})]").IsEmpty) return true;
         var cut = s;
         for (var k = 0; k < 4 && cut.Length > 0 && IsClosingPunctuation(cut[^1]); k++)
         {

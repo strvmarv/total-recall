@@ -345,6 +345,84 @@ public sealed class SensitiveContentScannerRedactTests
         Assert.Equal(expected, SensitiveContentScanner.Redact(expected).Text);
     }
 
+    // A value with no blank in it (a literal \n is not one) can take the next key's name with it. That key's secret
+    // must still be found, also by the same pattern.
+    [Theory]
+    [InlineData("password: abc\\npassword: hunter2secret")]
+    [InlineData("token = a\\ntoken = hunter2secret")]
+    [InlineData("API_KEY='abc'x\\nAPI_KEY: hunter2secret")]
+    [InlineData("API_KEY=abc\\nAPI_KEY='first hunter2secret'")]
+    [InlineData("API_KEY=abc\\nAPI_KEY=\"first hunter2secret\"")]
+    [InlineData("password: abc\\npassword: def\\npassword: hunter2secret")]
+    [InlineData("{\"o\":\"DB_PASSWORD: abc\\nDB_PASSWORD: hunter2secret\"}")]
+    public void Redact_SameKeyInsideAnEarlierValue_ItsSecretIsStillRedacted(string input)
+    {
+        var once = SensitiveContentScanner.Redact(input).Text;
+
+        Assert.DoesNotContain("hunter2secret", once);
+        Assert.Equal(once, SensitiveContentScanner.Redact(once).Text);
+    }
+
+    // Inside a JSON string a line break is the two characters \n, so a name at the start of a line follows the letter n.
+    [Theory]
+    [InlineData("x\\npassword: hunter2secret")]
+    [InlineData("x\\r\\ntoken=hunter2secret")]
+    [InlineData("x\\tsecret: hunter2secret")]
+    [InlineData("x\\napikey: hunter2secret")]
+    [InlineData("x\\npassphrase: hunter2secret")]
+    [InlineData("x\\n--password hunter2secret")]
+    [InlineData("x\\nx-api-key: hunter2secret")]
+    [InlineData("x\\nAuthorization: Basic hunter2secret")]
+    [InlineData("x\\nbearer hunter2secretabcdef")]
+    [InlineData("x\\nsk-hunter2secretabcdefghij")]
+    public void Redact_NameAfterAnEscapedLineBreak(string input)
+    {
+        var once = SensitiveContentScanner.Redact(input).Text;
+
+        Assert.DoesNotContain("hunter2secret", once);
+        Assert.StartsWith(input[..2], once);
+        Assert.Equal(once, SensitiveContentScanner.Redact(once).Text);
+    }
+
+    [Fact]
+    public void ScanSecrets_TokenAfterAnEscapedLineBreak_IsFound() =>
+        Assert.NotEmpty(SensitiveContentScanner.ScanSecrets("x\\nsk-proj-abcdefghijklmnopqrstuvwxyz"));
+
+    // A letter before a name still hides it: only the letter of an escape does not count.
+    [Theory]
+    [InlineData("mypassword: hunter2secret")]
+    [InlineData("nottoken: hunter2secret")]
+    [InlineData("task-abcdefghijklmnopqrstuvwxyz")]
+    public void Redact_NameInsideAWord_IsStillNotAName(string input) =>
+        Assert.Equal(input, SensitiveContentScanner.Redact(input).Text);
+
+    // Reading from inside another value must not take text the first read would have kept, and must stay stable.
+    [Theory]
+    [InlineData("printf \"DB_PASSWORD=old\\nDB_PASSWORD=\" >> .env && ./deploy.sh", " >> .env && ./deploy.sh")]
+    [InlineData("echo \"TOKEN=a\\nTOKEN='hunter2 long'abc\" && ls", "\" && ls")]
+    [InlineData("{\"o\":\"API_KEY=abc\\nAPI_KEY='first second'\"}", "[redacted:secret-assignment]\"}")]
+    public void Redact_ReadFromInsideAValue_KeepsWhatFollows(string input, string end)
+    {
+        var once = SensitiveContentScanner.Redact(input).Text;
+
+        Assert.EndsWith(end, once);
+        Assert.Equal(once, SensitiveContentScanner.Redact(once).Text);
+    }
+
+    // Looking inside a redacted value for the next key must not cost one value read per key.
+    [Theory]
+    [InlineData("TOKEN=")]
+    [InlineData("token='x\\n")]
+    public void Redact_ManyKeysInOneRun_StaysFast(string piece)
+    {
+        var text = string.Concat(Enumerable.Repeat(piece, 20_000));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        SensitiveContentScanner.Redact(text);
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+    }
+
     // What an earlier pass left behind when a joined shell word took the closing quote with it (4.9.0 writes this
     // shape too). rescan must not read it as an unclosed quote and delete the rest of the line.
     [Theory]
