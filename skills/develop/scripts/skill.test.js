@@ -114,13 +114,14 @@ const FILES = {
 const LIBRARIES = ['golden.js', 'pages.js'];
 
 // Whole-token match: the word after a CLI script name must be exactly a subcommand of that script.
-const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile)\.js[ \t]+([A-Za-z][\w-]*)(?![\w-])/g;
+const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile|worktree)\.js[ \t]+([A-Za-z][\w-]*)(?![\w-])/g;
 
 // Task 18's home table: [file, `## ` section, script, subcommands]; each subcommand's mention must
 // appear inside that section of that file.
 const HOME = [
   ['SKILL.md', 'Preflight', 'ghpin', ['scratch', 'cleanup', 'pick', 'command', 'run']],
   ['SKILL.md', 'Issue entry', 'args', ['parse']],
+  ['SKILL.md', 'Worktrees', 'worktree', ['state', 'find']],
   ['define.md', 'Plan track', 'regions', ['neutralize', 'fence']],
   ['handoff.md', 'Hashing and regions', 'regions', ['body-json', 'body', 'ac', 'approach']],
   ['handoff.md', 'Checkpoints', 'checkpoints', ['validate', 'carry', 'format', 'readback']],
@@ -408,7 +409,7 @@ test('SKILL.md: the Files section links every other file in the skill', () => {
 test('SKILL.md: the Preflight section holds the pinned command forms and the CLI rules', () => {
   const pre = section(read('SKILL.md'), 'Preflight');
   assert.ok(pre.includes('golden:pinned-commands'), 'Preflight carries the pinned-commands golden');
-  for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js']) {
+  for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js', 'worktree.js']) {
     assert.ok(pre.includes(name), `Preflight names ${name}`);
   }
   assert.ok(pre.includes('golden.js') && pre.includes('pages.js'), 'Preflight names the two libraries');

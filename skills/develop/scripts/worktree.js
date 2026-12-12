@@ -1,0 +1,240 @@
+// skills/develop/scripts/worktree.js — the state of a worktree (an unfinished git operation, the changed
+// and untracked files) and the worktree that holds a branch (safer-stops spec, "Saving work (Deliver)").
+// Read-only: it never writes to a repository. Zero dependencies, ESM.
+//
+//   node worktree.js state <jsonFile>   {dir}
+//   node worktree.js find <jsonFile>    {main, branch}
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export const SUBCOMMANDS = ['state', 'find'];
+
+const MAX_BUFFER = 512 * 1024 * 1024;
+// Inherited from a hook or a wrapper, any of these would make git answer for another repository than `-C`.
+const REPOSITORY_VARS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE'];
+const HEADS = 'refs/heads/';
+
+// ---- git ----
+
+/** Runs git in `dir` with no shell and returns its stdout. An exit status in `allow` returns it too. */
+function git(dir, args, allow = []) {
+  const env = { ...process.env };
+  for (const name of REPOSITORY_VARS) delete env[name];
+  const r = spawnSync('git', ['--no-optional-locks', '-C', dir, ...args], {
+    env, maxBuffer: MAX_BUFFER, shell: false, windowsHide: true,
+  });
+  if (r.error) throw new Error(`cannot run git: ${r.error.code || r.error.message}`);
+  if (r.status !== 0 && !allow.includes(r.status)) {
+    const why = r.stderr.toString().trim().split('\n')[0] || `exit ${r.status}`;
+    throw new Error(`git ${args[0]} failed: ${why}`);
+  }
+  return r.stdout.toString();
+}
+
+function readIfPresent(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+function shortBranch(ref) {
+  return ref.startsWith(HEADS) ? ref.slice(HEADS.length) : null;
+}
+
+// ---- the unfinished operation ----
+
+/** `rebase` or `am` in a per-worktree git dir, with the branch a rebase belongs to, or null. */
+function rebaseOrAm(gitDir) {
+  for (const name of ['rebase-merge', 'rebase-apply']) {
+    const dir = path.join(gitDir, name);
+    if (!fs.existsSync(dir)) continue;
+    if (fs.existsSync(path.join(dir, 'applying'))) return { operation: 'am', rebaseBranch: null };
+    // `head-name` holds `refs/heads/<branch>`, or `detached HEAD`.
+    const head = readIfPresent(path.join(dir, 'head-name'));
+    return { operation: 'rebase', rebaseBranch: head === null ? null : shortBranch(head.trim()) };
+  }
+  return null;
+}
+
+/**
+ * The unfinished operation. The order matters: a rebase that stopped on a merge or a pick also has that
+ * head file, and it is the rebase that has to be finished.
+ */
+function operationIn(gitDir) {
+  const rebase = rebaseOrAm(gitDir);
+  if (rebase) return rebase;
+  const has = (name) => fs.existsSync(path.join(gitDir, name));
+  let operation = null;
+  if (has('MERGE_HEAD')) operation = 'merge';
+  else if (has('CHERRY_PICK_HEAD')) operation = 'cherry-pick';
+  else if (has('REVERT_HEAD')) operation = 'revert';
+  else {
+    // Between the commits of a multi-commit cherry-pick or revert only the todo list is left.
+    const todo = readIfPresent(path.join(gitDir, 'sequencer', 'todo'));
+    const word = todo === null ? '' : todo.trim().split(/\s+/)[0];
+    if (word === 'pick') operation = 'cherry-pick';
+    else if (word === 'revert') operation = 'revert';
+  }
+  return { operation, rebaseBranch: null };
+}
+
+// ---- state ----
+
+/** The text after the first `n` space-separated fields: a path may hold spaces. */
+function after(record, n) {
+  return record.split(' ').slice(n).join(' ');
+}
+
+/** Sorts the records of `git status --porcelain=v2 -z` into the lists of `state`. */
+function parseStatus(text) {
+  const unmerged = [];
+  const tracked = new Set();
+  const toStage = new Set();
+  const untracked = [];
+  const records = text.split('\0');
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
+    const kind = record.slice(0, 2);
+    const index = record[2];
+    const tree = record[3];
+    if (kind === '1 ') {
+      const file = after(record, 8);
+      tracked.add(file);
+      if (tree !== '.') toStage.add(file);
+    } else if (kind === '2 ') {
+      // A rename or a copy: the original path is the next record. A rename changes it, a copy does not.
+      const file = after(record, 9);
+      i += 1;
+      const original = records[i];
+      if (index === 'R' || tree === 'R') tracked.add(original);
+      tracked.add(file);
+      if (tree === 'R') toStage.add(original);
+      if (tree !== '.') toStage.add(file);
+    } else if (kind === 'u ') {
+      unmerged.push(after(record, 10));
+    } else if (kind === '? ') {
+      untracked.push(record.slice(2));
+    }
+  }
+  return { unmerged, tracked: [...tracked], toStage: [...toStage], untracked };
+}
+
+/** The state of the worktree whose root is `dir`. All paths are relative to it. */
+export function state(dir) {
+  // Without this a leftover directory inside the main checkout would be answered for by the main checkout.
+  if (!fs.existsSync(path.join(dir, '.git'))) throw new Error('dir is not the root of a worktree');
+  const gitDir = git(dir, ['rev-parse', '--absolute-git-dir']).replace(/\r?\n$/, '');
+  const head = git(dir, ['symbolic-ref', '-q', 'HEAD'], [1]).trim();
+  const status = git(dir, ['status', '--porcelain=v2', '-z', '--untracked-files=all']);
+  const { operation, rebaseBranch } = operationIn(gitDir);
+  return { operation, branch: shortBranch(head), rebaseBranch, ...parseStatus(status) };
+}
+
+// ---- find ----
+
+/** `git worktree list --porcelain`; the first entry is the main checkout. */
+function registrations(main) {
+  const entries = [];
+  for (const line of git(main, ['worktree', 'list', '--porcelain']).split(/\r?\n/)) {
+    if (line.startsWith('worktree ')) entries.push({ dir: path.resolve(line.slice('worktree '.length)), branch: null });
+    else if (line.startsWith('branch ')) entries[entries.length - 1].branch = shortBranch(line.slice('branch '.length));
+  }
+  return entries;
+}
+
+/**
+ * The per-worktree git dir of each linked worktree, by worktree directory. Read from the common git dir,
+ * because a worktree whose directory is gone cannot be asked.
+ */
+function linkedGitDirs(main) {
+  const common = path.resolve(main, git(main, ['rev-parse', '--git-common-dir']).replace(/\r?\n$/, ''));
+  const root = path.join(common, 'worktrees');
+  const dirs = new Map();
+  for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+    const gitDir = path.join(root, name);
+    const link = readIfPresent(path.join(gitDir, 'gitdir'));
+    if (link !== null) dirs.set(path.dirname(path.resolve(gitDir, link.trim())), gitDir);
+  }
+  return { common, dirs };
+}
+
+/**
+ * The worktree that holds `branch`, checked out or in an unfinished rebase (which shows as detached), and
+ * the registration of the branch whose directory is gone, if any.
+ */
+export function find(main, branch) {
+  const entries = registrations(main);
+  const { common, dirs } = linkedGitDirs(main);
+  let byBranch = null;
+  let byRebase = null;
+  let stale = null;
+  entries.forEach((entry, i) => {
+    let via = null;
+    if (entry.branch === branch) via = 'branch';
+    else if (entry.branch === null) {
+      const gitDir = i === 0 ? common : dirs.get(entry.dir);
+      if (gitDir && rebaseOrAm(gitDir)?.rebaseBranch === branch) via = 'rebase';
+    }
+    if (via === null) return;
+    const found = { dir: entry.dir, via, isMain: i === 0 };
+    if (!fs.existsSync(entry.dir)) stale ??= entry.dir;
+    else if (via === 'branch') byBranch ??= found;
+    else byRebase ??= found;
+  });
+  return { ...(byBranch ?? byRebase ?? { dir: null, via: null, isMain: false }), stale };
+}
+
+// ---- CLI ----
+
+function readInput(file, usage, fields) {
+  if (!file) throw new Error(`usage: ${usage}`);
+  const input = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const name of fields) {
+    // An empty `-C` argument would silently mean the current directory.
+    if (typeof input?.[name] !== 'string' || input[name] === '') throw new Error(`usage: ${usage}: ${name} is missing`);
+  }
+  return input;
+}
+
+function dispatch(argv) {
+  const [cmd, file] = argv;
+  if (!SUBCOMMANDS.includes(cmd)) return { ok: false, error: 'unknown subcommand' };
+  switch (cmd) {
+    case 'state': {
+      const { dir } = readInput(file, 'state <jsonFile> {dir}', ['dir']);
+      return { ok: true, ...state(dir) };
+    }
+    case 'find': {
+      const { main, branch } = readInput(file, 'find <jsonFile> {main, branch}', ['main', 'branch']);
+      return { ok: true, ...find(main, branch) };
+    }
+    default: return { ok: false, error: 'unknown subcommand' };
+  }
+}
+
+function main() {
+  let result;
+  try {
+    result = dispatch(process.argv.slice(2));
+  } catch (err) {
+    result = { ok: false, error: err && err.message ? err.message : 'failed' };
+  }
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+  if (result && result.ok === false) process.exitCode = 1;
+}
+
+function isMain(metaUrl) {
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(metaUrl));
+  } catch {
+    return false;
+  }
+}
+
+if (isMain(import.meta.url)) main();

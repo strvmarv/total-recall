@@ -169,7 +169,7 @@ route. The directory holds issue text and the permission map. A crashed run's di
 keeps the marker until everything else is gone, so a failed cleanup can be retried.
 
 **Scripts are CLIs.** Call `regions.js`, `checkpoints.js`, `counted.js`, `history.js`, `route.js`,
-`args.js`, `ghpin.js` and `profile.js` only as `node <skill dir>/scripts/<name>.js <subcommand>
+`args.js`, `ghpin.js`, `profile.js` and `worktree.js` only as `node <skill dir>/scripts/<name>.js <subcommand>
 <file...>`. The input is a file (JSON, or plain text where stated); the output is exactly one JSON
 object on stdout; a failure prints `{"ok":false,"error":...}` and exits 1. `profile.js parse` also prints that shape and exits 1 for
 `no-profile`, but that is not a failure: it means the repository has no profile and every default applies
@@ -312,6 +312,13 @@ earlier run is never reused: suffix the slug and tell the person about the old o
 worktree never uses `--force`. A throwaway `wip/` branch, or the branch of a merged PR, is deleted with
 `git branch -d` only, and kept and reported if that refuses.
 
+Two read-only subcommands report what a worktree holds. `node <skill dir>/scripts/worktree.js state <jsonFile>`,
+with `{dir}` (a worktree's root), prints the unfinished operation and, for a rebase, its branch, the unmerged
+paths, the changed tracked files (`toStage`: those that differ from the index) and the untracked files.
+`node <skill dir>/scripts/worktree.js find <jsonFile>`, with `{main, branch}`, prints the worktree that has the
+branch checked out or is rebasing it, whether that is the main checkout, and a registration of the branch whose
+directory is gone.
+
 **Worktree rules** (Deliver's integrity and workspace steps, and Re-approval step 1). The worktree for
 a branch is the one `git worktree list --porcelain` shows for `refs/heads/<branch>`, at any path,
 including a Define worktree left on that branch. A small-track start has no branch yet and skips these
@@ -370,7 +377,8 @@ Every other file in the skill, relative to this one:
 - [tutorial.md](tutorial.md): what `/develop` prints for no argument.
 - Scripts, run as CLIs only (Preflight): [args.js](scripts/args.js), [checkpoints.js](scripts/checkpoints.js),
   [counted.js](scripts/counted.js), [ghpin.js](scripts/ghpin.js), [history.js](scripts/history.js),
-  [profile.js](scripts/profile.js), [regions.js](scripts/regions.js), [route.js](scripts/route.js); the
-  libraries [golden.js](scripts/golden.js) and [pages.js](scripts/pages.js), never called.
+  [profile.js](scripts/profile.js), [regions.js](scripts/regions.js), [route.js](scripts/route.js),
+  [worktree.js](scripts/worktree.js); the libraries [golden.js](scripts/golden.js) and
+  [pages.js](scripts/pages.js), never called.
 - GraphQL queries: [comments.graphql](queries/comments.graphql), [edits.graphql](queries/edits.graphql),
   [renames.graphql](queries/renames.graphql).

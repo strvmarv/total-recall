@@ -1,0 +1,347 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'worktree.js');
+
+// Everything happens in temporary repositories: no inherited variable may point git at this repository,
+// and the person's global and system configuration (hooks, rerere, signing) stay out.
+const ROOT = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-test-')));
+after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
+fs.writeFileSync(path.join(ROOT, 'gitconfig'), '');
+
+const ENV = { ...process.env };
+for (const key of Object.keys(ENV)) if (key.startsWith('GIT_')) delete ENV[key];
+ENV.GIT_CONFIG_GLOBAL = path.join(ROOT, 'gitconfig');
+ENV.GIT_CONFIG_NOSYSTEM = '1';
+ENV.GIT_CEILING_DIRECTORIES = ROOT;
+
+const CONFIG = [
+  '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false',
+];
+
+/** Runs git in `dir`; `fails` says the command is expected to stop (a conflict). */
+function git(dir, args, { fails = false } = {}) {
+  const r = spawnSync('git', [...CONFIG, '-C', dir, ...args], { env: { ...ENV, GIT_EDITOR: 'true' }, encoding: 'utf8' });
+  assert.equal(r.status !== 0, fails, `git ${args.join(' ')}: ${r.stdout}${r.stderr}`);
+  return r.stdout;
+}
+
+function write(dir, file, text) {
+  fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+  fs.writeFileSync(path.join(dir, file), text);
+}
+
+function commit(dir, file, text, message = `${file}: ${text.trim()}`) {
+  write(dir, file, text);
+  git(dir, ['add', '--', file]);
+  git(dir, ['commit', '-q', '-m', message]);
+}
+
+let count = 0;
+
+function tempDir() {
+  count += 1;
+  const dir = path.join(ROOT, `d${count}`);
+  fs.mkdirSync(dir);
+  return dir;
+}
+
+/** A repository on `main` with one commit holding `f`, `g` and `h`. */
+function repo() {
+  const dir = tempDir();
+  git(dir, ['init', '-q']);
+  git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  write(dir, 'g', 'g\n'.repeat(5));
+  write(dir, 'h', 'h\n');
+  git(dir, ['add', '--', 'g', 'h']);
+  commit(dir, 'f', 'base\n');
+  return dir;
+}
+
+/** `repo()` plus a branch `topic` whose change to `f` conflicts with the one on `main`; `main` is checked out. */
+function diverged() {
+  const dir = repo();
+  git(dir, ['checkout', '-q', '-b', 'topic']);
+  commit(dir, 'f', 'topic\n');
+  git(dir, ['checkout', '-q', 'main']);
+  commit(dir, 'f', 'main\n');
+  return dir;
+}
+
+function cli(cmd, input, env = ENV) {
+  const file = path.join(tempDir(), 'input.json');
+  fs.writeFileSync(file, JSON.stringify(input));
+  const r = spawnSync(process.execPath, [SCRIPT, cmd, file], { env, encoding: 'utf8' });
+  const lines = r.stdout.split('\n').filter(Boolean);
+  assert.equal(lines.length, 1, `one line of output: ${r.stdout}${r.stderr}`);
+  const out = JSON.parse(lines[0]);
+  assert.equal(r.status, out.ok ? 0 : 1);
+  return out;
+}
+
+const state = (dir) => cli('state', { dir });
+
+const CLEAN = {
+  ok: true, operation: null, branch: 'main', rebaseBranch: null, unmerged: [], tracked: [], toStage: [], untracked: [],
+};
+
+// ---- state ----
+
+test('state: a clean worktree', () => {
+  assert.deepEqual(state(repo()), CLEAN);
+});
+
+test('state: unstaged change, staged deletion, staged rename and an untracked path with a space and a non-ASCII name', () => {
+  const dir = repo();
+  write(dir, 'f', 'changed\n');
+  git(dir, ['rm', '-q', 'h']);
+  git(dir, ['mv', 'g', 'moved g']);
+  write(dir, 'a b/é.txt', 'new\n');
+  const out = state(dir);
+  assert.deepEqual([...out.tracked].sort(), ['f', 'g', 'h', 'moved g']);
+  assert.deepEqual(out.toStage, ['f']);
+  assert.deepEqual(out.untracked, ['a b/é.txt']);
+  assert.deepEqual(out.unmerged, []);
+  assert.equal(out.operation, null);
+});
+
+test('state: toStage holds what differs from the index, and staging it with the untracked files leaves nothing over', () => {
+  const dir = repo();
+  git(dir, ['mv', 'g', 'g2']);
+  fs.appendFileSync(path.join(dir, 'g2'), 'more\n');
+  fs.rmSync(path.join(dir, 'h'));
+  write(dir, 'new', 'new\n');
+  const out = state(dir);
+  assert.deepEqual([...out.toStage].sort(), ['g2', 'h']);
+  git(dir, ['--literal-pathspecs', 'add', '--', ...out.toStage, ...out.untracked]);
+  const staged = state(dir);
+  assert.deepEqual(staged.toStage, []);
+  assert.deepEqual(staged.untracked, []);
+});
+
+test('state: a rename seen only in the working tree stages both paths', () => {
+  const dir = repo();
+  fs.renameSync(path.join(dir, 'g'), path.join(dir, 'g2'));
+  git(dir, ['add', '-N', '--', 'g2']);
+  const out = state(dir);
+  assert.deepEqual([...out.tracked].sort(), ['g', 'g2']);
+  assert.deepEqual([...out.toStage].sort(), ['g', 'g2']);
+});
+
+test('state: a conflicted merge', () => {
+  const dir = diverged();
+  git(dir, ['merge', 'topic'], { fails: true });
+  assert.deepEqual(state(dir), { ...CLEAN, operation: 'merge', unmerged: ['f'] });
+});
+
+test('state: a merge resolved and not committed', () => {
+  const dir = diverged();
+  git(dir, ['merge', 'topic'], { fails: true });
+  write(dir, 'f', 'resolved\n');
+  git(dir, ['add', '--', 'f']);
+  assert.deepEqual(state(dir), { ...CLEAN, operation: 'merge', tracked: ['f'] });
+});
+
+for (const backend of ['--merge', '--apply']) {
+  test(`state: rebase ${backend} stopped by a conflict names its branch`, () => {
+    const dir = diverged();
+    git(dir, ['checkout', '-q', 'topic']);
+    git(dir, ['rebase', backend, 'main'], { fails: true });
+    const out = state(dir);
+    assert.equal(out.operation, 'rebase');
+    assert.equal(out.branch, null);
+    assert.equal(out.rebaseBranch, 'topic');
+    assert.deepEqual(out.unmerged, ['f']);
+    assert.deepEqual(out.tracked, []);
+  });
+}
+
+test('state: rebase stopped by edit, with nothing to resolve', () => {
+  const dir = repo();
+  git(dir, ['checkout', '-q', '-b', 'wip/x']);
+  commit(dir, 'f', 'one\n');
+  git(dir, ['-c', 'sequence.editor=sed -i.bak -e 1s/^pick/edit/', 'rebase', '-q', '-i', 'main']);
+  assert.deepEqual(state(dir), { ...CLEAN, operation: 'rebase', branch: null, rebaseBranch: 'wip/x' });
+});
+
+test('state: rebase -r stopped on a merge reports rebase, not merge', () => {
+  const dir = diverged();
+  git(dir, ['checkout', '-q', '-b', 'side', 'main~1']);
+  commit(dir, 'f', 'side\n');
+  git(dir, ['checkout', '-q', 'topic']);
+  git(dir, ['merge', 'side'], { fails: true });
+  write(dir, 'f', 'merged\n');
+  git(dir, ['add', '--', 'f']);
+  git(dir, ['commit', '-q', '-m', 'merge side']);
+  git(dir, ['checkout', '-q', 'main']);
+  commit(dir, 'h', 'moved on\n');
+  git(dir, ['checkout', '-q', 'topic']);
+  git(dir, ['rebase', '-r', '--onto', 'main', 'main~2'], { fails: true });
+  // The first stop is a plain pick; resolve until the rebase is inside the merge itself.
+  for (let i = 0; i < 3 && !fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD')); i += 1) {
+    write(dir, 'f', `resolved ${i}\n`);
+    git(dir, ['add', '--', 'f']);
+    spawnSync('git', [...CONFIG, '-C', dir, 'rebase', '--continue'], { env: { ...ENV, GIT_EDITOR: 'true' } });
+  }
+  assert.ok(fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD')), 'the rebase stopped on the merge');
+  const out = state(dir);
+  assert.equal(out.operation, 'rebase');
+  assert.equal(out.rebaseBranch, 'topic');
+});
+
+test('state: an unfinished am', () => {
+  const dir = diverged();
+  const patch = path.join(tempDir(), 'topic.patch');
+  fs.writeFileSync(patch, git(dir, ['format-patch', '--stdout', '-1', 'topic']));
+  git(dir, ['am', patch], { fails: true });
+  assert.deepEqual(state(dir), { ...CLEAN, operation: 'am' });
+});
+
+for (const operation of ['cherry-pick', 'revert']) {
+  /** A repository where `<operation>` of two commits has just stopped on a conflict in the first. */
+  const stopped = () => {
+    const dir = repo();
+    git(dir, ['checkout', '-q', '-b', 'topic']);
+    commit(dir, 'f', 'one\n');
+    commit(dir, 'h', 'two\n');
+    if (operation === 'cherry-pick') {
+      git(dir, ['checkout', '-q', 'main']);
+      commit(dir, 'f', 'main\n');
+      git(dir, ['cherry-pick', 'topic~1', 'topic'], { fails: true });
+    } else {
+      commit(dir, 'f', 'three\n');
+      git(dir, ['revert', '--no-edit', 'topic~2', 'topic~1'], { fails: true });
+    }
+    return dir;
+  };
+
+  test(`state: ${operation} stopped by a conflict`, () => {
+    const out = state(stopped());
+    assert.equal(out.operation, operation);
+    assert.deepEqual(out.unmerged, ['f']);
+    assert.equal(out.rebaseBranch, null);
+  });
+
+  test(`state: ${operation} of two commits, stopped between them`, () => {
+    const dir = stopped();
+    write(dir, 'f', 'resolved\n');
+    git(dir, ['add', '--', 'f']);
+    git(dir, ['commit', '-q', '-m', 'resolved']);
+    const head = operation === 'cherry-pick' ? 'CHERRY_PICK_HEAD' : 'REVERT_HEAD';
+    assert.ok(!fs.existsSync(path.join(dir, '.git', head)), `${head} is gone`);
+    const out = state(dir);
+    assert.equal(out.operation, operation);
+    assert.deepEqual(out.unmerged, []);
+    assert.deepEqual(out.tracked, []);
+  });
+}
+
+test('state: a conflicted squash merge is unmerged paths with no operation', () => {
+  const dir = diverged();
+  git(dir, ['merge', '--squash', 'topic'], { fails: true });
+  assert.deepEqual(state(dir), { ...CLEAN, unmerged: ['f'] });
+});
+
+test('state: a linked worktree reports its own operation, not the main checkout\'s', () => {
+  const dir = diverged();
+  const linked = path.join(tempDir(), 'linked');
+  git(dir, ['worktree', 'add', '-q', linked, 'topic']);
+  git(linked, ['merge', 'main'], { fails: true });
+  assert.equal(state(linked).operation, 'merge');
+  assert.equal(state(linked).branch, 'topic');
+  assert.deepEqual(state(dir), CLEAN);
+});
+
+test('state: an inherited GIT_DIR does not redirect it', () => {
+  const dir = repo();
+  const other = diverged();
+  git(other, ['merge', 'topic'], { fails: true });
+  const env = { ...ENV, GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other };
+  assert.deepEqual(cli('state', { dir }, env), CLEAN);
+});
+
+test('state: a directory that is not a repository, a subdirectory and a missing dir are errors', () => {
+  const plain = tempDir();
+  const dir = repo();
+  write(dir, 'sub/x', 'x\n');
+  for (const input of [{ dir: plain }, { dir: path.join(dir, 'sub') }, { dir: path.join(plain, 'gone') }, {}, { dir: '' }]) {
+    const out = cli('state', input);
+    assert.equal(out.ok, false, JSON.stringify(input));
+    assert.equal(typeof out.error, 'string');
+  }
+});
+
+test('an unknown subcommand is an error', () => {
+  assert.equal(cli('clean', {}).ok, false);
+});
+
+// ---- find ----
+
+/** `diverged()` with a linked worktree on `wip/dev`, which holds `topic`'s commit. */
+function withWorktree() {
+  const main = diverged();
+  git(main, ['branch', 'wip/dev', 'topic']);
+  const linked = path.join(tempDir(), 'wip dev é');
+  git(main, ['worktree', 'add', '-q', linked, 'wip/dev']);
+  return { main, linked };
+}
+
+const NONE = { ok: true, dir: null, via: null, isMain: false, stale: null };
+
+test('find: by branch, from the main checkout or any other worktree', () => {
+  const { main, linked } = withWorktree();
+  for (const from of [main, linked]) {
+    assert.deepEqual(cli('find', { main: from, branch: 'wip/dev' }), { ...NONE, dir: linked, via: 'branch' });
+  }
+});
+
+test('find: the main checkout', () => {
+  const { main, linked } = withWorktree();
+  assert.deepEqual(cli('find', { main: linked, branch: 'main' }), { ...NONE, dir: main, via: 'branch', isMain: true });
+});
+
+test('find: a branch with no worktree', () => {
+  const { main } = withWorktree();
+  assert.deepEqual(cli('find', { main, branch: 'topic' }), NONE);
+  assert.deepEqual(cli('find', { main, branch: 'no/such' }), NONE);
+});
+
+test('find: a worktree whose unfinished rebase is of the branch', () => {
+  const { main, linked } = withWorktree();
+  git(linked, ['rebase', 'main'], { fails: true });
+  assert.deepEqual(cli('find', { main, branch: 'wip/dev' }), { ...NONE, dir: linked, via: 'rebase' });
+});
+
+test('find: the main checkout in the middle of a rebase of the branch', () => {
+  const main = diverged();
+  git(main, ['checkout', '-q', 'topic']);
+  git(main, ['rebase', 'main'], { fails: true });
+  assert.deepEqual(cli('find', { main, branch: 'topic' }), { ...NONE, dir: main, via: 'rebase', isMain: true });
+});
+
+test('find: a registration whose directory is gone is stale', () => {
+  const { main, linked } = withWorktree();
+  fs.rmSync(linked, { recursive: true, force: true });
+  assert.deepEqual(cli('find', { main, branch: 'wip/dev' }), { ...NONE, stale: linked });
+});
+
+test('find: a gone directory that was rebasing the branch is stale too', () => {
+  const { main, linked } = withWorktree();
+  git(linked, ['rebase', 'main'], { fails: true });
+  fs.rmSync(linked, { recursive: true, force: true });
+  assert.deepEqual(cli('find', { main, branch: 'wip/dev' }), { ...NONE, stale: linked });
+});
+
+test('find: a directory that is not a repository and missing fields are errors', () => {
+  const { main } = withWorktree();
+  for (const input of [{ main: tempDir(), branch: 'main' }, { main }, { branch: 'main' }]) {
+    const out = cli('find', input);
+    assert.equal(out.ok, false, JSON.stringify(input));
+    assert.equal(typeof out.error, 'string');
+  }
+});
