@@ -29,6 +29,7 @@ test('parseStatus reads one JSON object and nothing else', () => {
 
 test('isDue waits a minute after a success and ten seconds after a failure', () => {
   assert.equal(isDue(null, 0), true);
+  assert.equal(isDue(undefined, 0), true);
   const at = 1_000_000;
   assert.equal(isDue({ at, isOk: false }, at + 9999), false);
   assert.equal(isDue({ at, isOk: false }, at + 10000), true);
@@ -59,6 +60,13 @@ test('countAfter counts only a call that succeeded', () => {
   assert.deepEqual(countAfter(counts, `${PLUGIN}memory_store`, { isError: true }), counts);
   assert.deepEqual(countAfter(counts, 'Bash', {}), counts);
   assert.deepEqual(counts, { searches: 2, stored: 5 }, 'the input is not changed');
+
+  // The counts are the mod's own, so a missing object or key is a true 0.
+  assert.deepEqual(countAfter(undefined, `${PLUGIN}memory_search`, {}), { searches: 1, stored: 0 });
+  assert.deepEqual(countAfter({ searches: 2 }, `${PLUGIN}memory_store`, {}), { searches: 2, stored: 1 });
+  assert.deepEqual(countAfter({ stored: 5 }, `${PLUGIN}memory_search`, {}), { searches: 1, stored: 5 });
+  assert.deepEqual(countAfter(undefined, 'Bash', {}), { searches: 0, stored: 0 });
+  assert.deepEqual(countAfter({}, `${PLUGIN}memory_store`, { isError: true }), { searches: 0, stored: 0 });
 });
 
 test('parseChoice reads one word, trimmed and in any case', () => {
@@ -92,4 +100,15 @@ test('barText draws each state', () => {
     '● total-recall · status unavailable · searches 2 · stored 0');
   assert.equal(barText({ engine: 'pending', status: null, counts: at(0, 0) }),
     '● total-recall · searches 0 · stored 0');
+
+  // A half-formed pins value is left out, as parseStatus leaves it out.
+  for (const pins of [{}, { count: 3 }, { tokens: 3 }, { count: -1, tokens: 0 }, { count: '3', tokens: 157 }]) {
+    assert.equal(barText({ engine: 'ready', status: ready(pins), counts: at(1, 2) }),
+      '● total-recall · searches 1 · stored 2', JSON.stringify(pins));
+  }
+  // Missing counts read as 0.
+  assert.equal(barText({ engine: 'pending', status: null }), '● total-recall · searches 0 · stored 0');
+  assert.equal(barText({ engine: 'pending', status: null, counts: {} }), '● total-recall · searches 0 · stored 0');
+  assert.equal(barText({ engine: 'pending', status: null, counts: { searches: 4 } }),
+    '● total-recall · searches 4 · stored 0');
 });
