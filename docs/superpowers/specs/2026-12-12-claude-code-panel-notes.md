@@ -56,11 +56,11 @@ Read-only. It opens the database the way `GitSync/ReadOnlyDatabase.cs` does: no 
 | `storage` | configured mode: `sqlite`, `git`, `cortex`, `postgres` | config |
 | `memory` | `hot` (without pinned), `warm`, `cold` memory counts | count queries |
 | `pins` | `count`, `tokens` | the pinned block as `PinnedBlockRenderer` renders it for the project of `--project-dir`, estimated with the engine's existing token heuristic |
-| `knowledge` | `collections`, `chunks` | count queries, never loading chunk rows |
-| `tokens` | `today`, `week`, `month`, each `{in, out}` | usage tables. `today` starts at local midnight; `week` and `month` are the last 7 and 30 days. `in` is input plus cache writes plus cache reads |
-| `update` | newer version or `null` | the update checker's saved `latest-<channel>.json` against the running version. `null` when `updates.notice` or `updates.check` is off, or for a dev build. No network request, and nothing is marked as seen |
+| `knowledge` | `collections`, `chunks` | count queries, never loading chunk rows; a collection is what `status` counts as one (metadata type `collection`) |
+| `tokens` | `today`, `week`, `month`, each `{in, out}` | usage tables. All hosts, as `total-recall usage` reports them (Copilot CLI records output only). `today` starts at local midnight; `week` and `month` are the last 7 and 30 days. `in` is input plus cache writes plus cache reads |
+| `update` | newer version or `null` | the update checker's saved `latest-<channel>.json` against the running version. `null` when `updates.notice` or `updates.check` is off, when `TOTAL_RECALL_NO_UPDATE_CHECK` switches the check off, or for a dev build. No network request, and nothing is marked as seen |
 | `reembed` | whether the stored embedder fingerprint differs from the configured one | the existing read-only stamp reader |
-| `sync` | `null` unless the mode is `git`; else last success, whether there is a last error, and the open review and blocked counts | `GitSyncStatusReader` |
+| `sync` | `null` unless the mode is `git`; or this machine has not joined a sync repository; else last success, whether there is a last error, and the open review and blocked counts | `GitSyncStatusReader` |
 
 In `postgres` mode `memory`, `pins`, `knowledge` and `tokens` are `null`: the command does not connect to a server.
 
@@ -72,8 +72,12 @@ Token usage is only worth showing if it is right. Today `ClaudeCodeUsageImporter
 
 - One event per message (the message id), however many lines carry it.
 - Subagent transcripts (`<session>/subagents/*.jsonl`) are imported and counted under their parent session.
-- A one-time repair runs with the next usage import, over every transcript still on disk: it removes the stored rows that a transcript proves to be extra copies of a message already counted, and imports the subagent usage that was never read.
-- A row whose transcript is gone stays as it is. Daily totals already rolled up stay as they are. Usage already pushed to Cortex is not recalled.
+- **A second fault to fix with it:** the daily rollup cuts off mid-day and writes each day with `INSERT OR REPLACE` (`UsageDailyRollup.cs`), so a later run replaces a day's total with only the rows that expired since. The rollup cuts off on a UTC day boundary and never lowers an existing day's total.
+- A one-time repair runs with the next usage import, over every transcript still on disk. First, the row kept for each stored message is given the message key (stored rows are keyed by line), and the rows a transcript proves to be extra copies are removed. Only then is anything inserted: the subagent usage that was never read.
+- Neither the repair nor the import adds an event from a day that already has a rolled-up total.
+- Only usage never counted before is queued for Cortex: never a message already stored or rolled up.
+
+Three things stay as they are: rows whose transcript is gone, daily totals already rolled up, and usage already pushed to Cortex.
 
 The fix applies to every reader of the usage tables (`total-recall usage`, `usage_status`), not only the panel. Other hosts' importers are not changed.
 
@@ -92,13 +96,13 @@ Files: `hooks/panel/` (`register.tsx`, and the logic in plain `.js` so Node test
 
 A 34-column pane titled `total-recall`. `Bar`, `Hide` and the status line stay put; the sections below scroll, so height is not a limit. Order: NEEDS ATTENTION, THIS SESSION, MEMORY, PINS, KNOWLEDGE, TOKENS USED, SYNC, TASKS.
 
-It opens by itself from 144 columns in a fullscreen terminal and from 110 when the person asks. Below that, the line bar shows instead and a press that cannot dock says so. Closing the pane with its own close control selects `line`.
+The sidebar is used only in the fullscreen layout. It opens by itself from 144 columns and from 110 when the person asks. Otherwise (narrower, or not fullscreen, as under tmux by default) the line bar shows instead and a press that cannot dock says so. The mod checks layout and width itself before it opens the pane, because the engine would place it above the prompt on the main screen. Closing the pane with its own close control selects `line`.
 
 A first-time card (mockup D) replaces the body the first time the pane docks, once ever.
 
-Status line: `● ready · <storage>` with `checked <ago>`. Other states: `engine not installed yet`, `status unavailable`. Without a status, the session counters and tasks still show.
+Status line: `● ready · <storage>` with `checked <ago>`; `<storage>` is the `session_start` result's text when the mod has seen one, so a fallback does not read as the configured mode. Other states: `engine not installed yet`, `status unavailable`. Without a status, the session counters and tasks still show.
 
-A section with nothing readable is left out. SYNC shows only when `sync` is not null. NEEDS ATTENTION and TASKS show only when they have rows.
+A section with nothing readable is left out. SYNC shows only when `sync` is not null: the mode is `git` and this machine has joined a sync repository. NEEDS ATTENTION and TASKS show only when they have rows.
 
 ### Needs attention
 
@@ -110,7 +114,8 @@ A section with nothing readable is left out. SYNC shows only when `sync` is not 
 | `startup self-test failed` | `smokeTest.passed` is false | none |
 | `<n> sync items to review` | open review items are over 0 | Review |
 | `<n> memories held back from sync` | blocked entries are over 0 | none |
-| `sync failing for <n> days` | there is a last error and the last success is over a day old, or there was never one | none |
+| `sync failing for <n> days` | there is a last error and the last success is over a day old | none |
+| `sync has never succeeded` | there is a last error and no success yet | none |
 | `<version> is available` | `update` is not null | Update |
 
 The embeddings row says only what is known from the database. A difference can mean a re-embed is running, waiting for a server, failed, or turned off (`on_model_change` `warn` or `block`), so the row does not claim one is in progress.
@@ -127,7 +132,7 @@ One line above the prompt, as in mockup E. It reads `● total-recall`, then pin
 |---|---|
 | Compact | submits a fixed prompt asking for hot-tier compaction. Drawn only when the hot count is over 0 |
 | Review | submits a fixed prompt asking the model to list the sync review items with the plugin's own CLI and to answer none without the person's say-so |
-| Update | submits the fixed prompt `/total-recall:commands update` |
+| Update | runs `/total-recall:commands update`. Whether submitting it as a prompt runs the command is checked live; if not, the mod runs it with `$.command.run` |
 | Sync now | runs the engine's `sync now` in the background; a toast says it started and another how it ended |
 | Clear | empties the task view |
 | Bar, Hide, Sidebar, Got it | change the choice or close the card |

@@ -39,12 +39,12 @@ Done when: with the mod loaded from the temporary copy, the bar shows the pin co
 ### Part 2: A docked sidebar shows the session, memory, knowledge and tasks
 Scope: the sidebar and its docking rules, the sections for this session, memory, pins, knowledge and tasks, the tasks chip on the bar, the Compact and Clear buttons and the first-time card.
 Depends on: Part 1
-Done when: in a wide terminal the sidebar docks with those sections, and in a narrow one the bar shows instead.
+Done when: in a wide fullscreen terminal the sidebar docks with those sections, and in a narrow or non-fullscreen one the bar shows instead.
 
 ### Part 3: Claude Code token usage is counted correctly
-Scope: the usage import counts each assistant message once and includes subagent transcripts, and a one-time repair corrects stored rows that a transcript proves wrong. No panel work.
+Scope: the usage import counts each assistant message once and includes subagent transcripts, the daily rollup no longer replaces a day's total with part of it, and a one-time repair corrects stored rows that a transcript proves wrong. Daily totals already rolled up are not corrected. No panel work.
 Depends on: none
-Done when: `total-recall usage` reports each message once, with subagent usage included, and running the repair again changes nothing.
+Done when: `total-recall usage` reports each message once, with subagent usage included, no rolled-up day changes when the repair or a later rollup runs, nothing already counted is sent to Cortex again, and running the repair again changes nothing.
 
 ### Part 4: The sidebar shows token usage for today, 7 days and 30 days
 Scope: the token values in the status command and the TOKENS USED section.
@@ -62,6 +62,6 @@ Depends on: Part 5
 Done when: with git sync set up the section shows its last success and Sync now runs one sync; without it nothing about sync appears.
 
 ### Part 7: The panel is switched on for Claude Code users
-Scope: the `modules` entry, user documentation, a check that a Claude Code build without mod support still loads the plugin, and a full live check. The release that follows is the person's to cut.
+Scope: the `modules` entry, user documentation, a check that a Claude Code build without mod support still loads the plugin, and a full live check. It merges when the person is ready to release, and the release follows at once, because the marketplace installs from `main`.
 Depends on: Part 4, Part 6
 Done when: a session of the plugin in Claude Code shows the panel, and a build without mod support loads the plugin's hooks and MCP server with no error.
