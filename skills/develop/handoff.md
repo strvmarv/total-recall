@@ -18,8 +18,9 @@ closed: a run never guesses a region. A marker counts only outside a fenced code
 rules: up to three spaces of indent, then three or more backticks or tildes (a backtick fence's info
 string may not contain a backtick), closed only by a fence of the same character at least as long, an
 unclosed fence running to the end of the text. A marker or a checkbox inside a fence is literal text,
-never a region boundary or a hashing input. Markers are matched on trimmed lines, and CRLF text is
-read like LF. `regions.js` is the one place that decides fences; `route.js` uses it for task counts.
+never a region boundary or a task marker; it is hashed as written. Markers are matched on trimmed lines,
+and CRLF text is read like LF. `regions.js` is the one place that decides fences; `route.js` uses it for
+task counts.
 
 The approach is at most 60 lines and 4,000 characters, measured on the normalized text. A longer one
 belongs on the plan track, and Define moves it there.
@@ -241,7 +242,8 @@ and the bare line to `lineFile`, both UTF-8 without a BOM, and prints `{line}`. 
 `tasksDone`, `cyclesDone`, `deferred`, `rounds.final`, `pr`, `stage`, `blocker`, then any unknown key
 sorted. It refuses with `{"ok":false,"error":"summary-has-checkpoint-line"}`, writing nothing, when
 any summary line matches the grammar after trimming, and with `bad-value` (and the key) for an
-empty value or one that holds whitespace.
+empty value or one that holds whitespace. Every value in `fields` is a JSON string, counters and `parent`
+included.
 
 **Read-back.** After posting, fetch the comment (the `comment-body` command under Trust) and run
 `node checkpoints.js readback <fetchedCommentFile> <lineFile>`: `{"ok":true}` only when the fetched
