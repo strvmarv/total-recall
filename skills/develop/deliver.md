@@ -353,7 +353,8 @@ already gone, so a crash in the middle just reruns. The steps below are the plan
 parent (the `pr-open` checkpoint's `track=parent`) follows [Parent track close-out](#parent-track-close-out)
 instead, which reuses steps 1 and 2 and never posts `closed`.
 
-1. Remove the worktree (`git worktree remove <path>`, never `--force`).
+1. Remove the worktree (`git worktree remove <path>`, never `--force`). While it still exists, run
+   `worktree.js state` on it first: with an unfinished operation, keep it and report it.
 2. Delete the local branch with `git branch -d <branch>`, from the main checkout (never `-D`).
 3. Post the `closed` checkpoint (`branch`, `head`, `gh`, `pr`); no integrity check runs for it.
 4. Snapshot memory.

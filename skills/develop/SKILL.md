@@ -321,12 +321,14 @@ directory is gone.
 
 **Worktree rules** (Deliver's integrity and workspace steps, and Re-approval step 1). The worktree for
 a branch is the `dir` that `find` prints, at any path: a Define worktree left on that branch included, and
-one in a rebase of it, which shows as detached. A small-track start has no branch yet and skips these rules.
+one in a rebase of it, which shows as detached. A small-track start has no branch yet and skips these rules,
+unless it reuses a branch name ([Common steps](deliver.md#common-steps), step 5).
 
 - `isMain`: the person's own main checkout has the branch checked out, or is rebasing it: stop (terminal
   report, nothing posted) and tell them to switch that checkout off the branch. It is never touched.
-- No `dir` (a fresh machine): create one from `origin/<branch>`. A `stale` path is first cleared with
-  `git worktree remove <path>`; if git refuses, stop and report it.
+- No `dir` (a fresh machine): create one. A `stale` path is first cleared with `git worktree remove <path>`;
+  if git refuses, stop and report it. An existing local branch is checked out as it is, never reset (it may
+  hold unpushed commits); otherwise the branch is created from `origin/<branch>`.
 - A `dir`: **take it over** before any commit, fast-forward or merge in it. Run `state` on it first; an
   unfinished operation, an unmerged path or `ok:false` goes to rule 1 of [Saving work](blockers.md#saving-work).
   A worktree is **taken over** when the run created it, or found no unfinished operation or unmerged path in it
