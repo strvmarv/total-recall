@@ -355,6 +355,11 @@ public sealed class SensitiveContentScannerRedactTests
     [InlineData("API_KEY=abc\\nAPI_KEY=\"first hunter2secret\"")]
     [InlineData("password: abc\\npassword: def\\npassword: hunter2secret")]
     [InlineData("{\"o\":\"DB_PASSWORD: abc\\nDB_PASSWORD: hunter2secret\"}")]
+    // The second value goes on past the blank that ends the first: shell-joined pieces and substitutions.
+    [InlineData("API_KEY=abc\\nAPI_KEY='It'\\''s a long hunter2secret'")]
+    [InlineData("TOKEN=x\\nTOKEN=$(printf %s hunter2secret)")]
+    [InlineData("TOKEN=x\\nTOKEN=`printf %s hunter2secret`")]
+    [InlineData("{\"c\":\"password: abc\\npassword: $(cat f hunter2secret)\"}")]
     public void Redact_SameKeyInsideAnEarlierValue_ItsSecretIsStillRedacted(string input)
     {
         var once = SensitiveContentScanner.Redact(input).Text;
@@ -401,6 +406,9 @@ public sealed class SensitiveContentScannerRedactTests
     [InlineData("printf \"DB_PASSWORD=old\\nDB_PASSWORD=\" >> .env && ./deploy.sh", " >> .env && ./deploy.sh")]
     [InlineData("echo \"TOKEN=a\\nTOKEN='hunter2 long'abc\" && ls", "\" && ls")]
     [InlineData("{\"o\":\"API_KEY=abc\\nAPI_KEY='first second'\"}", "[redacted:secret-assignment]\"}")]
+    // A key inside a value that ended at its closing quote: nothing after that quote is cut off.
+    [InlineData("{\"cache_key\":\"user_key=42\",\"ttl\":60,\"region\":\"eu\"}", "\",\"ttl\":60,\"region\":\"eu\"}")]
+    [InlineData("{\"cache_key\": \"user_key=42\", \"ttl\": 60}", "\", \"ttl\": 60}")]
     public void Redact_ReadFromInsideAValue_KeepsWhatFollows(string input, string end)
     {
         var once = SensitiveContentScanner.Redact(input).Text;
@@ -413,6 +421,8 @@ public sealed class SensitiveContentScannerRedactTests
     [Theory]
     [InlineData("TOKEN=")]
     [InlineData("token='x\\n")]
+    [InlineData("TOKEN=$(\\n")]
+    [InlineData("TOKEN=`x\\n")]
     public void Redact_ManyKeysInOneRun_StaysFast(string piece)
     {
         var text = string.Concat(Enumerable.Repeat(piece, 20_000));
