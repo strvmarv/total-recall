@@ -1,0 +1,14 @@
+[
+  {"name":"the tip appended a task: use the tip","planSha":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tip":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n\n### Task 3: Three\n","tasksDone":2,"expect":3},
+  {"name":"the tip is the same as the planSha version","planSha":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tip":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tasksDone":1,"expect":2},
+  {"name":"the tip rewrote an earlier heading: use the planSha version","planSha":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tip":"# Plan\n\n### Task 1: Uno\n\nbody\n\n### Task 2: Two\n\nbody\n\n### Task 3: Three\n","tasksDone":1,"expect":2},
+  {"name":"the tip rewrote a heading after the done ones: the tip still wins","planSha":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tip":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Deux\n\nbody\n\n### Task 3: Three\n","tasksDone":1,"expect":3},
+  {"name":"the tip is not sequential: use the planSha version","planSha":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tip":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n\n### Task 5: Five\n","tasksDone":2,"expect":2},
+  {"name":"the tip dropped a done task: use the planSha version","planSha":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tip":"# Plan\n\n### Task 1: One\n","tasksDone":2,"expect":2},
+  {"name":"the tip is null","planSha":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tip":null,"tasksDone":1,"expect":2},
+  {"name":"the planSha version has none (the tip cannot vouch for tasks that were done)","planSha":"# Plan\n\nNo tasks.\n","tip":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tasksDone":1,"expect":null},
+  {"name":"the planSha version has none and there is no tip","planSha":"# Plan\n\nNo tasks.\n","tip":null,"tasksDone":0,"expect":null},
+  {"name":"the planSha version is not sequential","planSha":"### Task 1: One\n\n### Task 3: Three\n","tip":null,"tasksDone":0,"expect":null},
+  {"name":"tasksDone 0: any sequential tip wins","planSha":"# Plan\n\n### Task 1: One\n\nbody\n\n### Task 2: Two\n\nbody\n","tip":"# Plan\n\n### Task 1: A\n\n### Task 2: B\n\n### Task 3: C\n","tasksDone":0,"expect":3},
+  {"name":"tasksDone 0 and a non-sequential tip with no planSha tasks is null","planSha":"# empty\n","tip":"### Task 2: Two\n","tasksDone":0,"expect":null}
+]

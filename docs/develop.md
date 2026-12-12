@@ -3,9 +3,9 @@
 The plugin ships a `develop` skill (`/develop`) that takes a change from an idea to an open pull request, with a GitHub issue as the ticket.
 
 - **Define** is interactive: you and the model brainstorm, agree a spec (or a short approach), have it reviewed, and publish a GitHub issue that meets the ticket standard. A `defined` comment pins the issue body the run will build.
-- **Deliver** is hands-off: from that issue it writes a plan, builds with review at every step, verifies, and opens a PR that closes the issue. It then stops. It never merges, rebases or force-pushes, and it works in its own git worktree, so your checkout is untouched.
+- **Deliver** is hands-off: from that issue it writes a plan (for a larger change), builds with review at every step, verifies, and opens a PR that closes the issue. It then stops. It never merges, rebases or force-pushes, and it works in its own git worktree, so your checkout is untouched.
 
-`/develop 123` (or an issue URL) delivers an existing issue, `/develop <description>` starts a Define, and `/develop initialize` writes the repository profile with you. On Claude Code the command may be namespaced by the plugin name (for example `/total-recall:develop`); this is unverified.
+`/develop 123` (or an issue URL) delivers an existing issue, `/develop <description>` starts a Define, and `/develop initialize` writes the repository profile with you and runs its verify commands before it opens a pull request for it. On Claude Code the command may be namespaced by the plugin name (for example `/total-recall:develop`); this is unverified.
 
 A fork is refused (`origin` must not be a fork), and a host with no way to ask you a question cannot run Define.
 
@@ -36,9 +36,22 @@ $e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; tr
 
 - the skill's own scripts: `node <skill dir>/scripts/ghpin.js scratch`, `node <skill dir>/scripts/ghpin.js run *`, and the other CLIs in that directory (`node <skill dir>/scripts/*.js *`), where `<skill dir>` is the directory that holds the skill's `SKILL.md` (`ghpin.js run` spawns `gh` or `git` with no shell and applies the pin itself);
 - the pinned `gh` and `git` forms shown above, as written;
-- the local `git` calls a run makes: `remote get-url origin`, `status`, `diff`, `add`, `commit`, `worktree` (`add`, `list`, `remove`), `branch -d`, `rev-parse`, `check-ref-format`, `show`, `ls-tree`, `merge-base --is-ancestor` and the reachability probe `rev-parse --verify --quiet` (the last four are run through `ghpin.js run`);
+- the local `git` calls a run makes (many as `git -C <dir> ...`, which a pattern that starts at the subcommand does not match): `remote get-url origin`, `status`, `diff`, `add`, `commit`, `merge` (the base branch, a fast-forward, and `merge --abort` for a merge the run started), `worktree` (`add`, `remove`), `branch -d`, `rev-parse`, `check-ref-format`, `show`, `ls-tree`, `merge-base --is-ancestor` and the reachability probe `rev-parse --verify --quiet` (the last four are run through `ghpin.js run`);
 - the network `git` calls, `fetch`, `push` and `ls-remote`, which go through `ghpin.js run` or the pinned `git` form above;
-- the `sh verify` commands of the repository profile.
+- saving work stages with `node <skill dir>/scripts/worktree.js stage`, one of the CLIs above, which needs no token;
+- the spec guard's restore of the spec, that one file, to its approved version (`git checkout` or `git restore`);
+- the `sh verify` commands of the repository profile (run as `sh -e <file>`);
+- for a change that alters a web page, the command that starts the app and the host's browser tool (the web UI check below).
+
+## Saving work and pausing
+
+**Pause.** You can ask a Deliver run to stop. It also pauses when the host has told it of a usage or context limit that will end or block the session (a warning that compaction handles is not one). It first waits for, or stops, the agents it dispatched. A run that is under way (it has passed the check for another active run and taken its worktree over) then saves its work and records the stop as at a blocker: a `blocked` checkpoint with `blocker=pause` that says where it stopped, the next step, how to resume and any open blocker or major finding. Before that point it only reports and stops. `/develop <n>` resumes; a review loop that was in progress starts again, with no extra rounds. Define has no pause.
+
+**What is saved.** At a blocker or a pause the run commits the modified and deleted tracked files and the untracked files it knows it created, then pushes. It never uses `git add -A` or `git add .`, and it never resets, stashes or cleans; other untracked files stay where they are and are listed in the report, as is any path it could not stage. When it instead asks you about a dirty worktree and you choose to commit, it also commits the untracked files you name. Some stops save less: a stop because the issue text or spec no longer matches the pin and no one can approve the change pushes nothing, a stop inside a re-approval saves none of the re-approval's work, and nothing is saved from a worktree the run has not taken over.
+
+**A dirty or unfinished worktree.** Before it commits or merges in an existing worktree, the run reads its state. With changes left there (usual after a crash) it asks whether to commit them or to go on with untracked files left alone; if you decline, or there is no one to ask, it stops. Saving work commits nothing while a merge, rebase, cherry-pick or similar is unfinished, or a path is unmerged: a merge this session started is aborted, a merge it found is yours to abort or leave, and anything else is reported and left. A base merge the run started and resolved is not a save: the run just commits it. If your own main checkout holds the branch, the run stops and asks you to switch it off the branch.
+
+**Web UI check.** On the plan and small tracks, when the change alters what a web page renders, the run views the affected screens in a browser before the final review, if it can start the app without touching existing data outside the worktree. What was viewed, and what was not and why, goes in the PR body; not viewing is not a blocker.
 
 ## Larger work: parent tickets and sub-tickets
 
@@ -57,3 +70,15 @@ A parent holds the goal, the decisions every part must follow and an ordered bre
 **Compatibility.** Parent tickets need this version of the skill. A ticket with no parent that passes the size check behaves as before: the only differences are one extra read of its parent link in Define and the new question for a change that fails it. Pins and checkpoints written earlier stay valid: only a parent-track pin is held to the exact `YYYY-MM-DDTHH:MM:SSZ` form of `definedAt`, so a plan or small pin that holds another UTC form (an offset or a fraction) is still accepted. An older version of the skill rejects a parent pin as a trust failure, which is harmless while the parent has no progress. A parent that already has a `pr-open` is read by an older version as an ordinary ticket: it posts `closed` when the spec pull request merges and ignores `spec-merged`. To recover, minimize that `closed` comment (the skill treats a minimized checkpoint as retired), then run `/develop <parent>` with this version.
 
 **What was verified.** On 2026-11-15, against a throwaway private repository: linking a sub-issue with `gh api -X POST repos/<o>/<r>/issues/<parent>/sub_issues -F sub_issue_id=<id>` works when `<id>` is the new issue's numeric `id` (not its number) and is sent as an integer with `-F`; the string form (`-f`) is refused with a 422. Linking the same issue twice is refused with a 422 and changes nothing. Five issues created and linked one after another hit no rate limit. An issue closed by a merged `Closes #<n>` pull request has `state_reason` `completed`, which is what "done" means. `GET .../issues/<n>/parent` answers 404 for an unlinked issue. **Not verified:** a long breakdown. A breakdown is capped at 50 parts, and creating that many sub-issues in a row was not tried, so a secondary rate limit at that size is unknown; a run that is cut short can be run again, because it creates only the parts that have no sub-issue yet. The limit of 100 sub-issues per parent comes from GitHub's documentation, not from a test.
+
+## Behaviour evals
+
+The cases under `evals/` check what a `/develop` run does: whose checkpoints count, that issue text is data, what a failed read-back does and where a resume takes its position from. Each case asks a question that is answered from the skill's files with read-only tools, with no GitHub access and no write, and a model grades the answer against `graders/criteria.md`. Each prompt confines the answer to the files in `skills/develop/`, because the graders and the specs and plans under `docs/superpowers/` hold the expected answers. They use `claude plugin eval`, which only Claude Code has, and they are a development check for this repository: the skill does not depend on them and CI does not run them.
+
+Run them by hand from the repository root, before and after a change to the skill's instructions:
+
+```sh
+claude plugin eval . --runs 3 --ablation none --no-publish --trust-plugin --max-cost-usd 15
+```
+
+Add `--case <name>` to run one case. A case passes only when every run passes. The runs use your own account and cost money (a few dollars for the four cases), and take several minutes. The reports are written under `evals/results/`, which is ignored by git: do not commit them.

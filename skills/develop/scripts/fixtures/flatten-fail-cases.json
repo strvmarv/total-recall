@@ -1,0 +1,14 @@
+[
+  {"name":"an empty file","raw":""},
+  {"name":"only whitespace","raw":" \n "},
+  {"name":"a truncated second page","raw":"{\"data\":{\"repository\":{\"issue\":{\"comments\":{\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"abc\"},\"nodes\":[{\"id\":\"c1\",\"createdAt\":\"2026-11-10T10:02:00Z\",\"isMinimized\":false,\"lastEditedAt\":null,\"author\":{\"__typename\":\"User\",\"login\":\"strvmarv\"},\"editor\":null,\"body\":\"x\"}]}}}}}\n{\"data\":{\"repository\":{\"issue\":{\"comments\":{\"pageInfo\":{\"has"},
+  {"name":"a page with errors","raw":"{\"errors\":[{\"type\":\"RATE_LIMITED\",\"message\":\"API rate limit exceeded\"}],\"data\":null}"},
+  {"name":"a page with errors alongside data","raw":"{\"data\":{\"repository\":{\"issue\":{\"comments\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[{\"id\":\"c1\",\"createdAt\":\"2026-11-10T10:01:00Z\",\"isMinimized\":false,\"lastEditedAt\":null,\"author\":{\"__typename\":\"User\",\"login\":\"strvmarv\"},\"editor\":null,\"body\":\"x\"}]}}}},\"errors\":[{\"message\":\"partial\"}]}"},
+  {"name":"a page with issue null","raw":"{\"data\":{\"repository\":{\"issue\":null}}}"},
+  {"name":"a page with repository null","raw":"{\"data\":{\"repository\":null}}"},
+  {"name":"a page with no comments nodes","raw":"{\"data\":{\"repository\":{\"issue\":{\"comments\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null}}}}}}"},
+  {"name":"a last page with hasNextPage true","raw":"{\"data\":{\"repository\":{\"issue\":{\"comments\":{\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"abc\"},\"nodes\":[{\"id\":\"c1\",\"createdAt\":\"2026-11-10T10:04:00Z\",\"isMinimized\":false,\"lastEditedAt\":null,\"author\":{\"__typename\":\"User\",\"login\":\"strvmarv\"},\"editor\":null,\"body\":\"x\"}]}}}}}"},
+  {"name":"a last page with no pageInfo","raw":"{\"data\":{\"repository\":{\"issue\":{\"comments\":{\"nodes\":[]}}}}}"},
+  {"name":"trailing text after the last page","raw":"{\"data\":{\"repository\":{\"issue\":{\"comments\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[{\"id\":\"c1\",\"createdAt\":\"2026-11-10T10:01:00Z\",\"isMinimized\":false,\"lastEditedAt\":null,\"author\":{\"__typename\":\"User\",\"login\":\"strvmarv\"},\"editor\":null,\"body\":\"x\"}]}}}}} trailing"},
+  {"name":"a non-string body","raw":"{\"data\":{\"repository\":{\"issue\":{\"comments\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[{\"id\":\"c1\",\"createdAt\":\"2026-11-10T10:05:00Z\",\"isMinimized\":false,\"lastEditedAt\":null,\"author\":{\"__typename\":\"User\",\"login\":\"strvmarv\"},\"editor\":null,\"body\":null}]}}}}}"}
+]

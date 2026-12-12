@@ -5,13 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readGolden } from './golden.js';
+import { readFixture } from './golden.js';
 import { parseProfile, SUBCOMMANDS } from './profile.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PROFILE_MD = path.join(HERE, '..', 'profile.md');
 const PROFILE = path.join(HERE, 'profile.js');
-const CASES = readGolden(PROFILE_MD, 'profile-cases');
+const CASES = readFixture('profile-cases');
 
 function caseNamed(prefix) {
   const found = CASES.filter((c) => c.name.startsWith(prefix));
@@ -41,9 +40,9 @@ function writeText(text) {
   return file;
 }
 
-// ---- parseProfile: the profile-cases golden ----
+// ---- parseProfile: the profile-cases fixture ----
 
-test('parseProfile: every case in the profile-cases golden gives its expected result', () => {
+test('parseProfile: every case in the profile-cases fixture gives its expected result', () => {
   assert.ok(CASES.length >= 11);
   for (const c of CASES) {
     assert.deepEqual(parseProfile(c.markdown), c.expect, c.name);

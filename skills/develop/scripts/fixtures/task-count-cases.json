@@ -1,0 +1,21 @@
+[
+  {"name":"two tasks outside a fence, a third inside one","fn":"tasks","text":"# Plan\n\n### Task 1: One\n\ntext\n\n### Task 2: Two\n\n```md\n### Task 3: Fenced\n```\n","expect":{"count":2,"sequential":true}},
+  {"name":"tasks inside a four-backtick fence holding a three-backtick block are ignored","fn":"tasks","text":"````md\n```\n### Task 1: In\n```\n### Task 2: Also in\n````\n","expect":{"count":0,"sequential":true}},
+  {"name":"a tilde fence hides tasks","fn":"tasks","text":"### Task 1: One\n\n~~~\n### Task 2: Hidden\n~~~\n","expect":{"count":1,"sequential":true}},
+  {"name":"no tasks","fn":"tasks","text":"# Plan\n\nNothing here.\n","expect":{"count":0,"sequential":true}},
+  {"name":"empty text","fn":"tasks","text":"","expect":{"count":0,"sequential":true}},
+  {"name":"a gap in the numbers","fn":"tasks","text":"### Task 1: One\n\n### Task 3: Three\n","expect":{"count":2,"sequential":false}},
+  {"name":"tasks out of order","fn":"tasks","text":"### Task 2: Two\n\n### Task 1: One\n","expect":{"count":2,"sequential":false}},
+  {"name":"numbering that starts at 0","fn":"tasks","text":"### Task 0: Zero\n\n### Task 1: One\n","expect":{"count":2,"sequential":false}},
+  {"name":"a repeated number","fn":"tasks","text":"### Task 1: One\n\n### Task 1: Again\n","expect":{"count":2,"sequential":false}},
+  {"name":"a leading zero is not the same number","fn":"tasks","text":"### Task 01: One\n","expect":{"count":1,"sequential":false}},
+  {"name":"CRLF text is counted","fn":"tasks","text":"# Plan\r\n\r\n### Task 1: One\r\n\r\n### Task 2: Two\r\n","expect":{"count":2,"sequential":true}},
+  {"name":"an indented or deeper heading is not a task heading","fn":"tasks","text":"### Task 1: One\n  ### Task 2: Indented\n#### Task 3: Deeper\n","expect":{"count":1,"sequential":true}},
+  {"name":"a Cycle line and a bulleted Cycle line","fn":"cycles","text":"Cycle 1: first\n- Cycle 2: second\n","expect":{"count":2,"sequential":true}},
+  {"name":"a star bullet counts too","fn":"cycles","text":"* Cycle 1: first\n* Cycle 2: second\n","expect":{"count":2,"sequential":true}},
+  {"name":"a Cycle line inside a fence is ignored","fn":"cycles","text":"Cycle 1: first\n\n```\nCycle 2: fenced\n```\n","expect":{"count":1,"sequential":true}},
+  {"name":"cycles with a gap","fn":"cycles","text":"Cycle 1: a\nCycle 3: c\n","expect":{"count":2,"sequential":false}},
+  {"name":"no cycles","fn":"cycles","text":"Approach text only.\n","expect":{"count":0,"sequential":true}},
+  {"name":"CRLF cycles are counted","fn":"cycles","text":"Cycle 1: a\r\n- Cycle 2: b\r\n","expect":{"count":2,"sequential":true}},
+  {"name":"an indented Cycle line is not counted","fn":"cycles","text":"Cycle 1: a\n  Cycle 2: nested\n","expect":{"count":1,"sequential":true}}
+]

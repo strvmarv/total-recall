@@ -1,0 +1,137 @@
+[
+  {
+    "name": "ac-well-formed",
+    "body": "Intro text.\n\n<!-- tr-develop:ac-begin -->\n- [ ] Given a thing, when done, then result.\n- [ ] Another criterion.\n<!-- tr-develop:ac-end -->\n\nTrailer text.\n",
+    "kind": "ac",
+    "expect": {
+      "ok": true,
+      "text": "- [ ] Given a thing, when done, then result.\n- [ ] Another criterion."
+    }
+  },
+  {
+    "name": "approach-well-formed",
+    "body": "Context.\n\n<details><summary>Approach (small change, agreed at sign-off)</summary>\n\n<!-- tr-develop:approach-begin -->\nChange the retry loop in client.js to use exponential backoff.\n<!-- tr-develop:approach-end -->\n\n</details>\n",
+    "kind": "approach",
+    "expect": {
+      "ok": true,
+      "text": "Change the retry loop in client.js to use exponential backoff."
+    }
+  },
+  {
+    "name": "ac-crlf",
+    "body": "Intro text.\r\n\r\n<!-- tr-develop:ac-begin -->\r\n- [ ] Given a thing, when done, then result.\r\n- [ ] Another criterion.\r\n<!-- tr-develop:ac-end -->\r\n\r\nTrailer text.\r\n",
+    "kind": "ac",
+    "expect": {
+      "ok": true,
+      "text": "- [ ] Given a thing, when done, then result.\n- [ ] Another criterion."
+    }
+  },
+  {
+    "name": "missing-begin",
+    "body": "Intro\n\n<!-- tr-develop:ac-end -->\n\nTrailer\n",
+    "kind": "ac",
+    "expect": {
+      "ok": false,
+      "error": "missing"
+    }
+  },
+  {
+    "name": "missing-end",
+    "body": "Intro\n\n<!-- tr-develop:ac-begin -->\n- [ ] one\n\nTrailer\n",
+    "kind": "ac",
+    "expect": {
+      "ok": false,
+      "error": "missing"
+    }
+  },
+  {
+    "name": "duplicate-two-ac-pairs",
+    "body": "<!-- tr-develop:ac-begin -->\n- [ ] one\n<!-- tr-develop:ac-end -->\n\n<!-- tr-develop:ac-begin -->\n- [ ] two\n<!-- tr-develop:ac-end -->\n",
+    "kind": "ac",
+    "expect": {
+      "ok": false,
+      "error": "duplicate"
+    }
+  },
+  {
+    "name": "order-end-before-begin",
+    "body": "<!-- tr-develop:ac-end -->\n- [ ] one\n<!-- tr-develop:ac-begin -->\n",
+    "kind": "ac",
+    "expect": {
+      "ok": false,
+      "error": "order"
+    }
+  },
+  {
+    "name": "fenced-only-missing",
+    "body": "Intro\n\n```\n<!-- tr-develop:ac-begin -->\n- [ ] one\n<!-- tr-develop:ac-end -->\n```\n\nTrailer\n",
+    "kind": "ac",
+    "expect": {
+      "ok": false,
+      "error": "missing"
+    }
+  },
+  {
+    "name": "fence-plus-real-ok",
+    "body": "```\n<!-- tr-develop:ac-begin -->\nfake\n<!-- tr-develop:ac-end -->\n```\n\n<!-- tr-develop:ac-begin -->\n- [ ] real one\n<!-- tr-develop:ac-end -->\n",
+    "kind": "ac",
+    "expect": {
+      "ok": true,
+      "text": "- [ ] real one"
+    }
+  },
+  {
+    "name": "nested-fence-plus-real-ok",
+    "body": "````\n```\n<!-- tr-develop:ac-begin -->\nfake\n<!-- tr-develop:ac-end -->\n```\n````\n\n<!-- tr-develop:ac-begin -->\n- [ ] real two\n<!-- tr-develop:ac-end -->\n",
+    "kind": "ac",
+    "expect": {
+      "ok": true,
+      "text": "- [ ] real two"
+    }
+  },
+  {
+    "name": "tilde-fence-only-missing",
+    "body": "~~~\n<!-- tr-develop:ac-begin -->\n- [ ] one\n<!-- tr-develop:ac-end -->\n~~~\n",
+    "kind": "ac",
+    "expect": {
+      "ok": false,
+      "error": "missing"
+    }
+  },
+  {
+    "name": "unclosed-fence-missing",
+    "body": "```\n<!-- tr-develop:ac-begin -->\n- [ ] one\n<!-- tr-develop:ac-end -->\n",
+    "kind": "ac",
+    "expect": {
+      "ok": false,
+      "error": "missing"
+    }
+  },
+  {
+    "name": "json-fence-v1",
+    "body": "<!-- tr-develop:ac-begin -->\n- [ ] Criterion uses config:\n```json\n{\"retries\": 3}\n```\n<!-- tr-develop:ac-end -->\n",
+    "kind": "ac",
+    "expect": {
+      "ok": true,
+      "text": "- [ ] Criterion uses config:\n```json\n{\"retries\": 3}\n```"
+    }
+  },
+  {
+    "name": "json-fence-v2",
+    "body": "<!-- tr-develop:ac-begin -->\n- [ ] Criterion uses config:\n```json\n{\"retries\": 4}\n```\n<!-- tr-develop:ac-end -->\n",
+    "kind": "ac",
+    "expect": {
+      "ok": true,
+      "text": "- [ ] Criterion uses config:\n```json\n{\"retries\": 4}\n```"
+    }
+  },
+  {
+    "name": "approach-over-limit",
+    "body": "Context.\n\n<details><summary>Approach (small change, agreed at sign-off)</summary>\n\n<!-- tr-develop:approach-begin -->\n```\nline 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56\nline 57\nline 58\nline 59\nline 60\nline 61\nline 62\nline 63\nline 64\n```\n<!-- tr-develop:approach-end -->\n\n</details>\n",
+    "kind": "approach",
+    "expect": {
+      "ok": true,
+      "text": "```\nline 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56\nline 57\nline 58\nline 59\nline 60\nline 61\nline 62\nline 63\nline 64\n```"
+    }
+  }
+]

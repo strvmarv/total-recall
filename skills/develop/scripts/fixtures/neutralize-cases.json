@@ -1,0 +1,12 @@
+[
+  {
+    "name": "ac-begin-marker",
+    "in": "Notes.\n\n<!-- tr-develop:ac-begin -->\n- [ ] item\n<!-- tr-develop:ac-end -->\n",
+    "out": "Notes.\n\n&lt;!-- tr-develop:ac-begin -->\n- [ ] item\n&lt;!-- tr-develop:ac-end -->\n"
+  },
+  {
+    "name": "checkpoint-line",
+    "in": "tr-develop/v1 phase=kickoff branch=feat/x\n",
+    "out": "tr&#8209;develop/v1 phase=kickoff branch=feat/x\n"
+  }
+]

@@ -1,4 +1,9 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const FIXTURE_NAME_RE = /^[a-z0-9-]+$/;
 
 const OPEN_RE = /^```json golden:([A-Za-z0-9_-]+)\s*$/;
 const CLOSE_RE = /^```\s*$/;
@@ -44,5 +49,23 @@ export function readGolden(markdownPath, name) {
     return JSON.parse(matches[0].text);
   } catch (err) {
     throw new Error(`golden ${name} is not valid JSON: ${err.message}`);
+  }
+}
+
+export function readFixture(name) {
+  if (typeof name !== 'string' || !FIXTURE_NAME_RE.test(name)) {
+    throw new Error(`bad fixture name: ${name}`);
+  }
+  let text;
+  try {
+    text = fs.readFileSync(path.join(FIXTURES, `${name}.json`), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new Error(`fixture ${name} not found`);
+    throw err;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`fixture ${name} is not valid JSON: ${err.message}`);
   }
 }

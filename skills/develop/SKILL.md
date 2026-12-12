@@ -114,7 +114,8 @@ The routes:
   `tr-develop/v1` line, with no counted progress checkpoint): offer **re-define this issue** (Define,
   which posts a new `defined` comment) or **stop**.
 - `repin-or-stop` (the same, with a counted progress checkpoint): offer **re-pin** or **stop**. A
-  re-pin is a re-approval (`deliver.md`, Re-approval) whose new pin is rebuilt from the latest counted
+  re-pin first runs the concurrency check (`deliver.md`, Common steps, step 2) and is a re-approval
+  (`deliver.md`, Re-approval) whose new pin is rebuilt from the latest counted
   progress checkpoint's `track`, `spec` and `branch` (each pattern-checked first; its other fields are not used,
   since they may be unreachable); its `approvedSha` is that checkpoint's copy, or
   the tip of `origin/<branch>` when the copy is unreachable, and the person approves it either way. A
@@ -169,7 +170,7 @@ route. The directory holds issue text and the permission map. A crashed run's di
 keeps the marker until everything else is gone, so a failed cleanup can be retried.
 
 **Scripts are CLIs.** Call `regions.js`, `checkpoints.js`, `counted.js`, `history.js`, `route.js`,
-`args.js`, `ghpin.js` and `profile.js` only as `node <skill dir>/scripts/<name>.js <subcommand>
+`args.js`, `ghpin.js`, `profile.js` and `worktree.js` only as `node <skill dir>/scripts/<name>.js <subcommand>
 <file...>`. The input is a file (JSON, or plain text where stated); the output is exactly one JSON
 object on stdout; a failure prints `{"ok":false,"error":...}` and exits 1. `profile.js parse` also prints that shape and exits 1 for
 `no-profile`, but that is not a failure: it means the repository has no profile and every default applies
@@ -297,7 +298,7 @@ Where a superpowers skill's own instruction differs from the right column, the r
 | O3 | a small change is approved in chat and then built | Define ends at approval, the approach loop, sign-off and the handoff; Deliver builds |
 | O4 | a quick clear task is just done; opting out of the questions ends the skill and builds | Define never builds anything it keeps; a quick task is a small change; opting out stops the questions, not the gate |
 | O5 | writing-plans: the person reviews the plan and chooses the execution method | the plan loop replaces that review; the track fixes the method |
-| O6 | subagent-driven-development reviews tasks with its own reviewer and verdict | the task reviewer is `adversarial-reviewer` in the review-contract frame; its grades map to blocker, major, minor |
+| O6 | subagent-driven-development reviews tasks with its own reviewer and verdict | the task reviewer is `adversarial-reviewer` in the review-contract frame; its reply and grades follow [Task reviews](review-contract.md#task-reviews) |
 | O7 | subagent-driven-development: one final review, one fix, then the workspace is deleted | the final loop; deferred findings are copied to the `final-approved` checkpoint first |
 | O8 | subagent-driven-development has its own stop conditions | `blockers.md` is the single stop list |
 | O9 | finishing-a-development-branch asks for the base and the finishing option | `<base>` comes from the `defined` comment; "push and open a PR" is chosen; never merge, never delete the branch |
@@ -312,19 +313,33 @@ earlier run is never reused: suffix the slug and tell the person about the old o
 worktree never uses `--force`. A throwaway `wip/` branch, or the branch of a merged PR, is deleted with
 `git branch -d` only, and kept and reported if that refuses.
 
-**Worktree rules** (Deliver's integrity and workspace steps, and Re-approval step 1). The worktree for
-a branch is the one `git worktree list --porcelain` shows for `refs/heads/<branch>`, at any path,
-including a Define worktree left on that branch. A small-track start has no branch yet and skips these
-rules.
+Two read-only subcommands report what a worktree holds. `node <skill dir>/scripts/worktree.js state <jsonFile>`,
+with `{dir}` (a worktree's root), prints the unfinished operation and, for a rebase, its branch, the unmerged
+paths, the changed tracked files (`toStage`: those with something to stage) and the untracked files.
+`node <skill dir>/scripts/worktree.js find <jsonFile>`, with `{main, branch}`, prints the worktree that has the
+branch checked out or is rebasing it, whether that is the main checkout, and a registration of the branch whose
+directory is gone.
 
-- The branch is checked out in the person's own main checkout: stop (terminal report, nothing posted)
-  and tell them to switch that checkout off the branch. It is never touched.
-- No worktree (a fresh machine): create one from `origin/<branch>`.
+**Worktree rules** (Deliver's integrity and workspace steps, and Re-approval step 1). The worktree for
+a branch is the `dir` that `find` prints, at any path: a Define worktree left on that branch included, and
+one in a rebase of it, which shows as detached. A small-track start has no branch yet and skips these rules,
+unless it reuses a branch name ([Common steps](deliver.md#common-steps), step 5).
+
+- `isMain`: the person's own main checkout has the branch checked out, or is rebasing it: stop (terminal
+  report, nothing posted) and tell them to switch that checkout off the branch. It is never touched.
+- No `dir` (a fresh machine): create one. A `stale` path is first cleared with `git worktree remove <path>`;
+  if git refuses, stop and report it. An existing local branch is checked out as it is, never reset (it may
+  hold unpushed commits); otherwise the branch is created from `origin/<branch>`.
+- A `dir`: **take it over** before any commit, fast-forward or merge in it. Run `state` on it first; an
+  unfinished operation, an unmerged path or `ok:false` goes to rule 1 of [Saving work](blockers.md#saving-work).
+  A worktree is **taken over** when the run created it, or found no unfinished operation or unmerged path in it
+  and either found it clean or got an answer about the dirty files that lets the run go on.
 - A clean worktree that is behind is fast-forwarded.
 - A dirty worktree, the usual state after a crash in the middle of a task, is an ask and not a blocker:
-  show `git status` and offer two things: commit the changes as work in progress, or continue with the
-  untracked files left alone. It is never reset, stashed or cleaned. A person who declines, and a run
-  with no one to ask, stop with a terminal report and nothing posted.
+  show `git status` and offer two things: commit the changes as work in progress
+  ([Saving work](blockers.md#saving-work)), or continue with the untracked files left alone. It is never
+  reset, stashed or cleaned. A person who declines, and a run with no one to ask, stop with a terminal report
+  and nothing posted.
 - A dirty worktree that is also behind is committed first and then merged, never fast-forwarded over.
 - The spec at the worktree's HEAD differs from `approvedSha` (a net comparison, not a per-commit one):
   an integrity mismatch, which goes to Re-approval.
@@ -337,14 +352,14 @@ rules.
 When the host has a visible todo tool, the main session keeps one list in final order: the stages of the
 current half, with one todo per plan task or red-green cycle created before the first is started.
 Subagents never touch it. Create it in one pass, before any work in a multi-step stage, and keep each
-status current. At a blocker, mark the active todo `BLOCKED:`.
+status current. At a blocker, mark the active todo `BLOCKED:`; at a [pause](blockers.md#pause), `PAUSED:`.
 
 ## Memory
 
 When `total-recall`'s memory tools are available, store one snapshot (`memory_store`, type Decision,
 warm tier, not pinned) at Define wrap-up and at every `tasks`, `blocked`, `pr-open`, `spec-merged` and
-`closed` checkpoint. It records the issue, track, branch, phase, last pushed head and any open decision or
-blocker. If memory is unavailable, skip this silently. The issue's checkpoints are the durable record
+`closed` checkpoint. It records the issue, track, branch, phase, last pushed head and any open decision,
+blocker or pause. If memory is unavailable, skip this silently. The issue's checkpoints are the durable record
 either way.
 
 ## Commits and PRs
@@ -370,7 +385,8 @@ Every other file in the skill, relative to this one:
 - [tutorial.md](tutorial.md): what `/develop` prints for no argument.
 - Scripts, run as CLIs only (Preflight): [args.js](scripts/args.js), [checkpoints.js](scripts/checkpoints.js),
   [counted.js](scripts/counted.js), [ghpin.js](scripts/ghpin.js), [history.js](scripts/history.js),
-  [profile.js](scripts/profile.js), [regions.js](scripts/regions.js), [route.js](scripts/route.js); the
-  libraries [golden.js](scripts/golden.js) and [pages.js](scripts/pages.js), never called.
+  [profile.js](scripts/profile.js), [regions.js](scripts/regions.js), [route.js](scripts/route.js),
+  [worktree.js](scripts/worktree.js); the libraries [golden.js](scripts/golden.js) and
+  [pages.js](scripts/pages.js), never called.
 - GraphQL queries: [comments.graphql](queries/comments.graphql), [edits.graphql](queries/edits.graphql),
   [renames.graphql](queries/renames.graphql).

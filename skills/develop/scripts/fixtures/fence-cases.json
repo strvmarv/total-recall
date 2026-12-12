@@ -1,0 +1,66 @@
+[
+  {
+    "name": "nested-four-over-three",
+    "text": "before\n````\n```\ncontent\n````\nafter",
+    "lines": [
+      [
+        1,
+        "before"
+      ],
+      [
+        6,
+        "after"
+      ]
+    ]
+  },
+  {
+    "name": "tilde-fence",
+    "text": "before\n~~~\ntilde content\n~~~\nafter",
+    "lines": [
+      [
+        1,
+        "before"
+      ],
+      [
+        5,
+        "after"
+      ]
+    ]
+  },
+  {
+    "name": "indented-fence-three-spaces",
+    "text": "before\n   ```\ncode\n   ```\nafter",
+    "lines": [
+      [
+        1,
+        "before"
+      ],
+      [
+        5,
+        "after"
+      ]
+    ]
+  },
+  {
+    "name": "indented-line-four-spaces-not-fence",
+    "text": "before\n    ```\ncode\nafter",
+    "lines": [
+      [
+        1,
+        "before"
+      ],
+      [
+        2,
+        "    ```"
+      ],
+      [
+        3,
+        "code"
+      ],
+      [
+        4,
+        "after"
+      ]
+    ]
+  }
+]

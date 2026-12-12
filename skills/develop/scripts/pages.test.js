@@ -2,15 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readGolden } from './golden.js';
+import { readFixture } from './golden.js';
 import { readPages } from './pages.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HANDOFF = path.join(HERE, '..', 'handoff.md');
 
-const CASES = readGolden(HANDOFF, 'pages-cases');
+const CASES = readFixture('pages-cases');
 
-test('pages-cases golden is non-empty and has both outcomes', () => {
+test('pages-cases fixture is non-empty and has both outcomes', () => {
   assert.ok(CASES.length >= 15);
   assert.ok(CASES.some((c) => c.expectPages));
   assert.ok(CASES.some((c) => c.expectError));
