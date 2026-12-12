@@ -206,6 +206,7 @@ public static class CliApp
             new Commands.ImportHostCommand(),
             new Commands.StatusCommand(),
             new Commands.PinnedFloorCommand(),
+            new Commands.Panel.PanelStatusCommand(),
             new Commands.WhatsNewCommand(),
             new Commands.UsageCommand(),
             new Commands.MigrateCommand(),

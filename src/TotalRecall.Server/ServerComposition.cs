@@ -305,17 +305,9 @@ public static class ServerComposition
         Core.Config.TotalRecallConfig cfg, string? dbPath, string querySource, string? pathVariable,
         Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null)
     {
-        var configuredMode = "local";
-        if (FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage)
-            && FSharpOption<string>.get_IsSome(cfg.Storage.Value.Mode))
-        {
-            configuredMode = cfg.Storage.Value.Mode.Value;
-        }
-        else if (FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage)
-            && FSharpOption<string>.get_IsSome(cfg.Storage.Value.ConnectionString))
-        {
-            configuredMode = "postgres";
-        }
+        var storage = FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage) ? cfg.Storage.Value : null;
+        var configuredMode = Core.SyncSetup.effectiveMode(
+            storage?.Mode ?? FSharpOption<string>.None, storage?.ConnectionString ?? FSharpOption<string>.None);
 
         // Map config values to friendly display names.
         static string FriendlyName(string mode) => mode switch

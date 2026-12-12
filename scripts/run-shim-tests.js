@@ -35,12 +35,14 @@ export const SHIM_TEST_TARGETS = [
   'scripts/host-docs.test.js',
   'scripts/host-config.test.js',
   'scripts/update-check-offline.test.js',
+  'scripts/panel-mod-copy.test.js',
   'scripts/run-shim-tests.test.js',
   'hooks/hooks.config.test.js',
   'hooks/claude-hooks.test.js',
   'hooks/session-start/whats-new.test.js',
   'hooks/live-marker/',
   'hooks/compaction-breadcrumb/',
+  'hooks/panel/',
 ];
 
 const TEST_FILE = /\.test\.(?:js|mjs|cjs)$/;
