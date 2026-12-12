@@ -1,0 +1,30 @@
+query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          comments(first: 100) {
+            pageInfo { hasNextPage }
+            nodes {
+              databaseId
+              createdAt
+              publishedAt
+              lastEditedAt
+              isMinimized
+              state
+              author { __typename login }
+              editor { __typename login }
+              body
+            }
+          }
+        }
+      }
+    }
+  }
+}

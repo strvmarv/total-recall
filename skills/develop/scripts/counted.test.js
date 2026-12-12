@@ -189,13 +189,17 @@ test('fetch-commands: the expected names, each starting with api', () => {
     'issue', 'pr-create', 'pr-edit', 'permission', 'comment-body', 'comment-post', 'comment-edit',
     'comments', 'edits', 'renames',
     'parent-read', 'sub-issues', 'issue-scan', 'stub-create', 'sub-issue-link', 'issue-close',
+    'pr-threads', 'pr-reviews', 'pr-comments', 'pr-checks', 'check-log', 'thread-reply', 'pr-comment', 'thread-resolve',
   ]);
   for (const f of FETCH) assert.equal(f.args[0], 'api', f.name);
 });
 
-test('fetch-commands: --paginate is present for exactly comments, edits and renames', () => {
+const PR_QUERIES = ['pr-threads', 'pr-reviews', 'pr-comments', 'pr-checks'];
+const PAGED = ['comments', 'edits', 'renames', ...PR_QUERIES];
+
+test('fetch-commands: --paginate is present for exactly the paged queries', () => {
   for (const f of FETCH) {
-    const expected = ['comments', 'edits', 'renames'].includes(f.name);
+    const expected = PAGED.includes(f.name);
     assert.equal(f.args.includes('--paginate'), expected, f.name);
   }
 });
@@ -212,13 +216,14 @@ test('fetch-commands: every query=@ path ends with an existing file under skills
       assert.ok(fs.existsSync(path.join(SKILL_DIR, rel)), a);
     }
   }
-  assert.equal(seen, 3);
+  assert.equal(seen, 8);
 });
 
 test('fetch-commands: number is typed (-F), owner and name are strings (-f)', () => {
-  for (const name of ['comments', 'edits', 'renames']) {
+  for (const name of PAGED) {
     const { args } = FETCH.find((f) => f.name === name);
-    assert.equal(args[args.indexOf('number=<n>') - 1], '-F', name);
+    const number = PR_QUERIES.includes(name) ? 'number=<pr>' : 'number=<n>';
+    assert.equal(args[args.indexOf(number) - 1], '-F', name);
     assert.equal(args[args.indexOf('owner=<owner>') - 1], '-f', name);
     assert.equal(args[args.indexOf('name=<repo>') - 1], '-f', name);
   }
@@ -231,6 +236,14 @@ test('fetch-commands: the one --jq filter is .body and is free of quotes', () =>
   }
   assert.deepEqual(filters, ['.body']);
   assert.doesNotMatch(filters[0], /["'`]/);
+});
+
+test('fetch-commands: the follow-up calls name the job, the comment, the pull request and the thread', () => {
+  const args = (name) => FETCH.find((f) => f.name === name).args;
+  assert.deepEqual(args('check-log'), ['api', 'repos/<owner>/<repo>/actions/jobs/<job>/logs']);
+  assert.deepEqual(args('thread-reply'), ['api', 'repos/<owner>/<repo>/pulls/<pr>/comments/<id>/replies', '-F', 'body=@<commentFile>']);
+  assert.deepEqual(args('pr-comment'), ['api', 'repos/<owner>/<repo>/issues/<pr>/comments', '-F', 'body=@<commentFile>']);
+  assert.deepEqual(args('thread-resolve').slice(-2), ['-f', 'id=<threadId>']);
 });
 
 test('fetch-commands: text goes through files, titles and bodies never as plain -f values', () => {
