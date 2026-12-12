@@ -170,7 +170,7 @@ route. The directory holds issue text and the permission map. A crashed run's di
 keeps the marker until everything else is gone, so a failed cleanup can be retried.
 
 **Scripts are CLIs.** Call `regions.js`, `checkpoints.js`, `counted.js`, `history.js`, `route.js`,
-`args.js`, `ghpin.js`, `profile.js` and `worktree.js` only as `node <skill dir>/scripts/<name>.js <subcommand>
+`args.js`, `ghpin.js`, `profile.js`, `worktree.js` and `followup.js` only as `node <skill dir>/scripts/<name>.js <subcommand>
 <file...>`. The input is a file (JSON, or plain text where stated); the output is exactly one JSON
 object on stdout; a failure prints `{"ok":false,"error":...}` and exits 1. `profile.js parse` also prints that shape and exits 1 for
 `no-profile`, but that is not a failure: it means the repository has no profile and every default applies
@@ -377,6 +377,7 @@ Every other file in the skill, relative to this one:
 
 - [define.md](define.md): Define, from fetch to wrap-up.
 - [deliver.md](deliver.md): Deliver, Finish, After the PR and Re-approval.
+- [followup.md](followup.md): a follow-up pass on an open pull request.
 - [handoff.md](handoff.md): the issue after Define, hashes, checkpoints, trust, resume.
 - [ticket-standard.md](ticket-standard.md): what a ticket must meet.
 - [review-contract.md](review-contract.md): the reviewer frame and loop rules.
@@ -386,7 +387,9 @@ Every other file in the skill, relative to this one:
 - Scripts, run as CLIs only (Preflight): [args.js](scripts/args.js), [checkpoints.js](scripts/checkpoints.js),
   [counted.js](scripts/counted.js), [ghpin.js](scripts/ghpin.js), [history.js](scripts/history.js),
   [profile.js](scripts/profile.js), [regions.js](scripts/regions.js), [route.js](scripts/route.js),
-  [worktree.js](scripts/worktree.js); the libraries [golden.js](scripts/golden.js) and
+  [worktree.js](scripts/worktree.js), [followup.js](scripts/followup.js); the libraries [golden.js](scripts/golden.js) and
   [pages.js](scripts/pages.js), never called.
 - GraphQL queries: [comments.graphql](queries/comments.graphql), [edits.graphql](queries/edits.graphql),
-  [renames.graphql](queries/renames.graphql).
+  [renames.graphql](queries/renames.graphql), [pr-threads.graphql](queries/pr-threads.graphql),
+  [pr-reviews.graphql](queries/pr-reviews.graphql), [pr-comments.graphql](queries/pr-comments.graphql),
+  [pr-checks.graphql](queries/pr-checks.graphql).

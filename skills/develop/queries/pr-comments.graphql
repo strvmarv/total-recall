@@ -1,0 +1,18 @@
+query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      comments(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          databaseId
+          createdAt
+          lastEditedAt
+          isMinimized
+          author { __typename login }
+          editor { __typename login }
+          body
+        }
+      }
+    }
+  }
+}

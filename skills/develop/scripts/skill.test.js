@@ -91,6 +91,10 @@ const FILES = {
     ],
     goldens: [],
   },
+  'followup.md': {
+    headings: ['Gather'],
+    goldens: [],
+  },
   'review-contract.md': {
     headings: ['Dispatch frame', 'Loop rules', 'Task reviews', 'The final loop', 'Self-review mode', 'Agents'],
     goldens: [],
@@ -115,7 +119,7 @@ const FILES = {
 const LIBRARIES = ['golden.js', 'pages.js'];
 
 // Whole-token match: the word after a CLI script name must be exactly a subcommand of that script.
-const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile|worktree)\.js[ \t]+([A-Za-z][\w-]*)(?![\w-])/g;
+const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile|worktree|followup)\.js[ \t]+([A-Za-z][\w-]*)(?![\w-])/g;
 
 // Task 18's home table: [file, `## ` section, script, subcommands]; each subcommand's mention must
 // appear inside that section of that file.
@@ -132,6 +136,7 @@ const HOME = [
   ['deliver.md', 'Common steps', 'route', ['route', 'live', 'position', 'count-tasks', 'count-cycles', 'tasks-for']],
   ['profile.md', 'Loading', 'profile', ['parse']],
   ['profile.md', 'Verify blocks', 'profile', ['verify-files']],
+  ['followup.md', 'Gather', 'followup', ['items']],
 ];
 
 // Forbidden provenance strings are built from fragments so this file never contains them.
@@ -408,10 +413,27 @@ test('SKILL.md: the Files section links every other file in the skill', () => {
   for (const f of want) assert.ok(linked.has(f), `SKILL.md Files links ${f}`);
 });
 
+test('the pull request queries page one connection each, with its pageInfo before its nodes', () => {
+  // `gh api graphql --paginate` follows the first pageInfo of the answer.
+  for (const name of ['pr-threads', 'pr-reviews', 'pr-comments', 'pr-checks']) {
+    const text = read(`queries/${name}.graphql`).replace(/\s+/g, ' ');
+    for (const variable of ['$owner: String!', '$name: String!', '$number: Int!', '$endCursor: String']) {
+      assert.ok(text.includes(variable), `${name} declares ${variable}`);
+    }
+    assert.ok(text.includes('repository(owner: $owner, name: $name) { pullRequest(number: $number) {'), `${name} reads a pull request`);
+    assert.equal(text.split('after: $endCursor').length, 2, `${name} pages one connection`);
+    assert.equal(text.split('endCursor }').length, 2, `${name} asks for one cursor`);
+    const at = text.indexOf('after: $endCursor');
+    const pageInfo = text.indexOf('pageInfo { hasNextPage endCursor }');
+    assert.ok(pageInfo > at && pageInfo === text.indexOf('pageInfo'), `${name}: the paged pageInfo is the first one`);
+    assert.ok(pageInfo < text.indexOf('nodes', at), `${name}: pageInfo comes before nodes`);
+  }
+});
+
 test('SKILL.md: the Preflight section holds the pinned command forms and the CLI rules', () => {
   const pre = section(read('SKILL.md'), 'Preflight');
   assert.ok(pre.includes('golden:pinned-commands'), 'Preflight carries the pinned-commands golden');
-  for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js', 'worktree.js']) {
+  for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js', 'worktree.js', 'followup.js']) {
     assert.ok(pre.includes(name), `Preflight names ${name}`);
   }
   assert.ok(pre.includes('golden.js') && pre.includes('pages.js'), 'Preflight names the two libraries');
