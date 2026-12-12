@@ -51,8 +51,14 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
     return run(e.argv)
   })
   let isStoreBroken = false
-  on('store.get', (_: any, e: any) => (isStoreBroken ? { deny: 'private detail' } : { value: store.get(e.key) }))
+  const storeCalls: string[] = []
+  on('store.get', (_: any, e: any) => {
+    storeCalls.push(`get ${e.key}`)
+
+    return isStoreBroken ? { deny: 'private detail' } : { value: store.get(e.key) }
+  })
   on('store.set', (_: any, e: any) => {
+    storeCalls.push(`set ${e.key}`)
     store.set(e.key, e.value)
 
     return { value: undefined }
@@ -84,7 +90,23 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
     isStoreBroken = true
   }
 
-  return { clock, store, breakStore, runs, engineRuns, logs, commands }
+  return { clock, store, storeCalls, breakStore, runs, engineRuns, logs, commands }
+}
+
+// `$.state` held by the test, so that it can be emptied as /clear and /resume empty it.
+function emptiableState(on: any) {
+  const held = new Map<string, { value: unknown; version: number }>()
+  const at = (key: string) => held.get(key) ?? { value: undefined, version: 0 }
+  on('state.get', (_: any, e: any) => ({ value: at(e.key) }))
+  on('state.set', (_: any, e: any) => {
+    const { version } = at(e.key)
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
+    held.set(e.key, { value: e.value, version: version + 1 })
+
+    return { value: { isSet: true, version: version + 1 } }
+  })
+
+  return () => held.clear()
 }
 
 const start = ($: any, isInteractive = true) =>
@@ -333,8 +355,57 @@ test('an engine that never answers holds up no prompt', async ($, on) => {
   expect(await bar($)).toBe('● total-recall · searches 1 · stored 0')
 })
 
-// Here the prompt, then the finished turn, is what starts the run that does not answer.
-test('a prompt or a finished turn that starts a status run does not wait for it', async ($, on) => {
+// Claude Code empties `$.state` once `session.end` has run, and raises no `session.start`. The
+// status asked for there may arrive on either side of that.
+for (const isAnswerFirst of [false, true]) {
+  const when = isAnswerFirst ? 'before' : 'after'
+
+  test(`after a clear or a resume the pins come back, the answer arriving ${when} the state is emptied`, async ($, on) => {
+    const empty = emptiableState(on)
+    let count = 3
+    let release = () => {}
+    const { clock, engineRuns } = world(on, {
+      run: argv => {
+        if (argv[0] === 'node') return answers(argv)
+        const answer = ran(`{"storage":"sqlite","pins":{"count":${count++},"tokens":157}}`)
+
+        return new Promise(resolve => {
+          release = () => resolve(answer)
+        })
+      },
+    })
+    await start($)
+    await clock.settle()
+    release()
+    await clock.settle()
+    expect(await bar($)).toBe(FRESH)
+
+    // Well inside the minute after a success: the end of the session asks all the same.
+    for (const [reason, pins] of [['clear', 4], ['resume', 5]] as const) {
+      await clock.advance(1_000)
+      await end($, reason)
+      await clock.settle()
+      expect(engineRuns()).toHaveLength(pins - 2)
+      if (!isAnswerFirst) empty()
+      release()
+      await clock.settle()
+      if (isAnswerFirst) empty()
+      expect(await bar($)).toBe(`● total-recall · ${pins} pins ~157 tok · searches 0 · stored 0`)
+
+      // That answer counts as the last one: the next prompt does not ask again.
+      await prompt($)
+      await clock.settle()
+      expect(engineRuns()).toHaveLength(pins - 2)
+    }
+
+    await end($, 'other')
+    await clock.settle()
+    expect(engineRuns()).toHaveLength(3)
+  })
+}
+
+// Here the prompt, the finished turn or the session's end starts the run that does not answer.
+test('a prompt, a finished turn or a session end that starts a status run does not wait for it', async ($, on) => {
   let isHeld = false
   let release = () => {}
   const { clock, engineRuns } = world(on, {
@@ -350,7 +421,13 @@ test('a prompt or a finished turn that starts a status run does not wait for it'
   await clock.settle()
   isHeld = true
 
-  for (const [send, text] of [[prompt, 'hi'], [complete, 'done']] as const) {
+  const sends = [
+    [prompt, { text: 'hi' }],
+    [complete, { text: 'done' }],
+    [($: any) => end($, 'clear'), { sessionId: 's' }],
+    [($: any) => end($, 'resume'), { sessionId: 's' }],
+  ] as const
+  for (const [send, expected] of sends) {
     await clock.advance(60_000)
     let isThrough = false
     const sent = send($).then((result: any) => {
@@ -361,22 +438,32 @@ test('a prompt or a finished turn that starts a status run does not wait for it'
     await clock.settle()
     expect(isThrough).toBe(true)
     release()
-    expect(await sent).toMatchObject({ text })
+    expect(await sent).toMatchObject(expected)
     await clock.settle()
   }
 
-  expect(engineRuns()).toHaveLength(3)
+  expect(engineRuns()).toHaveLength(5)
 })
 
 test('a non-interactive session runs no process and draws nothing', async ($, on) => {
-  const { clock, runs } = world(on)
+  const { clock, runs, store, storeCalls } = world(on)
   await start($, false)
   await prompt($)
   await clock.advance(120_000)
   await complete($)
+  await end($, 'clear')
   await clock.settle()
 
+  // The typed command too: nothing is read, stored or said.
+  for (const args of ['status', 'off', 'line', 'sidebar', 'nonsense']) {
+    const answer = await command($, args)
+    expect(answer.isTextDisplayOnly).toBe(true)
+    expect(answer.text).toBeUndefined()
+  }
+
   expect(runs).toHaveLength(0)
+  expect(storeCalls).toEqual([])
+  expect(store.size).toBe(0)
   const ui = await $.ui.mount(BAND)
   expect(await ui.findAll({ type: 'Text' })).toEqual([])
   expect(await ui.findAll({ type: 'Button' })).toEqual([])
@@ -521,7 +608,9 @@ test('a count or a choice that cannot be written blocks nothing', async ($, on) 
   expect(await call($, `${PLUGIN_TOOL}memory_search`)).toMatchObject({ result: 'ran q' })
   expect(await end($, 'clear')).toMatchObject({ sessionId: 's' })
   const answer = await command($, 'off')
+  await clock.settle()
 
   expect(answer.isTextDisplayOnly).toBe(true)
-  expect(logs.map(one => one.text)).toEqual(Array(3).fill('total-recall panel: HooksError'))
+  // The count, the reset, the status the end asked for, and the choice.
+  expect(logs.map(one => one.text)).toEqual(Array(4).fill('total-recall panel: HooksError'))
 })

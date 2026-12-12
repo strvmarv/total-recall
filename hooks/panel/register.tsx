@@ -25,9 +25,12 @@ const SHOWN = {
   off: 'The line bar is off.',
 }
 
-// Both are lost on a reload, which raises `session.start` again.
+// All are lost on a reload, which raises `session.start` again.
 let isInteractive = false
 let isRefreshing = false
+// The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
+// run, which may be before or after the answer asked for there arrives.
+let latest: PanelEngine | null = null
 
 function logError($: EngineInterface, error: unknown) {
   $.ui.log(`total-recall panel: ${(error as Error)?.name ?? 'Error'}`, { to: 'debug' })
@@ -68,20 +71,25 @@ async function askEngine($: EngineInterface): Promise<Omit<PanelEngine, 'at'>> {
   }
 }
 
-// Callers do not await it, so it never rejects.
-async function refresh($: EngineInterface) {
+// The state copy redraws the bar; `latest` stands in once it is emptied.
+async function lastAnswer($: EngineInterface) {
+  return (await read($, engine)) ?? latest
+}
+
+// Callers do not await it, so it never rejects. `isForced` asks however recent the last answer is.
+async function refresh($: EngineInterface, isForced = false) {
   // Taken before the first await: two prompts at once start one process.
   if (!isInteractive || isRefreshing) return
   isRefreshing = true
 
   try {
-    const last = await read($, engine)
+    const last = await lastAnswer($)
     const attempt = last && { at: last.at, isOk: last.state === 'ready' }
-    if (!isDue(attempt, await $.clock.now())) return
+    if (!isForced && !isDue(attempt, await $.clock.now())) return
 
-    const answer = await askEngine($)
-    const at = await $.clock.now()
-    await update($, engine, () => ({ ...answer, at }))
+    const answer = { ...(await askEngine($)), at: await $.clock.now() }
+    latest = answer
+    await update($, engine, () => answer)
   } catch (error) {
     logError($, error)
   } finally {
@@ -157,7 +165,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Neither is followed by a `session.start`.
+  // Neither is followed by a `session.start`, so the status is asked for here.
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
       try {
@@ -165,6 +173,8 @@ export const register: Register = on => {
       } catch (error) {
         logError($, error)
       }
+
+      void refresh($, true)
     }
 
     return next(e)
@@ -187,6 +197,9 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'total-recall-panel' }, async ($, e) => {
+    // With nobody at the prompt nothing is read, stored or said, typed command or not.
+    if (!isInteractive) return { isTextDisplayOnly: true }
+
     let text
 
     try {
@@ -206,7 +219,7 @@ export const register: Register = on => {
     try {
       if (!isBarShown(await chosen($))) return beneath
 
-      const known = await read($, engine)
+      const known = await lastAnswer($)
       const line = barText({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
