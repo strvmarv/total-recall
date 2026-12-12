@@ -23,6 +23,17 @@ public sealed class UsageWatermarkStoreTests
     }
 
     [Fact]
+    public void GetLastIndexedTsOrNull_TellsNoRowFromZero()
+    {
+        using var conn = OpenMigrated();
+        var store = new UsageWatermarkStore(conn);
+
+        Assert.Null(store.GetLastIndexedTsOrNull("claude-code"));
+        store.SetLastIndexedTs("claude-code", 0);
+        Assert.Equal(0L, store.GetLastIndexedTsOrNull("claude-code"));
+    }
+
+    [Fact]
     public void SetLastIndexedTs_ThenGet_RoundTrips()
     {
         using var conn = OpenMigrated();

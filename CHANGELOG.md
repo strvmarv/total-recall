@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- **Claude Code token usage is now counted once per message, subagents included (#197).** Usage was counted once per transcript line, several per message, so the figures were too high, subagent transcripts were left out, and the daily rollup could lose part of a day. The first session start after the update corrects the stored usage where the transcript still exists; totals already rolled up and data already sent to Cortex stay as they are.
+
 ## 4.9.0 - 2026-12-12
 
 The transcript archive, marked internal in the entries below while it was being built, is announced with this release. It stays off until you turn it on. Git sync stays experimental.

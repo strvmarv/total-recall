@@ -24,6 +24,47 @@ public sealed class UsageDailyRollupTests
             CacheRead: null, OutputTokens: output, ServiceTier: null,
             ServerToolUseJson: null, HostRequestId: null);
 
+    private const long HourMs = 3_600_000;
+    private const long DayMs = 86_400_000;
+
+    // A UTC midnight, in milliseconds. The rollup takes its cutoff as an
+    // argument, so a fixed date keeps these tests independent of the clock.
+    private static readonly long D =
+        new DateTimeOffset(2026, 1, 15, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+    /// <summary>Insert an existing total for day <see cref="D"/>.</summary>
+    private static void SeedDaily(
+        Microsoft.Data.Sqlite.SqliteConnection conn, string? model, string? project,
+        int sessions, int turns, int? input, int? output,
+        int? cacheCreation = null, int? cacheRead = null)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+INSERT INTO usage_daily
+  (day_utc, host, model, project, session_count, turn_count,
+   input_tokens, cache_creation_tokens, cache_read_tokens, output_tokens)
+VALUES
+  ($day, 'claude-code', $model, $project, $sessions, $turns, $input, $cacheCreation, $cacheRead, $output)";
+        cmd.Parameters.AddWithValue("$day", D / 1000);
+        cmd.Parameters.AddWithValue("$model", (object?)model ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$project", (object?)project ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$sessions", sessions);
+        cmd.Parameters.AddWithValue("$turns", turns);
+        cmd.Parameters.AddWithValue("$input", (object?)input ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$output", (object?)output ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$cacheCreation", (object?)cacheCreation ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$cacheRead", (object?)cacheRead ?? DBNull.Value);
+        cmd.ExecuteNonQuery();
+    }
+
+    private static object? Scalar(Microsoft.Data.Sqlite.SqliteConnection conn, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        var value = cmd.ExecuteScalar();
+        return value is DBNull ? null : value;
+    }
+
     [Fact]
     public void Rollup_EventsOlderThanCutoff_AggregatedAndDeleted()
     {
@@ -182,5 +223,97 @@ ORDER BY model";
             Assert.Equal(5L, rd2.GetInt64(2));
             Assert.Equal(1L, rd2.GetInt64(3));
         }
+    }
+
+    [Fact]
+    public void Rollup_CutoffMidDay_LeavesThatDayUnrolled()
+    {
+        using var conn = OpenMigrated();
+        var log = new UsageEventLog(conn);
+        var rollup = new UsageDailyRollup(conn);
+        log.InsertOrIgnore(E("claude-code", "a1", D - HourMs, input: 1, output: 1));
+        log.InsertOrIgnore(E("claude-code", "a2", D + HourMs, input: 2, output: 2));
+        log.InsertOrIgnore(E("claude-code", "a3", D + 23 * HourMs, input: 3, output: 3));
+
+        var result = rollup.RollupOlderThan(D + 12 * HourMs);
+
+        Assert.Equal(1, result.EventsAggregated);
+        Assert.Equal(2L, Scalar(conn, "SELECT COUNT(*) FROM usage_events"));
+        Assert.Equal(5L, Scalar(conn, "SELECT SUM(input_tokens) FROM usage_events"));
+    }
+
+    [Fact]
+    public void Rollup_SecondPass_AddsToExistingDayTotal()
+    {
+        using var conn = OpenMigrated();
+        var log = new UsageEventLog(conn);
+        var rollup = new UsageDailyRollup(conn);
+        SeedDaily(conn, "opus", "/p", sessions: 1, turns: 2, input: 100, output: 10,
+            cacheCreation: 200, cacheRead: 300);
+        log.InsertOrIgnore(
+            E("claude-code", "a1", D + HourMs, input: 5, output: 1)
+                with { CacheCreation5m = 4, CacheCreation1h = 3, CacheRead = 9 });
+
+        var result = rollup.RollupOlderThan(D + DayMs);
+
+        Assert.Equal(1, result.DailyRowsWritten);
+        Assert.Equal(1L, Scalar(conn, "SELECT COUNT(*) FROM usage_daily"));
+        Assert.Equal(2L, Scalar(conn, "SELECT session_count FROM usage_daily"));
+        Assert.Equal(3L, Scalar(conn, "SELECT turn_count FROM usage_daily"));
+        Assert.Equal(105L, Scalar(conn, "SELECT input_tokens FROM usage_daily"));
+        Assert.Equal(207L, Scalar(conn, "SELECT cache_creation_tokens FROM usage_daily"));
+        Assert.Equal(309L, Scalar(conn, "SELECT cache_read_tokens FROM usage_daily"));
+        Assert.Equal(11L, Scalar(conn, "SELECT output_tokens FROM usage_daily"));
+    }
+
+    [Fact]
+    public void Rollup_DuplicateRowsWithNullKey_AddsOnce()
+    {
+        // NULLs are distinct in the primary key, so an existing database can
+        // hold two totals for one key with no model or project.
+        using var conn = OpenMigrated();
+        var log = new UsageEventLog(conn);
+        var rollup = new UsageDailyRollup(conn);
+        SeedDaily(conn, null, null, sessions: 1, turns: 1, input: 10, output: 1);
+        SeedDaily(conn, null, null, sessions: 1, turns: 1, input: 10, output: 1);
+        log.InsertOrIgnore(
+            E("claude-code", "a1", D + HourMs, input: 5, output: 1, model: null)
+                with { ProjectPath = null });
+
+        rollup.RollupOlderThan(D + DayMs);
+
+        Assert.Equal(25L, Scalar(conn, "SELECT SUM(input_tokens) FROM usage_daily"));
+    }
+
+    [Fact]
+    public void Rollup_NullPlusNull_StaysNull()
+    {
+        using var conn = OpenMigrated();
+        var log = new UsageEventLog(conn);
+        var rollup = new UsageDailyRollup(conn);
+        SeedDaily(conn, "opus", "/p", sessions: 1, turns: 1, input: 10, output: 1, cacheRead: null);
+        log.InsertOrIgnore(E("claude-code", "a1", D + HourMs, input: 5, output: 1));
+
+        rollup.RollupOlderThan(D + DayMs);
+
+        Assert.Equal(1L, Scalar(conn, "SELECT COUNT(*) FROM usage_daily"));
+        Assert.Null(Scalar(conn, "SELECT cache_read_tokens FROM usage_daily"));
+    }
+
+    [Fact]
+    public void Rollup_NullPlusValue_KeepsTheValue()
+    {
+        using var conn = OpenMigrated();
+        var log = new UsageEventLog(conn);
+        var rollup = new UsageDailyRollup(conn);
+        SeedDaily(conn, "opus", "/p", sessions: 1, turns: 1, input: null, output: 1);
+        SeedDaily(conn, "sonnet", "/p", sessions: 1, turns: 1, input: 5, output: 1);
+        log.InsertOrIgnore(E("claude-code", "a1", D + HourMs, input: 5, output: 1, model: "opus"));
+        log.InsertOrIgnore(E("claude-code", "a2", D + HourMs, input: null, output: 1, model: "sonnet"));
+
+        rollup.RollupOlderThan(D + DayMs);
+
+        Assert.Equal(5L, Scalar(conn, "SELECT input_tokens FROM usage_daily WHERE model = 'opus'"));
+        Assert.Equal(5L, Scalar(conn, "SELECT input_tokens FROM usage_daily WHERE model = 'sonnet'"));
     }
 }

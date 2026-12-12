@@ -82,6 +82,7 @@ npm wrapper layer (zero-dep Node):
 | Project-scoped pin injection | `src/TotalRecall.Infrastructure/Memory/ProjectResolver.cs`, `ProjectKey.cs`, `PinnedScope.cs` |
 | Handler interface | `src/TotalRecall.Server/IToolHandler.cs` |
 | Wire-format DTOs | `src/TotalRecall.Server/JsonContext.cs` |
+| Token usage import, one-time repair of stored rows, daily rollup | `src/TotalRecall.Infrastructure/Usage/ClaudeCodeUsageImporter.cs` (one record per message), `Usage/UsageIndexer.cs` (the `__repair__:<host>` watermark row; the rollup waits for the first pass, and a run in which any host's scan failed rolls nothing up), `Telemetry/UsageEventLog.cs` (`ApplyMessages`), `Telemetry/UsageDailyRollup.cs` |
 | Schema migration | `src/TotalRecall.Infrastructure/Storage/Schema.cs` → migrations array |
 | Storage interfaces | `src/TotalRecall.Infrastructure/Storage/` (`IStore`, `IVectorSearch`, etc.) |
 | Embedding (ONNX) | `src/TotalRecall.Infrastructure/Embedding/` |
