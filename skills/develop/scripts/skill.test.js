@@ -91,7 +91,7 @@ const FILES = {
     goldens: [],
   },
   'review-contract.md': {
-    headings: ['Dispatch frame', 'Loop rules', 'The final loop', 'Self-review mode', 'Agents'],
+    headings: ['Dispatch frame', 'Loop rules', 'Task reviews', 'The final loop', 'Self-review mode', 'Agents'],
     goldens: [],
   },
   'blockers.md': {
@@ -742,5 +742,17 @@ test('the pause carries its rulings', () => {
   const pause = section(read('blockers.md'), 'Pause').replace(/\s+/g, ' ');
   for (const term of ['blocker=pause', 'PAUSED:', 'unprompted', 'concurrency', 'taken', 'Re-approval', 'Resume with /develop <n>']) {
     assert.ok(pause.includes(term), `Pause mentions ${term}`);
+  }
+});
+
+test('review rules carry their rulings', () => {
+  const text = read('review-contract.md');
+  const tasks = section(text, 'Task reviews').replace(/\s+/g, ' ');
+  for (const term of ['cannot verify:', 'NO-GO', 'Critical', 'Important', 'Minor']) {
+    assert.ok(tasks.includes(term), `Task reviews mentions ${term}`);
+  }
+  const final = section(text, 'The final loop').replace(/\s+/g, ' ');
+  for (const term of ['not itself confirmed closed', 'every way out', 'another actor', 'excuses no finding']) {
+    assert.ok(final.includes(term), `The final loop mentions ${term}`);
   }
 });

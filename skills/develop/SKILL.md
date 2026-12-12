@@ -297,7 +297,7 @@ Where a superpowers skill's own instruction differs from the right column, the r
 | O3 | a small change is approved in chat and then built | Define ends at approval, the approach loop, sign-off and the handoff; Deliver builds |
 | O4 | a quick clear task is just done; opting out of the questions ends the skill and builds | Define never builds anything it keeps; a quick task is a small change; opting out stops the questions, not the gate |
 | O5 | writing-plans: the person reviews the plan and chooses the execution method | the plan loop replaces that review; the track fixes the method |
-| O6 | subagent-driven-development reviews tasks with its own reviewer and verdict | the task reviewer is `adversarial-reviewer` in the review-contract frame; its grades map to blocker, major, minor |
+| O6 | subagent-driven-development reviews tasks with its own reviewer and verdict | the task reviewer is `adversarial-reviewer` in the review-contract frame; its reply and grades follow [Task reviews](review-contract.md#task-reviews) |
 | O7 | subagent-driven-development: one final review, one fix, then the workspace is deleted | the final loop; deferred findings are copied to the `final-approved` checkpoint first |
 | O8 | subagent-driven-development has its own stop conditions | `blockers.md` is the single stop list |
 | O9 | finishing-a-development-branch asks for the base and the finishing option | `<base>` comes from the `defined` comment; "push and open a PR" is chosen; never merge, never delete the branch |

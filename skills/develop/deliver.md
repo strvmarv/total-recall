@@ -242,7 +242,8 @@ floor, not the exact position ([Resume and routing](handoff.md#resume-and-routin
 3. Build the visible todo list in one pass: one todo per plan task, then the closing stages
    ([Progress](SKILL.md#progress)).
 4. Invoke `superpowers:subagent-driven-development`. The task reviewer is `adversarial-reviewer` inside
-   the `review-contract.md` frame, for every task. `blockers.md` is the only stop list (O6, O8). The
+   the `review-contract.md` frame, for every task; its reply and grades follow
+   [Task reviews](review-contract.md#task-reviews). `blockers.md` is the only stop list (O6, O8). The
    spec guard runs before every push of the branch; a task is pushed when it ends.
 5. About every 5 tasks: spec guard, push, post a `tasks` checkpoint (`tasksDone`, `deferred`, a
    refreshed `planSha`, whose first `tasksDone` headings are unchanged; a plan edit is pushed before the

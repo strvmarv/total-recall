@@ -28,13 +28,29 @@ Build every reviewer prompt from these five parts, in this order:
 - Who edits: you edit documents. On the plan track code fixes go to an implementer; on the small track you fix inline.
 - Put the round counts in the next checkpoint (`rounds.plan`, `rounds.final`) so the caps survive a resume ([Checkpoints](handoff.md#checkpoints)).
 
+## Task reviews
+
+The per-task reviews of subagent-driven-development, re-reviews included (override O6). The prompt replaces that skill's output format with the required ending of the [Dispatch frame](#dispatch-frame), so the reply has one format, and says how that skill's categories go into it:
+
+- spec ❌ is a `blocker` or `major`;
+- `Critical` is `blocker`, `Important` is `major`, `Minor` is `minor`;
+- a ⚠️ "cannot verify" item is a `minor` finding whose issue starts `cannot verify:`;
+- any `blocker` or `major` is `NO-GO`;
+- in a re-review, a finding not addressed is listed again, and an out-of-scope observation is `minor`.
+
+Toward superpowers' fix loop, `GO` means spec ✅ and quality approved. Before marking a task complete, even on `GO`, check each `cannot verify:` item yourself; a confirmed gap counts as `major`.
+
 ## The final loop
 
-The final loop reviews `git diff origin/<base>...HEAD`.
+The final loop reviews `git diff origin/<base>...HEAD`. The **Scope** part of each of its prompts, and of a self-review of it, also says:
+
+- For each procedure, routing table, state machine or checklist the change adds or edits, in code or prose, find every way out of its states. For each, check that every step that must happen on all paths (completion, report, cleanup, reset) is reached, and what changes if another actor writes between two steps.
+- A limit the approved spec or approach states is not a finding. One stated only by something else the change adds or edits (a doc, a comment, a test) excuses no finding.
 
 - Under 600 changed lines: `adversarial-reviewer` alone. Do not count the run's own unchanged spec and plan, lockfiles or generated files.
 - 600 changed lines or more: a paired review. `adversarial-reviewer` and `counterexample-reviewer` each review the whole diff, in the same round, and neither runs a build.
 - Failure handling: if `counterexample-reviewer` is absent, or fails twice in a round (its reply, then the one re-request, has no parsable verdict), `adversarial-reviewer` continues alone and you record one *Deferred* entry that says so.
+- A `counterexample-reviewer` dropped after it has reported: the next `adversarial-reviewer` prompt lists every blocker or major finding of its that it has not itself confirmed closed (given the triage, its later reply did not repeat it), those marked fixed included. Sign-off needs a `GO` from a reply that confirms each one as fixed or validly rebutted.
 - Copy the deferred findings to the `final-approved` checkpoint before the run ends. The 6-round cap and the triage rules above apply unchanged.
 
 ## Self-review mode
