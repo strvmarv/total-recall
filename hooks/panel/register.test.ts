@@ -76,9 +76,12 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
 
     return { value: undefined }
   })
+  // `/cd` and a worktree move take the root and the directory along; a shell `cd` only the latter.
+  let root = '/work'
   let cwd = '/work'
-  let isCwdBroken = false
-  on('session.cwd', () => (isCwdBroken ? { deny: 'aborted' } : { value: cwd }))
+  let isRootBroken = false
+  on('session.root', () => (isRootBroken ? { deny: 'aborted' } : { value: root }))
+  on('session.cwd', () => ({ value: cwd }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
@@ -96,15 +99,19 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
   }
 
   const moveTo = (dir: string) => {
+    root = dir
+    cwd = dir
+  }
+  const shellCd = (dir: string) => {
     cwd = dir
   }
   const projectDirs = () => engineRuns().map(one => one.argv.at(-1))
 
-  const breakCwd = (isBroken: boolean) => {
-    isCwdBroken = isBroken
+  const breakRoot = (isBroken: boolean) => {
+    isRootBroken = isBroken
   }
 
-  return { clock, store, storeCalls, breakStore, breakCwd, moveTo, projectDirs, runs, engineRuns, logs, commands }
+  return { clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, logs, commands }
 }
 
 // `$.state` held by the test, so that it can be emptied as /clear and /resume empty it.
@@ -248,6 +255,30 @@ test('a status for another directory is not drawn, and the next prompt asks for 
   expect(projectDirs()).toHaveLength(2)
 })
 
+test('a shell cd neither hides the pins nor asks again', async ($, on) => {
+  const { clock, shellCd, projectDirs, runs } = world(on)
+  await start($)
+  await clock.settle()
+
+  shellCd('/work/sub')
+  expect(await bar($)).toBe(FRESH)
+
+  await clock.advance(1_000)
+  await prompt($)
+  await complete($)
+  await clock.settle()
+  expect(projectDirs()).toEqual(['/work'])
+
+  // What is asked is about the project's root, not where the shell stands.
+  await clock.advance(60_000)
+  await prompt($)
+  await clock.settle()
+  expect(projectDirs()).toEqual(['/work', '/work'])
+
+  await command($, 'status')
+  expect(runs.at(-1)?.argv.at(-1)).toBe('/work')
+})
+
 test('a run in flight for the old directory does not leave the new one fresh', async ($, on) => {
   let release = () => {}
   let count = 3
@@ -323,14 +354,14 @@ for (const [how, cut] of [['rejected', () => ({ deny: 'aborted' })], ['killed', 
 
 // The cut can fall on any call of the run, not only on the two processes.
 test('a run cut short before it reached the engine is asked again at the next prompt', async ($, on) => {
-  const { clock, breakCwd, engineRuns } = world(on)
+  const { clock, breakRoot, engineRuns } = world(on)
   await start($)
   await clock.settle()
 
-  breakCwd(true)
+  breakRoot(true)
   await end($, 'clear')
   await clock.settle()
-  breakCwd(false)
+  breakRoot(false)
   expect(engineRuns()).toHaveLength(1)
 
   await clock.advance(1_000)

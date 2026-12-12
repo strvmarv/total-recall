@@ -94,8 +94,9 @@ async function refresh($: EngineInterface, isEnding = false) {
   isRefreshing = true
 
   try {
-    // Read before the run: an answer that lands after a move is not about the new directory.
-    const dir = await $.session.cwd()
+    // The project's root, which a shell `cd` does not move. Read before the run: an answer that lands
+    // after a move is not about the new directory.
+    const dir = await $.session.root()
     if (!isEnding && !isOwed) {
       const last = await lastAnswer($, dir)
       const attempt = last && { at: last.at, isOk: last.state === 'ready' }
@@ -147,7 +148,7 @@ async function answerCommand($: EngineInterface, args: string) {
   }
 
   try {
-    const answer = await runStatus($, await $.session.cwd(), [])
+    const answer = await runStatus($, await $.session.root(), [])
     if (answer.state === 'missing') return 'engine not installed yet'
 
     return answer.stdout.trim() || 'status unavailable'
@@ -246,7 +247,7 @@ export const register: Register = on => {
     try {
       if (!isBarShown(await chosen($))) return beneath
 
-      const known = await lastAnswer($, await $.session.cwd())
+      const known = await lastAnswer($, await $.session.root())
       const line = barText({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
