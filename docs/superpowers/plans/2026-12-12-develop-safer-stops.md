@@ -68,7 +68,7 @@ Case format (`claude plugin eval init --bare`): `prompt.md` with frontmatter `ma
 - [ ] **Step 2:** In `golden.test.js`, add `readFixture reads a fixture file` and `readFixture refuses a bad name` (`assert.throws(() => readFixture('../x'))`). Run: both fail.
 - [ ] **Step 3:** Add `readFixture`. Write each fixture as the block's exact text plus a final newline, by script. Check before deleting anything: for all 27, `deepStrictEqual(readGolden(md, name), readFixture(name))`.
 - [ ] **Step 4:** Point the tests at `readFixture`. `skill.test.js`: `handoff.md` goldens become `['fetch-commands']`, `profile.md` none; add `test('every fixture file is read by a test')`.
-- [ ] **Step 5:** Delete the blocks. Read each removed block against the prose of its section; a rule a run needs that only the data stated is written into the prose. Replace the intro of `handoff.md` and the sentence "a case a golden pins is not repeated here". Report each rule added.
+- [ ] **Step 5:** Delete the blocks. Read each removed block against the prose of its section; a rule a run needs that only the data stated is written into the prose. Replace the intro of `handoff.md` and fix every other `grep -in golden` hit and "the cases below" in `handoff.md` and `profile.md` that no longer points at anything (those for `fetch-commands` stay). Report each rule added.
 - [ ] **Step 6:** Run the tests. Expected: all pass, the Step 1 count plus the three new tests. Commit.
 
 ### Task 3: Worktree state script
@@ -81,13 +81,13 @@ Case format (`claude plugin eval init --bare`): `prompt.md` with frontmatter `ma
 - Produces: `node worktree.js state <jsonFile>` with `{dir}` →
   `{ok, operation, branch, rebaseBranch, unmerged, tracked, toStage, untracked}`.
   `operation` is `null`, `merge`, `rebase`, `am`, `cherry-pick` or `revert`; `branch` is the checked-out branch or `null`; `rebaseBranch` is the branch an unfinished rebase belongs to, without `refs/heads/`. `tracked` is every changed tracked path, `toStage` those whose working tree differs from the index, `untracked` every untracked file. All are repository-relative strings; unmerged paths appear only in `unmerged`.
-- Produces: `node worktree.js find <jsonFile>` with `{main, branch}` → `{ok, dir, via, isMain}`; `via` is `branch`, `rebase` or `null` (then `dir` is `null`).
+- Produces: `node worktree.js find <jsonFile>` with `{main, branch}` → `{ok, dir, via, isMain, stale}`; `via` is `branch`, `rebase` or `null` (then `dir` is `null`); `stale` is the path of a registration of the branch whose directory is gone, else `null`.
 - `export const SUBCOMMANDS = ['state', 'find']`. Git is spawned with no shell, `--no-optional-locks`, and `status --porcelain=v2 -z --untracked-files=all`.
 
-- [ ] **Step 1:** Write tests on real temporary repositories (`-c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.autocrlf=false`): clean tree; unstaged change, staged deletion, staged rename and `a b/é.txt` untracked; conflicted merge; merge resolved but not committed (`operation: 'merge'`, `unmerged: []`); rebase stopped by conflict and by `edit` (`rebaseBranch`); multi-commit cherry-pick stopped between commits; revert; conflicted squash merge; `find` by branch, by rebase, main checkout, none, and with a deleted worktree directory; a directory that is not a repository → `ok:false`.
+- [ ] **Step 1:** Write tests on real temporary repositories (`-c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.autocrlf=false`): clean tree; unstaged change, staged deletion, staged rename and `a b/é.txt` untracked; conflicted merge; merge resolved but not committed (`operation: 'merge'`, `unmerged: []`); rebase stopped by conflict and by `edit` (`rebaseBranch`); multi-commit cherry-pick stopped between commits; revert; conflicted squash merge; `find` by branch, by rebase, main checkout, none, and with a deleted worktree directory (`stale`); a `rebase -r` stopped on a merge reports `rebase`; a directory that is not a repository → `ok:false`.
 - [ ] **Step 2:** Run them. Expected: FAIL, no module.
-- [ ] **Step 3:** Implement. Operation from the per-worktree git dir (`rev-parse --absolute-git-dir`): `MERGE_HEAD`, `rebase-merge/` or `rebase-apply/` (`applying` present means `am`; `head-name` gives the branch), `CHERRY_PICK_HEAD`, `REVERT_HEAD`, else the first word of `sequencer/todo`.
-- [ ] **Step 4:** Link it in `SKILL.md`, add it to both lists. Run the directory's tests. Expected: only the prose-coverage tests for `worktree.js` fail if Preflight names it without the subcommands; name `worktree.js state` and `worktree.js find` in the Worktrees section and they pass. Commit.
+- [ ] **Step 3:** Implement. Operation from the per-worktree git dir (`rev-parse --absolute-git-dir`), tested in this order: `rebase-merge/` or `rebase-apply/` (`applying` present means `am`; `head-name` gives the branch), `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, else the first word of `sequencer/todo` (`pick` means `cherry-pick`).
+- [ ] **Step 4:** Link it in `SKILL.md`, name it in Preflight, and name `worktree.js state` and `worktree.js find` in the Worktrees section. In `skill.test.js` add `worktree` to `CLI_RE` (the coverage tests cannot see the script without it), to the Preflight list, and `['SKILL.md', 'Worktrees', 'worktree', ['state', 'find']]` to `HOME`. Run the directory's tests. Expected: PASS. Commit.
 
 ### Task 4: Saving work and taking a worktree over
 
@@ -98,7 +98,7 @@ Case format (`claude plugin eval init --bare`): `prompt.md` with frontmatter `ma
 - Consumes: `worktree.js state`, `worktree.js find` (Task 3).
 - Produces: `blockers.md#saving-work`, the one statement of the save rule; "taken over" as a defined term in `SKILL.md` Worktrees. Task 5 links both.
 
-Content is the spec's "Saving work (Deliver)" section. Stage with `git --literal-pathspecs -C <worktree> add -- <toStage and the created untracked paths>`. `find` replaces the `git worktree list` lookup of the Worktrees rules; the main-checkout stop uses `isMain`.
+Content is the spec's "Saving work (Deliver)" section. File names never go on a shell line: stage with `ghpin.js run`, `tool: "git"`, `args` `["--literal-pathspecs","-C",<worktree>,"add","--",…toStage and the created untracked paths]`. `find` replaces the `git worktree list` lookup of the Worktrees rules; the main-checkout stop uses `isMain`; a `stale` registration is cleared with `git worktree remove <path>` before a worktree is created.
 
 - [ ] **Step 1:** In `skill.test.js` add `saving work carries its rulings`: `## Saving work` of `blockers.md` includes `worktree.js state`, `merge`, `abort`, `git add -A`, `resolved base merge`; `## Worktrees` of `SKILL.md` includes `worktree.js find`, `taken over`, `rebase`; add `'Saving work'` to the `blockers.md` headings. Run: FAIL.
 - [ ] **Step 2:** Write the prose. Every other place that says to commit work links the section instead of restating it.
@@ -107,7 +107,7 @@ Content is the spec's "Saving work (Deliver)" section. Stage with `git --literal
 ### Task 5: Pause
 
 **Files:**
-- Modify: `skills/develop/scripts/checkpoints.js` (`BLOCKERS`), `checkpoints.test.js`, `route.test.js`, `skills/develop/blockers.md` (new `## Pause`), `skills/develop/SKILL.md` (Progress, Memory), `skills/develop/deliver.md`, `skills/develop/handoff.md` (field table, Resume and routing), `skill.test.js`
+- Modify: `skills/develop/scripts/checkpoints.js` (`BLOCKERS`), `checkpoints.test.js`, `route.test.js`, `skills/develop/blockers.md` (new `## Pause`), `skills/develop/SKILL.md` (Progress, Memory), `skills/develop/deliver.md`, `skills/develop/handoff.md` (field table, the `blocker` values under Patterns, Resume and routing), `skill.test.js`
 
 **Interfaces:**
 - Consumes: `blockers.md#saving-work`, "taken over" (Task 4).
@@ -116,7 +116,7 @@ Content is the spec's "Saving work (Deliver)" section. Stage with `git --literal
 Content is the spec's "Pause (Deliver)" section, including its summary line `Paused (<reason>): <where it stopped>. Next: <next step>. Resume with /develop <n>.`
 
 - [ ] **Step 1:** Tests: `checkpoints.js validate accepts blocker=pause on blocked` (and still refuses `blocker=7`, `blocker=Pause`); in `route.test.js`, a `blocked blocker=pause` after a `kickoff` gives route `deliver`, `progress.phase` `kickoff`, `live` false. In `skill.test.js`: `## Pause` of `blockers.md` includes `blocker=pause`, `PAUSED:`, `unprompted`, `concurrency`, `taken`, `Re-approval`, `Resume with /develop <n>`; add the heading. Run: FAIL.
-- [ ] **Step 2:** Add `'pause'` to `BLOCKERS`; write the prose. The pause is its own entry, not a numbered blocker.
+- [ ] **Step 2:** Add `'pause'` to `BLOCKERS`; write the prose. The pause is its own entry, not a numbered blocker; amend the opening sentence of `blockers.md` ("Stop for the blockers below and for nothing else") to include it.
 - [ ] **Step 3:** Run the tests. Expected: PASS. Commit.
 
 ### Task 6: Review rules
@@ -135,9 +135,9 @@ Content is the spec's "Review rules" section: dropped second reviewer (The final
 **Files:**
 - Modify: `skills/develop/deliver.md` (both tracks before the final loop; Finish PR body), `skills/develop/profile.md` (Initialize), `skill.test.js`
 
-Content is the spec's "Web UI check" and "Initialize trial run" sections. In Initialize the trial run sits between Review and Commit and PR, and runs the commands as Finish step 2 does (link it).
+Content is the spec's "Web UI check" and "Initialize trial run" sections. In Initialize the trial run sits between Review and Commit and PR, and runs the commands as Finish step 2 does (link it). It is the one exception to Loading's "never from the feature branch": the profile run is the one just reviewed in the worktree, and the prose says so. The UI rule is a `## Web UI check` section of `deliver.md`, linked from both tracks and from Finish.
 
-- [ ] **Step 1:** `skill.test.js`: `deliver.md` includes `## ` content with `not viewed`, `temporary data directory`, `final-approved`; `## Initialize` of `profile.md` includes `verify-files`, `open the pull request anyway`. Run: FAIL.
+- [ ] **Step 1:** `skill.test.js`: add `'Web UI check'` to the `deliver.md` headings; that section includes `not viewed`, `temporary data directory`, `final-approved`; `## Initialize` of `profile.md` includes `verify-files`, `open the pull request anyway`. Run: FAIL.
 - [ ] **Step 2:** Write the prose.
 - [ ] **Step 3:** Run the tests. Expected: PASS. Commit.
 
