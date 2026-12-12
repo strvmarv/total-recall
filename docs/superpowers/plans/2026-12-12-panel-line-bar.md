@@ -85,7 +85,7 @@
 Run: `dotnet test tests/TotalRecall.Infrastructure.Tests --filter "FullyQualifiedName~Panel"`
 Expected: build error, `PanelStatusReader` does not exist.
 
-- [ ] **Step 3: Implement `StorageModeRule` and `PanelStatusReader`; make `OpenConfigured` use the rule**
+- [ ] **Step 3: Implement `PanelStatusReader`; make `OpenConfigured` call `Core.SyncSetup.effectiveMode`**
 
 - [ ] **Step 4: Run them; they pass**, and so does `dotnet test tests/TotalRecall.Server.Tests --filter "FullyQualifiedName~Composition"`.
 
@@ -189,7 +189,7 @@ test('status answers with the engine text, for the person only')        // isTex
 test('an unknown word prints the usage')
 test('a survey keeps the band to itself')
 test('the bar truncates at the end and keeps Hide')                     // Text wrap 'truncate-end'
-test('after a clear, off still holds with no state and no session.start')  // store says off
+test('off holds when the choice is unset in state, as after a clear')        // interactive session.start, then a state.get hook answers total-recall/choice as unset: store 'off' draws no bar; store 'line' draws one
 test('pressing Hide stores off and the bar goes')
 test('a failing engine run or store read logs the name and lets the call through')
 ```
