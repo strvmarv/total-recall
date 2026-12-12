@@ -21,6 +21,7 @@ import {
   parseParentLine,
   stubBody,
 } from './route.js';
+import { selectState } from './counted.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROUTE = path.join(HERE, 'route.js');
@@ -328,6 +329,21 @@ test('CLI live: an unparseable now fails', () => {
   const r = run(['live', COMMENTS, PERMISSIONS, 'soon']);
   assert.equal(r.status, 1);
   assert.equal(r.parsed.ok, false);
+});
+
+test('CLI: a pause after a kickoff ends the run and leaves the position to the kickoff', () => {
+  const dir = tmpDir();
+  const raw = put(dir, 'raw.json', rawOf([
+    checkpointComment('IC_0', 'defined', 'alice', '2026-11-10T10:00:00Z'),
+    checkpointComment('IC_1', 'kickoff', 'alice', '2026-11-10T11:00:00Z'),
+    checkpointComment('IC_2', 'blocked', 'alice', '2026-11-10T11:30:00Z', ' stage=build blocker=pause'),
+  ]));
+  const state = put(dir, 'state.json', { pinValid: true, issueState: 'open', baseIsDefault: true });
+  assert.equal(run(['route', raw, PERMISSIONS, state]).parsed.route, 'deliver');
+  assert.equal(run(['live', raw, PERMISSIONS, '2026-11-10T12:00:00Z']).parsed.live, false);
+  const selected = selectState(fs.readFileSync(raw, 'utf8'), readFixture('route-permissions'));
+  assert.equal(selected.progress.phase, 'kickoff');
+  assert.equal(selected.latest.fields.blocker, 'pause');
 });
 
 // ---- CLI: route ----

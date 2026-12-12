@@ -242,6 +242,13 @@ test('validateCheckpoint: a missing track is `missing track` before any other mi
   assert.deepEqual(validateCheckpoint({ phase: 'tasks', fields: {} }, ctx), { ok: false, error: 'missing', key: 'track' });
 });
 
+test('checkpoints.js validate accepts blocker=pause on blocked', () => {
+  const ctx = { repo: 'a/b', base: 'main', isAncestor: () => true };
+  const blocked = (blocker) => validateCheckpoint({ phase: 'blocked', fields: { branch: 'feat/x', stage: 'build', blocker } }, ctx);
+  assert.deepEqual(blocked('pause'), { ok: true });
+  for (const bad of ['7', 'Pause']) assert.deepEqual(blocked(bad), { ok: false, error: 'bad-value', key: 'blocker' }, bad);
+});
+
 // ---- carry-cases ----
 
 test('carry-cases fixture: checkCarry matches every expectation', () => {

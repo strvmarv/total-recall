@@ -1,6 +1,6 @@
 # Blockers
 
-This is the single stop list. Stop for the blockers below and for nothing else; everywhere else attempt one low-risk remediation and continue.
+This is the single stop list. Stop for the blockers below, for a [pause](#pause) and for nothing else; everywhere else attempt one low-risk remediation and continue.
 
 ## Stop for these
 
@@ -43,6 +43,18 @@ A blocker raised inside [Re-approval](handoff.md#re-approval) posts `blocked` an
 
 Later sessions read the blocker back from `counted.js select`'s `latest`, the latest counted checkpoint of any phase, `blocked` included: show its `stage` and `blocker` to the person. A `blocked` is never progress, so it does not move the position. A resume the person starts on purpose after a `blocked` with `blocker=1` gives that loop a fresh 6 rounds; say so ([Resume and routing](handoff.md#resume-and-routing)). For worktrees and the todo list see [Worktrees](SKILL.md#worktrees) and [Progress](SKILL.md#progress).
 
+## Pause
+
+A pause is a stop, not a blocker, and Deliver's only: it changes nothing in Define. It happens when the person, unprompted, asks the run to stop, or when the host has told the run of a usage or context limit that will end or block the session (a warning that compaction handles is not one). An answer to a question the skill itself asks keeps that question's rule and is never a pause.
+
+First wait for, or stop, every agent the run dispatched, so nothing writes while work is saved. A run that has not both passed the concurrency check ([Common steps](deliver.md#common-steps), step 2) and [taken the worktree over](SKILL.md#worktrees) saves and posts nothing: it only reports and stops, so it cannot hide another run that is still active. A run that has done both follows [At a blocker](#at-a-blocker), with these differences:
+
+- mark the active todo `PAUSED:`;
+- the checkpoint is `phase=blocked` with `blocker=pause`, and its summary reads `Paused (<reason>): <where it stopped>. Next: <next step>. Resume with /develop <n>.`, then lists any open blocker or major finding;
+- a resume announces no fresh 6 review rounds (only `blocker=1` does). As after a crash, a loop in progress keeps neither its round count nor its open findings: it starts again.
+
+A pause inside [Re-approval](handoff.md#re-approval) follows the blocker exception there: it saves and pushes none of Re-approval's work.
+
 ## Saving work
 
 The one rule for committing work in progress: step 1 of [At a blocker](#at-a-blocker), and the commit choice for a dirty worktree ([Worktrees](SKILL.md#worktrees)). A task's or a fix's ordinary commit is not a save. Nor is concluding a merge the run started and resolved (its own resolved base merge): the run just commits it.
@@ -52,9 +64,9 @@ Nothing is saved from a worktree the run has not [taken over](SKILL.md#worktrees
 1. **An unfinished operation or an unmerged path.** Nothing is committed while one exists. Take-over applies this rule too.
    - A merge this session started is aborted (`git merge --abort`) without asking.
    - Anything else was found, not made, by this session, a merge left by a crashed run included. A merge: ask whether to abort it or leave it. Any other operation, or unmerged paths with no operation: say what is there and leave it.
-   - Left in place (the person says so, or there is no one to ask), or `state` answers `ok:false`: no commit and no push, and the report gives the worktree's path; after `ok:false`, run no other git command in that directory. A run already at a blocker goes on with step 2 of [At a blocker](#at-a-blocker), and a checkpoint it posts omits `head`; any other run stops.
+   - Left in place (the person says so, or there is no one to ask), or `state` answers `ok:false`: no commit and no push, and the report gives the worktree's path; after `ok:false`, run no other git command in that directory. A run already at a blocker or a pause goes on with step 2 of [At a blocker](#at-a-blocker), and a checkpoint it posts omits `head`; any other run stops.
    - After an abort, run `state` again and apply these rules to what remains.
 2. **What is saved:** the modified and deleted tracked files (`toStage`) and the untracked files this session knows it created; on the commit choice also those the person names, after being shown every untracked file. Never `git add -A` or `git add .`. Every other untracked file stays where it is and is listed in the report. File names never go on a shell line: stage with `ghpin.js run`, `{tool: "git", login, args}`, in two calls, skipping a call whose list is empty (`add -u --` with no path stages every tracked change):
    - `["--literal-pathspecs","-C",<worktree>,"add","-u","--",…toStage]`
    - `["--literal-pathspecs","-C",<worktree>,"add","--",…untrackedToSave]`
-3. Commit, unless nothing is staged (`git diff --cached --quiet` exits 0). At a blocker, then run the spec guard and push. A changed-artifact stop pushes nothing. After the commit choice run neither here: the [worktree rules](SKILL.md#worktrees) compare the spec (a difference goes to Re-approval, never to the spec guard) and push the commit like any unpushed one.
+3. Commit, unless nothing is staged (`git diff --cached --quiet` exits 0). At a blocker or a pause, then run the spec guard and push. A changed-artifact stop pushes nothing. After the commit choice run neither here: the [worktree rules](SKILL.md#worktrees) compare the spec (a difference goes to Re-approval, never to the spec guard) and push the commit like any unpushed one.

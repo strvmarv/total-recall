@@ -351,14 +351,14 @@ unless it reuses a branch name ([Common steps](deliver.md#common-steps), step 5)
 When the host has a visible todo tool, the main session keeps one list in final order: the stages of the
 current half, with one todo per plan task or red-green cycle created before the first is started.
 Subagents never touch it. Create it in one pass, before any work in a multi-step stage, and keep each
-status current. At a blocker, mark the active todo `BLOCKED:`.
+status current. At a blocker, mark the active todo `BLOCKED:`; at a [pause](blockers.md#pause), `PAUSED:`.
 
 ## Memory
 
 When `total-recall`'s memory tools are available, store one snapshot (`memory_store`, type Decision,
 warm tier, not pinned) at Define wrap-up and at every `tasks`, `blocked`, `pr-open`, `spec-merged` and
-`closed` checkpoint. It records the issue, track, branch, phase, last pushed head and any open decision or
-blocker. If memory is unavailable, skip this silently. The issue's checkpoints are the durable record
+`closed` checkpoint. It records the issue, track, branch, phase, last pushed head and any open decision,
+blocker or pause. If memory is unavailable, skip this silently. The issue's checkpoints are the durable record
 either way.
 
 ## Commits and PRs

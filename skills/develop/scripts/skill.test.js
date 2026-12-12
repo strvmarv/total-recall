@@ -95,7 +95,7 @@ const FILES = {
     goldens: [],
   },
   'blockers.md': {
-    headings: ['Stop for these', 'Decide and continue', 'At a blocker', 'Saving work'],
+    headings: ['Stop for these', 'Decide and continue', 'At a blocker', 'Pause', 'Saving work'],
     goldens: [],
   },
   'profile.md': {
@@ -735,5 +735,12 @@ test('saving work carries its rulings', () => {
   const trees = section(read('SKILL.md'), 'Worktrees').replace(/\s+/g, ' ');
   for (const term of ['worktree.js find', 'taken over', 'rebase']) {
     assert.ok(trees.includes(term), `Worktrees mentions ${term}`);
+  }
+});
+
+test('the pause carries its rulings', () => {
+  const pause = section(read('blockers.md'), 'Pause').replace(/\s+/g, ' ');
+  for (const term of ['blocker=pause', 'PAUSED:', 'unprompted', 'concurrency', 'taken', 'Re-approval', 'Resume with /develop <n>']) {
+    assert.ok(pause.includes(term), `Pause mentions ${term}`);
   }
 });

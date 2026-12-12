@@ -154,7 +154,7 @@ rather than guessed. The fields are the `key=value` tokens after `phase`, split 
 hex; on the parent track `definedAt` is exactly `YYYY-MM-DDTHH:MM:SSZ` (UTC, no fraction and no offset: it goes
 into a query string), and on the plan and small tracks it is only required to be present, as before; counters (`tasksDone`, `cyclesDone`, `deferred`, `rounds.*`) are `^\d+$`, so `0` is valid; `track`
 is `plan`, `small` or `parent`; `review` is `agent` or `self`; `stage` is one of `read`, `workspace`, `plan`,
-`build`, `final`, `finish`; `blocker` is `1` to `6`; `gh` and `definedBy` pass `isLogin`
+`build`, `final`, `finish`; `blocker` is `1` to `6` or `pause`; `gh` and `definedBy` pass `isLogin`
 (`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$`, defined once in `checkpoints.js`; `jane-doe_acme` is valid); `repo` equals the context
 repository case-insensitively and `base` equals the context base, on `defined` and `reapproved`;
 `pr` is the prefix `https://github.com/<repo>/pull/` (compared case-insensitively, so a `.` in a
@@ -200,7 +200,7 @@ checked.
 | `rounds.plan`, `rounds.final` | rounds used, once that loop ran |
 | `deferred` | the count of deferred findings, from `tasks` on; the list is in the summary |
 | `pr` | the PR URL, from `pr-open` on |
-| `stage`, `blocker` | on `blocked`: where the run was and the blocker number |
+| `stage`, `blocker` | on `blocked`: where the run was and the blocker number, or `pause` |
 
 **Reachability.** `head` and `planSha` must be reachable from the branch tip on every phase except
 `closed` and, for `head`, `spec-merged` (after a merge the branch may be gone, so these only need a 40-hex `head`);
@@ -430,9 +430,10 @@ object.
 **Pin, progress and latest.** Run `counted.js select` (see Trust, which defines the three) until `complete`
 is true; only then read `pin`, `progress` and `latest`. Validate the `pin` before it steers anything. The
 position comes from `progress` and never from a guess. A `blocked` is informational, never progress: when
-`latest` is one, read its `stage` and `blocker` from `latest` and show them to the person. A resume that a
-person starts on purpose after a `blocked` with `blocker=1` grants that loop a fresh 6 rounds, and says so. The progress
-checkpoint's `head` must be an ancestor of `origin/<branch>`, which holds because history is never rewritten;
+`latest` is one, read its `stage` and `blocker` from `latest` and show them to the person. `blocker=pause` is a
+[pause](blockers.md#pause): like any `blocked` it has ended its run, so it raises no concurrency question. A resume
+that a person starts on purpose after a `blocked` with `blocker=1` grants that loop a fresh 6 rounds, and says so.
+The progress checkpoint's `head` must be an ancestor of `origin/<branch>`, which holds because history is never rewritten;
 a `closed` is exempt (the branch may be gone) and needs only 40 hex. Once a checkpoint exists, its `branch`
 governs, not the pin's. Routing and resume read counted comments only: an uncounted one is skipped.
 

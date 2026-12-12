@@ -77,7 +77,8 @@ Conventions for every step:
 - A **snapshot of memory** ([Memory](SKILL.md#memory)) follows every `tasks`, `blocked`, `pr-open`,
   `spec-merged` and `closed` checkpoint.
 - A stop follows `blockers.md`, the only stop list. A trust failure, a failed permission lookup and a
-  changed-artifact stop with no one to ask are reported in the terminal and post nothing.
+  changed-artifact stop with no one to ask are reported in the terminal and post nothing. When the person
+  asks the run to stop, or the host warns of a usage or context limit, read [Pause](blockers.md#pause) first.
 - Commits carry no AI attribution ([Commits and PRs](SKILL.md#commits-and-prs)).
 - Every implementer prompt carries the spec-is-read-only rule (plan track), the data rule, both pinned
   command forms, "do not run authenticating git commands", "no AI attribution", and the fanout limit:
