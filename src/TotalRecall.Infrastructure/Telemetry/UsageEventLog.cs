@@ -148,18 +148,11 @@ VALUES
     private List<StoredRow> FindCopies(UsageMessage message)
     {
         using var cmd = _conn.CreateCommand();
-        var ids = new StringBuilder("$key");
+        cmd.CommandText = FindCopiesSql(message.LineIds.Count);
         cmd.Parameters.AddWithValue("$host", message.Event.Host);
         cmd.Parameters.AddWithValue("$key", message.Event.HostEventId);
         for (var i = 0; i < message.LineIds.Count; i++)
-        {
-            var name = "$line" + i.ToString(CultureInfo.InvariantCulture);
-            ids.Append(',').Append(name);
-            cmd.Parameters.AddWithValue(name, message.LineIds[i]);
-        }
-        cmd.CommandText =
-            $"SELECT id, {TokenColumns} FROM usage_events " +
-            $"WHERE host = $host AND host_event_id IN ({ids}) ORDER BY ts, id";
+            cmd.Parameters.AddWithValue(LineParameter(i), message.LineIds[i]);
 
         using var reader = cmd.ExecuteReader();
         var rows = new List<StoredRow>();
@@ -171,6 +164,23 @@ VALUES
             rows.Add(new StoredRow(reader.GetInt64(0), tokens));
         }
         return rows;
+    }
+
+    private static string LineParameter(int i) =>
+        "$line" + i.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The statement behind FindCopies, for $host, $key and $line0 upwards.
+    /// The + keeps SQLite from using the (host, ts) index for the order: it
+    /// would then read all of the host's rows for every message.
+    /// </summary>
+    internal static string FindCopiesSql(int lineCount)
+    {
+        var ids = new StringBuilder("$key");
+        for (var i = 0; i < lineCount; i++)
+            ids.Append(',').Append(LineParameter(i));
+        return $"SELECT id, {TokenColumns} FROM usage_events " +
+            $"WHERE host = $host AND host_event_id IN ({ids}) ORDER BY +ts, id";
     }
 
     /// <summary>Keep the first row for the message and delete the rest.</summary>

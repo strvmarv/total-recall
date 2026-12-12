@@ -315,4 +315,31 @@ INSERT INTO usage_daily (day_utc, host, session_count, turn_count) VALUES ($d, $
         Assert.Equal(250, Rows(conn).Count);
         Assert.Equal(250, queue.PendingCount());
     }
+
+    // Every message runs this statement during session_start: a plan that
+    // walks all of a host's rows instead of looking the ids up takes minutes
+    // over a large history.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(30)]
+    [InlineData(1000)]
+    public void FindCopies_LooksTheIdsUpInTheUniqueIndex(int lineCount)
+    {
+        using var conn = OpenMigrated();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "EXPLAIN QUERY PLAN " + UsageEventLog.FindCopiesSql(lineCount);
+        cmd.Parameters.AddWithValue("$host", "claude-code");
+        cmd.Parameters.AddWithValue("$key", "m1");
+        for (var i = 0; i < lineCount; i++)
+            cmd.Parameters.AddWithValue($"$line{i}", $"u{i}");
+
+        var plan = new List<string>();
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read()) plan.Add(reader.GetString(3));
+        }
+
+        Assert.Contains(plan, step => step.Contains(
+            "USING INDEX sqlite_autoindex_usage_events_1 (host=? AND host_event_id=?)"));
+    }
 }
