@@ -69,7 +69,7 @@ directory.
 
 | Value | Meaning |
 |---|---|
-| `storage` | the configured mode: `sqlite`, `git`, `cortex` or `postgres` |
+| `storage` | the configured mode, decided as `ServerComposition.OpenConfigured` decides it: `sqlite`, `git`, `cortex` or `postgres` (a connection string with no mode is `postgres`) |
 | `pins.count` | the number of pinned entries that would be injected for that project |
 | `pins.tokens` | `ceil(characters / 4)` of the block `PinnedBlockRenderer` renders for them |
 
@@ -79,6 +79,8 @@ directory.
   creates no file or directory.
 - A value it cannot read is `null`, and one failing value never drops another. No database, a single
   pending `-wal` or `-shm` file, or a schema too old for the query give `pins: null`.
+- The one dependency: if the config cannot be read, `storage` and `pins` are both `null`, because neither
+  the backend nor the pin scoping is then known.
 - In `postgres` mode `pins` is `null`: the command does not connect to a server. In `cortex` mode pins are
   local, so they are read.
 - It uses no network.
@@ -96,9 +98,9 @@ session.
 
 **Counters.** A successful `memory_search` or `kb_search` adds one to searches, and a successful
 `memory_store` adds one to stored, under both the plugin's server prefix and the standalone one, subagent
-calls included. They start at zero in a new session and after `/clear`, which raises `session.end` with
-reason `clear` and no new `session.start`. A reload of the mod keeps them. They count with or without an
-engine.
+calls included. They start at zero in a new session and after `/clear` or `/resume`, which raise
+`session.end` with reason `clear` or `resume` and no new `session.start`. A reload of the mod keeps them.
+They count with or without an engine.
 
 **The bar.** One line above the prompt:
 
@@ -139,16 +141,19 @@ added. Tests and live checks use that copy. Part 7 adds the two entries to the r
 ## Testing
 
 - **C#:** the status command over a seeded database (pins of both kinds, a pin scoped to another project),
-  an empty one, a missing one, one with a pending write-ahead log, an old schema and `postgres` mode. It
-  leaves database and write-ahead log byte-identical and creates no file.
+  an empty one, a missing one, one with a pending write-ahead log, an old schema, `postgres` mode (named or
+  implied by a connection string) and an unreadable config. It leaves database and write-ahead log
+  byte-identical and creates no file.
 - **Node, in `test:shim`:** parsing the status, when a refresh is due, the counters, the command's words,
   the text of each bar state, and the copy script.
 - **`claude plugin validate` and `claude plugin test`** on the temporary copy, for the hooks and the drawn
-  bar. CI has no Claude Code, so these run locally and their output goes in the pull request.
+  bar, including that an engine which never answers does not hold up a prompt and that a non-interactive
+  session runs no process. CI has no Claude Code, so these run locally and their output goes in the pull
+  request.
 - **A live check** in a real terminal with a locally published engine in `binaries/<rid>/` and
   `TOTAL_RECALL_HOME` set to a scratch directory, so the person's own database is not touched: the bar
-  shows the pins, a search and a store raise the counts, and each command choice takes effect and survives
-  a new session. It confirms that a command's answer does not reach the model. What cannot be driven from
+  shows the pins, a search and a store raise the counts, `/clear` and `/resume` set them back to zero, and
+  each command choice takes effect and survives a new session. It confirms that a command's answer does not reach the model. What cannot be driven from
   the build session is listed in the pull request as a check to do before merging.
 
 The contributor notes (`AGENTS.md`) are updated. There is no user documentation yet.
@@ -159,8 +164,12 @@ The notes say pin tokens are "estimated with the engine's existing token heurist
 characters ÷ 4 instead, for the reason under Approaches. `session_start` keeps reporting its lower figure
 until that estimate is changed on its own.
 
-The mockup draws the `engine not installed yet` line without counts. This part keeps them there, as the
-notes say counts still show without a status.
+The mockup draws the `engine not installed yet` line without counts, and the `status unavailable` line with
+searches only. This part shows both counts on every line, as the notes say counts still show without a
+status.
+
+The notes and the mockup give the bar a `Sidebar` button while the choice is `line`. There is no sidebar
+until Part 2, which adds the button.
 
 ## Left to the builder
 
