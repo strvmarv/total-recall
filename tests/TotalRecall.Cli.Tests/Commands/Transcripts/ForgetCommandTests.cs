@@ -39,6 +39,7 @@ public sealed class ForgetCommandTests : IDisposable
     [InlineData("--session", "host:")]
     [InlineData("--project", "")]
     [InlineData("--project", "  ")]
+    [InlineData("--project", "--all")]
     [InlineData("--everything")]
     [InlineData("stray")]
     public void SelectorErrors_ExitTwo_AndChangeNothing(params string[] args)

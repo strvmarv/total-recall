@@ -47,6 +47,16 @@ public sealed class UnforgetCommandTests : IDisposable
         Assert.Equal(2, _h.Scalar("SELECT count(*) FROM tx_forgotten"));
     }
 
+    // 4.9.0's forget took "--all" after --project as a key; unforget must still be able to name that record.
+    [Fact]
+    public void AFlagLikeProjectKey_CanStillBeRemoved()
+    {
+        SeedRecords();
+
+        Assert.Equal(0, Unforget("--project", "--all"));
+        Assert.Contains("no exclusion record", _h.Out.ToString());
+    }
+
     [Fact]
     public void WithoutATerminal_ExitsTwo_AndChangesNothing()
     {

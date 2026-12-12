@@ -152,6 +152,20 @@ public class ProjectResolverTests : IDisposable
         Assert.Equal(sub, r.ResolveRoot(deeper));
     }
 
+    [Fact]
+    public void Resolve_SubmoduleWithoutRemote_IsItsFolderName_NotModules()
+    {
+        var super = MakeRepo("super", null);
+        var modules = Path.Combine(super, ".git", "modules", "sub");
+        Directory.CreateDirectory(modules);
+        File.WriteAllText(Path.Combine(modules, "config"), "[core]\n\trepositoryformatversion = 0\n");
+        var sub = Path.Combine(super, "vendor", "Sub");
+        Directory.CreateDirectory(sub);
+        File.WriteAllText(Path.Combine(sub, ".git"), "gitdir: ../../.git/modules/sub\n");
+
+        Assert.Equal("sub", new ProjectResolver().Resolve(sub));
+    }
+
     public static TheoryData<string> OddStarts() => new()
     {
         "",

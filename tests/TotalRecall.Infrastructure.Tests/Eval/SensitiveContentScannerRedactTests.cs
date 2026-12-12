@@ -294,6 +294,11 @@ public sealed class SensitiveContentScannerRedactTests
             { "tool --password='p'\"'\"'w0rd-tail' -v", "tool --password='" + SecretAssignment + "' -v" },
             { "PASSWORD=\"It\"'\"'\"s-long-passphrase\"", "PASSWORD=\"" + SecretAssignment + "\"" },
             { "PASSWORD='a'\"''\"'bc' next", "PASSWORD='" + SecretAssignment + "' next" },
+            // The same form inside a JSON string, where the double quotes are escaped.
+            { "{\"cmd\":\"PASSWORD='It'\\\"'\\\"'s-long-tail' x\"}", "{\"cmd\":\"PASSWORD='" + SecretAssignment + "' x\"}" },
+            // An empty piece of the other kind, or an escaped quote of the other kind, with more of the word after it.
+            { "export DB_PASSWORD='s3cr3t'\"\"'-long-tail'", "export DB_PASSWORD='" + SecretAssignment + "'" },
+            { "PASSWORD=\"ab\"\\'cd-tail next", "PASSWORD=\"" + SecretAssignment + " next" },
             // ... but not across a quote of the other kind (usually the end of an enclosing string), a quoted piece with
             // no closing quote on the line, or a shell operator or closing structure.
             { "PASSWORD=\"abc\"'d e f' next", "PASSWORD=\"" + SecretAssignment + "\"'d e f' next" },
@@ -322,6 +327,64 @@ public sealed class SensitiveContentScannerRedactTests
         Assert.Equal(expected, result.Text);
         Assert.Equal(1, result.Count);
         Assert.Equal(new[] { "secret-assignment" }, result.Categories);
+        // rescan redacts stored text again, so a second pass must change nothing. The one exception is the word with
+        // an unterminated last piece ('ab'cd'ef), whose "ef" a second pass takes.
+        if (input != "PASSWORD='ab'cd'ef gh")
+            Assert.Equal(expected, SensitiveContentScanner.Redact(result.Text).Text);
+    }
+
+    [Theory]
+    // A sentence's full stop is not part of the secret.
+    [InlineData("password = \"abc\". Next we restart", "password = \"[redacted:secret-assignment]\". Next we restart")]
+    [InlineData("set PASSWORD='abc'.", "set PASSWORD='[redacted:secret-assignment]'.")]
+    // A '.' with more of the word after it can be the secret going on (shell joins the two).
+    [InlineData("PASSWORD='abc'.def456 next", "PASSWORD='[redacted:secret-assignment] next")]
+    public void Redact_DotAfterAQuotedValue(string input, string expected)
+    {
+        Assert.Equal(expected, SensitiveContentScanner.Redact(input).Text);
+        Assert.Equal(expected, SensitiveContentScanner.Redact(expected).Text);
+    }
+
+    // What an earlier pass left behind when a joined shell word took the closing quote with it (4.9.0 writes this
+    // shape too). rescan must not read it as an unclosed quote and delete the rest of the line.
+    [Theory]
+    [InlineData("export DB_PASSWORD='[redacted:secret-assignment] then run the migration")]
+    [InlineData("export DB_PASSWORD='[redacted:secret-assignment] then don't run it")]
+    [InlineData("f(PASSWORD='[redacted:secret-assignment]); go()")]
+    [InlineData("sh -c \"PASSWORD='[redacted:secret-assignment]\" && echo done")]
+    [InlineData("export DB_PASSWORD='[redacted:secret-assignment] psql -F ',' -f load.sql")]
+    [InlineData("export DB_PASSWORD='[redacted:secret-assignment] IFS=' ' read -r a")]
+    public void Redact_UnclosedQuoteAfterOurMarker_IsLeftAlone(string text)
+    {
+        var result = SensitiveContentScanner.Redact(text);
+        Assert.Equal(text, result.Text);
+        Assert.Equal(0, result.Count);
+    }
+
+    // Text 4.9.0 archived with a tail left behind: rescan must still take the tail.
+    [Theory]
+    [InlineData("export DB_PASSWORD='[redacted:secret-assignment]'\"\"'-long-tail'")]
+    [InlineData("PASSWORD=\"[redacted:secret-assignment]\"\\'cd-tail next")]
+    [InlineData("{\"cmd\":\"PASSWORD='[redacted:secret-assignment]'\\\"'\\\"'s-long-tail' x\"}")]
+    public void Redact_TailLeftByAnOlderPass_IsRemoved(string stored)
+    {
+        var result = SensitiveContentScanner.Redact(stored);
+        Assert.DoesNotContain("tail", result.Text);
+        Assert.Equal(1, result.Count);
+    }
+
+    // An escaped quote followed by punctuation closes an enclosing string: the value must not run past it, or it
+    // swallows the next assignment's name and leaves that assignment's secret in the text.
+    [Theory]
+    [InlineData("set \\\"DB_PASSWORD='abc'\\\".\\nDB_PASSWORD: hunter2secret", "hunter2secret")]
+    [InlineData("{\"text\":\"Run \\\"PASSWORD='abc'\\\".\\nThen restart\"}", "abc'")]
+    public void Redact_EscapedQuoteThenPunctuation_EndsTheValue(string input, string secret)
+    {
+        var text = SensitiveContentScanner.Redact(input).Text;
+
+        Assert.DoesNotContain(secret, text);
+        var kept = input[input.IndexOf("\\\".", StringComparison.Ordinal)..];
+        if (kept.Contains("Then", StringComparison.Ordinal)) Assert.EndsWith(kept, text);
     }
 
     [Theory]
@@ -509,7 +572,7 @@ public sealed class SensitiveContentScannerRedactTests
     [Fact]
     public void RedactionVersion_IsOne()
     {
-        Assert.Equal(1, SensitiveContentScanner.RedactionVersion);
+        Assert.Equal(2, SensitiveContentScanner.RedactionVersion);
     }
 
     // ---- idempotence: a marker it wrote is left alone (retention spec section 4) ----
