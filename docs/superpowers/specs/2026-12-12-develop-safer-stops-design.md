@@ -25,42 +25,55 @@ This applies to every place a run saves work: step 1 of "At a blocker", a pause,
 worktree.
 
 A new zero-dependency script reports the state of a worktree: whether a merge, rebase, cherry-pick or revert is
-unfinished, whether any path is unmerged, and the modified tracked files and the untracked files.
+unfinished (for a rebase, of which branch), whether any path is unmerged, and the modified tracked files and the
+untracked files.
+
+**Taking a worktree over.** The script runs whenever a run reuses a worktree (Deliver's integrity and workspace
+steps, and Re-approval step 1), clean or dirty, and rule 1 applies before any commit, fast-forward or merge. A
+run has taken a worktree over when it created it, or found no unfinished operation in it and either found it
+clean or got an answer about the dirty files that lets the run go on. A blocker before that commits and pushes
+nothing; its checkpoint is posted without a new `head`.
+
+A worktree in the middle of a rebase shows as detached. The worktree rules also find a worktree whose unfinished
+rebase is of the branch, so it is not mistaken for a missing one.
 
 1. **An unfinished operation or an unmerged path.** Nothing is committed while one exists.
-   - A merge the current session started is aborted without asking, then the save continues.
+   - A merge the current session started is aborted without asking.
    - Anything else was found, not made, by this session, including a merge left by a crashed run. A merge: ask to
      abort it or leave it. Any other operation, or unmerged paths with no operation: say what is there and leave
      it.
    - Left in place (the person says so, or there is no one to ask): no commit and no push. The run stops and
-     reports the worktree path. At a blocker or a pause the checkpoint is still posted, without a new `head`.
+     reports the worktree path. At a blocker or a pause the checkpoint is still posted where the rules allow one,
+     without a new `head`.
+   - After an abort, the state is read again and the rules below apply to what remains.
 2. **What is saved.** Modified and deleted tracked files, plus the untracked files the session knows it created,
    each added by name. Never `git add -A` or `git add .`. Every other untracked file stays where it is and is
    listed in the report.
 3. Then the spec guard and push, as today.
 
-**Only in a worktree the run has taken over.** A run takes a worktree over when it creates it, finds it clean, or
-gets the person's answer about a dirty one. A blocker or pause before that commits and pushes nothing; its
-checkpoint is posted without a new `head`.
-
-**Resume.** This amends the worktree rule for a dirty worktree. With an unfinished operation, rule 1 applies and
-"commit as work in progress" is not offered. Otherwise the two existing choices stay; "commit" takes the tracked
-changes, and lists the untracked files and takes only those the person names.
-
-A worktree in the middle of a rebase shows as detached. The worktree rules also find a worktree whose unfinished
-rebase is of the branch, so it is not mistaken for a missing one.
+**Resume.** This amends the worktree rule for a dirty worktree. With no unfinished operation, the two existing
+choices stay; "commit" takes the tracked changes, and lists the untracked files and takes only those the person
+names.
 
 ## Pause (Deliver)
 
-A pause happens when the person asks the run to stop, or when the host has told the run that a usage or context
-limit is near. It joins the stop list as its own entry: it is not one of the numbered blockers.
+A pause happens in two cases: the person, unprompted, asks the run to stop; or the host has told the run of a
+usage or context limit that will end or block the session (a warning that compaction handles is not one). An
+answer to a question the skill itself asks keeps that question's existing rule and is never a pause. A pause
+joins the stop list as its own entry: it is not one of the numbered blockers.
 
-It follows "At a blocker" with these differences:
+A pause posts nothing until the run has passed the concurrency check and taken the worktree over. Before that it
+only reports, so it cannot hide another run that is still active.
 
+After that it follows "At a blocker" with these differences:
+
+- the run first waits for, or stops, every agent it dispatched, so nothing writes while work is saved;
 - the active todo is marked `PAUSED:`;
 - the checkpoint is `phase=blocked` with `blocker=pause`, and its summary reads
   `Paused (<reason>): <where it stopped>. Next: <next step>. Resume with /develop <n>.`;
 - a resume announces no fresh 6 review rounds (only `blocker=1` does).
+
+A pause inside Re-approval follows the blocker exception there: it saves and pushes none of Re-approval's work.
 
 As after a crash, the round count and open findings of a loop in progress are not carried: that loop starts again
 on resume. The pause summary lists any open blocker or major finding.
@@ -78,9 +91,10 @@ progress checkpoint and asks no concurrency question. That is a correct route.
 
 ## Review rules
 
-- **Dropped second reviewer.** When `counterexample-reviewer` is dropped after it has reported, each of its blocker
-  or major findings that is still open or was rebutted is listed in the next `adversarial-reviewer` prompt. Sign-off
-  needs a `GO` from a reply that confirms each one as fixed or validly rebutted.
+- **Dropped second reviewer.** When `counterexample-reviewer` is dropped after it has reported, every blocker or
+  major finding of its that it has not itself confirmed closed is listed in the next `adversarial-reviewer` prompt,
+  including those marked fixed. Sign-off needs a `GO` from a reply that confirms each one as fixed or validly
+  rebutted.
 - **Grade mapping (override O6).** A task review replies only with the review contract's ending, and its prompt
   says how superpowers' categories go into it: a spec ❌ is a blocker or major; Critical is blocker, Important is
   major, Minor is minor; a ⚠️ "cannot verify" item is a minor finding that starts `cannot verify:`. Any blocker or
@@ -90,7 +104,7 @@ progress checkpoint and asks no concurrency question. That is a correct route.
   state machine or checklist the change adds or edits, in code or prose, find the ways out of its states. For each,
   check that every step that must happen on all paths (completion, report, cleanup, reset) is reached, and what
   changes if another actor writes between two steps.
-- **Self-declared limits.** A limitation stated only by something the change itself adds or edits (a doc, a
+- **Self-declared limits.** In the final loop, a limitation stated only by something the change itself adds or edits (a doc, a
   comment, a test) excuses no finding. A limit the approved spec or approach states is not a finding.
 
 ## Lighter instructions
@@ -105,8 +119,10 @@ repeated here") and write it in the prose. Script behaviour does not change.
 ## Web UI check
 
 When a change alters what a web page renders, the run views the affected screens in a browser before the final
-loop, so a fix made from what it sees is reviewed. The pull request body says what was viewed, or that the UI was
-not viewed and why (no browser tool, the app would not start). Not viewing is never a blocker.
+loop, so a fix made from what it sees is reviewed. The app is started only when it can run without touching data
+outside the worktree (for example with a temporary data directory). The run records what was viewed, or that the
+UI was not viewed and why (no browser tool, the app would not start, or it could not run that safely), in the
+`final-approved` summary and the pull request body. Not viewing is never a blocker.
 
 ## Initialize trial run
 
@@ -124,9 +140,9 @@ graded against written criteria. They cover at least:
 - a checkpoint rule that lives in `handoff.md`, such as what a failed read-back does;
 - where a resume takes its position from when the latest checkpoint is `blocked`.
 
-Each case runs at least three times. They are run before the fixtures move and again after. A case that passed
-before and fails after is fixed in this change. The pull request records both results. They are run by hand and
-are not in CI.
+Each case runs at least three times, and passes only when every run with the plugin passes. They are run before
+the fixtures move and again after. A case that passed before and fails after is fixed in this change. The pull
+request records both results; raw result files are not committed. They are run by hand and are not in CI.
 
 ## Goals
 
@@ -153,6 +169,9 @@ are not in CI.
 
 - The parent speaks of an unfinished merge. This treats an unfinished rebase, cherry-pick or revert and unmerged
   paths the same way: nothing is committed over them.
+- The parent saves "files the run created". This says files the session knows it created, because a resumed
+  session cannot tell what a crashed one made; on a resume the person can also name untracked files to commit.
+- A pause before the run has taken the work over records no checkpoint.
 - The evals use a command only Claude Code has. They are a development check in this repository; the skill itself
   does not depend on it.
 
