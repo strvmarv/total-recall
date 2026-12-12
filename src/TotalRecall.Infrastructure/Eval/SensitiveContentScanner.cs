@@ -159,7 +159,7 @@ public static class SensitiveContentScanner
     // ------------------------------------------------------------------------------------------------------------
 
     /// <summary>Written to every archived chunk; bump it when the detectors change what is redacted.</summary>
-    public const int RedactionVersion = 1;
+    public const int RedactionVersion = 2;
 
     private static readonly TimeSpan RedactMatchTimeout = TimeSpan.FromSeconds(5);
     private static readonly RedactionPatterns _redaction = new(RedactMatchTimeout);
@@ -304,6 +304,13 @@ public static class SensitiveContentScanner
         // After a secret name: an optional closing quote (escaped or not) and ], blanks, an optionally escaped
         // separator (:=, =>, = to ===, or a single :), blanks. The blank runs are unbounded but unambiguous: nothing
         // that follows them can be a blank, so aligned code (terraform fmt, gofmt) with any number of blanks matches.
+        // What may not stand right before a name: a letter or digit (with _ for a variable, _ and - for a flag), unless
+        // it is the letter of an escape. Inside a JSON string a line break is the two characters \n, so a name at the
+        // start of a line follows an n.
+        private const string NameStart = @"(?<![A-Za-z0-9](?<!\\[nrt]))";
+        private const string VariableStart = @"(?<![A-Za-z0-9_](?<!\\[nrt]))";
+        private const string FlagStart = @"(?<![A-Za-z0-9_\-](?<!\\[nrt]))";
+
         private const string NameTail = @"(?![A-Za-z0-9_])(?:\\?[""'])?\]?[ \t]*\\?(?::=|=>|={1,3}|:(?!:))[ \t]*";
 
         // After an Authorization or x-api-key header name: either a closing quote (escaped or not), an optional ] and
@@ -325,7 +332,7 @@ public static class SensitiveContentScanner
                 new Regex(@"glpat-[A-Za-z0-9_\-]{16,}", Cs, timeout),
                 new Regex(@"xox[baprs]-[A-Za-z0-9\-]{10,}", Cs, timeout),
                 new Regex(@"AKIA[0-9A-Z]{16}", Cs, timeout),
-                new Regex(@"(?<![A-Za-z0-9])sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}|(?!(?:ant|proj|svcacct|admin)-)[A-Za-z0-9_\-]{20,}|[A-Za-z0-9]{16,})", Cs, timeout),
+                new Regex(NameStart + @"sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}|(?!(?:ant|proj|svcacct|admin)-)[A-Za-z0-9_\-]{20,}|[A-Za-z0-9]{16,})", Cs, timeout),
             };
 
             // The BEGIN line; the END line with the same label is found by an ordinal search.
@@ -333,11 +340,11 @@ public static class SensitiveContentScanner
 
             // An Authorization or x-api-key header name and its separator (see HeaderTail). The optional opening
             // quote, scheme and value are read by hand.
-            Authorization = new Regex(@"(?<![A-Za-z0-9])authorization" + HeaderTail, Ci, timeout);
-            ApiKeyHeader = new Regex(@"(?<![A-Za-z0-9])x-api-key" + HeaderTail, Ci, timeout);
+            Authorization = new Regex(NameStart + @"authorization" + HeaderTail, Ci, timeout);
+            ApiKeyHeader = new Regex(NameStart + @"x-api-key" + HeaderTail, Ci, timeout);
 
             // A bare Bearer and the blanks after it (a trailing run: nothing follows it in the pattern).
-            BareBearer = new Regex(@"(?<![A-Za-z0-9])bearer[ \t]+", Ci, timeout);
+            BareBearer = new Regex(NameStart + @"bearer[ \t]+", Ci, timeout);
 
             // A secret-named variable and its separator. A name ending in _KEY/_TOKEN/_SECRET/_PASSWORD/_PASSWD is
             // found by its suffix only, so the name's length is unlimited and the match is unambiguous; the bare names
@@ -349,12 +356,12 @@ public static class SensitiveContentScanner
                 new Regex(@"_token" + NameTail, Ci, timeout),
                 new Regex(@"_secret" + NameTail, Ci, timeout),
                 new Regex(@"_passw(?:or)?d" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])passw(?:or)?d" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])secret" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])token" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])apikey" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_])passphrase" + NameTail, Ci, timeout),
-                new Regex(@"(?<![A-Za-z0-9_\-])--(?:password|passwd|token|api-key|secret|auth-token)(?:=|[ \t]+)", Ci, timeout),
+                new Regex(VariableStart + @"passw(?:or)?d" + NameTail, Ci, timeout),
+                new Regex(VariableStart + @"secret" + NameTail, Ci, timeout),
+                new Regex(VariableStart + @"token" + NameTail, Ci, timeout),
+                new Regex(VariableStart + @"apikey" + NameTail, Ci, timeout),
+                new Regex(VariableStart + @"passphrase" + NameTail, Ci, timeout),
+                new Regex(FlagStart + @"--(?:password|passwd|token|api-key|secret|auth-token)(?:=|[ \t]+)", Ci, timeout),
             };
         }
 
@@ -512,6 +519,7 @@ public static class SensitiveContentScanner
     private static void FindSecretAssignments(string text, Regex pattern, List<(int Start, int End)> markers, List<Span> spans)
     {
         var pos = 0;
+        var covered = 0; // the end of the last value redacted here
         while (pos < text.Length)
         {
             var m = pattern.Match(text, pos);
@@ -521,13 +529,80 @@ public static class SensitiveContentScanner
             // A name inside a marker this redaction wrote ("[redacted:token]: value") is not a secret name.
             if (InsideMarker(markers, m.Index)) continue;
 
-            if (ReadValue(text, pos, stopAtQuotes: false, out var value) && value.Length > 0 && !IsExempt(text, value))
+            // The search goes on inside a redacted value: a run with no blank holds a literal \n and can hold the next
+            // key's name, whose own value lies beyond it. A value that starts inside is read only when it can reach
+            // further: a quoted one that closes beyond, and that of the last key inside, which may go on past the blank
+            // (shell-joined pieces, $(...)). At most one such read per redacted value, so a line of many keys stays linear.
+            if (pos < covered && (OpensOnABlank(text, pos)
+                || !QuotedValueClosesAfter(text, pos, covered) && !IsLastKeyBefore(text, pattern, pos, covered)))
+                continue;
+
+            if (ReadValue(text, pos, stopAtQuotes: false, out var value) && value.Length > 0 && value.End > covered
+                && !IsExempt(text, value) && !LostItsClosingQuote(text, value))
             {
-                spans.Add(new Span(value.Start, value.End, CatSecretAssignment));
-                pos = Math.Max(pos, value.End);
+                // Read from inside another value, the two become one marker, which takes this value's closing quote
+                // with it: left behind, the quote would sit alone against the marker.
+                var end = pos < covered ? PastClosingQuote(text, value) : value.End;
+                spans.Add(new Span(value.Start, end, CatSecretAssignment));
+                covered = Math.Max(covered, end);
             }
         }
     }
+
+    private static int PastClosingQuote(string text, Value value)
+    {
+        if (value.Quote == QuoteKind.None) return value.End;
+        var own = value.Quote is QuoteKind.Double or QuoteKind.EscapedDouble ? '"' : '\'';
+        var i = value.End;
+        if (value.Quote is QuoteKind.EscapedDouble or QuoteKind.EscapedSingle && i < text.Length && text[i] == '\\') i++;
+        if (i >= text.Length || text[i] != own) return value.End;
+        return i + 1;
+    }
+
+    // A quoted value that starts with a blank is the end of an enclosing string (printf "PASSWORD=" >> f), not a value.
+    private static bool OpensOnABlank(string text, int pos) =>
+        OpenQuote(text, ref pos) != QuoteKind.None && pos < text.Length && char.IsWhiteSpace(text[pos]);
+
+    private static bool QuotedValueClosesAfter(string text, int pos, int end)
+    {
+        var quote = OpenQuote(text, ref pos);
+        return quote != QuoteKind.None && CloseQuote(text, pos, quote) > end;
+    }
+
+    // Only a value cut off at a blank can have left part of the inner one behind: one that ended at its closing quote
+    // is whole, and reading past it would take the rest of a minified line ({"cache_key":"user_key=1","ttl":60}).
+    private static bool IsLastKeyBefore(string text, Regex pattern, int pos, int end)
+    {
+        if (end >= text.Length || !char.IsWhiteSpace(text[end])) return false;
+        var next = pattern.Match(text, pos);
+        return !next.Success || next.Index + next.Length >= end;
+    }
+
+    /// <summary>
+    /// True for what an earlier pass leaves when a joined shell word took the closing quote with it: a quoted value
+    /// that starts with our marker, followed at once by something that is not the value's own quote, and whose quote
+    /// is never properly closed (an apostrophe inside a word, as in "don't", does not close it). Reading it as an
+    /// unclosed quote would delete the rest of the line on the next rescan. A marker followed by its own quote is not
+    /// this: more of the word can still follow (a tail an older detector set left), and it is redacted.
+    /// </summary>
+    private static bool LostItsClosingQuote(string text, Value value)
+    {
+        if (value.Quote == QuoteKind.None) return false;
+        var length = MarkerLengthAt(text.AsSpan(value.Start, value.Length), 0);
+        if (length == 0 || length == value.Length) return false;
+        var next = text[value.Start + length];
+        var own = value.Quote is QuoteKind.Double or QuoteKind.EscapedDouble ? '"' : '\'';
+        if (next == own || !CanFollowAValue(next)) return false;
+
+        var close = CloseQuote(text, value.Start, value.Quote);
+        if (close >= text.Length || text[close] is '\n' or '\r') return true;
+        if (text[close - 1] is ' ' or '=' or '(' or ',') return true; // a later opening quote, as in -F ','
+        var after = close + (value.Quote is QuoteKind.EscapedDouble or QuoteKind.EscapedSingle ? 2 : 1);
+        return after < text.Length && !CanFollowAValue(text[after]);
+    }
+
+    // What may stand right after a value: a blank, a shell operator or closing structure, a quote or a backslash.
+    private static bool CanFollowAValue(char c) => char.IsWhiteSpace(c) || EndsShellWord(c) || c is '"' or '\'' or '\\';
 
     // ---- value grammar ----
 
@@ -633,16 +708,20 @@ public static class SensitiveContentScanner
     /// <summary>
     /// From the closing quote at <paramref name="close"/> of a plain quoted value: where the value ends when the shell word
     /// goes on (<paramref name="close"/> itself when it does not). The word takes quoted pieces of the same kind (single
-    /// to the next <c>'</c>, double to the next <c>"</c> not preceded by a backslash), backslash escapes and any other
+    /// to the next <c>'</c>, double to the next <c>"</c> not preceded by a backslash), backslash escapes (an escaped quote of the other kind only when
+    /// more of the word follows it) and any other
     /// character up to a blank, a shell operator or closing structure (<see cref="EndsShellWord"/>) or the end of the
     /// line. It ends before a quote of the other kind (or a backslash and one), which usually closes an enclosing string (<c>sh -c "PASSWORD='x'" &amp;&amp; ...</c>), and before a
-    /// quoted piece with no closing quote on the line. The one piece of the other kind it takes is one that holds only the
-    /// value's own quote character (<c>'It'"'"'s-long'</c>, the shlex.quote form, and its double-quoted mirror). A word that ends in a quoted piece ends before that piece's closing
+    /// quoted piece with no closing quote on the line. The pieces of the other kind it takes are one that holds only the
+    /// value's own quote character (<c>'It'"'"'s-long'</c>, the shlex.quote form, its double-quoted mirror, and the same
+    /// inside a JSON string) and an empty one that another quoted piece follows (<c>'abc'""'def'</c>). A word that ends in a quoted piece ends before that piece's closing
     /// quote, so the marker keeps the outer quotes. Linear: the index only moves forward, and a piece found unclosed leaves
     /// no quote of its kind later on the line for another value to scan to.
     /// </summary>
     private static int JoinShellWord(string text, int close)
     {
+        if (TailIsSurroundingText(text, close + 1)) return close;
+
         var quote = text[close];
         var other = quote == '"' ? '\'' : '"';
         var j = close + 1;
@@ -655,7 +734,9 @@ public static class SensitiveContentScanner
             {
                 var k = j + 1;
                 while (k < text.Length && text[k] == quote) k++;
-                if (k == j + 1 || k >= text.Length || text[k] != other) break; // more than the value's own quote: an enclosing string
+                if (k >= text.Length || text[k] != other) break; // more than the value's own quote: an enclosing string
+                // An empty piece is part of the word only when another quoted piece follows it (x'""'y).
+                if (k == j + 1 && (k + 1 >= text.Length || text[k + 1] != quote)) break;
                 j = k + 1;
             }
             else if (c == quote)
@@ -670,7 +751,21 @@ public static class SensitiveContentScanner
             }
             else if (c == '\\')
             {
-                if (j + 1 < text.Length && text[j + 1] == other) break;
+                if (j + 1 < text.Length && text[j + 1] == other)
+                {
+                    // \"'\": the shlex.quote piece as it looks inside a JSON string.
+                    var k = j + 2;
+                    while (k < text.Length && text[k] == quote) k++;
+                    if (k > j + 2 && k + 1 < text.Length && text[k] == '\\' && text[k + 1] == other)
+                    {
+                        j = k + 2;
+                        continue;
+                    }
+
+                    // Otherwise a literal quote when more of the word follows, else the end of an enclosing string.
+                    if (!ContinuesAfterEscapedQuote(text, j + 2)) break;
+                }
+
                 j += j + 1 < text.Length && text[j + 1] is not ('\n' or '\r') ? 2 : 1;
             }
             else
@@ -682,6 +777,25 @@ public static class SensitiveContentScanner
         if (j == close + 1) return close;
         return lastClose == j - 1 ? lastClose : j;
     }
+
+    /// <summary>
+    /// True when what starts at <paramref name="i"/>, right after a value's closing quote, belongs to the sentence or
+    /// code around the value and not to the secret, so the value ends at the quote. A wrong "true" stores part of a
+    /// secret; a wrong "false" removes harmless text from the archive.
+    /// </summary>
+    private static bool TailIsSurroundingText(string text, int i)
+    {
+        // Only a full stop (or an ellipsis) that ends a sentence. "abc".def is one shell word, and a call such as
+        // "abc".Trim() is left to the word rule too: over-redacting it is the safer mistake.
+        var j = i;
+        while (j < text.Length && text[j] == '.') j++;
+        return j > i && (j == text.Length || char.IsWhiteSpace(text[j]));
+    }
+
+    // Narrow on purpose: after an escaped quote that closes a string come a blank, punctuation or an escape (\n), and
+    // running past it would swallow the next assignment's name.
+    private static bool ContinuesAfterEscapedQuote(string text, int i) =>
+        i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] is '_' or '-');
 
     // A shell operator or closing structure (a backtick closes a substitution or a markdown code span).
     private static bool EndsShellWord(char c) => c is ';' or '&' or '|' or ')' or '}' or ']' or ',' or '>' or '<' or '`';
@@ -740,6 +854,9 @@ public static class SensitiveContentScanner
         // tried with up to four trailing characters dropped one at a time (so ${NAME}; keeps its own brace) and with
         // all of them dropped; a bounded number of checks keeps this linear.
         if (value.Quote != QuoteKind.None) return false;
+        // Our marker with only quotes and closing structure stuck to it holds nothing more to hide.
+        var marker = MarkerLengthAt(s, 0);
+        if (marker > 0 && s[marker..].TrimStart("\"'`\\,;})]").IsEmpty) return true;
         var cut = s;
         for (var k = 0; k < 4 && cut.Length > 0 && IsClosingPunctuation(cut[^1]); k++)
         {

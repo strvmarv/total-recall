@@ -71,8 +71,9 @@ default_ttl_seconds = 600
 
 # --- Git sync (optional) ---
 # Sync memories across your machines through a private git repository you own.
-# Sync is not available yet: this table is read and checked, but nothing uses it.
-# The values below are the defaults.
+# Experimental. `total-recall sync init` or `total-recall sync join <address>` sets this up;
+# the values below are the defaults. The session_start and session_end settings are read
+# and checked, but nothing acts on them yet.
 # [git_sync]
 # remote = "git@github.com:you/total-recall-sync.git"
 # branch = "main"

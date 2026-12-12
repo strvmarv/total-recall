@@ -64,7 +64,7 @@ public sealed class TranscriptChunkerTests
         Assert.True(chunk.HasError);
         Assert.Equal(TranscriptTime.Iso(Ts), chunk.Ts);
         Assert.Equal(SensitiveContentScanner.RedactionVersion, chunk.RedactionVersion);
-        Assert.Equal(1, chunk.RedactionVersion);
+        Assert.Equal(2, chunk.RedactionVersion);
     }
 
     [Fact]

@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 4.9.1 - 2026-12-12
+
+A patch for the transcript archive: 4.9.0 could store some secrets in plain text. **If you have the archive on, run `total-recall transcripts rescan` after updating** to redact what is already stored. Also corrects Claude Code token usage figures.
 
 ### Added
 
@@ -25,7 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Secrets after a written-out line break could be stored in plain text.** Inside JSON a line break is the two characters `\n`. After one, `password:`, `token=`, `--password`, `Authorization:`, `x-api-key:`, `bearer` and hyphenated `sk-` keys were not recognised, and a key name that appeared twice on such a line could leave the second secret in place. 4.9.0 is affected; `total-recall transcripts rescan` redacts them in text already archived, and git sync now holds back the `sk-` keys too.
+- **The same key twice on one such line is redacted when the second value is shell-joined or a `$(...)`.** Its tail after the first blank was stored in plain text.
+- **The transcript archive redacts more shell-quoted secrets (#187).** A secret written as joined shell words could leave its tail in the stored text, including the `shlex.quote` form inside JSON. The redaction version is now 2, so `total-recall transcripts rescan` applies the new rules to text archived by 4.9.0. Redacting already-redacted text also no longer deletes the rest of a line after some markers, and a full stop after a quoted secret no longer pulls the closing quote into the redaction.
+- **A git submodule with no remote has its own project key (#187).** It was `modules`, shared by every such submodule; it is now the submodule's folder name. Memories pinned to `modules` no longer match and need pinning again; `total-recall transcripts reproject` updates archived sessions.
+- **`transcripts forget --project --all` is refused (#187).** It recorded a project called `--all`. If you ran it, `total-recall transcripts unforget --project --all` removes that record.
 - **Claude Code token usage is now counted once per message, subagents included (#197).** Usage was counted once per transcript line, several per message, so the figures were too high, subagent transcripts were left out, and the daily rollup could lose part of a day. The first session start after the update corrects the stored usage where the transcript still exists; totals already rolled up and data already sent to Cortex stay as they are.
+- **The git sync settings are documented.** `docs/configuration.md` lists the `[git_sync]` keys and says which ones do nothing yet, and the built-in config no longer says that sync is not available.
 
 ## 4.9.0 - 2026-12-12
 

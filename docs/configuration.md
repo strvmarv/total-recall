@@ -78,6 +78,21 @@ dimensions = 384                  # Embedding dimensions
 #   "/path/to/team-skills"
 # ]
 
+# --- Git sync (optional, experimental) ---
+# Sync memories across your machines through a private git repository you own.
+# `total-recall sync init` or `total-recall sync join <address>` sets this up.
+# [git_sync]
+# remote = "git@github.com:you/total-recall-sync.git"
+# branch = "main"
+# interval_seconds = 300            # background sync; 0 turns it off; otherwise 30 to 86400
+# delete_guard_percent = 20         # 0 to 100
+# session_start = "blocking"        # "blocking", "background" or "off"
+# session_start_soft_seconds = 10   # 1 to 3600, never above the max
+# session_start_max_seconds = 20    # 1 to 3600
+# session_start_stall_seconds = 8   # 1 to 3600
+# session_end = true
+# session_end_seconds = 8           # 1 to 3600
+
 # --- Remote storage (optional) ---
 # [storage]
 # connection_string = "Host=localhost;Database=total_recall;Username=tr;Password=changeme"
@@ -88,6 +103,8 @@ dimensions = 384                  # Embedding dimensions
 ```
 
 **The update check:** with `updates.check = true` (the default) the server asks GitHub in the background, no earlier than 60 seconds after it starts and only when the last answer is older than the interval, whether a newer release exists, and a host that was already told its version gets one "is available" line per release. After an answer it waits the full `updates.check_interval_hours` before asking again; after a failed attempt it tries again no sooner than an hour later. It never runs while `updates.notice = false`, and a development build never runs it. The request carries only the version you run in its `User-Agent` header; see [PRIVACY.md](../PRIVACY.md). The environment variable `TOTAL_RECALL_NO_UPDATE_CHECK` turns the check off without a config file when it is set to any non-empty value other than `0` or `false` (any case, spaces trimmed); `0`, `false` or empty leave `updates.check` to decide. Codex forwards the variable to its server. Cursor does not pass it to its plugin server (a sanitized environment), so use `updates.check = false` there. A variable set only in an MCP `env` block is not seen by the Claude Code hook that shows the notice, which can still show a release an earlier check recorded.
+
+**Git sync (experimental):** `total-recall sync init` or `total-recall sync join <address>` sets `storage.mode = "git"` and saves the repository address. While the MCP server runs in that mode it syncs in the background every `interval_seconds`; the first run comes one interval after the server starts, and `total-recall sync now` runs one cycle at once. Only memories are synced. `session_start`, `session_start_soft_seconds`, `session_end` and `session_end_seconds` are read and checked but nothing acts on them yet, and `session_start_max_seconds` and `session_start_stall_seconds` currently only limit how long a background sync waits for another sync to finish. A value out of range or of the wrong type falls back to the default (an interval from 1 to 29 becomes 30), and a `remote` or `branch` that cannot be used counts as not set. `storage.mode` and every `[git_sync]` key are changed by editing `config.toml` by hand or by the `sync` commands, never by `config_set` or `total-recall config set`. `total-recall sync status` shows the state.
 
 **The transcript archive:** the `[transcripts]` settings belong to the opt-in [transcript archive](transcripts.md), which, once enabled, archives your interactive Claude Code and pi sessions in the background at each session start (or on demand with `total-recall transcripts backfill`), embeds them on your machine and is searched by the assistant with `transcript_search`, read with `transcript_get` and browsed with `transcript_sessions`; the session that is running is brought up to date before each of those tools runs (no setting for it). They are changed by editing `config.toml` by hand or by the `total-recall transcripts` commands (`enable` and `disable` write `enabled`), never by `config_set`, the web UI or `total-recall config set`, which refuse every `transcripts.*` key. `retention_days` (default `0`, keep forever) bounds the archive: when it is a positive number of days, each session-start pass first removes, without asking, the sessions whose last activity is older than that (with their chunks and vectors, a few batches per pass), and the pass, `transcripts backfill` and the sync before a transcript tool skip session files last modified before then; see [Pruning and retention](transcripts.md#pruning-and-retention). `allow_remote_embedding` is enforced: while it is `false` (the default) and `[embedding] provider` is `openai` or `bedrock`, no archive text and no search query is sent to that service and the archive is searched by words only; set it to `true` by hand to let the remote provider embed the archive (the provider must return 384-number vectors). See [the remote embedding rule](transcripts.md#the-remote-embedding-rule). A `db_path` that is present but invalid makes the archive unavailable instead of moving it into the main database. `transcripts.automated` (default `"skip"`) decides whether automated sessions (subagent runs and one-shot runs such as `claude -p`) are archived: under `"skip"` they are not stored (the archive keeps only a text-free record of each skipped file, so it is not read again until it changes), under `"keep"` they are stored and hidden from search unless `include_automated` is true. Sessions already stored keep being updated under either value, so switching loses nothing. Any other value (case and surrounding spaces ignored) is read as `"skip"` and `total-recall transcripts status` says so; like every `transcripts.*` key it is edited by hand only. See [Automated sessions](transcripts.md#automated-sessions).
 
