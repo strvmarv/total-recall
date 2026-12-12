@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **One rule for saving work in `/develop`.** A run commits only the tracked changes, the untracked files it created and any you name, never with `git add -A` or `git add .`; it commits nothing while a merge or other operation is unfinished or a path is unmerged, and nothing from a worktree it has not taken over. A worktree in a rebase of the branch now counts as holding it.
-- **Reviews in `/develop`.** Task reviews reply in the same verdict-and-findings format as the other reviews; the final review also checks every way out of the procedures a change adds or edits; and blocker or major findings of a `counterexample-reviewer` that dropped out must still be confirmed closed before sign-off.
+- **One rule for saving work in `/develop`.** Saving work commits only the tracked changes and the untracked files the run created (and, when you choose to commit a dirty worktree, any you name), never with `git add -A` or `git add .`; it commits nothing while a merge or other operation is unfinished or a path is unmerged, and nothing from a worktree the run has not taken over. A base merge the run started and resolved is just committed. A worktree in a rebase of the branch now counts as holding it.
+- **Stops and close-out in `/develop`.** A stop because the issue text or spec no longer matches the pin and no one can approve the change pushes nothing, and the close-out after a merge keeps and reports a worktree with an unfinished git operation.
+- **Reviews in `/develop`.** Task reviews reply in the same verdict-and-findings format as the other reviews; the final review also checks every way out of the procedures a change adds or edits; and blocker or major findings of a `counterexample-reviewer` that dropped out must still be confirmed closed before sign-off. In the final review, a limit stated only by something the change itself adds or edits (a doc, a comment, a test) excuses no finding; one the approved spec or approach states is not a finding.
 - The script test cases moved out of `handoff.md` and `profile.md` into `skills/develop/scripts/fixtures/`, so a run reads much less text.
 
 ## 4.9.0 - 2026-12-12
