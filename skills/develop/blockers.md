@@ -53,7 +53,7 @@ First wait for, or stop, every agent the run dispatched, so nothing writes while
 - the checkpoint is `phase=blocked` with `blocker=pause`, and its summary reads `Paused (<reason>): <where it stopped>. Next: <next step>. Resume with /develop <n>.`, then lists any open blocker or major finding;
 - a resume announces no fresh 6 review rounds (only `blocker=1` does). As after a crash, a loop in progress keeps neither its round count nor its open findings: it starts again.
 
-A pause inside [Re-approval](handoff.md#re-approval) follows the blocker exception there: it saves and pushes none of Re-approval's work.
+A pause inside [Re-approval](handoff.md#re-approval) follows the blocker exception there: it saves and pushes none of Re-approval's work. If the spec guard fails while saving, the stop is blocker 6, not a pause.
 
 ## Saving work
 
