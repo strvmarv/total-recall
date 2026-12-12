@@ -31,3 +31,6 @@ models/bge-small-en-v1.5/
 src/TotalRecall.Web/wwwroot/
 src/TotalRecall.Web/ClientApp/node_modules/
 src/TotalRecall.Web/ClientApp/*.tsbuildinfo
+
+# Plugin eval results (claude plugin eval); raw result files are never committed
+evals/results/

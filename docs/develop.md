@@ -57,3 +57,15 @@ A parent holds the goal, the decisions every part must follow and an ordered bre
 **Compatibility.** Parent tickets need this version of the skill. A ticket with no parent that passes the size check behaves as before: the only differences are one extra read of its parent link in Define and the new question for a change that fails it. Pins and checkpoints written earlier stay valid: only a parent-track pin is held to the exact `YYYY-MM-DDTHH:MM:SSZ` form of `definedAt`, so a plan or small pin that holds another UTC form (an offset or a fraction) is still accepted. An older version of the skill rejects a parent pin as a trust failure, which is harmless while the parent has no progress. A parent that already has a `pr-open` is read by an older version as an ordinary ticket: it posts `closed` when the spec pull request merges and ignores `spec-merged`. To recover, minimize that `closed` comment (the skill treats a minimized checkpoint as retired), then run `/develop <parent>` with this version.
 
 **What was verified.** On 2026-11-15, against a throwaway private repository: linking a sub-issue with `gh api -X POST repos/<o>/<r>/issues/<parent>/sub_issues -F sub_issue_id=<id>` works when `<id>` is the new issue's numeric `id` (not its number) and is sent as an integer with `-F`; the string form (`-f`) is refused with a 422. Linking the same issue twice is refused with a 422 and changes nothing. Five issues created and linked one after another hit no rate limit. An issue closed by a merged `Closes #<n>` pull request has `state_reason` `completed`, which is what "done" means. `GET .../issues/<n>/parent` answers 404 for an unlinked issue. **Not verified:** a long breakdown. A breakdown is capped at 50 parts, and creating that many sub-issues in a row was not tried, so a secondary rate limit at that size is unknown; a run that is cut short can be run again, because it creates only the parts that have no sub-issue yet. The limit of 100 sub-issues per parent comes from GitHub's documentation, not from a test.
+
+## Behaviour evals
+
+The cases under `evals/` check what a `/develop` run does: whose checkpoints count, that issue text is data, what a failed read-back does and where a resume takes its position from. Each case asks a question that is answered from the skill's files with read-only tools, with no GitHub access and no write, and a model grades the answer against `graders/criteria.md`. They use `claude plugin eval`, which only Claude Code has, and they are a development check for this repository: the skill does not depend on them and CI does not run them.
+
+Run them by hand from the repository root, before and after a change to the skill's instructions:
+
+```sh
+claude plugin eval . --runs 3 --ablation none --no-publish --trust-plugin --max-cost-usd 15
+```
+
+Add `--case <name>` to run one case. A case passes only when every run passes. The runs use your own account and cost money (a few dollars for the four cases), and take several minutes. The reports are written under `evals/results/`, which is ignored by git: do not commit them.
