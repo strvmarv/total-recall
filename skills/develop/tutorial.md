@@ -14,6 +14,9 @@
 A run that stops (a crash, a blocker, a closed laptop) can be resumed by anyone with write access:
 run `/develop <n>` again and it picks up from the issue.
 
+You can also ask a Deliver run to stop. Once under way, it saves its own work and records on the issue
+where it stopped; earlier than that, it only reports and stops.
+
 ## Larger work
 
 A change too big for one PR can be defined as a **parent** ticket. Its spec splits the work into
@@ -29,7 +32,7 @@ goes through Define and Deliver on its own, against the parent spec.
 | `/develop add a retry to the sync command` | Define, seeded with your text, ends in a published issue |
 | `/develop 123` or `/develop #123` | on issue 123: Define if it was never defined, else Deliver, resume, or report its PR |
 | `/develop https://github.com/<owner>/<repo>/issues/123` | the same, for an issue in this repository |
-| `/develop initialize` | writes this repository's profile (`.github/develop.md`) and opens a PR for it |
+| `/develop initialize` | writes this repository's profile (`.github/develop.md`), tries its verify commands and opens a PR for it |
 
 A pull request URL is refused: give the issue.
 

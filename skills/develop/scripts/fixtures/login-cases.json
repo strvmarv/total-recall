@@ -1,0 +1,15 @@
+[
+  {"login":"jane-doe_acme","expect":true},
+  {"login":"a","expect":true},
+  {"login":"a-b_c","expect":true},
+  {"login":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expect":true},
+  {"login":"constructor","expect":true},
+  {"login":"x; rm -rf /","expect":false},
+  {"login":"$(id)","expect":false},
+  {"login":"-lead","expect":false},
+  {"login":"_lead","expect":false},
+  {"login":"","expect":false},
+  {"login":"octocat\n","expect":false},
+  {"login":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expect":false},
+  {"login":"__proto__","expect":false}
+]

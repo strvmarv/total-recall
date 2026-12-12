@@ -1,0 +1,19 @@
+[
+  {"name":"summary text then a fenced line","body":"Kicked off the work.\n\n```\ntr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\n```\n","expect":{"ok":true,"phase":"kickoff"}},
+  {"name":"CRLF body with trailing spaces after the line","body":"Summary\r\n\r\n```\r\ntr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small   \r\n```\r\n","expect":{"ok":true,"phase":"kickoff"}},
+  {"name":"two matching lines","body":"tr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\ntr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\n","expect":{"ok":false,"error":"multiple-lines"}},
+  {"name":"the line quoted in the summary plus the real one in the fence","body":"I will post:\ntr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\n\n```\ntr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\n```\n","expect":{"ok":false,"error":"multiple-lines"}},
+  {"name":"no line","body":"Just a summary, no checkpoint.\n","expect":{"ok":false,"error":"no-line"}},
+  {"name":"empty body","body":"","expect":{"ok":false,"error":"no-line"}},
+  {"name":"unknown phase","body":"tr-develop/v1 phase=deploy branch=feat/x\n","expect":{"ok":false,"error":"no-line"}},
+  {"name":"leading space is trimmed","body":"   tr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\n","expect":{"ok":true,"phase":"kickoff"}},
+  {"name":"NBSP-prefixed line is trimmed","body":"\u00a0tr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\n","expect":{"ok":true,"phase":"kickoff"}},
+  {"name":"BOM-prefixed line is trimmed","body":"\ufefftr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\n","expect":{"ok":true,"phase":"kickoff"}},
+  {"name":"token without an equals sign","body":"tr-develop/v1 phase=kickoff branch\n","expect":{"ok":false,"error":"no-line"}},
+  {"name":"a blockquoted line is not a line","body":"> tr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\n","expect":{"ok":false,"error":"no-line"}},
+  {"name":"text after the line on the same line","body":"tr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small and more words\n","expect":{"ok":false,"error":"no-line"}},
+  {"name":"rounds.plan=0 and definedAt","body":"tr-develop/v1 phase=defined track=small rounds.plan=0 definedAt=2026-11-10T12:34:56Z\n","expect":{"ok":true,"phase":"defined"}},
+  {"name":"a spec-merged line","body":"Spec merged.\n\n```\ntr-develop/v1 phase=spec-merged branch=feat/x track=parent head=ffffffffffffffffffffffffffffffffffffffff gh=strvmarv pr=https://github.com/strvmarv/total-recall/pull/42 spec=docs/superpowers/specs/2026-11-10-x-design.md specBlob=1111111111111111111111111111111111111111\n```\n","expect":{"ok":true,"phase":"spec-merged"}},
+  {"name":"a repeated key is refused, not guessed","body":"tr-develop/v1 phase=kickoff branch=feat/x branch=feat/y\n","expect":{"ok":false,"error":"no-line"}},
+  {"name":"the line plus a second one with a repeated key","body":"tr-develop/v1 phase=kickoff branch=feat/x head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa review=agent gh=strvmarv track=small\ntr-develop/v1 phase=tasks head=a head=b\n","expect":{"ok":false,"error":"multiple-lines"}}
+]

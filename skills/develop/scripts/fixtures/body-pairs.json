@@ -1,0 +1,26 @@
+[
+  {
+    "name": "word-shift",
+    "t1": "Fix login",
+    "b1": "Crash on retry",
+    "t2": "Fix login Crash",
+    "b2": "on retry",
+    "same": false
+  },
+  {
+    "name": "identical",
+    "t1": "Title",
+    "b1": "Body text",
+    "t2": "Title",
+    "b2": "Body text",
+    "same": true
+  },
+  {
+    "name": "body-differs",
+    "t1": "Title",
+    "b1": "Body one",
+    "t2": "Title",
+    "b2": "Body two",
+    "same": false
+  }
+]

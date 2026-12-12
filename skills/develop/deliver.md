@@ -18,7 +18,7 @@ Conventions for every step:
   `ghpin.js run` with `{tool, login, args, out}`. The command arguments (`issue`, `comments`, `edits`,
   `renames`, `comment-post`, `comment-body`, `comment-edit`, `pr-create`, `pr-edit`; for a parent
   also `sub-issues`, `issue-scan`, `stub-create`, `sub-issue-link`, `issue-close`) are in
-  [Trust](handoff.md#trust). Local `git` (`diff`, `status`, `worktree list`) needs no
+  [Trust](handoff.md#trust). Local `git` (`diff`, `status`, `worktree remove`) needs no
   pinning; run it with `git -C <worktree>`. Reachability of `<sha>` from `origin/<branch>` is two calls through
   `ghpin.js run` (`{tool: "git", login, args, ...}`, no shell, no `out`), made only with a `<branch>` and `<sha>` that already passed
   the pattern check of step 1 (so `<sha>` is 40 lowercase hex). First probe that the commit is in the local store (`git rev-parse --verify --quiet`), with `args`
@@ -77,7 +77,8 @@ Conventions for every step:
 - A **snapshot of memory** ([Memory](SKILL.md#memory)) follows every `tasks`, `blocked`, `pr-open`,
   `spec-merged` and `closed` checkpoint.
 - A stop follows `blockers.md`, the only stop list. A trust failure, a failed permission lookup and a
-  changed-artifact stop with no one to ask are reported in the terminal and post nothing.
+  changed-artifact stop with no one to ask are reported in the terminal and post nothing. When the person
+  asks the run to stop, or the host warns of a usage or context limit, read [Pause](blockers.md#pause) first.
 - Commits carry no AI attribution ([Commits and PRs](SKILL.md#commits-and-prs)).
 - Every implementer prompt carries the spec-is-read-only rule (plan track), the data rule, both pinned
   command forms, "do not run authenticating git commands", "no AI attribution", and the fanout limit:
@@ -152,8 +153,8 @@ Every track, in order. Steps 1 to 6 are the same numbers as the spec.
      on purpose after `blocker=1` grants that loop a fresh 6 rounds, and says so. The meaning of each
      position is in [Resume and routing](handoff.md#resume-and-routing).
 4. **Integrity.** First look at the worktree by the worktree rules
-   ([Worktrees](SKILL.md#worktrees)): fetch, and fast-forward an existing clean worktree, so a
-   worktree that is merely behind never reads as a changed spec. Then check
+   ([Worktrees](SKILL.md#worktrees)): fetch, take an existing worktree over and fast-forward it when
+   clean, so a worktree that is merely behind never reads as a changed spec. Then check
    ([Trust](handoff.md#trust)):
    - `regions.js body-json <issueJsonFile> <titleFile> <bodyFile>`, then `regions.js body <titleFile>
      <bodyFile>` and `regions.js ac <bodyFile>`: they equal the pin's `bodyHash` and `acHash`;
@@ -191,19 +192,19 @@ Every track, in order. Steps 1 to 6 are the same numbers as the spec.
    only, never a stop). A stop answer ends the run with nothing posted, and with no one to ask it is a
    stop (the default), nothing posted.
 5. **Workspace.**
-   - *Start, plan or parent track:* a worktree on the pin's `branch`, tracking `origin/<branch>` (Define pushed
-     it). If `origin/<branch>` is ahead of the pin's `approvedSha` (an earlier executor's commits
-     whose checkpoints no longer count), ask before going on.
+   - *Start, plan or parent track:* a worktree on the pin's `branch` by the worktree rules, tracking
+     `origin/<branch>` (Define pushed it). If `origin/<branch>` is ahead of the pin's `approvedSha` (an
+     earlier executor's commits whose checkpoints no longer count), ask before going on.
    - *Start, small track:* create the branch from `origin/<base>` in its worktree and push it at once
      (`git push origin <branch>`, pinned, never force), so `head` exists on the remote before the
      kickoff. If the name is taken (`git ls-remote --heads origin <branch>`) by a branch with commits
      of its own, suffix it (`-2`, `-3`) and record the name in the kickoff; the branch name is derived,
      so this needs no approval. A taken name whose tip is `origin/<base>` or an ancestor of it is
-     reused.
+     reused, and a worktree it already has is taken over by the worktree rules.
    - *Resume, any track:* apply the worktree rules. The remote branch must contain the latest
      counted checkpoint's `head`.
-   - If `origin/<base>` has moved, merge it in (never rebase). A conflict that cannot be resolved within
-     the spec is blocker 5.
+   - If `origin/<base>` has moved, merge it into the taken-over worktree (never rebase). A conflict that
+     cannot be resolved within the spec is blocker 5.
 6. **Kickoff.** Assign the issue to the executor (`POST repos/<owner>/<repo>/issues/<n>/assignees`
    with `-f assignees[]=<login>`; best effort), run the spec guard (spec-bearing tracks:
    `git diff --quiet <approvedSha> HEAD -- <spec>`; exit 1 restores the spec in a new commit holding
@@ -241,12 +242,14 @@ floor, not the exact position ([Resume and routing](handoff.md#resume-and-routin
 3. Build the visible todo list in one pass: one todo per plan task, then the closing stages
    ([Progress](SKILL.md#progress)).
 4. Invoke `superpowers:subagent-driven-development`. The task reviewer is `adversarial-reviewer` inside
-   the `review-contract.md` frame, for every task. `blockers.md` is the only stop list (O6, O8). The
+   the `review-contract.md` frame, for every task; its reply and grades follow
+   [Task reviews](review-contract.md#task-reviews). `blockers.md` is the only stop list (O6, O8). The
    spec guard runs before every push of the branch; a task is pushed when it ends.
 5. About every 5 tasks: spec guard, push, post a `tasks` checkpoint (`tasksDone`, `deferred`, a
    refreshed `planSha`, whose first `tasksDone` headings are unchanged; a plan edit is pushed before the
    checkpoint), then the memory snapshot.
-6. **Final loop**, at most 6 rounds, over `git diff origin/<base>...HEAD`, with fixes dispatched to an
+6. **Final loop.** First the [Web UI check](#web-ui-check). Then at most 6 rounds, over
+   `git diff origin/<base>...HEAD`, with fixes dispatched to an
    implementer (the paired review at 600 changed lines is in `review-contract.md`). Copy the deferred
    findings to the checkpoint first (O7). Then spec guard, push, and post `final-approved` with
    `rounds.final`.
@@ -263,7 +266,8 @@ There is no spec, so the spec guard does not apply.
 2. Implement inline, in the main session, with `superpowers:test-driven-development`: one failing
    test, the code that passes it, refactor, next cycle. No subagent per task. Push after each cycle,
    and every 3 cycles post a `tasks` checkpoint with `cyclesDone`, then the memory snapshot.
-3. **Final loop**, at most 6 rounds, over `git diff origin/<base>...HEAD`, with fixes made inline
+3. **Final loop.** First the [Web UI check](#web-ui-check). Then at most 6 rounds, over
+   `git diff origin/<base>...HEAD`, with fixes made inline
    (`review-contract.md`). Push, and post `final-approved` with `rounds.final`.
 
 A resume at `cycle:<n>` enters at step 2 (first checking whether that cycle's behaviour is already on
@@ -293,6 +297,26 @@ that PR. A start (`start`) and a resume (`finish`) both begin at step 1.
    until the PR merges. Never merge. Then clean up the scratch directory
    ([Preflight](SKILL.md#preflight)).
 
+## Web UI check
+
+Plan and small tracks, before the final loop, when `git diff origin/<base>...HEAD` changes what a web page
+renders: view the affected screens in a browser, so a fix made from what is seen is reviewed.
+
+- Start the app only when it can run without touching any existing data outside the worktree (new files
+  under `<dir>` are fine), for example with a temporary data directory there. Screenshots go in `<dir>`
+  too. Stop what was started before leaving this step, however it is left.
+- A defect seen that this change causes is fixed as a final-loop fix is (plan track: an implementer; small
+  track: inline) and committed before the loop starts; any other is only reported.
+- Record `UI viewed: <screens>`, and for what was not seen `UI not viewed: <screens>: <why>` (no browser
+  tool, the app would not start, or it could not run safely). Not viewing is never a blocker, and an app
+  that cannot run safely is not blocker 4: do not start it.
+- A final-loop fix that changes what a page renders, the first such change included, adds
+  `UI not viewed: <screens>: changed after the check`.
+- These lines go in the `final-approved` summary and the PR body. For such a change, a run that reaches
+  Finish without having done this step (a resume) does not view the app then: it copies the lines from the
+  newest `final-approved` entry in `select`'s `checkpoints` (its body is in the fetched comments file, by
+  `id`), or, with none there, writes `UI not viewed: no record of the check`.
+
 ## Finish and close-out
 
 The plan and small tracks; the parent track has its own steps ([Parent track](#parent-track)).
@@ -315,8 +339,9 @@ The plan and small tracks; the parent track has its own steps ([Parent track](#p
    - **Title:** the issue's title as pinned by `bodyHash` (the snapshot's title file).
    - **Body:** `Closes #<n>`, for a sub-ticket (the pin carries `parent`) a line `Part of #<parent>`
      straight after it, a summary, the acceptance criteria with their results, the spec link at
-     `approvedSha` (plan track; `https://github.com/<owner>/<repo>/blob/<approvedSha>/<spec>`) and the
-     deferred findings.
+     `approvedSha` (plan track; `https://github.com/<owner>/<repo>/blob/<approvedSha>/<spec>`), the
+     deferred findings and, when the change alters what a page renders, the
+     [Web UI check](#web-ui-check) lines.
    - **Original issue.** A `Tracks #<original>` line in the body ([Define](define.md#draft-the-ticket))
      names an earlier issue; the target is only ever a number in this repository. The body says
      `Refs #<original>` by default, and `Closes #<original>` only when **all** of these hold, so the PR
@@ -353,7 +378,8 @@ already gone, so a crash in the middle just reruns. The steps below are the plan
 parent (the `pr-open` checkpoint's `track=parent`) follows [Parent track close-out](#parent-track-close-out)
 instead, which reuses steps 1 and 2 and never posts `closed`.
 
-1. Remove the worktree (`git worktree remove <path>`, never `--force`).
+1. Remove the worktree (`git worktree remove <path>`, never `--force`). While it still exists, run
+   `worktree.js state` on it first: with an unfinished operation or `ok:false`, keep it and report it.
 2. Delete the local branch with `git branch -d <branch>`, from the main checkout (never `-D`).
 3. Post the `closed` checkpoint (`branch`, `head`, `gh`, `pr`); no integrity check runs for it.
 4. Snapshot memory.
@@ -459,7 +485,8 @@ otherwise report it and stop; nothing is written. `state` and `merged` decide th
 - **Merged** (`merged` true): [Merged close-out](#merged-close-out). A parent's spec PR posts
   `spec-merged` and runs [Ensure-stubs](#ensure-stubs) instead of `closed`.
 - **Closed unmerged** (`state` closed, `merged` false): report it and ask whether to open a new PR; without a yes the run stops. On a
-  yes run preflight checks 1 and 5, recreate the branch from the latest checkpoint's `head` when it is
+  yes run the concurrency check ([Common steps](#common-steps), step 2) and preflight checks 1 and 5,
+  recreate the branch from the latest checkpoint's `head` when it is
   gone from `origin` (fetching `refs/pull/<pr>/head` if that commit is not local), then run pin
   validation and integrity like any Deliver start. With no mismatch, merge a moved `origin/<base>` as
   step 5 does and go to [Finish and close-out](#finish-and-close-out) (a parent: Parent track step 1). A mismatch goes to

@@ -58,13 +58,7 @@ const FILES = {
       'Re-approval',
       'After the PR',
     ],
-    goldens: [
-      'normalize-pairs', 'body-pairs', 'region-cases', 'fence-cases', 'limit-cases', 'neutralize-cases',
-      'parse-cases', 'validate-cases', 'carry-cases', 'readback-cases',
-      'perm-cases', 'login-cases', 'comment-count-cases', 'pin-cases', 'flatten-cases', 'flatten-fail-cases',
-      'fetch-commands', 'pages-cases', 'history-cases', 'write-access-cases', 'select-cases',
-      'position-cases', 'task-count-cases', 'tasks-for-cases', 'live-cases', 'route-cases',
-    ],
+    goldens: ['fetch-commands'],
   },
   'define.md': {
     headings: [
@@ -88,6 +82,7 @@ const FILES = {
       'Plan track',
       'Small track',
       'Parent track',
+      'Web UI check',
       'Finish and close-out',
       'Merged close-out',
       'Ensure-stubs',
@@ -97,16 +92,16 @@ const FILES = {
     goldens: [],
   },
   'review-contract.md': {
-    headings: ['Dispatch frame', 'Loop rules', 'The final loop', 'Self-review mode', 'Agents'],
+    headings: ['Dispatch frame', 'Loop rules', 'Task reviews', 'The final loop', 'Self-review mode', 'Agents'],
     goldens: [],
   },
   'blockers.md': {
-    headings: ['Stop for these', 'Decide and continue', 'At a blocker'],
+    headings: ['Stop for these', 'Decide and continue', 'At a blocker', 'Pause', 'Saving work'],
     goldens: [],
   },
   'profile.md': {
     headings: ['Format', 'Loading', 'Verify blocks', 'Initialize'],
-    goldens: ['profile-cases'],
+    goldens: [],
   },
   'tutorial.md': {
     h1: '# develop',
@@ -120,13 +115,15 @@ const FILES = {
 const LIBRARIES = ['golden.js', 'pages.js'];
 
 // Whole-token match: the word after a CLI script name must be exactly a subcommand of that script.
-const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile)\.js[ \t]+([A-Za-z][\w-]*)(?![\w-])/g;
+const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile|worktree)\.js[ \t]+([A-Za-z][\w-]*)(?![\w-])/g;
 
 // Task 18's home table: [file, `## ` section, script, subcommands]; each subcommand's mention must
 // appear inside that section of that file.
 const HOME = [
   ['SKILL.md', 'Preflight', 'ghpin', ['scratch', 'cleanup', 'pick', 'command', 'run']],
   ['SKILL.md', 'Issue entry', 'args', ['parse']],
+  ['SKILL.md', 'Worktrees', 'worktree', ['state', 'find']],
+  ['blockers.md', 'Saving work', 'worktree', ['stage']],
   ['define.md', 'Plan track', 'regions', ['neutralize', 'fence']],
   ['handoff.md', 'Hashing and regions', 'regions', ['body-json', 'body', 'ac', 'approach']],
   ['handoff.md', 'Checkpoints', 'checkpoints', ['validate', 'carry', 'format', 'readback']],
@@ -292,6 +289,18 @@ test('every routing golden in SKILL.md passes parseArg', () => {
   }
 });
 
+test('every fixture file is read by a test', () => {
+  // golden.test.js and this file name fixtures only to test the reader and this rule.
+  const tests = fs.readdirSync(HERE)
+    .filter((f) => f.endsWith('.test.js') && f !== 'golden.test.js' && f !== 'skill.test.js')
+    .map((f) => fs.readFileSync(path.join(HERE, f), 'utf8'))
+    .join('\n');
+  for (const f of fs.readdirSync(path.join(HERE, 'fixtures'))) {
+    const call = `readFixture('${f.replace(/\.json$/, '')}')`;
+    assert.ok(tests.includes(call) || tests.includes(`'${f}'`), `no test reads fixtures/${f}`);
+  }
+});
+
 // ---- the CLI / prose contract ----
 
 test('every CLI script exports SUBCOMMANDS; the libraries do not', async () => {
@@ -402,7 +411,7 @@ test('SKILL.md: the Files section links every other file in the skill', () => {
 test('SKILL.md: the Preflight section holds the pinned command forms and the CLI rules', () => {
   const pre = section(read('SKILL.md'), 'Preflight');
   assert.ok(pre.includes('golden:pinned-commands'), 'Preflight carries the pinned-commands golden');
-  for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js']) {
+  for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js', 'worktree.js']) {
     assert.ok(pre.includes(name), `Preflight names ${name}`);
   }
   assert.ok(pre.includes('golden.js') && pre.includes('pages.js'), 'Preflight names the two libraries');
@@ -718,4 +727,52 @@ test('AGENTS.md and CHANGELOG.md: the parent track is described where contributo
   assert.ok(entry !== undefined, 'the changelog has the parent entry (#103)');
   const text = entry.replace(/\s+/g, ' ');
   assert.ok(/sub-ticket/.test(text) && /need this version/.test(text), 'the parent entry has the compatibility note');
+});
+
+test('saving work carries its rulings', () => {
+  const save = section(read('blockers.md'), 'Saving work').replace(/\s+/g, ' ');
+  for (const term of ['worktree.js state', 'merge', 'abort', 'git add -A', 'resolved base merge']) {
+    assert.ok(save.includes(term), `Saving work mentions ${term}`);
+  }
+  const trees = section(read('SKILL.md'), 'Worktrees').replace(/\s+/g, ' ');
+  for (const term of ['worktree.js find', 'taken over', 'rebase']) {
+    assert.ok(trees.includes(term), `Worktrees mentions ${term}`);
+  }
+});
+
+test('the pause carries its rulings', () => {
+  const pause = section(read('blockers.md'), 'Pause').replace(/\s+/g, ' ');
+  for (const term of ['blocker=pause', 'PAUSED:', 'unprompted', 'concurrency', 'taken', 'Re-approval', 'Resume with /develop <n>']) {
+    assert.ok(pause.includes(term), `Pause mentions ${term}`);
+  }
+});
+
+test('review rules carry their rulings', () => {
+  const text = read('review-contract.md');
+  const tasks = section(text, 'Task reviews').replace(/\s+/g, ' ');
+  for (const term of ['cannot verify:', 'NO-GO', 'Critical', 'Important', 'Minor']) {
+    assert.ok(tasks.includes(term), `Task reviews mentions ${term}`);
+  }
+  const final = section(text, 'The final loop').replace(/\s+/g, ' ');
+  for (const term of ['not itself confirmed closed', 'every way out', 'another actor', 'excuses no finding']) {
+    assert.ok(final.includes(term), `The final loop mentions ${term}`);
+  }
+});
+
+test('the web UI check carries its rulings', () => {
+  const deliver = read('deliver.md');
+  const check = section(deliver, 'Web UI check').replace(/\s+/g, ' ');
+  for (const term of ['not viewed', 'temporary data directory', 'final-approved', 'never a blocker']) {
+    assert.ok(check.includes(term), `Web UI check mentions ${term}`);
+  }
+  for (const name of ['Plan track', 'Small track', 'Finish and close-out']) {
+    assert.ok(section(deliver, name).includes('(#web-ui-check)'), `${name} links the Web UI check`);
+  }
+});
+
+test('Initialize carries the trial run rulings', () => {
+  const init = section(read('profile.md'), 'Initialize').replace(/\s+/g, ' ');
+  for (const term of ['verify-files', 'change the profile', 'open the pull request anyway', 'no one to ask']) {
+    assert.ok(init.includes(term), `Initialize mentions ${term}`);
+  }
 });

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- **A `/develop` Deliver run can be paused.** When you ask it to stop, or the host has told it of a usage or context limit that will end or block the session, it stops the agents it dispatched and, once under way, saves its work and posts a `blocked` checkpoint with `blocker=pause` that says where it stopped and how to resume. Before that point it only reports and stops. See `docs/develop.md#saving-work-and-pausing`.
+- **A worktree script for `/develop`.** `skills/develop/scripts/worktree.js` reports a worktree's unfinished git operation, unmerged, changed and untracked files, and which worktree holds a branch, and its `stage` subcommand stages the work to save without a GitHub token.
+- **A web UI check in `/develop`.** On the plan and small tracks, a change that alters what a web page renders is viewed in a browser before the final review, when the app can be started without touching existing data outside the worktree; the PR body says what was and was not viewed.
+- **`/develop initialize` tries the verify commands** before it opens the profile's pull request; after a failure it asks whether to change the profile, open the pull request anyway or stop.
+- Behaviour evals for the skill under `evals/`, a development check for this repository run by hand with `claude plugin eval`.
+
+### Changed
+
+- **One rule for saving work in `/develop`.** Saving work commits only the tracked changes and the untracked files the run created (and, when you choose to commit a dirty worktree, any you name), never with `git add -A` or `git add .`; it commits nothing while a merge or other operation is unfinished or a path is unmerged, and nothing from a worktree the run has not taken over. A base merge the run started and resolved is just committed. A worktree in a rebase of the branch now counts as holding it.
+- **Stops and close-out in `/develop`.** A stop because the issue text or spec no longer matches the pin and no one can approve the change pushes nothing, and the close-out after a merge keeps and reports a worktree with an unfinished git operation.
+- **Reviews in `/develop`.** Task reviews reply in the same verdict-and-findings format as the other reviews; the final review also checks every way out of the procedures a change adds or edits; and blocker or major findings of a `counterexample-reviewer` that dropped out must still be confirmed closed before sign-off. In the final review, a limit stated only by something the change itself adds or edits (a doc, a comment, a test) excuses no finding; one the approved spec or approach states is not a finding.
+- The script test cases moved out of `handoff.md` and `profile.md` into `skills/develop/scripts/fixtures/`, so a run reads much less text.
+
 ### Fixed
 
 - **Secrets after a written-out line break could be stored in plain text.** Inside JSON a line break is the two characters `\n`. After one, `password:`, `token=`, `--password`, `Authorization:`, `x-api-key:`, `bearer` and hyphenated `sk-` keys were not recognised, and a key name that appeared twice on such a line could leave the second secret in place. 4.9.0 is affected; `total-recall transcripts rescan` redacts them in text already archived, and git sync now holds back the `sk-` keys too.
@@ -14,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A git submodule with no remote has its own project key (#187).** It was `modules`, shared by every such submodule; it is now the submodule's folder name. Memories pinned to `modules` no longer match and need pinning again; `total-recall transcripts reproject` updates archived sessions.
 - **`transcripts forget --project --all` is refused (#187).** It recorded a project called `--all`. If you ran it, `total-recall transcripts unforget --project --all` removes that record.
 - **Claude Code token usage is now counted once per message, subagents included (#197).** Usage was counted once per transcript line, several per message, so the figures were too high, subagent transcripts were left out, and the daily rollup could lose part of a day. The first session start after the update corrects the stored usage where the transcript still exists; totals already rolled up and data already sent to Cortex stay as they are.
+- **The git sync settings are documented.** `docs/configuration.md` lists the `[git_sync]` keys and says which ones do nothing yet, and the built-in config no longer says that sync is not available.
 
 ## 4.9.0 - 2026-12-12
 

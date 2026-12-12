@@ -42,7 +42,7 @@ const PR_NUMBER_RE = /^[1-9]\d{0,8}$/;
 
 const TRACKS = ['plan', 'small', 'parent'];
 const STAGES = ['read', 'workspace', 'plan', 'build', 'final', 'finish'];
-const BLOCKERS = ['1', '2', '3', '4', '5', '6'];
+const BLOCKERS = ['1', '2', '3', '4', '5', '6', 'pause'];
 const REVIEWS = ['agent', 'self'];
 
 const DEFINED_FIELDS = ['track', 'repo', 'base', 'branch', 'bodyHash', 'acHash', 'definedBy', 'definedAt'];

@@ -233,11 +233,13 @@ Done (issue #66). The 132 lines in 86 `.cs`/`.fs` files under `src/` and `tests/
 
 ### Windows install robustness: retry-on-EPERM upstream in Claude Code
 
+**Already reported upstream:** [anthropics/claude-code#81774](https://github.com/anthropics/claude-code/issues/81774) (seen open on 2026-12-12, marked stale) reports the same `EPERM` rename failure as still happening after a fix in Claude Code 2.1.186. Add to that report instead of filing a new one; if it has closed as stale, file again and link it. Its reporter installs from a GitHub-source marketplace, so a git source may not avoid the failure.
+
 When Claude Code's plugin update path uses `source: npm`, it does `npm install` into a temp dir and then `fs.rename(temp, dest)`. On Windows this reliably trips `EPERM: operation not permitted, rename` when Windows Defender holds a handle on a freshly-extracted `.exe` (mid-scan window is typically 50–500ms). The rename has no retry logic.
 
 This is a one-line fix in Claude Code's plugin installer — wrap the rename in exponential backoff (100ms, 200ms, 400ms, …) on `EPERM` or `EBUSY` codes. Standard pattern used by `rimraf`, `fs-extra`, npm itself.
 
-**Action:** File a GitHub issue against Claude Code with a clean repro (see the beta.6 dogfood trace in this session's history for details). Benefits every npm-distributed plugin on Windows, not just total-recall. Zero cost to us.
+**Action:** none unless the upstream report closes without a fix.
 
 **Workaround until fixed:** See `AGENTS.md` § "Windows EPERM workaround" (manual `mv` from WSL). Also documented in the beta dogfood mechanics section.
 

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readGolden, goldenNames } from './golden.js';
+import { readGolden, goldenNames, readFixture } from './golden.js';
 import { isLogin as checkpointsIsLogin } from './checkpoints.js';
 import {
   SUBCOMMANDS,
@@ -52,7 +52,7 @@ function rawOf(pages) {
   return `${pages.map((p) => JSON.stringify(p)).join('\n')}\n`;
 }
 
-/** A GraphQL comments page for flat comment objects (the shape the goldens use). */
+/** A GraphQL comments page for flat comment objects (the shape the fixtures use). */
 function pageOf(comments, hasNext = false) {
   return {
     data: {
@@ -76,19 +76,19 @@ function pageOf(comments, hasNext = false) {
   };
 }
 
-// ---- goldens exist ----
+// ---- the test data exists ----
 
-test('the Trust goldens are all present in handoff.md', () => {
-  const names = goldenNames(HANDOFF);
+test('the Trust test data is present: the fixtures and the fetch-commands golden', () => {
+  assert.ok(goldenNames(HANDOFF).includes('fetch-commands'), 'fetch-commands');
   for (const n of ['perm-cases', 'login-cases', 'comment-count-cases', 'pin-cases', 'flatten-cases',
-    'flatten-fail-cases', 'fetch-commands', 'pages-cases', 'history-cases', 'write-access-cases', 'select-cases']) {
-    assert.ok(names.includes(n), n);
+    'flatten-fail-cases', 'pages-cases', 'history-cases', 'write-access-cases', 'select-cases']) {
+    assert.ok(readFixture(n).length > 0, n);
   }
 });
 
 // ---- isWriteAccess / isLogin ----
 
-for (const c of readGolden(HANDOFF, 'perm-cases')) {
+for (const c of readFixture('perm-cases')) {
   test(`isWriteAccess: ${c.name}`, () => {
     assert.equal(isWriteAccess(c.perm), c.expect);
   });
@@ -104,7 +104,7 @@ test('isLogin is the checkpoints.js definition, re-exported', () => {
   assert.equal(isLogin, checkpointsIsLogin);
 });
 
-for (const c of readGolden(HANDOFF, 'login-cases')) {
+for (const c of readFixture('login-cases')) {
   test(`isLogin: ${JSON.stringify(c.login)} is ${c.expect ? 'accepted' : 'rejected'}`, () => {
     assert.equal(isLogin(c.login), c.expect);
   });
@@ -112,7 +112,7 @@ for (const c of readGolden(HANDOFF, 'login-cases')) {
 
 // ---- counts ----
 
-for (const c of readGolden(HANDOFF, 'comment-count-cases')) {
+for (const c of readFixture('comment-count-cases')) {
   test(`counts: ${c.name}`, () => {
     assert.equal(counts(c.comment, writersOf(c.writers)), c.expect);
   });
@@ -120,7 +120,7 @@ for (const c of readGolden(HANDOFF, 'comment-count-cases')) {
 
 // ---- pin selection ----
 
-for (const c of readGolden(HANDOFF, 'pin-cases')) {
+for (const c of readFixture('pin-cases')) {
   test(`pin selection: ${c.name}`, () => {
     const cps = countedCheckpoints(c.comments, writersOf(c.writers));
     const pin = governingPin(cps);
@@ -131,7 +131,7 @@ for (const c of readGolden(HANDOFF, 'pin-cases')) {
 }
 
 test('countedCheckpoints: carries id, createdAt, phase and fields in posted order', () => {
-  const [c] = readGolden(HANDOFF, 'pin-cases').filter((x) => x.name.startsWith('a lone kickoff'));
+  const [c] = readFixture('pin-cases').filter((x) => x.name.startsWith('a lone kickoff'));
   const cps = countedCheckpoints(c.comments, writersOf(c.writers));
   assert.equal(cps.length, 1);
   assert.deepEqual(Object.keys(cps[0]).sort(), ['createdAt', 'fields', 'id', 'phase']);
@@ -146,21 +146,21 @@ test('governingPin and latestProgress return null on an empty list', () => {
 
 // ---- flattenComments ----
 
-for (const c of readGolden(HANDOFF, 'flatten-cases')) {
+for (const c of readFixture('flatten-cases')) {
   test(`flattenComments: ${c.name}`, () => {
     const raw = fs.readFileSync(path.join(FIXTURES, c.fixture), 'utf8');
     assert.deepEqual(flattenComments(raw), c.expect);
   });
 }
 
-for (const c of readGolden(HANDOFF, 'flatten-fail-cases')) {
+for (const c of readFixture('flatten-fail-cases')) {
   test(`flattenComments fails closed: ${c.name}`, () => {
     assert.throws(() => flattenComments(c.raw));
   });
 }
 
 test('flattenComments: pages concatenate in order and an empty last page is fine', () => {
-  const [one] = readGolden(HANDOFF, 'flatten-cases')[0].expect;
+  const [one] = readFixture('flatten-cases')[0].expect;
   const raw = rawOf([pageOf([one], true), pageOf([], false)]);
   assert.deepEqual(flattenComments(raw), [one]);
 });
@@ -294,7 +294,7 @@ test('fetch-commands: the new calls carry no --jq filter and no --paginate', () 
 
 // ---- isWriteAccessResult ----
 
-const WRITE_ACCESS_CASES = readGolden(HANDOFF, 'write-access-cases');
+const WRITE_ACCESS_CASES = readFixture('write-access-cases');
 
 for (const c of WRITE_ACCESS_CASES.filter((x) => x.kind === 'result')) {
   test(`isWriteAccessResult: ${c.name}`, () => {
@@ -400,7 +400,7 @@ test('CLI permissions: a manifest that is not an array is {ok:false}', () => {
 
 // ---- selectState and CLI select ----
 
-const SELECT_CASES = readGolden(HANDOFF, 'select-cases');
+const SELECT_CASES = readFixture('select-cases');
 
 for (const c of SELECT_CASES) {
   test(`selectState: ${c.name}`, () => {
@@ -479,7 +479,7 @@ test('CLI select: a 404 for E (no file, status 404) makes the map hold null and 
 });
 
 test('CLI select: an invalid permissions file is {ok:false}', () => {
-  const comments = readGolden(HANDOFF, 'select-cases')[0].comments;
+  const comments = readFixture('select-cases')[0].comments;
   const dir = tmpDir();
   const rawFile = path.join(dir, 'comments.raw.json');
   fs.writeFileSync(rawFile, rawOf([pageOf(comments)]));

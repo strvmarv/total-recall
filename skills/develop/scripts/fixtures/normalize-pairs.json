@@ -1,0 +1,80 @@
+[
+  {
+    "name": "glob-vs-dot",
+    "a": "src/*.ts",
+    "b": "src/.ts",
+    "same": false
+  },
+  {
+    "name": "underscore",
+    "a": "max_retries",
+    "b": "maxretries",
+    "same": false
+  },
+  {
+    "name": "angle-brackets",
+    "a": "> 5",
+    "b": "< 5",
+    "same": false
+  },
+  {
+    "name": "negative-number",
+    "a": "-1",
+    "b": "1",
+    "same": false
+  },
+  {
+    "name": "space-collapse",
+    "a": "5 0",
+    "b": "50",
+    "same": false
+  },
+  {
+    "name": "entity",
+    "a": "&lt;",
+    "b": "<",
+    "same": false
+  },
+  {
+    "name": "fenced-checkbox",
+    "a": "```\n- [ ] item\n```",
+    "b": "```\n- [x] item\n```",
+    "same": false
+  },
+  {
+    "name": "indented-fence-limit",
+    "a": "para\n\n    ```\n    - [ ] item\n    ```\n",
+    "b": "para\n\n    ```\n    - [x] item\n    ```\n",
+    "same": true
+  },
+  {
+    "name": "unordered-space",
+    "a": "- [ ] a",
+    "b": "- [x] a",
+    "same": true
+  },
+  {
+    "name": "ordered-marker",
+    "a": "1. [ ] a",
+    "b": "1. [X] a",
+    "same": true
+  },
+  {
+    "name": "nested-marker",
+    "a": "  - [ ] nested",
+    "b": "  - [x] nested",
+    "same": true
+  },
+  {
+    "name": "line-endings",
+    "a": "line one\nline two\n",
+    "b": "line one\r\nline two\r\n",
+    "same": true
+  },
+  {
+    "name": "trailing-whitespace",
+    "a": "line one   \nline two\n\n\n",
+    "b": "line one\nline two",
+    "same": true
+  }
+]

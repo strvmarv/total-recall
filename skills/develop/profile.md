@@ -2,8 +2,7 @@
 
 `.github/develop.md` is the one file a repository uses to tell `/develop` how to run there. It is
 optional: without it every default applies. This file is the format reference and the `/develop
-initialize` flow; `scripts/profile.js` parses the format, and the cases at the end of Format are the
-golden it is tested against.
+initialize` flow; `scripts/profile.js` parses the format.
 
 ## Format
 
@@ -51,91 +50,7 @@ Unknown keys are ignored, so a later stage can add its own switches. A repeated 
 fails its pattern (a `gh.account` that is not a login, a `base` that starts with a dash, a template
 name that climbs out of its folder, a `ticket.standard` other than `on` or `off`) and an empty `sh
 verify` block make the profile invalid. A header with no keys is a valid profile, and so is a file with
-CRLF line endings. The parser's output, and so the cases below, are the contract:
-
-```json golden:profile-cases
-[
-  {
-    "name": "full example with gh.account and two verify blocks",
-    "markdown": "```text\ntr-develop/profile-v1\nbase: main\nticket.standard: on\nticket.template.feature: feature_request.md\nticket.template.bug: bug_report.yml\ngh.account: strvmarv\n```\n\n## Verify\n\n```sh verify\ndotnet test src/TotalRecall.sln --filter \"Category!=Integration\"\n```\n\n```sh verify\nnpm run test:shim\n```\n",
-    "expect": {
-      "ok": true,
-      "profile": {
-        "base": "main",
-        "ticketStandard": "on",
-        "templates": { "feature": "feature_request.md", "bug": "bug_report.yml" },
-        "ghAccount": "strvmarv",
-        "verify": ["dotnet test src/TotalRecall.sln --filter \"Category!=Integration\"", "npm run test:shim"]
-      }
-    }
-  },
-  {
-    "name": "the same full example with CRLF line endings",
-    "markdown": "```text\r\ntr-develop/profile-v1\r\nbase: main\r\nticket.standard: on\r\nticket.template.feature: feature_request.md\r\nticket.template.bug: bug_report.yml\r\ngh.account: strvmarv\r\n```\r\n\r\n## Verify\r\n\r\n```sh verify\r\ndotnet test src/TotalRecall.sln --filter \"Category!=Integration\"\r\n```\r\n\r\n```sh verify\r\nnpm run test:shim\r\n```\r\n",
-    "expect": {
-      "ok": true,
-      "profile": {
-        "base": "main",
-        "ticketStandard": "on",
-        "templates": { "feature": "feature_request.md", "bug": "bug_report.yml" },
-        "ghAccount": "strvmarv",
-        "verify": ["dotnet test src/TotalRecall.sln --filter \"Category!=Integration\"", "npm run test:shim"]
-      }
-    }
-  },
-  {
-    "name": "minimal block: the header only, every default applies",
-    "markdown": "```text\ntr-develop/profile-v1\n```\n",
-    "expect": {
-      "ok": true,
-      "profile": { "base": null, "ticketStandard": "on", "templates": {}, "ghAccount": null, "verify": [] }
-    }
-  },
-  {
-    "name": "an unknown key is ignored",
-    "markdown": "```text\ntr-develop/profile-v1\nfuture.switch: anything at all\nbase: release/1.x\n```\n",
-    "expect": {
-      "ok": true,
-      "profile": { "base": "release/1.x", "ticketStandard": "on", "templates": {}, "ghAccount": null, "verify": [] }
-    }
-  },
-  {
-    "name": "ticket.standard must be on or off",
-    "markdown": "```text\ntr-develop/profile-v1\nticket.standard: maybe\n```\n",
-    "expect": { "ok": false, "error": "bad-value:ticket.standard" }
-  },
-  {
-    "name": "gh.account must be a login, not a shell fragment",
-    "markdown": "```text\ntr-develop/profile-v1\ngh.account: x; rm\n```\n",
-    "expect": { "ok": false, "error": "bad-value:gh.account" }
-  },
-  {
-    "name": "base must not start with a dash",
-    "markdown": "```text\ntr-develop/profile-v1\nbase: -x\n```\n",
-    "expect": { "ok": false, "error": "bad-value:base" }
-  },
-  {
-    "name": "a template name must not climb out of the template folder",
-    "markdown": "```text\ntr-develop/profile-v1\nticket.template.bug: ../../etc/passwd\n```\n",
-    "expect": { "ok": false, "error": "bad-value:ticket.template.bug" }
-  },
-  {
-    "name": "a repeated known key is rejected, not overridden",
-    "markdown": "```text\ntr-develop/profile-v1\nbase: main\nbase: dev\n```\n",
-    "expect": { "ok": false, "error": "bad-value:base" }
-  },
-  {
-    "name": "an empty sh verify block is rejected",
-    "markdown": "```text\ntr-develop/profile-v1\n```\n\n```sh verify\n\n```\n",
-    "expect": { "ok": false, "error": "bad-value:verify" }
-  },
-  {
-    "name": "a document with no profile block",
-    "markdown": "# Repository\n\nNo profile here.\n\n```text\nnot a profile\n```\n",
-    "expect": { "ok": false, "error": "no-profile" }
-  }
-]
-```
+CRLF line endings. The parser's output is the contract.
 
 ## Loading
 
@@ -193,7 +108,9 @@ Finish runs the `verify` list in order, from the worktree ([Finish and close-out
 
 `/develop initialize` writes the profile with the person. No issue is involved, so there is no `defined`
 comment and no checkpoint. Like every run it works in a worktree ([Worktrees](SKILL.md#worktrees)), cut
-from `origin`'s default branch, with every GitHub call pinned to the chosen account ([Preflight](SKILL.md#preflight)).
+from `origin`'s default branch on `develop-profile/<date>` (`<date>` is the day as `YYYY-MM-DD`), with every
+GitHub call pinned to the chosen account ([Preflight](SKILL.md#preflight)). A branch, local or on origin, or a
+worktree left by an earlier Initialize is never reused: suffix the name and tell the person.
 
 1. **Read.** Read the repository's own docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md` and the
    like), its CI workflows (`.github/workflows/`) and its issue templates (`.github/ISSUE_TEMPLATE/`).
@@ -211,8 +128,17 @@ from `origin`'s default branch, with every GitHub call pinned to the chosen acco
    questions in the scope: are the commands what the repository's own CI runs, and does any command
    write outside the worktree. Triage and re-run until a `GO`, within the 6-round cap. If the loop reaches the cap without sign-off,
    the run stops with a terminal report: there is no issue to post a `blocked` checkpoint to.
-5. **Commit and PR.** Commit the file on the branch `develop-profile/<date>` (`<date>` is the day as
-   `YYYY-MM-DD`; if that branch exists locally or on origin, suffix it and say so) with a message that
+5. **Trial run.** Run the verify commands of the worktree's `.github/develop.md` from that worktree, as
+   [Finish](deliver.md#finish-and-close-out) step 2 runs them (`profile.js verify-files`, then `sh -e <file>`
+   for each, up to the first failure). This is the one exception to [Loading](#loading): the profile run
+   here is the one just reviewed, not the default branch's. If the review changed a verify command, show it
+   and get a yes before running (no yes: choose as for a failure). A command that does not finish has failed.
+   A failure here is not blocker 5: name the failing block and ask the person to choose one:
+   - change the profile: back to step 3, so it is reviewed again (the 6-round cap counts on) and run again;
+   - open the pull request anyway: step 6, and its body names the failing block and the blocks not run;
+   - stop, also the choice when there is no one to ask: a terminal report with the worktree's path, and
+     nothing is committed or pushed.
+6. **Commit and PR.** Commit only that file on the worktree's branch with a message that
    follows the repository's own conventions. The commit message, the PR title and the PR body carry no
    AI attribution unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one. Push it and open a PR against the default branch, with the title and body written
    to files and sent from them. The PR is never
