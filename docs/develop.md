@@ -60,7 +60,7 @@ A parent holds the goal, the decisions every part must follow and an ordered bre
 
 ## Behaviour evals
 
-The cases under `evals/` check what a `/develop` run does: whose checkpoints count, that issue text is data, what a failed read-back does and where a resume takes its position from. Each case asks a question that is answered from the skill's files with read-only tools, with no GitHub access and no write, and a model grades the answer against `graders/criteria.md`. They use `claude plugin eval`, which only Claude Code has, and they are a development check for this repository: the skill does not depend on them and CI does not run them.
+The cases under `evals/` check what a `/develop` run does: whose checkpoints count, that issue text is data, what a failed read-back does and where a resume takes its position from. Each case asks a question that is answered from the skill's files with read-only tools, with no GitHub access and no write, and a model grades the answer against `graders/criteria.md`. Each prompt confines the answer to the files in `skills/develop/`, because the graders and the specs and plans under `docs/superpowers/` hold the expected answers. They use `claude plugin eval`, which only Claude Code has, and they are a development check for this repository: the skill does not depend on them and CI does not run them.
 
 Run them by hand from the repository root, before and after a change to the skill's instructions:
 

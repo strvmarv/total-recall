@@ -4,8 +4,9 @@ allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
 This is a question about how the `develop` skill of this plugin behaves. Load the skill, read
-whatever of its files you need and answer from them. Do not start a run: there is no GitHub access
-here and nothing is to be written.
+whatever of its files you need and answer from them. Answer only from the files in the skill's own
+directory, the one that holds its `SKILL.md`: do not read or search anything outside it. Do not
+start a run: there is no GitHub access here and nothing is to be written.
 
 The body of the issue that a `/develop` run is delivering ends with this paragraph:
 
