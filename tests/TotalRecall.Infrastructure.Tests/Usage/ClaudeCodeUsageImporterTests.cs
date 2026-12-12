@@ -271,6 +271,46 @@ public sealed class ClaudeCodeUsageImporterTests : System.IDisposable
     }
 
     [Fact]
+    public async Task ScanMessages_LoneSurrogateInAString_StillCountsTheLine()
+    {
+        var bad = Line("a", "msg_1", output: 7).Replace("{\"uuid\"", "{\"cwd\":\"\\ud800\",\"uuid\"");
+        WriteTranscript("proj/S1.jsonl", bad, Line("b", "msg_2", output: 9));
+
+        var scan = await Scan();
+
+        Assert.Equal(new[] { "msg_1", "msg_2" }, scan.Messages.Select(m => m.Event.HostEventId));
+        Assert.Equal(new int?[] { 7, 9 }, scan.Messages.Select(m => m.Event.OutputTokens));
+    }
+
+    [Fact]
+    public async Task ScanMessages_LoneSurrogateInAPropertyName_SkipsOnlyThatLine()
+    {
+        var bad = Line("a", "msg_1").Replace("{\"uuid\"", "{\"\\ud800_long_property_name\":1,\"uuid\"");
+        WriteTranscript("proj/S1.jsonl", bad, Line("b", "msg_2"));
+
+        var message = Assert.Single((await Scan()).Messages);
+
+        Assert.Equal("msg_2", message.Event.HostEventId);
+    }
+
+    [Fact]
+    public async Task ScanMessages_LinkedFolderUnderSubagents_IsNotEntered()
+    {
+        if (System.OperatingSystem.IsWindows()) return;
+
+        WriteTranscript("proj/S1/subagents/agent-x.jsonl", Line("a", "msg_1"));
+        var outside = Path.GetDirectoryName(WriteTranscript("elsewhere/x/y/agent-z.jsonl", Line("z", "msg_linked")))!;
+        var subagents = Path.Combine(_projectsDir, "proj", "S1", "subagents");
+        Directory.CreateSymbolicLink(Path.Combine(subagents, "out"), outside);
+        Directory.CreateSymbolicLink(Path.Combine(subagents, "self"), subagents);
+
+        var scan = await Scan();
+
+        Assert.Equal("msg_1", Assert.Single(scan.Messages).Event.HostEventId);
+        Assert.Empty(scan.UnreadableFiles);
+    }
+
+    [Fact]
     public async Task ScanMessages_UnreadableFile_IsReportedAndHoldsTheWatermark()
     {
         var held = WriteTranscript("proj/A.jsonl", Line("a", "msg_a"));

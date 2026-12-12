@@ -27,8 +27,12 @@ public interface IUsageImporter
     bool Detect();
 
     /// <summary>
-    /// Emit all UsageEvent records with ts &gt; sinceMs. Callers persist
-    /// them via UsageEventLog. Ordering is not guaranteed — the writer
+    /// Emit the UsageEvent records that are new since the watermark.
+    /// <paramref name="sinceMs"/> is defined by the host: an
+    /// <see cref="IMessageUsageImporter"/> selects transcript files by
+    /// modification time and emits every message in them, whatever its
+    /// timestamp; other hosts emit events with ts &gt; sinceMs. Callers
+    /// persist them via UsageEventLog. Ordering is not guaranteed — the writer
     /// is UNIQUE on (host, host_event_id) and handles duplicates via
     /// INSERT OR IGNORE.
     /// </summary>

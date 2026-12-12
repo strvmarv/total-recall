@@ -6,7 +6,8 @@
 //
 //   <session-uuid>.jsonl                     the session's transcript
 //   <session-uuid>/subagents/**/*.jsonl      its subagents, at any depth;
-//                                            they belong to the session
+//                                            they belong to the session;
+//                                            linked folders are not entered
 //
 // Claude Code writes several lines for one message, each with its usage,
 // so lines are gathered by message.id (the line's uuid when there is
@@ -129,7 +130,10 @@ public sealed class ClaudeCodeUsageImporter : IMessageUsageImporter
                     foreach (var path in ListOrReport(dir, d => Directory.GetFiles(d, "*.jsonl"), unlistable))
                         files.Add(new Transcript(path, sessionId, cwd));
                     foreach (var child in ListOrReport(dir, Directory.GetDirectories, unlistable))
-                        pending.Push(child);
+                    {
+                        // Links that point back up the tree make the walk endless.
+                        if (new DirectoryInfo(child).LinkTarget is null) pending.Push(child);
+                    }
                 }
             }
         }
@@ -176,12 +180,9 @@ public sealed class ClaudeCodeUsageImporter : IMessageUsageImporter
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
 
-            JsonDocument? doc = null;
-            try { doc = JsonDocument.Parse(line); }
-            catch (JsonException) { continue; }
-
-            using (doc)
+            try
             {
+                using var doc = JsonDocument.Parse(line);
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object) continue;
 
@@ -233,6 +234,8 @@ public sealed class ClaudeCodeUsageImporter : IMessageUsageImporter
 
                 if (messages.Add(read, lineId)) turnIndex++;
             }
+            catch (JsonException) { }
+            catch (InvalidOperationException) { }   // a property name with a lone surrogate escape
         }
     }
 
@@ -309,15 +312,12 @@ public sealed class ClaudeCodeUsageImporter : IMessageUsageImporter
 
     private static long? ParseTimestampMs(JsonElement root)
     {
-        if (root.TryGetProperty("timestamp", out var t) && t.ValueKind == JsonValueKind.String)
+        var s = GetStringOrNull(root, "timestamp");
+        if (!string.IsNullOrEmpty(s)
+            && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out var dto))
         {
-            var s = t.GetString();
-            if (!string.IsNullOrEmpty(s)
-                && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture,
-                    DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out var dto))
-            {
-                return dto.ToUnixTimeMilliseconds();
-            }
+            return dto.ToUnixTimeMilliseconds();
         }
         return null;
     }
@@ -341,7 +341,10 @@ public sealed class ClaudeCodeUsageImporter : IMessageUsageImporter
     private static string? GetStringOrNull(JsonElement obj, string key)
     {
         if (!obj.TryGetProperty(key, out var v)) return null;
-        return v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        if (v.ValueKind != JsonValueKind.String) return null;
+        // GetString throws on a lone surrogate escape; the line's tokens still count.
+        try { return v.GetString(); }
+        catch (InvalidOperationException) { return null; }
     }
 
     /// <summary>
