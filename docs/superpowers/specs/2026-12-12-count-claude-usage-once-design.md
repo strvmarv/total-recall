@@ -139,6 +139,9 @@ Additions to the design notes, none of which contradicts them:
 - The watermark selects files, no longer lines.
 - The rollup does not run until the repair has finished.
 
+One reading of the parent's acceptance for this part: "no rolled-up day changes" means no daily total is
+ever lowered or replaced. A half-rolled day is still completed, as the design notes say.
+
 ## Left to the builder
 
 How the repair records that it is done (without a schema change), how writes are grouped into
