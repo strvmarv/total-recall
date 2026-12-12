@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readGolden } from './golden.js';
+import { readFixture } from './golden.js';
 import {
   normalize,
   bodyHash,
@@ -19,7 +19,6 @@ import {
 } from './regions.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HANDOFF = path.join(HERE, '..', 'handoff.md');
 const REGIONS = path.join(HERE, 'regions.js');
 
 function tmpDir() {
@@ -46,8 +45,8 @@ function run(args) {
 
 // ---- normalize-pairs ----
 
-test('normalize-pairs golden: regionHash(a) === regionHash(b) matches `same`', () => {
-  const cases = readGolden(HANDOFF, 'normalize-pairs');
+test('normalize-pairs fixture: regionHash(a) === regionHash(b) matches `same`', () => {
+  const cases = readFixture('normalize-pairs');
   for (const c of cases) {
     assert.equal(regionHash(c.a) === regionHash(c.b), c.same, c.name);
   }
@@ -55,8 +54,8 @@ test('normalize-pairs golden: regionHash(a) === regionHash(b) matches `same`', (
 
 // ---- body-pairs ----
 
-test('body-pairs golden: bodyHash(t1,b1) === bodyHash(t2,b2) matches `same`', () => {
-  const cases = readGolden(HANDOFF, 'body-pairs');
+test('body-pairs fixture: bodyHash(t1,b1) === bodyHash(t2,b2) matches `same`', () => {
+  const cases = readFixture('body-pairs');
   for (const c of cases) {
     assert.equal(bodyHash(c.t1, c.b1) === bodyHash(c.t2, c.b2), c.same, c.name);
   }
@@ -64,15 +63,15 @@ test('body-pairs golden: bodyHash(t1,b1) === bodyHash(t2,b2) matches `same`', ()
 
 // ---- region-cases ----
 
-test('region-cases golden: extractRegion(body, kind) matches `expect`', () => {
-  const cases = readGolden(HANDOFF, 'region-cases');
+test('region-cases fixture: extractRegion(body, kind) matches `expect`', () => {
+  const cases = readFixture('region-cases');
   for (const c of cases) {
     assert.deepEqual(extractRegion(c.body, c.kind), c.expect, c.name);
   }
 });
 
 test('region-cases (RF1): a fenced json block inside the criteria region is in the text and changes regionHash when edited', () => {
-  const cases = readGolden(HANDOFF, 'region-cases');
+  const cases = readFixture('region-cases');
   const v1 = cases.find((c) => c.name === 'json-fence-v1');
   const v2 = cases.find((c) => c.name === 'json-fence-v2');
   const r1 = extractRegion(v1.body, v1.kind);
@@ -84,7 +83,7 @@ test('region-cases (RF1): a fenced json block inside the criteria region is in t
 });
 
 test('region-cases (RF4): a fenced block inside the approach region that pushes it over 60 lines fails approachLimits', () => {
-  const cases = readGolden(HANDOFF, 'region-cases');
+  const cases = readFixture('region-cases');
   const c = cases.find((c) => c.name === 'approach-over-limit');
   const r = extractRegion(c.body, c.kind);
   assert.ok(r.ok);
@@ -95,8 +94,8 @@ test('region-cases (RF4): a fenced block inside the approach region that pushes 
 
 // ---- fence-cases ----
 
-test('fence-cases golden: outsideFences(text) matches the expected [n, line] pairs', () => {
-  const cases = readGolden(HANDOFF, 'fence-cases');
+test('fence-cases fixture: outsideFences(text) matches the expected [n, line] pairs', () => {
+  const cases = readFixture('fence-cases');
   for (const c of cases) {
     const actual = outsideFences(c.text).map((l) => [l.n, l.line]);
     assert.deepEqual(actual, c.lines, c.name);
@@ -105,8 +104,8 @@ test('fence-cases golden: outsideFences(text) matches the expected [n, line] pai
 
 // ---- limit-cases ----
 
-test('limit-cases golden: approachLimits(text).ok matches `ok`', () => {
-  const cases = readGolden(HANDOFF, 'limit-cases');
+test('limit-cases fixture: approachLimits(text).ok matches `ok`', () => {
+  const cases = readFixture('limit-cases');
   for (const c of cases) {
     assert.equal(approachLimits(c.text).ok, c.ok, c.name);
   }
@@ -114,8 +113,8 @@ test('limit-cases golden: approachLimits(text).ok matches `ok`', () => {
 
 // ---- neutralize-cases ----
 
-test('neutralize-cases golden: neutralize(in) equals `out`', () => {
-  const cases = readGolden(HANDOFF, 'neutralize-cases');
+test('neutralize-cases fixture: neutralize(in) equals `out`', () => {
+  const cases = readFixture('neutralize-cases');
   for (const c of cases) {
     assert.equal(neutralize(c.in), c.out, c.name);
   }
@@ -249,7 +248,7 @@ test('CLI ac: a missing marker prints {ok:false, error} and exits 1', () => {
 // ---- CLI: approach ----
 
 test('CLI approach: over the limit prints {ok:false, error:"too-long", lines, chars} and exits 1', () => {
-  const cases = readGolden(HANDOFF, 'region-cases');
+  const cases = readFixture('region-cases');
   const c = cases.find((c) => c.name === 'approach-over-limit');
   const bodyFile = writeFile(c.body);
   const { parsed, status } = run(['approach', bodyFile]);

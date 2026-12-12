@@ -1,0 +1,13 @@
+[
+  {"name":"admin role","perm":{"role_name":"admin"},"expect":true},
+  {"name":"maintain role","perm":{"role_name":"maintain"},"expect":true},
+  {"name":"write role","perm":{"role_name":"write"},"expect":true},
+  {"name":"custom role on write (permission only)","perm":{"permission":"write"},"expect":true},
+  {"name":"permission admin","perm":{"permission":"admin"},"expect":true},
+  {"name":"both fields as GitHub returns them","perm":{"permission":"write","role_name":"write"},"expect":true},
+  {"name":"triage role with read permission","perm":{"role_name":"triage","permission":"read"},"expect":false},
+  {"name":"permission none","perm":{"permission":"none"},"expect":false},
+  {"name":"read role","perm":{"role_name":"read","permission":"read"},"expect":false},
+  {"name":"null (looked up, no access)","perm":null,"expect":false},
+  {"name":"empty object","perm":{},"expect":false}
+]

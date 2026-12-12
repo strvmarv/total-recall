@@ -1,0 +1,20 @@
+[
+  {"name":"one page","raw":"{\"data\":{\"a\":1}}","expectPages":[{"data":{"a":1}}]},
+  {"name":"two pages back to back with no separator","raw":"{\"data\":{\"a\":1}}{\"data\":{\"a\":2}}","expectPages":[{"data":{"a":1}},{"data":{"a":2}}]},
+  {"name":"two pages with newlines between","raw":"{\"data\":{\"a\":1}}\n{\"data\":{\"a\":2}}\n","expectPages":[{"data":{"a":1}},{"data":{"a":2}}]},
+  {"name":"pretty-printed pages","raw":"{\n  \"data\": {\n    \"a\": [\n      1,\n      {\n        \"b\": 2\n      }\n    ]\n  }\n}\n{\n  \"data\": {\n    \"a\": []\n  }\n}\n","expectPages":[{"data":{"a":[1,{"b":2}]}},{"data":{"a":[]}}]},
+  {"name":"an escaped quote before a brace","raw":"{\"body\":\"5\\\" pipe }\"}{\"n\":2}","expectPages":[{"body":"5\" pipe }"},{"n":2}]},
+  {"name":"an escaped backslash at the end of a string","raw":"{\"body\":\"C:\\\\\"}{\"n\":2}","expectPages":[{"body":"C:\\"},{"n":2}]},
+  {"name":"a quoted brace and a quoted opening brace","raw":"{\"body\":\"a \\\"{\\\" b { c\"}\n{\"n\":2}","expectPages":[{"body":"a \"{\" b { c"},{"n":2}]},
+  {"name":"an escaped backslash followed by an escaped quote","raw":"{\"body\":\"\\\\\\\"}\"}{\"n\":2}","expectPages":[{"body":"\\\"}"},{"n":2}]},
+  {"name":"trailing whitespace and CRLF","raw":"{\"data\":{\"a\":1}}\r\n  \r\n","expectPages":[{"data":{"a":1}}]},
+  {"name":"non-ASCII text","raw":"{\"body\":\"café — 日本語 ✓\"}","expectPages":[{"body":"café — 日本語 ✓"}]},
+  {"name":"an empty file","raw":"","expectError":true},
+  {"name":"only whitespace","raw":"  \n","expectError":true},
+  {"name":"a truncated object","raw":"{\"data\":{\"a\":1}","expectError":true},
+  {"name":"a truncated second page","raw":"{\"data\":{\"a\":1}}\n{\"data\":{\"a\":","expectError":true},
+  {"name":"trailing text after a page","raw":"{\"data\":{\"a\":1}} junk","expectError":true},
+  {"name":"a stray closing brace","raw":"{\"data\":{\"a\":1}}}","expectError":true},
+  {"name":"text that is not an object","raw":"[1,2]","expectError":true},
+  {"name":"an unterminated string","raw":"{\"a\":\"b","expectError":true}
+]

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readGolden, goldenNames } from './golden.js';
+import { readFixture } from './golden.js';
 import {
   SUBCOMMANDS,
   countTasks,
@@ -23,7 +23,6 @@ import {
 } from './route.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HANDOFF = path.join(HERE, '..', 'handoff.md');
 const ROUTE = path.join(HERE, 'route.js');
 const FIXTURES = path.join(HERE, 'fixtures');
 const COMMENTS = path.join(FIXTURES, 'route-comments.json');
@@ -81,18 +80,17 @@ function checkpointComment(id, phase, author, createdAt, extra = '') {
   };
 }
 
-// ---- goldens exist ----
+// ---- the test data exists ----
 
-test('the Resume and routing goldens are all present in handoff.md', () => {
-  const names = goldenNames(HANDOFF);
+test('the Resume and routing fixtures are all present', () => {
   for (const n of ['position-cases', 'position-error-cases', 'task-count-cases', 'tasks-for-cases', 'live-cases', 'route-cases']) {
-    assert.ok(names.includes(n), n);
+    assert.ok(readFixture(n).length > 0, n);
   }
 });
 
 // ---- countTasks / countCycles ----
 
-for (const c of readGolden(HANDOFF, 'task-count-cases')) {
+for (const c of readFixture('task-count-cases')) {
   test(`${c.fn === 'cycles' ? 'countCycles' : 'countTasks'}: ${c.name}`, () => {
     const fn = c.fn === 'cycles' ? countCycles : countTasks;
     assert.deepEqual(fn(c.text), c.expect);
@@ -101,7 +99,7 @@ for (const c of readGolden(HANDOFF, 'task-count-cases')) {
 
 // ---- tasksFor ----
 
-for (const c of readGolden(HANDOFF, 'tasks-for-cases')) {
+for (const c of readFixture('tasks-for-cases')) {
   test(`tasksFor: ${c.name}`, () => {
     assert.equal(tasksFor(c.planSha, c.tip, c.tasksDone), c.expect);
   });
@@ -109,7 +107,7 @@ for (const c of readGolden(HANDOFF, 'tasks-for-cases')) {
 
 // ---- isLive ----
 
-for (const c of readGolden(HANDOFF, 'live-cases')) {
+for (const c of readFixture('live-cases')) {
   test(`isLive: ${c.name}`, () => {
     assert.equal(isLive(c.checkpoints, c.now), c.expect);
   });
@@ -121,13 +119,13 @@ test('isLive: an unparseable now is a caller error, never a quiet false', () => 
 
 // ---- position ----
 
-for (const c of readGolden(HANDOFF, 'position-cases')) {
+for (const c of readFixture('position-cases')) {
   test(`position: ${c.name}`, () => {
     assert.equal(position(c.progress, c.counts), c.expect);
   });
 }
 
-for (const c of readGolden(HANDOFF, 'position-error-cases')) {
+for (const c of readFixture('position-error-cases')) {
   test(`position fails closed: ${c.name}`, () => {
     assert.throws(() => position(c.progress, c.counts));
   });
@@ -135,7 +133,7 @@ for (const c of readGolden(HANDOFF, 'position-error-cases')) {
 
 // ---- route ----
 
-for (const c of readGolden(HANDOFF, 'route-cases')) {
+for (const c of readFixture('route-cases')) {
   test(`route: ${c.name}`, () => {
     const { writers, ...rest } = c.input;
     const got = route({ ...rest, hasWrite: writersOf(writers) });

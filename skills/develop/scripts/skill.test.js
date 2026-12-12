@@ -58,13 +58,7 @@ const FILES = {
       'Re-approval',
       'After the PR',
     ],
-    goldens: [
-      'normalize-pairs', 'body-pairs', 'region-cases', 'fence-cases', 'limit-cases', 'neutralize-cases',
-      'parse-cases', 'validate-cases', 'carry-cases', 'readback-cases',
-      'perm-cases', 'login-cases', 'comment-count-cases', 'pin-cases', 'flatten-cases', 'flatten-fail-cases',
-      'fetch-commands', 'pages-cases', 'history-cases', 'write-access-cases', 'select-cases',
-      'position-cases', 'task-count-cases', 'tasks-for-cases', 'live-cases', 'route-cases',
-    ],
+    goldens: ['fetch-commands'],
   },
   'define.md': {
     headings: [
@@ -106,7 +100,7 @@ const FILES = {
   },
   'profile.md': {
     headings: ['Format', 'Loading', 'Verify blocks', 'Initialize'],
-    goldens: ['profile-cases'],
+    goldens: [],
   },
   'tutorial.md': {
     h1: '# develop',
@@ -289,6 +283,18 @@ test('every routing golden in SKILL.md passes parseArg', () => {
   assert.ok(cases.length > 0);
   for (const [input, expected] of cases) {
     assert.deepEqual(parseArg(input, ORIGIN), expected, `routing case ${JSON.stringify(input)}`);
+  }
+});
+
+test('every fixture file is read by a test', () => {
+  // golden.test.js and this file name fixtures only to test the reader and this rule.
+  const tests = fs.readdirSync(HERE)
+    .filter((f) => f.endsWith('.test.js') && f !== 'golden.test.js' && f !== 'skill.test.js')
+    .map((f) => fs.readFileSync(path.join(HERE, f), 'utf8'))
+    .join('\n');
+  for (const f of fs.readdirSync(path.join(HERE, 'fixtures'))) {
+    const call = `readFixture('${f.replace(/\.json$/, '')}')`;
+    assert.ok(tests.includes(call) || tests.includes(`'${f}'`), `no test reads fixtures/${f}`);
   }
 });
 

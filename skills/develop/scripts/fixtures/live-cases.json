@@ -1,0 +1,19 @@
+[
+  {"name":"a tasks checkpoint 23 hours ago","checkpoints":[{"id":"1","phase":"tasks","createdAt":"2026-11-09T13:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":true},
+  {"name":"a tasks checkpoint 25 hours ago","checkpoints":[{"id":"1","phase":"tasks","createdAt":"2026-11-09T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a tasks checkpoint exactly 24 hours ago is not newer than 24 hours","checkpoints":[{"id":"1","phase":"tasks","createdAt":"2026-11-09T12:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"only a defined 1 hour ago","checkpoints":[{"id":"1","phase":"defined","createdAt":"2026-11-10T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a tasks 1 hour ago followed by a later blocked","checkpoints":[{"id":"1","phase":"tasks","createdAt":"2026-11-10T11:00:00Z"},{"id":"2","phase":"blocked","createdAt":"2026-11-10T11:30:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a tasks 1 hour ago followed by a later kickoff","checkpoints":[{"id":"1","phase":"tasks","createdAt":"2026-11-10T11:00:00Z"},{"id":"2","phase":"kickoff","createdAt":"2026-11-10T11:30:00Z"}],"now":"2026-11-10T12:00:00Z","expect":true},
+  {"name":"a tasks 1 hour ago followed by a later pr-open","checkpoints":[{"id":"1","phase":"tasks","createdAt":"2026-11-10T11:00:00Z"},{"id":"2","phase":"pr-open","createdAt":"2026-11-10T11:30:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a tasks 1 hour ago followed by a later closed","checkpoints":[{"id":"1","phase":"tasks","createdAt":"2026-11-10T11:00:00Z"},{"id":"2","phase":"closed","createdAt":"2026-11-10T11:30:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a pr-open earlier than a fresh tasks","checkpoints":[{"id":"1","phase":"pr-open","createdAt":"2026-11-10T09:00:00Z"},{"id":"2","phase":"tasks","createdAt":"2026-11-10T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":true},
+  {"name":"a fresh blocked alone","checkpoints":[{"id":"1","phase":"blocked","createdAt":"2026-11-10T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a fresh closed alone","checkpoints":[{"id":"1","phase":"closed","createdAt":"2026-11-10T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a bad date never makes it live","checkpoints":[{"id":"1","phase":"tasks","createdAt":"yesterday-ish"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a fresh reapproved is a heartbeat","checkpoints":[{"id":"1","phase":"reapproved","createdAt":"2026-11-10T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":true},
+  {"name":"a stale heartbeat followed by a fresh defined is not live","checkpoints":[{"id":"1","phase":"kickoff","createdAt":"2026-11-08T11:00:00Z"},{"id":"2","phase":"defined","createdAt":"2026-11-10T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"no checkpoints","checkpoints":[],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a lone fresh spec-merged is not a heartbeat","checkpoints":[{"id":"1","phase":"spec-merged","createdAt":"2026-11-10T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false},
+  {"name":"a parent kickoff 2 hours ago followed by a later spec-merged","checkpoints":[{"id":"1","phase":"kickoff","createdAt":"2026-11-10T10:00:00Z"},{"id":"2","phase":"spec-merged","createdAt":"2026-11-10T11:00:00Z"}],"now":"2026-11-10T12:00:00Z","expect":false}
+]

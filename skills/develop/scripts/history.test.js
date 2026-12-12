@@ -5,18 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readGolden } from './golden.js';
+import { readFixture } from './golden.js';
 import { readPages } from './pages.js';
 import { bodyHash } from './regions.js';
 import { findRevision, SUBCOMMANDS } from './history.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HANDOFF = path.join(HERE, '..', 'handoff.md');
 const HISTORY = path.join(HERE, 'history.js');
 const FIXTURES = path.join(HERE, 'fixtures');
 const QUERIES = path.join(HERE, '..', 'queries');
 
-const CASES = readGolden(HANDOFF, 'history-cases');
+const CASES = readFixture('history-cases');
 
 function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'history-test-'));
@@ -33,7 +32,7 @@ function run(args) {
   return { ...result, parsed };
 }
 
-test('history-cases golden covers the required shapes', () => {
+test('history-cases fixture covers the required shapes', () => {
   assert.ok(CASES.length >= 20);
   assert.ok(CASES.some((c) => c.expect.error));
   assert.ok(CASES.some((c) => c.expect.found === false));

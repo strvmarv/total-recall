@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readGolden, goldenNames } from './golden.js';
+import { readGolden, goldenNames, readFixture } from './golden.js';
 
 function writeFixture(content) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'golden-test-'));
@@ -57,4 +57,14 @@ test('readGolden: throws "not valid JSON" for a golden block with invalid JSON',
 test('readGolden: throws "duplicated" when a name appears twice in one file', () => {
   const file = writeFixture(`${BASE}\n\`\`\`json golden:a\n[3,4]\n\`\`\`\n`);
   assert.throws(() => readGolden(file, 'a'), /duplicated/);
+});
+
+test('readFixture reads a fixture file', () => {
+  const cases = readFixture('profile-cases');
+  assert.ok(Array.isArray(cases) && cases.length > 0);
+});
+
+test('readFixture refuses a bad name', () => {
+  assert.throws(() => readFixture('../x'), /bad fixture name/);
+  assert.throws(() => readFixture('no-such-fixture'), /fixture no-such-fixture not found/);
 });

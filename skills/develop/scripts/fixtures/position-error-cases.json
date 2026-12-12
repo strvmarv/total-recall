@@ -1,0 +1,8 @@
+[
+  {"name":"a progress checkpoint with no track","progress":{"phase":"kickoff","fields":{}},"counts":{"tasks":3,"cycles":3}},
+  {"name":"a non-numeric tasksDone","progress":{"phase":"tasks","fields":{"track":"plan","planSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","tasksDone":"x"}},"counts":{"tasks":3,"cycles":null}},
+  {"name":"parent track, tasks is not a parent phase","progress":{"phase":"tasks","fields":{"track":"parent"}},"counts":{"tasks":3,"cycles":3}},
+  {"name":"parent track, plan-approved is not a parent phase","progress":{"phase":"plan-approved","fields":{"track":"parent"}},"counts":{"tasks":3,"cycles":3}},
+  {"name":"parent track, final-approved is not a parent phase","progress":{"phase":"final-approved","fields":{"track":"parent"}},"counts":{"tasks":3,"cycles":3}},
+  {"name":"spec-merged on the plan track","progress":{"phase":"spec-merged","fields":{"track":"plan"}},"counts":{"tasks":3,"cycles":null}}
+]

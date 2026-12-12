@@ -1,0 +1,17 @@
+[
+  {"name":"an admin permission object","kind":"result","text":"{\"permission\":\"admin\",\"role_name\":\"admin\",\"user\":{\"login\":\"strvmarv\"}}","httpStatus":null,"expect":{"writeAccess":true}},
+  {"name":"a write permission object","kind":"result","text":"{\"permission\":\"write\",\"role_name\":\"write\"}","httpStatus":200,"expect":{"writeAccess":true}},
+  {"name":"a read permission object","kind":"result","text":"{\"permission\":\"read\",\"role_name\":\"read\"}","httpStatus":null,"expect":{"writeAccess":false}},
+  {"name":"an absent file with httpStatus 404 is no write access, not an error","kind":"result","text":null,"httpStatus":404,"expect":{"writeAccess":false}},
+  {"name":"an absent file with 403 is unavailable","kind":"result","text":null,"httpStatus":403,"expect":{"error":"unavailable"}},
+  {"name":"an absent file with 500 is unavailable","kind":"result","text":null,"httpStatus":500,"expect":{"error":"unavailable"}},
+  {"name":"an absent file with no status is unavailable","kind":"result","text":null,"httpStatus":null,"expect":{"error":"unavailable"}},
+  {"name":"unparseable text with no status is an error","kind":"result","text":"not json {","httpStatus":null,"expect":{"error":"unparseable"}},
+  {"name":"JSON that is not a permission object is an error","kind":"result","text":"{\"message\":\"Not Found\"}","httpStatus":null,"expect":{"error":"unparseable"}},
+  {"name":"a JSON array is an error","kind":"result","text":"[]","httpStatus":null,"expect":{"error":"unparseable"}},
+  {"name":"a manifest of two logins, one 404, assembles the map","kind":"manifest","existing":null,"entries":[{"login":"a","text":"{\"permission\":\"write\",\"role_name\":\"write\",\"user\":{\"login\":\"a\",\"id\":1}}","httpStatus":null},{"login":"b","text":null,"httpStatus":404}],"expectMap":{"a":{"permission":"write","role_name":"write"},"b":null}},
+  {"name":"an empty manifest with no existing file writes an empty map","kind":"manifest","existing":null,"entries":[],"expectMap":{}},
+  {"name":"a later pass merges: existing logins kept, an entry overrides the same login","kind":"manifest","existing":{"a":{"permission":"read","role_name":"read"},"c":{"permission":"admin","role_name":"admin"}},"entries":[{"login":"a","text":"{\"permission\":\"write\",\"role_name\":\"write\"}","httpStatus":null},{"login":"constructor","text":null,"httpStatus":404}],"expectMap":{"a":{"permission":"write","role_name":"write"},"c":{"permission":"admin","role_name":"admin"},"constructor":null}},
+  {"name":"one unavailable entry fails the whole manifest and writes nothing","kind":"manifest","existing":null,"entries":[{"login":"a","text":"{\"permission\":\"write\",\"role_name\":\"write\"}","httpStatus":null},{"login":"b","text":null,"httpStatus":403}],"expectError":"unavailable"},
+  {"name":"a hostile login in a manifest is rejected","kind":"manifest","existing":null,"entries":[{"login":"x; rm -rf /","text":"{\"permission\":\"write\",\"role_name\":\"write\"}","httpStatus":null}],"expectError":"bad login"}
+]

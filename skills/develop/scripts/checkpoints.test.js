@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readGolden } from './golden.js';
+import { readFixture } from './golden.js';
 import {
   PHASES,
   PROGRESS_PHASES,
@@ -22,7 +22,6 @@ import {
 } from './checkpoints.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HANDOFF = path.join(HERE, '..', 'handoff.md');
 const CHECKPOINTS = path.join(HERE, 'checkpoints.js');
 
 function tmpDir() {
@@ -94,8 +93,8 @@ test('isLogin accepts logins with _ and - and rejects hostile text', () => {
 
 // ---- parse-cases ----
 
-test('parse-cases golden: parseCheckpoint matches every expectation', () => {
-  const cases = readGolden(HANDOFF, 'parse-cases');
+test('parse-cases fixture: parseCheckpoint matches every expectation', () => {
+  const cases = readFixture('parse-cases');
   assert.ok(cases.length >= 12);
   for (const c of cases) {
     const got = parseCheckpoint(c.body);
@@ -179,15 +178,15 @@ test('requiredFields knows the parent track and spec-merged', () => {
 
 // ---- validate-cases ----
 
-test('validate-cases golden: validateCheckpoint matches every expectation', () => {
-  const cases = readGolden(HANDOFF, 'validate-cases');
+test('validate-cases fixture: validateCheckpoint matches every expectation', () => {
+  const cases = readFixture('validate-cases');
   for (const c of cases) {
     assert.deepEqual(validateCheckpoint(c.cp, ctxFor(c)), c.expect, c.name);
   }
 });
 
-test('validate-cases golden covers every phase, both error codes and the brief\'s named cases', () => {
-  const cases = readGolden(HANDOFF, 'validate-cases');
+test('validate-cases fixture covers every phase, both error codes and the brief\'s named cases', () => {
+  const cases = readFixture('validate-cases');
   for (const phase of PHASES) {
     assert.ok(cases.some((c) => c.cp.phase === phase && c.expect.ok === true), `a valid ${phase}`);
   }
@@ -210,19 +209,19 @@ test('validate-cases golden covers every phase, both error codes and the brief\'
     'definedAt with +00:00 on a small track', 'definedAt with a fraction on a small track',
     'definedAt with a fraction (parent track only)',
   ]) {
-    assert.ok(names.some((n) => n.includes(needle)), `golden case "${needle}"`);
+    assert.ok(names.some((n) => n.includes(needle)), `fixture case "${needle}"`);
   }
 });
 
 test('validateCheckpoint rejects a non-string or empty value and an unknown phase', () => {
-  const c = readGolden(HANDOFF, 'validate-cases').find((x) => x.name === 'kickoff plan track');
+  const c = readFixture('validate-cases').find((x) => x.name === 'kickoff plan track');
   const ctx = ctxFor(c);
   assert.deepEqual(validateCheckpoint({ phase: 'kickoff', fields: { ...c.cp.fields, gh: 7 } }, ctx), { ok: false, error: 'bad-value', key: 'gh' });
   assert.deepEqual(validateCheckpoint({ phase: 'nope', fields: c.cp.fields }, ctx), { ok: false, error: 'bad-value', key: 'phase' });
 });
 
 test('validateCheckpoint: spec-merged head is not checked for reachability, a spec-merged specBlob is', () => {
-  const c = readGolden(HANDOFF, 'validate-cases').find((x) => x.name.startsWith('spec-merged parent track'));
+  const c = readFixture('validate-cases').find((x) => x.name.startsWith('spec-merged parent track'));
   const ctx = { ...ctxFor(c), isAncestor: () => false };
   assert.deepEqual(validateCheckpoint(c.cp, ctx), { ok: true });
   assert.deepEqual(validateCheckpoint({ phase: 'spec-merged', fields: { ...c.cp.fields, head: 'f'.repeat(39) } }, ctx),
@@ -245,27 +244,27 @@ test('validateCheckpoint: a missing track is `missing track` before any other mi
 
 // ---- carry-cases ----
 
-test('carry-cases golden: checkCarry matches every expectation', () => {
-  const cases = readGolden(HANDOFF, 'carry-cases');
+test('carry-cases fixture: checkCarry matches every expectation', () => {
+  const cases = readFixture('carry-cases');
   for (const c of cases) {
     assert.deepEqual(checkCarry(c.checkpoint, c.prior), c.expect, c.name);
   }
 });
 
-test('carry-cases golden covers the brief\'s named cases', () => {
-  const names = readGolden(HANDOFF, 'carry-cases').map((c) => c.name);
+test('carry-cases fixture covers the brief\'s named cases', () => {
+  const names = readFixture('carry-cases').map((c) => c.name);
   for (const needle of [
     'reapproved omits tasksDone', 'reapproved after final-approved without rounds.final',
     'reapproved replaces rounds.plan', 'kickoff omits planSha', 'kickoff with a null prior',
     'kickoff omits rounds.final', 'kickoff carries rounds.final',
     'blocked-only history', 'no prior key',
   ]) {
-    assert.ok(names.some((n) => n.includes(needle)), `golden case "${needle}"`);
+    assert.ok(names.some((n) => n.includes(needle)), `fixture case "${needle}"`);
   }
 });
 
-test('carry-cases golden through the CLI', () => {
-  for (const c of readGolden(HANDOFF, 'carry-cases')) {
+test('carry-cases fixture through the CLI', () => {
+  for (const c of readFixture('carry-cases')) {
     const { file } = jsonFile({ checkpoint: c.checkpoint, ...(Object.hasOwn(c, 'prior') ? { prior: c.prior } : {}) });
     const { parsed, status } = run(['carry', file]);
     assert.deepEqual(parsed, c.expect, c.name);
@@ -319,8 +318,8 @@ test('formatCheckpoint refuses a bad phase, key or value', () => {
   assert.throws(() => formatCheckpoint('kickoff', { branch: 'a\nb' }), { code: 'bad-value', key: 'branch' });
 });
 
-test('round trip: every valid validate golden formats and parses back to the same fields', () => {
-  const valid = readGolden(HANDOFF, 'validate-cases').filter((c) => c.expect.ok === true);
+test('round trip: every valid validate fixture case formats and parses back to the same fields', () => {
+  const valid = readFixture('validate-cases').filter((c) => c.expect.ok === true);
   assert.ok(valid.length >= 12);
   for (const c of valid) {
     const line = formatCheckpoint(c.cp.phase, c.cp.fields);
@@ -334,8 +333,8 @@ test('round trip: every valid validate golden formats and parses back to the sam
 
 // ---- CLI: validate ----
 
-test('CLI validate: valid and invalid goldens give the same result as the function', () => {
-  const cases = readGolden(HANDOFF, 'validate-cases');
+test('CLI validate: valid and invalid fixture cases give the same result as the function', () => {
+  const cases = readFixture('validate-cases');
   const picks = [
     ...cases.filter((c) => c.expect.ok === true).slice(0, 4),
     ...cases.filter((c) => c.expect.error === 'missing').slice(0, 2),
@@ -368,8 +367,8 @@ test('CLI validate: malformed input is bad-input', () => {
 
 // ---- readback-cases ----
 
-test('readback-cases golden through the CLI', () => {
-  const cases = readGolden(HANDOFF, 'readback-cases');
+test('readback-cases fixture through the CLI', () => {
+  const cases = readFixture('readback-cases');
   assert.ok(cases.some((c) => c.expect.ok === true));
   assert.ok(cases.some((c) => c.expect.error === 'multiple-lines'));
   assert.ok(cases.some((c) => c.expect.error === 'mismatch'));
