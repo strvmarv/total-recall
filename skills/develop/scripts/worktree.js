@@ -30,7 +30,9 @@ function git(dir, args, allow = [], input = undefined) {
   });
   if (r.error) throw new Error(`cannot run git: ${r.error.code || r.error.message}`);
   if (r.status !== 0 && !allow.includes(r.status)) {
-    const why = r.stderr.toString().trim().split('\n')[0] || `exit ${r.status}`;
+    // Warnings can come first, and it is the error that names the refused path.
+    const lines = r.stderr.toString().trim().split('\n');
+    const why = lines.filter((l) => /^(error|fatal):/.test(l)).join('; ') || lines[0] || `exit ${r.status}`;
     throw new Error(`git ${args.find((a) => !a.startsWith('-'))} failed: ${why}`);
   }
   return r.stdout.toString();
@@ -161,17 +163,42 @@ function add(dir, options, paths) {
   git(dir, args, [], paths.map((p) => `${p}\0`).join(''));
 }
 
+/** Whether a directory above `file` is a symlink: git refuses such a path, and with it every other one. */
+function beyondSymlink(dir, file) {
+  const parents = file.split('/').slice(0, -1);
+  return parents.some((_, i) => {
+    try {
+      return fs.lstatSync(path.join(dir, ...parents.slice(0, i + 1))).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
  * Stages the changes of `tracked` and the files of `untracked`, and says whether the index then differs from
- * HEAD. Nothing is staged over an unfinished operation or an unmerged path.
+ * HEAD. Only what `state` lists (`toStage`, `untracked`) is added; every other path asked for is `skipped`, so
+ * that one bad entry does not lose the rest and a `.` or a directory takes nothing. Nothing is staged over an
+ * unfinished operation or an unmerged path.
  */
 export function stage(dir, tracked, untracked) {
-  const { operation, unmerged } = state(dir);
-  if (operation !== null) throw new Error(`an unfinished ${operation}: nothing staged`);
-  if (unmerged.length) throw new Error('unmerged paths: nothing staged');
-  add(dir, ['-u'], tracked);
-  add(dir, [], untracked);
-  return { staged: git(dir, ['diff', '--cached', '--name-only', '--ignore-submodules=none']) !== '' };
+  const now = state(dir);
+  if (now.operation !== null) throw new Error(`an unfinished ${now.operation}: nothing staged`);
+  if (now.unmerged.length) throw new Error('unmerged paths: nothing staged');
+  const skipped = [];
+  const listed = (asked, names) => {
+    const known = new Set(names);
+    return asked.filter((file) => {
+      const takes = known.has(file) && !beyondSymlink(dir, file);
+      if (!takes) skipped.push(file);
+      return takes;
+    });
+  };
+  const changed = listed(tracked, now.toStage);
+  const created = listed(untracked, now.untracked);
+  add(dir, ['-u'], changed);
+  add(dir, [], created);
+  return { staged: git(dir, ['diff', '--cached', '--name-only', '--ignore-submodules=none']) !== '', skipped };
 }
 
 // ---- find ----

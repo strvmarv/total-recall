@@ -133,7 +133,7 @@ test('stage: toStage and the created files are taken and nothing else, under an 
   const out = state(dir);
   assert.deepEqual([...out.toStage].sort(), ['build/kept', 'f', 'g2', 'h']);
   assert.deepEqual([...out.untracked].sort(), ['f/theirs', 'new']);
-  assert.deepEqual(stage(dir, out.toStage, ['new']), { ok: true, staged: true });
+  assert.deepEqual(stage(dir, out.toStage, ['new']), STAGED);
   assert.deepEqual(staged(dir), ['build/kept', 'f', 'g', 'g2', 'h', 'new']);
   const left = state(dir);
   assert.deepEqual(left.toStage, []);
@@ -168,7 +168,7 @@ test('state: a submodule with only dirty content is tracked and has nothing to s
   const out = state(dir);
   assert.deepEqual([...out.tracked].sort(), [...names].sort());
   assert.deepEqual([...out.toStage].sort(), ['deleted', 'moved-and-dirty', 'moved-on']);
-  assert.deepEqual(stage(dir, out.toStage, []), { ok: true, staged: true });
+  assert.deepEqual(stage(dir, out.toStage, []), STAGED);
   git(dir, ['commit', '-q', '-m', 'saved']);
   assert.deepEqual(state(dir).toStage, []);
 });
@@ -355,8 +355,8 @@ test('an unknown subcommand is an error', () => {
 
 // ---- stage ----
 
-const STAGED = { ok: true, staged: true };
-const NOTHING = { ok: true, staged: false };
+const STAGED = { ok: true, staged: true, skipped: [] };
+const NOTHING = { ok: true, staged: false, skipped: [] };
 const porcelain = (dir) => git(dir, ['status', '--porcelain', '--untracked-files=all', '-z']);
 
 test('stage: paths with spaces, non-ASCII and pathspec characters are taken literally', () => {
@@ -441,6 +441,54 @@ test('stage: a dir that state refuses, a missing list and a bad path are errors'
     assert.match(out.error, /root of a worktree|^usage: stage/, JSON.stringify(input));
   }
   assert.deepEqual(staged(dir), []);
+});
+
+test('stage: `.`, a directory name and a pattern are not files, so they take nothing and come back skipped', () => {
+  const dir = repo();
+  write(dir, 'new/theirs', 'theirs\n');
+  write(dir, 'loose', 'theirs\n');
+  const names = ['.', 'new', 'new/', '*'];
+  assert.deepEqual(stage(dir, ['.'], names), { ok: true, staged: false, skipped: ['.', ...names] });
+  assert.deepEqual(staged(dir), []);
+});
+
+test('stage: a name that state does not list is skipped and the other paths are staged', () => {
+  const dir = repo();
+  commit(dir, '.gitignore', '*.log\n');
+  write(dir, 'f', 'changed\n');
+  write(dir, 'new', 'new\n');
+  write(dir, 'build.log', 'ignored\n');
+  const out = stage(dir, ['f', 'h', 'mistyped'], ['created-then-deleted', 'new', 'build.log']);
+  assert.deepEqual(out, { ok: true, staged: true, skipped: ['h', 'mistyped', 'created-then-deleted', 'build.log'] });
+  assert.deepEqual(staged(dir), ['f', 'new']);
+});
+
+const noSymlinks = process.platform === 'win32' ? 'needs a POSIX symlink' : false;
+
+test('stage: paths under a tracked directory replaced by a symlink are skipped and do not block the rest', { skip: noSymlinks }, () => {
+  const dir = repo();
+  commit(dir, 'd/x', 'x\n');
+  fs.renameSync(path.join(dir, 'd'), path.join(dir, 'moved'));
+  fs.symlinkSync('moved', path.join(dir, 'd'));
+  write(dir, 'f', 'changed\n');
+  write(dir, 'mine', 'new\n');
+  const { toStage } = state(dir);
+  assert.deepEqual([...toStage].sort(), ['d/x', 'f']);
+  assert.deepEqual(stage(dir, toStage, ['d/new', 'mine']), { ok: true, staged: true, skipped: ['d/x', 'd/new'] });
+  assert.deepEqual(staged(dir), ['f', 'mine']);
+});
+
+test('stage: a listed path that git refuses is an error that names it, past any warning', () => {
+  const dir = repo();
+  git(dir, ['config', 'core.autocrlf', 'input']);
+  write(dir, 'crlf', 'one\r\n');
+  git(dir, ['init', '-q', 'empty repo']);
+  write(dir, 'empty repo/a', 'a\n');
+  const { untracked } = state(dir);
+  assert.deepEqual([...untracked].sort(), ['crlf', 'empty repo/']);
+  const out = stage(dir, [], untracked);
+  assert.equal(out.ok, false);
+  assert.match(out.error, /empty repo/);
 });
 
 // ---- find ----
