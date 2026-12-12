@@ -39,11 +39,13 @@ item        { id: "<kind>:<databaseId>", kind, state: "new"|"handled"|"escalated
               group: "copilot"|"code-scanning"|"person",
               threadId?: <node id>, replyTo?: <databaseId of the thread's first comment>,
               path?, line?, outdated?, comments: [{ author, body }] }
-items file  { ok, complete, needPermissions: [login], items: [item], checks: [{ name, conclusion, runId, url }],
+items file  { ok, complete, needPermissions: [login], items: [item], checks: [{ id: "check:<name>", name, conclusion, jobId, url }],
               running: [name], ignored: [login], truncated: [id], answeredOpen: [id], pendingReview: bool }
 ```
 
-`group` is read from the item's counting comments, ours left out: all from `copilot-pull-request-reviewer` is `copilot`, all from `github-advanced-security` is `code-scanning`, anything else (a person, or both bots) is `person`. `runId` is the number in a `detailsUrl` containing `/actions/runs/<n>/`, else `null`. `answeredOpen` holds the ids of handled threads that are unresolved.
+`group` is read from the item's counting comments, ours left out: all from `copilot-pull-request-reviewer` is `copilot`, all from `github-advanced-security` is `code-scanning`, anything else (a person, or both bots) is `person`. `jobId` is the last number in a `detailsUrl` of the form `/actions/runs/<n>/job/<m>`, else `null`. `answeredOpen` holds the ids of handled threads that are unresolved.
+
+Ruling tokens, used by the judging dispatch and the rulings file: `fix`, `already-fixed`, `decline`, `answer`, `needs-author`, `nothing` (the spec's "already fixed", "needs the author", "nothing asked"). Items and failing checks both get one, by `id`.
 
 ---
 
@@ -58,7 +60,7 @@ items file  { ok, complete, needPermissions: [login], items: [item], checks: [{ 
 - Consumes: `readPages` (`pages.js`), `counts` and `isWriteAccess` (`counted.js`), `isLogin` (`checkpoints.js`).
 - Produces: `node followup.js items <jsonFile>` with `{threadsFile, reviewsFile, commentsFile, checksFile, permissionsFile, outFile}`; writes the items file to `outFile` and prints `{ok, complete, needPermissions, work, outFile}`. `work` is true when any item is `new` or any check is failing. Exports `collectItems(raw, permissions)`, `SUBCOMMANDS`.
 
-Each query is one GraphQL document with `$owner`, `$name`, `$number`, `$endCursor` and exactly one paginated connection under `repository.pullRequest`:
+Each query is one GraphQL document with `$owner`, `$name`, `$number`, `$endCursor` and exactly one paginated connection under `repository.pullRequest`, whose `pageInfo { hasNextPage endCursor }` comes before its `nodes` (`gh --paginate` follows the first `pageInfo` in the answer), as in `queries/comments.graphql`. A content test in `skill.test.js` asserts that order for all four:
 
 - threads: `reviewThreads(first: 100)`: `id isResolved isOutdated path line comments(first: 100) { pageInfo { hasNextPage } nodes { databaseId createdAt lastEditedAt isMinimized state author { __typename login } editor { __typename login } body } }`
 - reviews: `reviews(first: 100)`: `databaseId state createdAt lastEditedAt isMinimized author editor body` (actors as above)
@@ -79,7 +81,7 @@ Rules (spec, "Items"):
 - [ ] **Step 1: Write the failing tests** in `followup.test.js`, data in `followup-cases.json` (read with `readFixture('followup-cases')`), each case `{name, threads, reviews, comments, checks, permissions, expect}` where `threads` etc. are page objects. Cases, by name: `writer-own-unmarked-comment-is-item`, `marker-from-non-writer-ignored`, `marker-quoted-or-not-last-ignored`, `answered-thread-second-run-not-new`, `answered-conversation-second-run-not-new`, `newer-comment-reopens`, `two-replies-then-newer-escalates`, `resolved-thread-skipped`, `ignored-author-listed-text-dropped`, `outsider-thread-with-writer-reply`, `minimized-not-counted`, `edited-by-other-not-counted`, `bot-type-required`, `bot-review-body-not-item`, `writer-review-body-item`, `deleted-author-ignored`, `pending-comment-sets-flag`, `truncated-thread`, `answered-open-listed`, `group-copilot`, `group-mixed-bots-is-person`, `each-failing-conclusion`, `queued-check-running`, `missing-permission-incomplete`. Plus two tests outside the fixture: an incomplete page set and a page with `errors` give `ok:false`.
 - [ ] **Step 2:** `node --test skills/develop/scripts/followup.test.js`; expected FAIL, cannot find module.
 - [ ] **Step 3:** Implement `followup.js` with the CLI shape of `worktree.js`.
-- [ ] **Step 4:** Write the four query files and `followup.md`: a title, two sentences on what a pass is, and `## Gather` naming the four queries, the check and `followup.js items <jsonFile>`, the `permissions` loop, and what `work`, `truncated` and `pendingReview` mean. Link the five new files in `SKILL.md` Files; add `followup` to `CLI_RE`, a `HOME` row `['followup.md', 'Gather', 'followup', ['items']]` and a `FILES` entry with heading `Gather`.
+- [ ] **Step 4:** Write the four query files and `followup.md`: a title, two sentences on what a pass is, and `## Gather` naming the four queries, the check and `followup.js items <jsonFile>`, the `permissions` loop, and what `work`, `truncated` and `pendingReview` mean. Link the six new files in `SKILL.md` Files and name `followup.js` in the Preflight "Scripts are CLIs" list; add `followup` to `CLI_RE`, a `HOME` row `['followup.md', 'Gather', 'followup', ['items']]` and a `FILES` entry with heading `Gather`.
 - [ ] **Step 5:** `node --test skills/develop/scripts/*.test.js`; expected PASS.
 - [ ] **Step 6:** Run each query read-only against pull request 210 of this repository (merged; it has review data and checks) and run `items` on the answers in a temporary directory; expected `ok:true`. Fix any field GitHub rejects.
 - [ ] **Step 7:** Commit `Add the pull request item reader to the develop skill`.
@@ -93,7 +95,9 @@ Rules (spec, "Items"):
 - Consumes: the items file of Task 1; `neutralize` (`regions.js`).
 - Produces:
   - `node followup.js plan <jsonFile>` with `{itemsFile, currentFile, rulingsFile, unconfirmed: [id], outFile}`; `itemsFile` is what was judged, `currentFile` a fresh `items` result, `rulingsFile` is `[{id, ruling}]` with `ruling` in `fix|already-fixed|decline|answer|needs-author|nothing`. Writes and prints `{ok, actions: [{id, kind, replyTo, threadId, seen, reply: bool, resolve: bool, why}]}`, one action per judged item that was `new`. Export `planActions(judged, current, rulings, unconfirmed)`.
-  - `node followup.js reply <jsonFile>` with `{textFile, id, seen, outFile}`: writes the neutralized text, a blank line and the marker; prints `{ok, outFile}`. An `id` not matching `^(thread|comment|review):[1-9]\d*$`, a `seen` not a positive integer or an empty text is `ok:false`.
+  - `node followup.js reply <jsonFile>` with `{textFile, id, seen, outFile}`: writes the text passed through `neutralize` and then with every `@` that precedes a letter or digit followed by a zero-width space (`neutralize` does not stop mentions), a blank line and the marker; prints `{ok, outFile}`. An `id` not matching `^(thread|comment|review):[1-9]\d*$`, a `seen` not a positive integer or an empty text is `ok:false`.
+
+`plan` ignores rulings whose id starts `check:`.
 
 Rules: `reply` is false when the ruling is `nothing` or missing, the id is in `unconfirmed`, the current item is absent, not `new`, or has another `seen`, or `current.pendingReview` is true. `resolve` is true only for a `thread` whose `reply` is true and:
 
@@ -103,7 +107,7 @@ Rules: `reply` is false when the ruling is `nothing` or missing, the id is in `u
 | code-scanning | yes | no | no |
 | person | yes | no | no |
 
-- [ ] **Step 1: Failing tests:** one per cell of the table (9), and `no-reply-for-nothing-or-missing`, `no-reply-when-unconfirmed`, `no-reply-when-answered-meanwhile`, `no-reply-when-resolved-meanwhile`, `no-reply-when-new-comment-since-judged`, `no-actions-reply-with-pending-review`, `conversation-never-resolves`, `bad-ruling-is-error`; for `reply`: marker is the last line, an `@name` and a marker inside the text are neutralized so the written file is read back by `collectItems` as exactly one marker naming this id, bad inputs.
+- [ ] **Step 1: Failing tests:** one per cell of the table (9), and `no-reply-for-nothing-or-missing`, `no-reply-when-unconfirmed`, `no-reply-when-answered-meanwhile`, `no-reply-when-resolved-meanwhile`, `no-reply-when-new-comment-since-judged`, `no-actions-reply-with-pending-review`, `conversation-never-resolves`, `bad-ruling-is-error`; for `reply`: marker is the last line, the written file holds no `@name` or `@org/team` without the zero-width space, and a marker inside the text is neutralized so the written file is read back by `collectItems` as exactly one marker naming this id, bad inputs.
 - [ ] **Step 2:** Run; expected FAIL.
 - [ ] **Step 3:** Implement. An unknown ruling is `ok:false`.
 - [ ] **Step 4:** Add `## Reply and resolve` to `followup.md` naming `followup.js plan <jsonFile>` and `followup.js reply <jsonFile>`; extend the `HOME` and `FILES` rows.
@@ -112,15 +116,18 @@ Rules: `reply` is false when the ruling is `nothing` or missing, the id is in `u
 ### Task 3: The pass and its route
 
 **Files:**
-- Modify: `skills/develop/followup.md`, `handoff.md` (After the PR, the fetch-commands golden), `deliver.md` (Common steps route text, After the PR, Pull-request calls), `SKILL.md` (Issue entry `after-the-pr`, Preflight checks 1 and 5), `skills/develop/scripts/skill.test.js`
-- Create: `skills/develop/queries/resolve-thread.graphql`
+- Modify: `skills/develop/scripts/counted.test.js` (the fetch-commands tests), `skills/develop/followup.md`, `handoff.md` (After the PR, the fetch-commands golden), `deliver.md` (Common steps route text, After the PR, Pull-request calls), `SKILL.md` (Issue entry `after-the-pr`, Preflight checks 1 and 5, Files), `skills/develop/scripts/skill.test.js`
+- Create: `skills/develop/queries/thread-resolve.graphql`
 
 **Interfaces:**
 - Consumes: Tasks 1 and 2.
-- Produces: `followup.md` sections `Gather`, `Before any write`, `Judge and fix`, `Review, verify and push`, `Reply and resolve`, `Record and report`, holding the spec's "The pass" steps 1 to 12. Fetch-command rows `pr-threads`, `pr-reviews`, `pr-comments`, `pr-checks`, `check-log` (`["run","view","<run>","-R","<owner>/<repo>","--log-failed"]`), `thread-reply` (`["api","repos/<owner>/<repo>/pulls/<pr>/comments/<id>/replies","-F","body=@<commentFile>"]`), `thread-resolve` (graphql, `queries/resolve-thread.graphql`, `-f id=<threadId>`). A reply to a conversation comment or review uses `comment-post` with `<n>` = `<pr>`.
+- Produces: `followup.md` sections `Gather`, `Before any write`, `Judge and fix`, `Review, verify and push`, `Reply and resolve`, `Record and report`, holding the spec's "The pass" steps 1 to 12. Fetch-command rows `pr-threads`, `pr-reviews`, `pr-comments`, `pr-checks`, `check-log` (`["api","repos/<owner>/<repo>/actions/jobs/<job>/logs"]`), `thread-reply` (`["api","repos/<owner>/<repo>/pulls/<pr>/comments/<id>/replies","-F","body=@<commentFile>"]`), `pr-comment` (`["api","repos/<owner>/<repo>/issues/<pr>/comments","-F","body=@<commentFile>"]`, the reply to a conversation comment or review), `thread-resolve` (graphql, `queries/thread-resolve.graphql`, `-f id=<threadId>`).
+
+`counted.test.js` checks the golden exactly: add the new names to its list, `pr-threads`, `pr-reviews`, `pr-comments` and `pr-checks` to the names that use `--paginate`, raise the graphql query count from 3 to 8, and keep every `<name>.graphql` rule it asserts.
 
 Write `followup.md` from the spec; do not restate rules another file owns: link them. The calls that need exactness:
 
+- Before any command uses them, `branch`, `spec` and every sha taken from a checkpoint pass the patterns of `deliver.md` (Common steps, step 1, and `handoff.md`); a failing value is a trust failure (terminal report, nothing written). This route has not checked them yet.
 - Gather also reads the pull request (`Read one PR`): conflicting means `mergeable_state` is `dirty`; `mergeable: null` is "not computed" (read once more, then report).
 - The spec comparisons of step 2: `git diff --quiet <approvedSha> origin/<branch> -- <spec>` and `git diff --quiet origin/<branch>...HEAD -- <spec>` in the worktree.
 - The ancestor check: `git merge-base --is-ancestor <pr-open head> origin/<branch>`.
@@ -129,7 +136,7 @@ Write `followup.md` from the spec; do not restate rules another file owns: link 
 - `handoff.md` "After the PR": **Open** now reads "one follow-up pass ([followup.md](followup.md))"; delete "Follow-up is Stage 2". The sentence "No pin validation and no integrity check block it" gains: a pass with work runs both before it writes.
 - `SKILL.md`: preflight checks 1 and 5 are skipped on this route only until a pass has work.
 
-- [ ] **Step 1: Failing content tests** in `skill.test.js`: `followup.md` has the six sections in order; it contains `adversarial-reviewer`, `<sha>:refs/heads/<branch>`, `merge-base --is-ancestor`, `never force` and `parent`; `handoff.md` no longer contains `Stage 2`; the fetch-commands golden has the seven new names and every `queries/` file it names exists.
+- [ ] **Step 1: Failing content tests** in `skill.test.js`: `followup.md` has the six sections in order; it contains `adversarial-reviewer`, `<sha>:refs/heads/<branch>`, `merge-base --is-ancestor`, `never force` and `parent`; `handoff.md` no longer contains `Stage 2`; the fetch-commands golden has the eight new names and every `queries/` file it names exists; `followup.md` says checkpoint values are pattern-checked before any command.
 - [ ] **Step 2:** Run; expected FAIL.
 - [ ] **Step 3:** Write the prose, the query and the golden rows.
 - [ ] **Step 4:** Run all skill tests; PASS. Commit `Run one follow-up pass on an open pull request`.
@@ -145,6 +152,8 @@ Rules (spec, "Stops" and "Rules this changes"):
 - In a pass, a blocker or pause commits but pushes nothing, posts no reply, resolves nothing, and its `blocked` omits `head`.
 - On every path that starts from a `pr-open` (the pass, Re-approval reached from it, a new pull request after a closed one), the pass's review and the verify commands cover everything unpushed before the first push; this replaces the push of unpushed commits and of Saving work there.
 - In a pass, the spec guard restores the spec in a commit and stops at blocker 6 without pushing.
+- A follow-up pass with work runs integrity: `deliver.md` and `handoff.md` today say it never runs once progress is `pr-open` except before a new pull request. Change both sentences, with a content test for each.
+- When Re-approval re-enters Deliver from a `pr-open`, its later pushes go to the still-open pull request as usual, and its report says so.
 - In a pass, a diverged worktree merges `origin/<branch>` (never rebase); conflict that cannot be resolved is blocker 5.
 - Judging dispatch: one line per item, `RULING: <id> — <ruling> — <reason>`, then the required ending; `VERDICT: GO` when every item has a ruling; the data rule.
 
