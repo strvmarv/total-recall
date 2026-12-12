@@ -28,6 +28,8 @@ const SHOWN = {
 // All are lost on a reload, which raises `session.start` again.
 let isInteractive = false
 let isRefreshing = false
+// The run at a session's end came to nothing: ask again, however recent the last answer is.
+let isOwed = false
 // The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
@@ -36,19 +38,23 @@ function logError($: EngineInterface, error: unknown) {
   $.ui.log(`total-recall panel: ${(error as Error)?.name ?? 'Error'}`, { to: 'debug' })
 }
 
-// Runs this plugin's provisioned engine, found by hooks/engine-path.js, and no other. Both runs are
-// by argument vector, so a path with spaces stays whole. Rejects when either cannot run or finish.
-async function runStatus($: EngineInterface, flags: readonly string[]) {
-  const found = await $.process.run(['node', `${$.plugin.root}/hooks/engine-path.js`])
+// Runs this plugin's provisioned engine, found by hooks/engine-path.js, and no other, about the
+// project of `dir`. Both runs are by argument vector, so a path with spaces stays whole. Rejects
+// when either cannot run or finish.
+async function runStatus($: EngineInterface, dir: string, flags: readonly string[]) {
+  // From the plugin's directory: a bare `node` must not be found in the project's.
+  const found = await $.process.run(['node', `${$.plugin.root}/hooks/engine-path.js`], {
+    cwd: $.plugin.root,
+  })
   if (found.exitCode !== 0) return { state: 'failed' as const, stdout: '' }
 
   const path = found.stdout.trim()
   if (path === '') return { state: 'missing' as const, stdout: '' }
 
-  const ran = await $.process.run(
-    [path, 'panel', 'status', ...flags, '--project-dir', await $.session.cwd()],
-    { timeoutMs: 10000 },
-  )
+  // Not from the plugin's directory: the engine resolves a relative TOTAL_RECALL_HOME against it.
+  const ran = await $.process.run([path, 'panel', 'status', ...flags, '--project-dir', dir], {
+    timeoutMs: 10000,
+  })
 
   return ran.exitCode === 0
     ? { state: 'ready' as const, stdout: ran.stdout }
@@ -56,9 +62,9 @@ async function runStatus($: EngineInterface, flags: readonly string[]) {
 }
 
 // What the bar draws from. A failure drops the values of an earlier answer.
-async function askEngine($: EngineInterface): Promise<Omit<PanelEngine, 'at'>> {
+async function askEngine($: EngineInterface, dir: string): Promise<Omit<PanelEngine, 'dir' | 'at'>> {
   try {
-    const answer = await runStatus($, ['--json'])
+    const answer = await runStatus($, dir, ['--json'])
     if (answer.state !== 'ready') return { state: answer.state, status: null }
 
     const status = parseStatus(answer.stdout)
@@ -71,26 +77,44 @@ async function askEngine($: EngineInterface): Promise<Omit<PanelEngine, 'at'>> {
   }
 }
 
-// The state copy redraws the bar; `latest` stands in once it is emptied.
-async function lastAnswer($: EngineInterface) {
-  return (await read($, engine)) ?? latest
+// The last answer about `dir`, or null: pins of another directory's project are never shown. The
+// state copy redraws the bar; `latest` stands in once it is emptied.
+async function lastAnswer($: EngineInterface, dir: string) {
+  const last = (await read($, engine)) ?? latest
+
+  return last?.dir === dir ? last : null
 }
 
-// Callers do not await it, so it never rejects. `isForced` asks however recent the last answer is.
-async function refresh($: EngineInterface, isForced = false) {
+// Callers do not await it, so it never rejects. `isEnding` is the run asked for at a session's end.
+// It asks however recent the last answer is. That call is cut short after 1.5 s, so a failure says
+// nothing about the engine: the earlier answer stays and the next prompt asks.
+async function refresh($: EngineInterface, isEnding = false) {
   // Taken before the first await: two prompts at once start one process.
   if (!isInteractive || isRefreshing) return
   isRefreshing = true
 
   try {
-    const last = await lastAnswer($)
-    const attempt = last && { at: last.at, isOk: last.state === 'ready' }
-    if (!isForced && !isDue(attempt, await $.clock.now())) return
+    // Read before the run: an answer that lands after a move is not about the new directory.
+    const dir = await $.session.cwd()
+    if (!isEnding && !isOwed) {
+      const last = await lastAnswer($, dir)
+      const attempt = last && { at: last.at, isOk: last.state === 'ready' }
+      if (!isDue(attempt, await $.clock.now())) return
+    }
 
-    const answer = { ...(await askEngine($)), at: await $.clock.now() }
+    const found = await askEngine($, dir)
+    if (isEnding && found.state === 'failed') {
+      isOwed = true
+
+      return
+    }
+
+    const answer = { ...found, dir, at: await $.clock.now() }
     latest = answer
+    isOwed = false
     await update($, engine, () => answer)
   } catch (error) {
+    if (isEnding) isOwed = true
     logError($, error)
   } finally {
     isRefreshing = false
@@ -123,7 +147,7 @@ async function answerCommand($: EngineInterface, args: string) {
   }
 
   try {
-    const answer = await runStatus($, [])
+    const answer = await runStatus($, await $.session.cwd(), [])
     if (answer.state === 'missing') return 'engine not installed yet'
 
     return answer.stdout.trim() || 'status unavailable'
@@ -222,7 +246,7 @@ export const register: Register = on => {
     try {
       if (!isBarShown(await chosen($))) return beneath
 
-      const known = await lastAnswer($)
+      const known = await lastAnswer($, await $.session.cwd())
       const line = barText({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,

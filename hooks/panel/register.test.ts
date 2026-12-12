@@ -29,6 +29,9 @@ const BAND = {
 const ran = (stdout = '', exitCode = 0) => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
 })
+const statusOf = (pins: number) => ran(`{"storage":"sqlite","pins":{"count":${pins},"tokens":157}}`)
+const barWith = (pins: number) => `● total-recall · ${pins} pins ~157 tok · searches 0 · stored 0`
+const NO_PINS = '● total-recall · searches 0 · stored 0'
 
 // What an engine that knows `panel status` answers, by the argument vector.
 const answers = (argv: readonly string[]) => {
@@ -73,7 +76,9 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
 
     return { value: undefined }
   })
-  on('session.cwd', () => ({ value: '/work' }))
+  let cwd = '/work'
+  let isCwdBroken = false
+  on('session.cwd', () => (isCwdBroken ? { deny: 'aborted' } : { value: cwd }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
@@ -90,12 +95,23 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
     isStoreBroken = true
   }
 
-  return { clock, store, storeCalls, breakStore, runs, engineRuns, logs, commands }
+  const moveTo = (dir: string) => {
+    cwd = dir
+  }
+  const projectDirs = () => engineRuns().map(one => one.argv.at(-1))
+
+  const breakCwd = (isBroken: boolean) => {
+    isCwdBroken = isBroken
+  }
+
+  return { clock, store, storeCalls, breakStore, breakCwd, moveTo, projectDirs, runs, engineRuns, logs, commands }
 }
 
 // `$.state` held by the test, so that it can be emptied as /clear and /resume empty it.
-function emptiableState(on: any) {
-  const held = new Map<string, { value: unknown; version: number }>()
+function emptiableState(on: any, seed: Record<string, unknown> = {}) {
+  const held = new Map<string, { value: unknown; version: number }>(
+    Object.entries(seed).map(([key, value]) => [key, { value, version: 1 }]),
+  )
   const at = (key: string) => held.get(key) ?? { value: undefined, version: 0 }
   on('state.get', (_: any, e: any) => ({ value: at(e.key) }))
   on('state.set', (_: any, e: any) => {
@@ -154,6 +170,8 @@ test('the bar shows pins and counts once the engine answers', async ($, on) => {
   expect(runs[0]?.argv[1]).toEndWith('/hooks/engine-path.js')
   expect(runs[1]?.argv).toEqual([ENGINE, 'panel', 'status', '--json', '--project-dir', '/work'])
   expect(runs[1]?.init).toEqual({ timeoutMs: 10000 })
+  // Bare `node` is looked up from the plugin's directory, never the project's.
+  expect(runs[0]?.init).toEqual({ cwd: runs[0]?.argv[1]?.slice(0, -'/hooks/engine-path.js'.length) })
   expect(engineRuns()).toHaveLength(1)
 })
 
@@ -172,7 +190,7 @@ test('a band drawn before the session starts shows the bar afterwards', async ($
 
 // After a reload of the mod the state may hold a fresh status, so nothing is asked or written.
 test('a band drawn before a reloaded mod starts shows the bar with the status it kept', async ($, on) => {
-  const kept = { state: 'ready', status: JSON.parse(STATUS), at: 999_000 }
+  const kept = { state: 'ready', status: JSON.parse(STATUS), dir: '/work', at: 999_000 }
   on('state.get', ($$: any, e: any, next: any) =>
     e.key === 'engine' ? { value: { value: kept, version: 1 } } : next(e),
   )
@@ -185,6 +203,140 @@ test('a band drawn before a reloaded mod starts shows the bar with the status it
 
   expect(runs).toHaveLength(0)
   expect(await barOf(ui)).toBe(FRESH)
+})
+
+// A value stored by the mod as it was before it kept the directory: nothing says whose pins it has.
+test('a status stored without its directory is not drawn and is asked again', async ($, on) => {
+  emptiableState(on, { engine: { state: 'ready', status: JSON.parse(STATUS), at: 999_000 } })
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const { clock, engineRuns } = world(on, {
+    run: argv => (argv[0] === 'node' ? answers(argv) : held.then(() => statusOf(4))),
+  })
+  await start($)
+  await clock.settle()
+
+  expect(engineRuns()).toHaveLength(1)
+  expect(await bar($)).toBe(NO_PINS)
+  release()
+  await clock.settle()
+  expect(await bar($)).toBe(barWith(4))
+})
+
+test('a status for another directory is not drawn, and the next prompt asks for this one', async ($, on) => {
+  let count = 3
+  const { clock, moveTo, projectDirs } = world(on, {
+    run: argv => (argv[0] === 'node' ? answers(argv) : statusOf(count++)),
+  })
+  await start($)
+  await clock.settle()
+
+  moveTo('/other')
+  expect(await bar($)).toBe(NO_PINS)
+
+  // Well inside the minute after a success.
+  await clock.advance(1_000)
+  await prompt($)
+  await clock.settle()
+  expect(projectDirs()).toEqual(['/work', '/other'])
+  expect(await bar($)).toBe(barWith(4))
+
+  await prompt($)
+  await clock.settle()
+  expect(projectDirs()).toHaveLength(2)
+})
+
+test('a run in flight for the old directory does not leave the new one fresh', async ($, on) => {
+  let release = () => {}
+  let count = 3
+  const { clock, moveTo, projectDirs } = world(on, {
+    run: argv => {
+      if (argv[0] === 'node') return answers(argv)
+      const answer = statusOf(count++)
+
+      return new Promise(resolve => {
+        release = () => resolve(answer)
+      })
+    },
+  })
+  await start($)
+  await clock.settle()
+
+  // Resumed elsewhere while the first run is still out: no second one starts beside it.
+  moveTo('/other')
+  await end($, 'resume')
+  await clock.settle()
+  release()
+  await clock.settle()
+  expect(projectDirs()).toEqual(['/work'])
+  expect(await bar($)).toBe(NO_PINS)
+
+  await prompt($)
+  await clock.settle()
+  release()
+  await clock.settle()
+  expect(projectDirs()).toEqual(['/work', '/other'])
+  expect(await bar($)).toBe(barWith(4))
+})
+
+// The call that ends a session is cut short after 1.5 s, and a run it started may fail for that
+// alone: the call rejects, or the killed child reads as exit 1.
+for (const [how, cut] of [['rejected', () => ({ deny: 'aborted' })], ['killed', () => ran('', 1)]] as const) {
+  test(`a status run ${how} at a clear or a resume keeps the last status, and the next prompt asks again`, async ($, on) => {
+    const empty = emptiableState(on)
+    let cutAt: 'lookup' | 'status' | null = null
+    let count = 3
+    const { clock, runs, engineRuns } = world(on, {
+      run: argv => {
+        if (cutAt === (argv[0] === 'node' ? 'lookup' : 'status')) return cut()
+
+        return argv[0] === 'node' ? answers(argv) : statusOf(count++)
+      },
+    })
+    await start($)
+    await clock.settle()
+
+    for (const [reason, at, kept] of [['clear', 'lookup', 3], ['resume', 'status', 4]] as const) {
+      cutAt = at
+      const before = runs.length
+      await clock.advance(1_000)
+      await end($, reason)
+      await clock.settle()
+      empty()
+      expect(runs.length).toBeGreaterThan(before)
+      expect(await bar($)).toBe(barWith(kept))
+
+      cutAt = null
+      await prompt($)
+      await clock.settle()
+      expect(await bar($)).toBe(barWith(kept + 1))
+
+      const asked = engineRuns().length
+      await prompt($)
+      await clock.settle()
+      expect(engineRuns()).toHaveLength(asked)
+    }
+  })
+}
+
+// The cut can fall on any call of the run, not only on the two processes.
+test('a run cut short before it reached the engine is asked again at the next prompt', async ($, on) => {
+  const { clock, breakCwd, engineRuns } = world(on)
+  await start($)
+  await clock.settle()
+
+  breakCwd(true)
+  await end($, 'clear')
+  await clock.settle()
+  breakCwd(false)
+  expect(engineRuns()).toHaveLength(1)
+
+  await clock.advance(1_000)
+  await prompt($)
+  await clock.settle()
+  expect(engineRuns()).toHaveLength(2)
 })
 
 test('a prompt or a finished turn asks again only once the answer is old', async ($, on) => {

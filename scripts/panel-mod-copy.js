@@ -14,11 +14,13 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// The real path of `target`, which need not exist: its nearest existing ancestor is resolved.
+// The real path of `target`, which need not exist: its nearest existing ancestor is resolved. The
+// native call gives the case the names have on disk, so two spellings of a directory compare equal
+// on a filesystem that ignores case.
 function realPath(target) {
   const abs = path.resolve(target);
   try {
-    return fs.realpathSync(abs);
+    return fs.realpathSync.native(abs);
   } catch (error) {
     if (error.code !== 'ENOENT' || path.dirname(abs) === abs) throw error;
     return path.join(realPath(path.dirname(abs)), path.basename(abs));

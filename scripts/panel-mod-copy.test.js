@@ -109,6 +109,16 @@ test('a dest inside the root throws, through a link too', (t) => {
   assert.deepEqual(snapshot(root), before);
 });
 
+test('a dest inside the root throws whatever the case of its letters', (t) => {
+  const { tmp, root } = fixture(t);
+  const cased = path.join(tmp, 'ROOT');
+  if (!fs.existsSync(cased)) return t.skip('the filesystem is case-sensitive');
+  const before = snapshot(root);
+  assert.throws(() => makeModCopy(path.join(cased, 'out'), { root }), /inside/);
+  assert.throws(() => makeModCopy(path.join(cased, 'hooks', 'new', 'deeper'), { root }), /inside/);
+  assert.deepEqual(snapshot(root), before);
+});
+
 test('the command copies this repository and needs a dest', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'panel mod copy '));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
