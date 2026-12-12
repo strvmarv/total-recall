@@ -148,6 +148,9 @@ export const register: Register = on => {
       logError($, error)
     }
 
+    // The band may have been drawn already, without the bar and without reading any state, so no
+    // write would draw it again. After a reload nothing may be written at all.
+    if (isInteractive) $.ui.invalidate('ui.render')
     void refresh($)
 
     return next(e)

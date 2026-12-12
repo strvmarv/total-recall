@@ -157,6 +157,36 @@ test('the bar shows pins and counts once the engine answers', async ($, on) => {
   expect(engineRuns()).toHaveLength(1)
 })
 
+// Claude Code may draw the band before it raises `session.start`, and nothing about that early
+// drawing says to draw it again.
+test('a band drawn before the session starts shows the bar afterwards', async ($, on) => {
+  const { clock } = world(on)
+  const ui = await $.ui.mount(BAND)
+  expect(await barOf(ui)).toBeUndefined()
+
+  await start($)
+  await clock.settle()
+
+  expect(await barOf(ui)).toBe(FRESH)
+})
+
+// After a reload of the mod the state may hold a fresh status, so nothing is asked or written.
+test('a band drawn before a reloaded mod starts shows the bar with the status it kept', async ($, on) => {
+  const kept = { state: 'ready', status: JSON.parse(STATUS), at: 999_000 }
+  on('state.get', ($$: any, e: any, next: any) =>
+    e.key === 'engine' ? { value: { value: kept, version: 1 } } : next(e),
+  )
+  const { clock, runs } = world(on)
+  const ui = await $.ui.mount(BAND)
+  expect(await barOf(ui)).toBeUndefined()
+
+  await start($)
+  await clock.settle()
+
+  expect(runs).toHaveLength(0)
+  expect(await barOf(ui)).toBe(FRESH)
+})
+
 test('a prompt or a finished turn asks again only once the answer is old', async ($, on) => {
   const { clock, engineRuns } = world(on)
   await start($)
