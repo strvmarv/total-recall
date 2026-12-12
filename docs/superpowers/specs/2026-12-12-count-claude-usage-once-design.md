@@ -54,8 +54,9 @@ The person chose 1 over 2.
 
 ### One row per message
 
-- A message's key (`host_event_id`) is the transcript's `message.id`. A record without one keeps the line's
-  `uuid`, as today (none was observed).
+- A message's key (`host_event_id`) is the transcript's `message.id`. A record without one, or with an
+  empty one, keeps the line's `uuid`. A line with neither, or with no readable timestamp, is skipped
+  (none of these was observed).
 - Each token field is the largest value any line of the message carries. Lines can disagree: one message
   observed had a smaller output count on an earlier line, and the last line was the largest.
 - The time, model and project are those of the message's first line. The message's day, for the rule below,
@@ -66,13 +67,22 @@ The person chose 1 over 2.
 
 ### One write path
 
-The import's watermark decides only which files are opened. Every message of an opened file goes through
-the same steps:
+The import's watermark decides only which files are opened. It is set to the time the scan started, so a
+file written while the scan runs is opened again. It does not move past the modification time of a file
+that could not be read, so that file is tried again.
 
-1. Find the stored `claude-code` rows keyed by the message id or by the `uuid` of any of its lines.
-2. Where there are some, keep one, key it by the message id, raise each token field that is now larger
+A message's lines are gathered from every opened file before anything is written for it. Every message then
+goes through the same steps:
+
+1. Find the stored `claude-code` rows keyed by the message id or by the `uuid` of any of its lines. The
+   earliest is the one that stays.
+2. Where there are some, keep that one, key it by the message id, raise each token field that is now larger
    (never lower one), and delete the other rows.
 3. Where there are none, add the message, unless its day is rolled up.
+
+The rolled-up-day check, the insert and the Cortex queue entry share one write transaction, as do the
+re-key, the raise and the deletes. An interruption cannot leave a stored row that will never be sent, and a
+rollup cannot slip between the check and the insert.
 
 So a message caught part-way through being written is completed by a later import, and a line-keyed row
 that appears after the upgrade (an older version still running on the same database) is collapsed the next
@@ -103,8 +113,9 @@ the first Claude Code usage import after the upgrade and is then recorded as don
 - It is recorded as done only when the whole pass has finished. An interrupted or failed pass is run again
   at the next `session_start`; running the steps again changes nothing. The rollup does not run until the
   pass is done, so copies are not rolled into a daily total for good.
-- A transcript that cannot be read is reported and left alone, and the pass still finishes. Its rows are
-  handled if a later import reads it.
+- A transcript that cannot be read is reported and left alone, and the pass still finishes. The held
+  watermark brings it back at the next import. If its rows are old enough to be rolled up before it can be
+  read, their copies stay in the total.
 - When Claude Code is not detected there is nothing to repair, and the rollup runs as usual.
 - It writes one line to stderr with the number of rows kept, deleted and added.
 
@@ -136,7 +147,7 @@ Additions to the design notes, none of which contradicts them:
 - The largest value per token field is kept, and a later import raises a stored row.
 - Subagent files are read at any depth under `subagents/`, not only directly in it.
 - Proven copies are removed by every import, not only by the one-time repair.
-- The watermark selects files, no longer lines.
+- The watermark selects files, no longer lines, and is the time the scan started.
 - The rollup does not run until the repair has finished.
 
 One reading of the parent's acceptance for this part: "no rolled-up day changes" means no daily total is
