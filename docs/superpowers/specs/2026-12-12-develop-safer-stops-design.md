@@ -29,7 +29,8 @@ unfinished (for a rebase, of which branch), whether any path is unmerged, and th
 untracked files.
 
 **Taking a worktree over.** The script runs whenever a run reuses a worktree (Deliver's integrity and workspace
-steps, and Re-approval step 1), clean or dirty, and rule 1 applies before any commit, fast-forward or merge. A
+steps, and Re-approval step 1), clean or dirty, and rule 1 applies before any commit, fast-forward or merge. Rule 1
+is checked at take-over and when saving work; a run concluding its own resolved base merge is not a save. A
 run has taken a worktree over when it created it, or found no unfinished operation in it and either found it
 clean or got an answer about the dirty files that lets the run go on. A blocker before that commits and pushes
 nothing; its checkpoint is posted without a new `head`.
