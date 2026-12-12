@@ -35,23 +35,23 @@
 ### Task 1: `total-recall panel status`
 
 **Files:**
-- Create: `src/TotalRecall.Infrastructure/Config/StorageModeRule.cs`
 - Create: `src/TotalRecall.Infrastructure/Panel/PanelStatusReader.cs`
 - Create: `src/TotalRecall.Cli/Commands/Panel/PanelStatusCommand.cs`
-- Modify: `src/TotalRecall.Server/ServerComposition.cs` (`OpenConfigured` uses `StorageModeRule`), `src/TotalRecall.Cli/CliApp.cs` (`BuildRegistry`)
+- Modify: `src/TotalRecall.Server/ServerComposition.cs` (`OpenConfigured` uses `Core.SyncSetup.effectiveMode`), `src/TotalRecall.Cli/CliApp.cs` (`BuildRegistry`)
 - Test: `tests/TotalRecall.Infrastructure.Tests/Panel/PanelStatusReaderTests.cs`, `tests/TotalRecall.Cli.Tests/Commands/PanelStatusCommandTests.cs`
 
 **Interfaces:**
 - Produces:
-  - `public static class StorageModeRule { static string Configured(Core.Config.TotalRecallConfig cfg); static string Display(string configured); }` — `Configured` returns exactly what `OpenConfigured` computes today (`"local"` default, `"postgres"` for a connection string with no mode); `Display` maps `local` to `sqlite`.
+  - The mode is `TotalRecall.Core.SyncSetup.effectiveMode(cfg.Storage?.Mode, cfg.Storage?.ConnectionString)` (it already exists; `OpenConfigured` calls it instead of repeating it). The reader maps `local` to `sqlite`. Do not call `TranscriptSentinel.EffectiveStorageMode` from the server (a test forbids it).
   - `public sealed record PanelPins(int Count, int Tokens);`
   - `public sealed record PanelStatus(string? Storage, PanelPins? Pins);`
-  - `public static class PanelStatusReader { static PanelStatus Read(Func<Core.Config.TotalRecallConfig> loadConfig, string dbPath, string projectDir); static string ToJson(PanelStatus status); }`
+  - `public static class PanelStatusReader { static PanelStatus Read(Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, string projectDir); static string ToJson(PanelStatus status); }`
   - CLI: `total-recall panel status [--json] [--project-dir <dir>]` (Group `panel`, Name `status`, `Hidden => true`: user documentation arrives with Part 7).
   - JSON, one line, both keys always present: `{"storage":"sqlite","pins":{"count":3,"tokens":157}}`, unreadable parts `null`.
 
 **Behaviour that the tests pin:**
 - Config throws: `Storage` and `Pins` both null.
+- `dbPath` is resolved inside the reader's catch (`ConfigLoader.GetDbPath` throws on a bad `TOTAL_RECALL_DB_PATH`): `Pins` null, `Storage` kept.
 - `postgres`: `Pins` null, and the database path is not opened.
 - Otherwise pins come from `ReadOnlyDatabase.Open(dbPath)` + `new SqliteStore(connection)`, listing `Tier.Hot` memory and knowledge with `StickyOnly` under `PinnedScope.OptsFor(new ProjectResolver().Resolve(projectDir), <tiers.pinned.project_scoping, default true>)`, rendered by `PinnedBlockRenderer.Render`. `Tokens` = `ExchangeText.Tokens(block)`; no pins is `(0, 0)`.
 - No database, one pending `-wal`/`-shm`, a schema without the queried tables, or any exception while reading: `Pins` null, `Storage` kept.
@@ -70,6 +70,10 @@
 [Fact] void MissingDatabase_PinsNull_AndNothingIsCreated()  // parent directory does not exist afterwards
 [Fact] void PendingWal_PinsNull()                           // only "<db>-wal" exists
 [Fact] void DatabaseWithoutOurTables_PinsNull_StorageKept()
+[Fact] void OldSchemaWithoutStickyColumn_PinsNull()         // hot tables without `sticky`
+[Fact] void LiveWriter_IsReadAndDatabaseAndWalStayByteIdentical()  // writer connection open in WAL mode: the pins are counted; db and -wal hashes unchanged
+[Theory] void CortexAndGit_StillReadPins()
+[Fact] void BadDatabasePath_PinsNull_StorageKept()          // dbPath() throws
 [Fact] void Reading_LeavesTheDatabaseByteIdentical()        // SHA-256 before == after; no -wal/-shm appears; directory listing unchanged
 [Theory] void Postgres_NamedOrImplied_DoesNotOpenTheDatabase()  // mode="postgres"; connection_string only
 [Fact] void UnreadableConfig_BothNull()                     // loadConfig throws InvalidDataException
@@ -92,11 +96,12 @@ Expected: build error, `PanelStatusReader` does not exist.
 [Fact] Task Plain_PrintsStorageAndPins()
 [Fact] Task Unreadable_SaysUnavailable_AndExitsZero()
 [Fact] Task ProjectDir_SelectsThePins()
+[Fact] Task ProjectDir_DefaultsToTheWorkingDirectory()
 [Fact] Task UnknownArgument_ExitsTwo()
 [Fact] void IsRegistered_AndHiddenFromTopLevelHelp()
 ```
 
-Test constructor: `PanelStatusCommand(Func<Core.Config.TotalRecallConfig> loadConfig, string dbPath, TextWriter output, TextWriter error)`.
+Test constructor: `PanelStatusCommand(Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, TextWriter output, TextWriter error)`. The parameterless production constructor passes `ConfigLoader.GetDbPath` itself, uncalled.
 
 - [ ] **Step 6: Implement the command and register it; run** `dotnet test tests/TotalRecall.Cli.Tests` — all pass.
 
@@ -150,19 +155,20 @@ Test constructor: `PanelStatusCommand(Func<Core.Config.TotalRecallConfig> loadCo
 - Consumes: everything `logic.js` exports; `hooks/engine-path.js`; `panel status [--json] --project-dir <dir>`.
 - Produces:
   - `export const register: Register` in `hooks/panel/register.tsx`, importing `./logic.js`.
-  - `export function makeModCopy(dest: string, { root }?): void` and CLI `node scripts/panel-mod-copy.js <dest>`: copies the paths in `package.json` `files` that exist (plus `package.json`; `binaries/` and `models/` are symlinked, `node_modules` skipped), then adds `"modules": ["./panel/register.tsx"]` to the copy's `hooks/hooks.json` and `"types": "./types/index.d.ts"` to its `.claude-plugin/plugin.json`. Throws when `dest` exists and is not empty. Never writes under `root`.
+  - `export function makeModCopy(dest: string, { root }?): void` and CLI `node scripts/panel-mod-copy.js <dest>`: copies the paths in `package.json` `files` that exist (plus `package.json`; `models/` is symlinked, `binaries/` is left as a real, empty directory so nothing published into the copy reaches the worktree, `node_modules` skipped), then adds `"modules": ["./panel/register.tsx"]` to the copy's `hooks/hooks.json` and `"types": "./types/index.d.ts"` to its `.claude-plugin/plugin.json`. Throws when `dest` exists and is not empty. Never writes under `root`.
   - `types/index.d.ts` declares `PluginState['total-recall']`: `counts`, `engine` (`{state, status, at}`) and `choice`.
 
 **Behaviour:**
-- `session.start`: register `total-recall-panel`; read the choice from `$.store` (default `sidebar`; any unknown stored value reads as `sidebar`); when `isInteractive`, start a refresh without awaiting it. When not interactive, nothing runs and nothing is drawn.
+- `session.start`: register `total-recall-panel`; keep `isInteractive` in a module variable; when interactive, start a refresh without awaiting it. When not interactive, nothing runs and nothing is drawn: the refresh itself checks the flag, so `prompt.submit` and `turn.complete` start nothing either.
+- The choice: kept in `$.store` (default `sidebar`; an unknown stored value reads as `sidebar`). The `$.state` copy only redraws the bar. Whenever it is unset (no `session.start` follows `/clear` or `/resume`), the drawing and the command read `$.store`, so `off` stays off.
 - `prompt.submit`, `turn.complete`: call `next` and start a refresh without awaiting it.
-- Refresh: skipped unless `isDue`, and while one is running. `$.process.run(['node', `${$.plugin.root}/hooks/engine-path.js`])`; empty trimmed output is `missing`. Else `$.process.run([engine, 'panel', 'status', '--json', '--project-dir', <session cwd>], {timeoutMs: 10000})`; a throw, non-zero exit or `parseStatus` null is `failed` (earlier values are dropped).
+- Refresh: skipped unless `isDue`, and while one is running. `$.process.run(['node', `${$.plugin.root}/hooks/engine-path.js`])`; empty trimmed output is `missing`. Else `$.process.run([engine, 'panel', 'status', '--json', '--project-dir', <session cwd>], {timeoutMs: 10000})`; a throw from either run, a non-zero exit or `parseStatus` null is `failed` (earlier values are dropped). The whole refresh is inside one catch that logs the error's name; an unawaited refresh never rejects. `missing` and `failed` are both `isOk: false` for `isDue`.
 - `session.end` with reason `clear` or `resume`: reset the counts.
-- `tool.call`: `await next(e)`, `countAfter`, return the result unchanged.
+- `tool.call`: `await next(e)`, then `update()` (from `claude-code`) on the counts with `countAfter` applied inside it, so parallel and subagent calls lose none; return the result unchanged.
 - `ui.render` `AbovePrompt`: `next(e)` first; return it alone when not interactive, the choice is `off`, or `e.props.hasSurvey`; else a column of that and one row: `Text` (`wrap="truncate-end"`) and a `Button` `Hide` that sets the choice `off`.
 - `command.run` `total-recall-panel`: always `{ text, isTextDisplayOnly: true }`. `sidebar`/`line`/`off` store the choice and say what is shown (`sidebar`: the line, since there is no sidebar yet). `status` runs the engine without `--json` and returns its output, or `engine not installed yet` / `status unavailable`. Anything else: `Usage: /total-recall-panel sidebar | line | off | status`.
 
-- [ ] **Step 1: Write `panel-mod-copy.test.js`** — a fixture root in a temp dir: the copy has both entries; the fixture's own files are unchanged; `binaries/` is a symlink; a non-empty `dest` throws.
+- [ ] **Step 1: Write `panel-mod-copy.test.js`** — a fixture root in a temp dir: the copy has both entries; the fixture's own files are unchanged; `models/` is a symlink and `binaries/` is an empty real directory; a non-empty `dest` throws.
 
 - [ ] **Step 2: Run it (fails), implement `panel-mod-copy.js`, run it (passes).**
 
@@ -183,6 +189,9 @@ test('status answers with the engine text, for the person only')        // isTex
 test('an unknown word prints the usage')
 test('a survey keeps the band to itself')
 test('the bar truncates at the end and keeps Hide')                     // Text wrap 'truncate-end'
+test('after a clear, off still holds with no state and no session.start')  // store says off
+test('pressing Hide stores off and the bar goes')
+test('a failing engine run or store read logs the name and lets the call through')
 ```
 
 - [ ] **Step 4: Implement `register.tsx` and `types/index.d.ts`.**
@@ -204,13 +213,13 @@ Also run `npm run test:shim`: passes, and `git status` shows no change to `hooks
 
 - [ ] **Step 1: Publish the engine into a copy, not the worktree**
 
-Run: `d=$(mktemp -d)/p; node scripts/panel-mod-copy.js "$d"` then `dotnet publish src/TotalRecall.Host/TotalRecall.Host.csproj -c Release -r osx-arm64 -p:PublishAot=true -o "$d/binaries/osx-arm64"` (with `models/` beside the binary as `engine-path.js` expects; check `node "$d/hooks/engine-path.js"` prints the path).
+Run: `npm ci --ignore-scripts && sh scripts/fetch-bge-small.sh` (publish needs vec0 and the model), then `d=$(mktemp -d)/p; node scripts/panel-mod-copy.js "$d"` and `dotnet publish src/TotalRecall.Host/TotalRecall.Host.csproj -c Release -r osx-arm64 -p:PublishAot=true -o "$d/binaries/osx-arm64"`. Check `node "$d/hooks/engine-path.js"` prints the path.
 Expected: AOT publish with no new trim or AOT warnings from the added files.
 
 - [ ] **Step 2: Check the command against a scratch database**
 
-With `TOTAL_RECALL_HOME=$(mktemp -d)`: `panel status --json` prints `{"storage":"sqlite","pins":null}` and leaves the directory empty. After `memory_pin`-equivalent seeding (CLI `memory import` then `memory pin`), it prints the pin count and tokens.
+With `TOTAL_RECALL_HOME=$(mktemp -d)` and every command under `env -u TOTAL_RECALL_DB_PATH`: `panel status --json` prints `{"storage":"sqlite","pins":null}` and leaves the directory empty. After `memory_pin`-equivalent seeding (CLI `memory import` then `memory pin`), it prints the pin count and tokens.
 
-- [ ] **Step 3: Drive an interactive session** in `tmux`: `TOTAL_RECALL_HOME=<scratch> claude --plugin-dir "$d" --model haiku`. Confirm and record: the bar shows the pins; a search and a store raise the counts; `/clear` and `/resume` reset them; `off`, `line`, `sidebar` take effect and survive a new session; `status` prints and the model does not see it (ask it what the last command printed). Confirm the user's own database is untouched (its mtime). Anything that cannot be driven is written down as a check for the person to do before merging.
+- [ ] **Step 3: Drive an interactive session** in `tmux`: `env -u TOTAL_RECALL_DB_PATH TOTAL_RECALL_HOME=<scratch> claude --plugin-dir "$d" --model haiku`. Confirm and record: the bar shows the pins; a search and a store raise the counts; `/clear` and `/resume` reset them; `off`, `line`, `sidebar` take effect and survive a new session, and `off` still holds after `/clear` and `/resume`; in a pane about 40 columns wide `Hide` stays on the line; a reload of the mod keeps the counts; `status` prints and the model does not see it (ask it what the last command printed). Confirm isolation from the scratch `panel status` output (only the seeded pins), not from any file time. Anything that cannot be driven is written down as a check for the person to do before merging.
 
 - [ ] **Step 4: Update `AGENTS.md`; commit** `docs: note where the panel's first slice lives (#195)`
