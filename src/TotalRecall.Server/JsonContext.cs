@@ -151,6 +151,11 @@ public sealed record ToolSpec
 
     [JsonPropertyName("inputSchema")]
     public JsonElement InputSchema { get; init; }
+
+    /// <summary>MCP <c>_meta</c>. The key is left out, never written as <c>null</c>, when unset.</summary>
+    [JsonPropertyName("_meta")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Meta { get; init; }
 }
 
 // ---------- tools/call ----------
