@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -24,6 +25,13 @@ public sealed class PanelStatusCommandTests : IDisposable
     private readonly StringWriter _out = new();
     private readonly StringWriter _err = new();
 
+    // restored after each test; the home variables are redirected for all of them, because the default
+    // embedder description looks under HOME
+    private readonly Dictionary<string, string?> _environment = new[]
+    {
+        "HOME", "USERPROFILE", "TOTAL_RECALL_HOME", "TOTAL_RECALL_DB_PATH", "TOTAL_RECALL_NO_UPDATE_CHECK",
+    }.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+
     public PanelStatusCommandTests()
     {
         _db = Path.Combine(_root, "data", "total-recall.db");
@@ -43,10 +51,17 @@ public sealed class PanelStatusCommandTests : IDisposable
             var id = store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts(content, Project: project));
             store.SetSticky(ContentType.Memory, id, true);
         }
+
+        var home = Path.Combine(_root, "home");
+        Directory.CreateDirectory(home);
+        Environment.SetEnvironmentVariable("HOME", home);
+        Environment.SetEnvironmentVariable("USERPROFILE", home);
     }
 
     public void Dispose()
     {
+        foreach (var (name, value) in _environment)
+            Environment.SetEnvironmentVariable(name, value);
         try { Directory.Delete(_root, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
@@ -299,6 +314,47 @@ public sealed class PanelStatusCommandTests : IDisposable
 
         Assert.Contains(ReadOnlyDatabase.PendingWalText, stderr);
         Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}"], Lines());
+    }
+
+    /// <summary>Runs the command as the registry builds it and returns the last line of its plain output.</summary>
+    private static async Task<string> ProductionUpdateLine()
+    {
+        var before = Console.Out;
+        var captured = new StringWriter();
+        Console.SetOut(captured);
+        try
+        {
+            Assert.Equal(0, await new PanelStatusCommand().RunAsync(["--project-dir", "."]));
+        }
+        finally
+        {
+            Console.SetOut(before);
+        }
+
+        return captured.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)[^1].TrimEnd('\r');
+    }
+
+    [Fact]
+    public async Task TheProductionCommand_ReadsTheRecordedUpdate_AndHonoursItsSwitches()
+    {
+        var data = Path.GetDirectoryName(_db)!;
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", data);
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_DB_PATH", null);
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_NO_UPDATE_CHECK", null);
+        // both channels, and higher than any version the test host can report as its own
+        var state = Path.Combine(data, "whats-new");
+        Directory.CreateDirectory(state);
+        foreach (var channel in new[] { "stable", "pre" })
+            File.WriteAllText(Path.Combine(state, $"latest-{channel}.json"), """{"version":"999.0.0"}""");
+        var config = Path.Combine(data, "config.toml");
+
+        Assert.Equal("update: 999.0.0 is available", await ProductionUpdateLine());
+
+        File.WriteAllText(config, "[updates]\ncheck = false\n");
+        Assert.Equal("update: none", await ProductionUpdateLine());
+
+        File.WriteAllText(config, "[updates]\nnotice = false\n");
+        Assert.Equal("update: none", await ProductionUpdateLine());
     }
 
     [Theory]
