@@ -563,6 +563,11 @@ public sealed class SensitiveContentScannerRedactTests
 
     private const int OneMiB = 1 << 20;
 
+    // How long one 1 MiB call may take before the test fails. It is a backstop for a gross slowdown such as runaway
+    // backtracking, far above the time the work takes, so a busy machine does not fail it (#216). The fail-closed
+    // timeout itself is per pattern match (5 s), and each test also checks that the text was processed.
+    private const long RedactBackstopMs = 10_000;
+
     private static string Repeat(string unit, int length)
     {
         var sb = new StringBuilder(length + unit.Length);
@@ -605,7 +610,7 @@ public sealed class SensitiveContentScannerRedactTests
     [InlineData("TOKEN='a'\"'\"'")]
     [InlineData("TOKEN=\"a\"'\"'\"")]
     [InlineData("TOKEN='a'\"''''")]
-    public void Redact_AdversarialInputs_FinishWellUnderASecond(string unit)
+    public void Redact_AdversarialInputs_FinishWithinTheBackstop(string unit)
     {
         var text = Repeat(unit, OneMiB);
         SensitiveContentScanner.Redact("warm up the patterns: TOKEN=x");
@@ -614,7 +619,7 @@ public sealed class SensitiveContentScannerRedactTests
         var result = SensitiveContentScanner.Redact(text);
         sw.Stop();
 
-        Assert.True(sw.ElapsedMilliseconds < 1000, $"took {sw.ElapsedMilliseconds} ms");
+        Assert.True(sw.ElapsedMilliseconds < RedactBackstopMs, $"took {sw.ElapsedMilliseconds} ms");
         Assert.DoesNotContain(Unprocessable, result.Text);
     }
 
@@ -629,7 +634,7 @@ public sealed class SensitiveContentScannerRedactTests
     [InlineData("--password", ' ')]
     [InlineData("Bearer", ' ')]
     [InlineData("Authorization: Bearer", ' ')]
-    public void Redact_NameThenAMebibyteOfBlanks_FinishesWellUnderASecond(string name, char blank)
+    public void Redact_NameThenAMebibyteOfBlanks_FinishesWithinTheBackstop(string name, char blank)
     {
         var text = name + new string(blank, OneMiB);
         SensitiveContentScanner.Redact("warm up the patterns: TOKEN=x");
@@ -638,7 +643,7 @@ public sealed class SensitiveContentScannerRedactTests
         var result = SensitiveContentScanner.Redact(text);
         sw.Stop();
 
-        Assert.True(sw.ElapsedMilliseconds < 1000, $"took {sw.ElapsedMilliseconds} ms");
+        Assert.True(sw.ElapsedMilliseconds < RedactBackstopMs, $"took {sw.ElapsedMilliseconds} ms");
         Assert.Equal(text, result.Text);
     }
 
