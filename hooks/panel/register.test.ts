@@ -1960,15 +1960,27 @@ test('the warnings and the storage name still show once a clear or a resume has 
   }
 })
 
-// A reload loses the module's variables and keeps the state.
-test('a reloaded mod draws the warnings its state kept', async ($, on) => {
-  const kept = { storage: 'sqlite (git failed)', isFallback: true, isRetrievalDropped: false, isSelfTestFailed: false }
-  emptiableState(on, { server: kept })
-  await docked($, on)
-  const pane = await $.ui.mount(PANE)
+// A reload loses the module's variables, keeps the state and raises `session.start` again.
+test('a reloaded mod shows none of the warnings and keeps the storage name, also after a clear', async ($, on) => {
+  const kept = { storage: 'sqlite (git failed)', isFallback: true, isRetrievalDropped: true, isSelfTestFailed: true }
+  const empty = emptiableState(on, { server: kept })
+  const the = await docked($, on)
+  const shown = async () => {
+    const pane = await $.ui.mount(PANE)
+    const texts = await textsOf(pane)
+    expect(texts[0]).toBe('● ready · sqlite (git failed)')
+    expect(texts).not.toContain('NEEDS ATTENTION')
+    await pane.unmount()
+    the.panes[0]!.isPlaced = false
+    expect((await draw($, the.clock, 125)).text).toBe(FRESH)
+    the.panes[0]!.isPlaced = true
+  }
+  await shown()
 
-  expect((await textsOf(pane))[0]).toBe('● ready · sqlite (git failed)')
-  expect(await textsOf(pane)).toContain('! storage fell back to sqlite')
+  await end($, 'clear')
+  await the.clock.settle()
+  empty()
+  await shown()
 })
 
 test('the engine\'s stale embeddings and waiting update show their rows, and null shows none', async ($, on) => {

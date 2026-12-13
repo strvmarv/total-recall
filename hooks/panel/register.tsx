@@ -117,6 +117,21 @@ async function lastServer($: EngineInterface) {
   return (await read($, server)) ?? latestServer
 }
 
+// `session.start` is raised on a load and a reload, not on /clear or /resume. The warnings an earlier
+// load left in the state are dropped, and the storage name stays. It never rejects.
+async function dropWarnings($: EngineInterface) {
+  try {
+    const kept = await read($, server)
+    if (kept === null) return
+
+    const named = { storage: kept.storage, isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false }
+    latestServer = named
+    await update($, server, () => named)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 // Callers do not await it, so it never rejects. `isEnding` is the run asked for at a session's end.
 // It asks however recent the last answer is. That call is cut short after 1.5 s, so a failure says
 // nothing about the engine: the earlier answer stays and the next prompt asks. `isTurnEnd` is a main
@@ -356,6 +371,7 @@ async function answerCommand($: EngineInterface, args: string, hasWidth: boolean
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    await dropWarnings($)
     isInteractive = e.isInteractive
 
     try {
