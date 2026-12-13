@@ -83,8 +83,9 @@ function world(
   })
   let isStoreBroken = false
   const storeCalls: string[] = []
-  on('store.get', (_: any, e: any) => {
+  on('store.get', async (_: any, e: any) => {
     storeCalls.push(`get ${e.key}`)
+    await surface.getHeld
 
     return isStoreBroken ? { deny: 'private detail' } : { value: store.get(e.key) }
   })
@@ -158,6 +159,7 @@ function world(
     isSwallowed: false,
     held: null as Promise<void> | null,
     storeHeld: null as Promise<void> | null,
+    getHeld: null as Promise<void> | null,
     // Another plugin's hooks: an open answered as placed with no pane, a close that keeps the pane.
     isSwallowedAsPlaced: false,
     isKeeping: false,
@@ -2770,3 +2772,73 @@ test('a choice made elsewhere stops the timer at its next tick, and a drawing st
   await the.clock.settle()
   expect(await asksIn(3)).toBe(3)
 })
+
+// A reload keeps `$.state` and starts the count again, so what an earlier load stored says nothing.
+test('a reloaded mod draws no stall from the answer it kept', async ($, on) => {
+  const sync = { joined: true, lastSuccess: DAY, lastError: false, intervalSeconds: 300, review: 0, blocked: 0 }
+  const status = { ...JSON.parse(STATUS), sync }
+  emptiableState(on, { engine: { state: 'ready', status, dir: '/work', at: 4 * DAY - 1_000, isStalled: true } })
+  const the = world(on, { now: 4 * DAY })
+  the.panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: true })
+  await start($)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(0)
+
+  const pane = await $.ui.mount(PANE)
+  expect(await textsOf(pane)).toContain('● synced 3d')
+  expect(await textsOf(pane)).not.toContain('! no sync for 3 days')
+  await pane.unmount()
+
+  the.panes.splice(0)
+  expect(await bar($)).toBe(FRESH)
+})
+
+test('a prompt starts the timer again once another session has taken its off back', async ($, on) => {
+  const { the, ticks } = await overdue($, on, { stored: {} })
+  await draw($, the.clock, 160)
+  const asksIn = async (count: number) => {
+    const before = the.surface.paneAsks
+    await ticks(count)
+
+    return the.surface.paneAsks - before
+  }
+  // A running timer is left alone: the prompt reads no choice.
+  const reads = the.storeCalls.length
+  await prompt($)
+  await the.clock.settle()
+  expect(the.storeCalls).toHaveLength(reads)
+
+  the.store.set('choice', 'off')
+  await ticks(1)
+  expect(await asksIn(10)).toBe(0)
+
+  // No band is drawn again: the sidebar alone is up. The prompt does not wait for the choice.
+  the.store.set('choice', 'sidebar')
+  let release = () => {}
+  the.surface.getHeld = new Promise<void>(resolve => {
+    release = resolve
+  })
+  expect(await prompt($)).toMatchObject({ text: 'hi' })
+  release()
+  await the.clock.settle()
+  expect(await asksIn(3)).toBe(3)
+})
+
+for (const reason of ['clear', 'resume']) {
+  test(`the stall count goes on across a ${reason}`, async ($, on) => {
+    const empty = emptiableState(on)
+    const { ticks, reads } = await overdue($, on)
+
+    await ticks(10)
+    await end($, reason)
+    empty()
+    // The end's own read; nothing is confirmed yet.
+    await ticks(4)
+    expect(reads()).toBe(2)
+    expect(await bar($)).toBe(NO_PINS)
+
+    await ticks(1)
+    expect(reads()).toBe(3)
+    expect(await bar($)).toBe(STALLED)
+  })
+}

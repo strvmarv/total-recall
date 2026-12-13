@@ -49,8 +49,6 @@ export type PanelEngine = {
   /** The session's project root asked about; absent in a value an earlier version stored. */
   dir?: string
   at: number
-  /** Whether sync has stayed overdue, without an error, while the panel was running. */
-  isStalled?: boolean
 }
 
 /** What a `session_start` result said of the server. */

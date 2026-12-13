@@ -187,7 +187,7 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
     // A read with no status says nothing of sync.
     if (found.status !== null) stall = trackStall(stall, found.status.sync, at, ticks)
 
-    const answer = { ...found, dir, at, isStalled: stall?.isStalled === true }
+    const answer = { ...found, dir, at }
     latest = answer
     isOwed = false
     await update($, engine, () => answer)
@@ -501,6 +501,9 @@ export const register: Register = on => {
 
   on('prompt.submit', ($, e, next) => {
     void refresh($)
+    // Another session's `off`, taken back, leaves a docked sidebar with no drawing of the band to
+    // start the timer again.
+    if (isInteractive && minute === null) void startUnlessOff($)
 
     return next(e)
   })
@@ -618,7 +621,7 @@ export const register: Register = on => {
         counts: await read($, counts),
         tasks: await read($, tasks),
         now: await $.clock.now(),
-        isStalled: known?.isStalled,
+        isStalled: stall?.isStalled === true,
       })
       const { Box, Button, Text } = $.ui.resolve(e)
 
@@ -696,7 +699,7 @@ export const register: Register = on => {
         now: await $.clock.now(),
         counts: await read($, counts),
         tasks: await read($, tasks),
-        isStalled: known?.isStalled,
+        isStalled: stall?.isStalled === true,
         isSyncing,
       })
 
