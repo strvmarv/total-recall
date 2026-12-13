@@ -1,38 +1,63 @@
-// hooks/panel/register.tsx — the panel mod: one line above the prompt and /total-recall-panel.
+// hooks/panel/register.tsx — the panel mod: a docked sidebar where the terminal has room, one line
+// above the prompt where it has not, and /total-recall-panel.
 //
 // Not loaded for users yet: hooks/hooks.json does not name it, and scripts/panel-mod-copy.js makes
-// a copy that does. Only this file touches the mod API; the rules are in logic.js.
+// a copy that does. Only this file touches the mod API; the rules are in logic.js and the sidebar is
+// drawn by draw.tsx.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
+
+import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, countAfter, counterOf, isBarShown, isDue, parseChoice, parseStatus } from './logic.js'
-import type { PanelChoice, PanelEngine } from '../../types'
+import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, movesMemories, paneWanted, parseChoice, parseStatus, sessionStorage, sidebarModel, tasksAfter } from './logic.js'
+import type { PanelChoice, PanelEngine, PanelTask } from '../../types'
 
-const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, stored: 0 })
+const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
 // The choice lives in `$.store`; this copy redraws the bar when it changes.
 const choice = atom({ plugin: 'total-recall', key: 'choice' } as const, null)
+const tasks = atom({ plugin: 'total-recall', key: 'tasks' } as const, [] as PanelTask[])
+const storage = atom({ plugin: 'total-recall', key: 'storage' } as const, null)
 
 const USAGE = 'Usage: /total-recall-panel sidebar | line | off | status'
-// There is no sidebar yet, so `sidebar` shows the line bar.
 const SHOWN = {
-  sidebar: 'There is no sidebar yet: showing the line bar.',
+  sidebar: 'Showing the sidebar.',
   line: 'Showing the line bar.',
-  off: 'The line bar is off.',
+  off: 'The panel is off.',
 }
+const NO_DOCK = 'The sidebar needs the fullscreen layout and at least 110 columns.'
+// The sidebar's pane, and the columns it asks for.
+const PANE = 'total-recall'
+const PANE_COLUMNS = 34
+const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TodoWrite'])
+// What the Compact button asks of the model: fixed, with nothing from memory in it.
+const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:commands compact.'
 
 // All are lost on a reload, which raises `session.start` again.
 let isInteractive = false
 let isRefreshing = false
 // The run at a session's end came to nothing: ask again, however recent the last answer is.
 let isOwed = false
+// Memories were moved, or Compact was pressed: read at the end of a turn of the main loop.
+let isReadDue = false
 // The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
+// A drawing may write no state, so what one learns is kept here; a reload draws again. `seen` is
+// the layout and width of the terminal, `failedAt` the width an open came to nothing at.
+let seen: { isFullscreen: boolean; columns: number } | null = null
+let failedAt: number | null = null
+let isOpening = false
+// The first-time card is up from the first open ever until `Got it`, `Bar` or the session's end;
+// `isCardSeen` once it has been drawn in the dock.
+let isCardUp = false
+let isCardSeen = false
+// Redraws `checked <n>m ago`. A reload stops it, and the next drawing of the docked pane starts one.
+let minute: Timer | null = null
 
 function logError($: EngineInterface, error: unknown) {
   $.ui.log(`total-recall panel: ${(error as Error)?.name ?? 'Error'}`, { to: 'debug' })
@@ -87,17 +112,21 @@ async function lastAnswer($: EngineInterface, dir: string) {
 
 // Callers do not await it, so it never rejects. `isEnding` is the run asked for at a session's end.
 // It asks however recent the last answer is. That call is cut short after 1.5 s, so a failure says
-// nothing about the engine: the earlier answer stays and the next prompt asks.
-async function refresh($: EngineInterface, isEnding = false) {
+// nothing about the engine: the earlier answer stays and the next prompt asks. `isTurnEnd` is a main
+// loop's, where a read owed for moved memories is made, however recent the last answer is.
+async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) {
   // Taken before the first await: two prompts at once start one process.
   if (!isInteractive || isRefreshing) return
   isRefreshing = true
+  // Spent only by a run that starts: one already in flight may have read before the move.
+  const isAfterMove = isTurnEnd && isReadDue
+  if (isAfterMove) isReadDue = false
 
   try {
     // The project's root, which a shell `cd` does not move. Read before the run: an answer that lands
     // after a move is not about the new directory.
     const dir = await $.session.root()
-    if (!isEnding && !isOwed) {
+    if (!isEnding && !isOwed && !isAfterMove) {
       const last = await lastAnswer($, dir)
       const attempt = last && { at: last.at, isOk: last.state === 'ready' }
       if (!isDue(attempt, await $.clock.now())) return
@@ -137,12 +166,171 @@ async function choose($: EngineInterface, word: PanelChoice) {
   await update($, choice, () => word)
 }
 
-async function answerCommand($: EngineInterface, args: string) {
+async function ourPane($: EngineInterface) {
+  return (await $.ui.panes()).find(pane => pane.id === PANE)
+}
+
+// The engine's own record, so it holds after /clear and a reload. A sidebar behind another pane's
+// tab is placed, so it counts.
+async function isDocked($: EngineInterface) {
+  return (await ourPane($))?.isPlaced === true
+}
+
+// Another plugin's `ui.close` hook may keep the pane: drawing again would only ask again, and again.
+async function closePane($: EngineInterface) {
+  if (!(await ourPane($))) return
+  await $.ui.close({ id: PANE })
+  if (!(await ourPane($))) $.ui.invalidate('ui.render')
+}
+
+// Closes a pane the choice no longer asks for. The drawing that called for it may be old by now, so
+// the choice is read again, and a pending open is left to read it itself. Callers do not await it,
+// so it never rejects.
+async function closeUnwanted($: EngineInterface) {
+  try {
+    if ((await chosen($)) !== 'sidebar' && !isOpening) await closePane($)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// `line` and `off` take the sidebar away.
+async function leaveSidebar($: EngineInterface, word: 'line' | 'off') {
+  await choose($, word)
+  await closePane($)
+}
+
+async function tickMinute($: EngineInterface) {
+  try {
+    if (await ourPane($)) return $.ui.invalidate('ui.render')
+    minute?.cancel()
+    minute = null
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// At most one. It writes no state, so a drawing may start it.
+function startMinute($: EngineInterface) {
+  minute ??= $.clock.every(60000, () => void tickMinute($))
+}
+
+// Read before an open, so that the first drawing of the first pane ever is the card. A card still
+// waiting for its pane comes down here once another session has shown it.
+async function readCard($: EngineInterface) {
+  try {
+    const isSeen = await $.store.get('cardSeen')
+    // A card a drawing here has put up stays up, though the store by now says seen.
+    if (!isCardSeen) isCardUp = !isSeen
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+async function markCardSeen($: EngineInterface) {
+  try {
+    await $.store.set('cardSeen', true)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+function dismissCard($: EngineInterface) {
+  isCardUp = false
+  $.ui.invalidate('ui.render')
+}
+
+// A turn of its own once the session is idle, which the press does not wait for.
+function submitCompact($: EngineInterface) {
+  isReadDue = true
+  void $.prompt
+    .submit({ text: COMPACT_PROMPT })
+    // Resolves as its turn starts: a turn that was under way has ended, and may have spent the read.
+    .then(() => {
+      isReadDue = true
+    })
+    .catch(error => logError($, error))
+}
+
+// Opens the pane, on the person's behalf where the caller is their command or press. A failure is
+// not tried again at this width.
+async function openPane($: EngineInterface) {
+  const columns = seen?.columns ?? null
+  await readCard($)
+  try {
+    await $.ui.open({ id: PANE, title: PANE, columns: PANE_COLUMNS })
+  } catch (error) {
+    failedAt = columns
+    $.ui.invalidate('ui.render')
+    throw error
+  }
+
+  // Another plugin's `ui.open` hook may answer in the engine's place, saying placed or not: with no
+  // pane listed, every drawing would ask again.
+  if (await ourPane($)) startMinute($)
+  else failedAt = columns
+
+  // A Hide or a command may have landed while the open was pending.
+  if ((await chosen($)) !== 'sidebar') await closePane($)
+  $.ui.invalidate('ui.render')
+}
+
+// Opens the pane unasked where the last drawing left room for it. Callers do not await it, so it
+// never rejects.
+async function autoOpen($: EngineInterface) {
+  // Taken before the first await: two drawings open one pane.
+  if (!isInteractive || isOpening) return
+  isOpening = true
+
+  try {
+    if (!paneWanted(await chosen($), seen) || failedAt === seen?.columns) return
+    // A listed pane that is not placed waits for width, and the engine places it by itself.
+    if (await ourPane($)) return
+    await openPane($)
+  } catch (error) {
+    logError($, error)
+  } finally {
+    isOpening = false
+  }
+}
+
+// The person asked for the sidebar: their open is placed at any width, and places a waiting pane.
+// False where it cannot dock and is not docked. `hasWidth` is that the person's own command has just
+// told the terminal's width, which is then believed over the pane's listing.
+async function askedOpen($: EngineInterface, hasWidth = false) {
+  // So that the drawing which saving the choice brings does not open one of its own.
+  isOpening = true
+
+  try {
+    await choose($, 'sidebar')
+    failedAt = null
+    // With no width just told, a docked one needs no room found for it: after a reload none is
+    // known. A pane hidden behind a tab stays listed as placed when the terminal narrows.
+    if (!canDock(seen)) return !hasWidth && (await isDocked($))
+    await openPane($)
+
+    return true
+  } finally {
+    isOpening = false
+  }
+}
+
+async function pressSidebar($: EngineInterface) {
+  try {
+    if (!(await askedOpen($))) $.ui.toast(NO_DOCK)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+async function answerCommand($: EngineInterface, args: string, hasWidth: boolean) {
   const word = parseChoice(args) as PanelChoice | 'status' | null
   if (word === null) return USAGE
 
+  if (word === 'sidebar') return (await askedOpen($, hasWidth)) ? SHOWN.sidebar : NO_DOCK
+
   if (word !== 'status') {
-    await choose($, word)
+    await leaveSidebar($, word)
 
     return SHOWN[word]
   }
@@ -166,7 +354,7 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'total-recall-panel',
-        description: 'Show or hide the total-recall bar, or print its status',
+        description: 'Show the total-recall sidebar or line bar, hide both, or print the status',
         argumentHint: 'sidebar | line | off | status',
       })
     } catch (error) {
@@ -188,7 +376,7 @@ export const register: Register = on => {
   })
 
   on('turn.complete', ($, e, next) => {
-    void refresh($)
+    void refresh($, false, e.agentId === undefined)
 
     return next(e)
   })
@@ -196,8 +384,13 @@ export const register: Register = on => {
   // Neither is followed by a `session.start`, so the status is asked for here.
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
+      // A card that was drawn goes with its session; one still waiting for its pane stays due.
+      if (isCardSeen) dismissCard($)
+
       try {
-        await update($, counts, () => ({ searches: 0, stored: 0 }))
+        await update($, counts, () => ({ searches: 0, used: 0, stored: 0 }))
+        await update($, tasks, () => [])
+        await update($, storage, () => null)
       } catch (error) {
         logError($, error)
       }
@@ -213,12 +406,21 @@ export const register: Register = on => {
     const ran = await next(e)
     const tool = String(e.tool)
 
-    if (counterOf(tool) !== null) {
-      try {
-        await update($, counts, known => countAfter(known, tool, ran))
-      } catch (error) {
-        logError($, error)
+    // The tool's arguments are spread on the event, so it is the call's input too.
+    try {
+      const isSubagent = e.agentId !== undefined
+      if (counterOf(tool, e) !== null) {
+        await update($, counts, known => countAfter(known, tool, e, ran))
       }
+      if (TASK_TOOLS.has(tool)) {
+        await update($, tasks, known => tasksAfter(known, { tool, input: e, ran, isSubagent }))
+      }
+      // Only noted: a compaction runs in a background agent, which ends after the turn that began it.
+      if (movesMemories(tool, ran)) isReadDue = true
+      const named = sessionStorage(tool, ran, isSubagent) as string | null
+      if (named !== null) await update($, storage, () => named)
+    } catch (error) {
+      logError($, error)
     }
 
     return ran
@@ -228,10 +430,17 @@ export const register: Register = on => {
     // With nobody at the prompt nothing is read, stored or said, typed command or not.
     if (!isInteractive) return { isTextDisplayOnly: true }
 
+    // The terminal's own width, pane or no pane. A command names no surface, so only the person's
+    // Enter at the terminal tells of it, not one from a phone or an SDK host.
+    const hasWidth = e.origin?.kind === 'composer' && e.presentation !== undefined
+    if (hasWidth) {
+      seen = { isFullscreen: e.presentation.isFullscreen, columns: e.presentation.columns }
+    }
+
     let text
 
     try {
-      text = await answerCommand($, e.args)
+      text = await answerCommand($, e.args, hasWidth)
     } catch (error) {
       logError($, error)
       text = 'The panel command failed.'
@@ -245,13 +454,30 @@ export const register: Register = on => {
     if (!isInteractive || e.props.hasSurvey) return beneath
 
     try {
-      if (!isBarShown(await chosen($))) return beneath
+      const view = await chosen($)
+      // The sidebar and its rules are the terminal's. Another surface, say a phone beside a docked
+      // terminal, is drawn the bar and decides nothing.
+      const isTerminal = e.surface === 'terminal'
+      const isShowing = isTerminal && (await isDocked($))
+      if (isShowing) startMinute($)
+      if (isTerminal) {
+        // With the pane beside it a drawing may report the transcript's width, so none is taken then.
+        if (!isShowing && e.viewport) {
+          seen = { isFullscreen: e.viewport.isFullscreen === true, columns: e.viewport.columns }
+        }
+        // Both run outside the drawing, which may write nothing and does not wait for them.
+        if (!isShowing && paneWanted(view, seen)) $.clock.after(0, () => void autoOpen($))
+        // A `line` or `off` picked in another session, read here once the state holds no pick.
+        if (view !== 'sidebar' && (await ourPane($))) $.clock.after(0, () => void closeUnwanted($))
+      }
+      if (!isBarShown(view, isShowing)) return beneath
 
       const known = await lastAnswer($, await $.session.root())
       const line = barText({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
         counts: await read($, counts),
+        tasks: await read($, tasks),
       })
       const { Box, Button, Text } = $.ui.resolve(e)
 
@@ -262,11 +488,14 @@ export const register: Register = on => {
             <Box flexShrink={1}>
               <Text wrap="truncate-end">{line}</Text>
             </Box>
-            <Box flexShrink={0}>
+            <Box flexDirection="row" columnGap={2} flexShrink={0}>
+              {isTerminal && hasSidebarButton(view, seen) && (
+                <Button key="sidebar" label="Sidebar" onPress={() => pressSidebar($)} />
+              )}
               <Button
                 key="hide"
                 label="Hide"
-                onPress={() => choose($, 'off').catch(error => logError($, error))}
+                onPress={() => leaveSidebar($, 'off').catch(error => logError($, error))}
               />
             </Box>
           </Box>
@@ -277,5 +506,86 @@ export const register: Register = on => {
 
       return beneath
     }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (!isInteractive) return next(e)
+
+    try {
+      const { Box, Button, Text } = $.ui.resolve(e)
+      const isTerminal = e.surface === 'terminal'
+      // Above the terminal's prompt the bar belongs, not the sidebar: the pane is closed, the choice
+      // kept. Another surface may seat it where it likes.
+      if (isTerminal && e.props.placement === 'inline') {
+        $.clock.after(0, () => void closePane($).catch(error => logError($, error)))
+
+        return <Box />
+      }
+      if (isTerminal) startMinute($)
+
+      const known = await lastAnswer($, await $.session.root())
+      const named = await read($, storage)
+      const toLine = () => leaveSidebar($, 'line').catch(error => logError($, error))
+
+      // The card is the terminal's, as the rules of the dock are.
+      if (isTerminal && isCardUp) {
+        if (!isCardSeen) {
+          isCardSeen = true
+          // Outside the drawing, which may write nothing.
+          $.clock.after(0, () => void markCardSeen($))
+        }
+
+        return drawCard(
+          { Box, Button, Text },
+          cardText(named ?? known?.status?.storage ?? null),
+          {
+            gotIt: () => dismissCard($),
+            bar: () => {
+              dismissCard($)
+
+              return toLine()
+            },
+          },
+        )
+      }
+
+      const model = sidebarModel({
+        engine: known?.state ?? 'pending',
+        status: known?.status ?? null,
+        storage: named,
+        at: known?.at,
+        now: await $.clock.now(),
+        counts: await read($, counts),
+        tasks: await read($, tasks),
+      })
+
+      return drawSidebar({ Box, Button, Text }, model, {
+        bar: toLine,
+        hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
+        compact: () => submitCompact($),
+        clear: () => update($, tasks, () => []).catch(error => logError($, error)),
+      })
+    } catch (error) {
+      logError($, error)
+
+      return next(e)
+    }
+  })
+
+  // The close mark means "the line bar instead". The mod's own close changes no choice.
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    const closed = await next(e)
+    if (!isInteractive) return closed
+
+    try {
+      const word = choiceOnClose(e.origin.kind) as 'line' | null
+      if (word !== null) await choose($, word)
+    } catch (error) {
+      logError($, error)
+    }
+
+    $.ui.invalidate('ui.render')
+
+    return closed
   })
 }

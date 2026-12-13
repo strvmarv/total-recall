@@ -78,16 +78,56 @@ public sealed class PanelStatusCommandTests : IDisposable
         Assert.Equal(2, PinCount());
     }
 
-    [Fact]
-    public async Task Plain_PrintsStorageAndPins()
+    /// <summary>Adds to the two pins: 1 hot, 3 warm and 4 cold memories, 2 collections and 5 chunks.</summary>
+    private void SeedMemoryAndKnowledge()
     {
+        using var conn = SqliteConnection.Open(_db, pooling: false);
+        var store = new SqliteStore(conn);
+        foreach (var (tier, type, count, metadata) in new (Tier, ContentType, int, string?)[]
+        {
+            (Tier.Hot, ContentType.Memory, 1, null),
+            (Tier.Warm, ContentType.Memory, 3, null),
+            (Tier.Cold, ContentType.Memory, 4, null),
+            (Tier.Cold, ContentType.Knowledge, 2, """{"type":"collection","name":"c"}"""),
+            (Tier.Cold, ContentType.Knowledge, 5, null),
+        })
+        {
+            for (var i = 0; i < count; i++)
+                store.Insert(tier, type, new InsertEntryOpts($"row {i}", MetadataJson: metadata));
+        }
+    }
+
+    [Fact]
+    public async Task Plain_PrintsEveryValue()
+    {
+        SeedMemoryAndKnowledge();
+
         var code = await Command().RunAsync(["--project-dir", _repo]);
 
         Assert.Equal(0, code);
         var lines = Lines();
-        Assert.Equal(2, lines.Length);
+        Assert.Equal(4, lines.Length);
         Assert.Equal("storage: sqlite", lines[0]);
         Assert.Matches(@"^pins: 2 \(~[1-9][0-9]* tokens each injection\)$", lines[1]);
+        Assert.Equal("memory: 1 hot, 3 warm, 4 cold", lines[2]);
+        Assert.Equal("knowledge: 2 collections, 5 chunks", lines[3]);
+    }
+
+    [Fact]
+    public async Task Plain_CountsOfOneReadSingular()
+    {
+        using (var conn = SqliteConnection.Open(_db, pooling: false))
+        {
+            var store = new SqliteStore(conn);
+            store.Insert(Tier.Cold, ContentType.Knowledge,
+                new InsertEntryOpts("c", MetadataJson: """{"type":"collection","name":"c"}"""));
+            store.Insert(Tier.Cold, ContentType.Knowledge, new InsertEntryOpts("chunk"));
+        }
+
+        var code = await Command().RunAsync(["--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        Assert.Equal("knowledge: 1 collection, 1 chunk", Lines()[3]);
     }
 
     [Fact]
@@ -99,7 +139,8 @@ public sealed class PanelStatusCommandTests : IDisposable
         var code = await command.RunAsync([]);
 
         Assert.Equal(0, code);
-        Assert.Equal(["storage: unavailable", "pins: unavailable"], Lines());
+        Assert.Equal(
+            ["storage: unavailable", "pins: unavailable", "memory: unavailable", "knowledge: unavailable"], Lines());
     }
 
     [Fact]
@@ -168,16 +209,16 @@ public sealed class PanelStatusCommandTests : IDisposable
             () => throw new InvalidDataException("bad toml"), () => _db, _out, _err));
 
         Assert.Contains("InvalidDataException: bad toml", stderr);
-        Assert.Equal(["{\"storage\":null,\"pins\":null}"], Lines());
+        Assert.Equal(["{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null}"], Lines());
     }
 
     [Fact]
-    public async Task FailedPinRead_NamesTheCauseOnStderrOnly()
+    public async Task BadDatabasePath_NamesTheCauseOnStderrOnly()
     {
         var stderr = await Stderr(Command(() => throw new SqliteDbPathException("bad database path")));
 
         Assert.Contains("SqliteDbPathException: bad database path", stderr);
-        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null}"], Lines());
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null}"], Lines());
     }
 
     [Fact]
@@ -188,7 +229,7 @@ public sealed class PanelStatusCommandTests : IDisposable
         var stderr = await Stderr(Command());
 
         Assert.Contains(ReadOnlyDatabase.PendingWalText, stderr);
-        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null}"], Lines());
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null}"], Lines());
     }
 
     [Theory]

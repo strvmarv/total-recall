@@ -78,6 +78,14 @@ public sealed class PanelStatusCommand : ICliCommand
         output.WriteLine(status.Pins is { } pins
             ? $"pins: {pins.Count} (~{pins.Tokens} tokens each injection)"
             : "pins: unavailable");
+        output.WriteLine(status.Memory is { } memory
+            ? $"memory: {memory.Hot} hot, {memory.Warm} warm, {memory.Cold} cold"
+            : "memory: unavailable");
+        output.WriteLine(status.Knowledge is { } knowledge
+            ? $"knowledge: {Counted(knowledge.Collections, "collection")}, {Counted(knowledge.Chunks, "chunk")}"
+            : "knowledge: unavailable");
         return 0;
     }
+
+    private static string Counted(long count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 }

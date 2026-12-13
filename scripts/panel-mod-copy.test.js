@@ -128,7 +128,7 @@ test('the command copies this repository and needs a dest', (t) => {
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(json(path.join(dest, 'hooks/hooks.json')).modules, ['./panel/register.tsx']);
   assert.equal(json(path.join(dest, '.claude-plugin/plugin.json')).types, './types/index.d.ts');
-  for (const rel of ['hooks/panel/register.tsx', 'hooks/panel/logic.js', 'hooks/engine-path.js', 'pi/floor.js', 'types/index.d.ts']) {
+  for (const rel of ['hooks/panel/register.tsx', 'hooks/panel/draw.tsx', 'hooks/panel/logic.js', 'hooks/engine-path.js', 'pi/floor.js', 'types/index.d.ts']) {
     assert.equal(fs.existsSync(path.join(dest, rel)), true, rel);
   }
 

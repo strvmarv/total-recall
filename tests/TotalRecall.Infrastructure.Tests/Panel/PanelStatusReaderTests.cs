@@ -55,6 +55,19 @@ public sealed class PanelStatusReaderTests : IDisposable
 
     private void SeedOnePin() => Seed(s => Add(s, ContentType.Memory, "never delete prod", sticky: true));
 
+    private static void Put(
+        SqliteStore store, Tier tier, ContentType type, string content, string? metadata = null, string? project = null) =>
+        store.Insert(tier, type, new InsertEntryOpts(content, Project: project, MetadataJson: metadata));
+
+    /// <summary>One pin, one warm memory and one knowledge collection with one chunk, so every value has something to read.</summary>
+    private void SeedOneOfEach() => Seed(s =>
+    {
+        Add(s, ContentType.Memory, "never delete prod", sticky: true);
+        Put(s, Tier.Warm, ContentType.Memory, "a warm memory");
+        Put(s, Tier.Cold, ContentType.Knowledge, "docs", """{"type":"collection","name":"docs"}""");
+        Put(s, Tier.Cold, ContentType.Knowledge, "a chunk");
+    });
+
     private string MakeRepo(string remoteUrl)
     {
         var repo = Path.Combine(_root, "repo-" + Guid.NewGuid().ToString("N"));
@@ -131,43 +144,89 @@ public sealed class PanelStatusReaderTests : IDisposable
     }
 
     [Fact]
-    public void MissingDatabase_PinsNull_AndNothingIsCreated()
+    public void Memory_HotLeavesOutPinned_AndSpansProjects()
+    {
+        var repo = MakeRepo("https://github.com/acme/widgets.git");
+        Seed(s =>
+        {
+            Add(s, ContentType.Memory, "widgets rule", sticky: true, project: "acme/widgets");
+            Add(s, ContentType.Memory, "other rule", sticky: true, project: "acme/other");
+            Add(s, ContentType.Memory, "ordinary", sticky: false, project: "acme/other");
+            Put(s, Tier.Warm, ContentType.Memory, "warm global");
+            Put(s, Tier.Warm, ContentType.Memory, "warm widgets", project: "acme/widgets");
+            Put(s, Tier.Warm, ContentType.Memory, "warm other", project: "acme/other");
+            Put(s, Tier.Cold, ContentType.Memory, "cold");
+            Add(s, ContentType.Knowledge, "hot knowledge", sticky: false);
+            Add(s, ContentType.Knowledge, "pinned knowledge", sticky: true);
+        });
+
+        Assert.Equal(new PanelMemory(1, 3, 1), Read(projectDir: repo).Memory);
+        Assert.Equal(new PanelMemory(1, 3, 1), Read().Memory);
+    }
+
+    [Fact]
+    public void Knowledge_CountsCollectionsAndOtherColdRows()
+    {
+        Seed(s =>
+        {
+            for (var i = 0; i < 2; i++)
+                Put(s, Tier.Cold, ContentType.Knowledge, $"collection {i}", """{"type":"collection","name":"c"}""");
+            for (var i = 0; i < 3; i++)
+                Put(s, Tier.Cold, ContentType.Knowledge, $"chunk {i}");
+            Put(s, Tier.Cold, ContentType.Knowledge, "a document", """{"type":"document"}""");
+            Put(s, Tier.Cold, ContentType.Knowledge, "another chunk", """{"type":"chunk"}""");
+            Put(s, Tier.Cold, ContentType.Memory, "a cold memory", """{"type":"collection"}""");
+            Put(s, Tier.Warm, ContentType.Knowledge, "warm knowledge");
+        });
+
+        Assert.Equal(new PanelKnowledge(2, 5), Read().Knowledge);
+    }
+
+    [Fact]
+    public void EmptyDatabase_IsZeroNotNull()
+    {
+        Seed(_ => { });
+
+        Assert.Equal(
+            new PanelStatus("sqlite", new PanelPins(0, 0), new PanelMemory(0, 0, 0), new PanelKnowledge(0, 0)),
+            Read());
+    }
+
+    [Fact]
+    public void NoDatabase_AllNull()
     {
         var status = Read();
 
-        Assert.Equal("sqlite", status.Storage);
-        Assert.Null(status.Pins);
+        Assert.Equal(new PanelStatus("sqlite", null, null, null), status);
         Assert.False(Directory.Exists(Path.GetDirectoryName(_db)));
     }
 
     [Fact]
-    public void PendingWal_PinsNull()
+    public void PendingWal_AllNull()
     {
         SeedOnePin();
         File.WriteAllText(_db + "-wal", "pending");
 
         var status = Read();
 
-        Assert.Equal("sqlite", status.Storage);
-        Assert.Null(status.Pins);
+        Assert.Equal(new PanelStatus("sqlite", null, null, null), status);
         Assert.False(File.Exists(_db + "-shm"));
     }
 
     [Fact]
-    public void DatabaseWithoutOurTables_PinsNull_StorageKept()
+    public void DatabaseWithoutOurTables_AllNull_StorageKept()
     {
         SyncDb.CreatePlain(_db, "CREATE TABLE something_else (x INTEGER)");
 
         var status = Read();
 
-        Assert.Equal("sqlite", status.Storage);
-        Assert.Null(status.Pins);
+        Assert.Equal(new PanelStatus("sqlite", null, null, null), status);
     }
 
     [Fact]
-    public void OldSchemaWithoutStickyColumn_PinsNull()
+    public void OldSchema_EachValueFailsAlone()
     {
-        SeedOnePin();
+        SeedOneOfEach();
         using (var conn = SyncDb.OpenMigrated(_db))
         {
             foreach (var table in new[] { "hot_memories", "hot_knowledge" })
@@ -179,8 +238,25 @@ public sealed class PanelStatusReaderTests : IDisposable
 
         var status = Read();
 
-        Assert.Equal("sqlite", status.Storage);
-        Assert.Null(status.Pins);
+        // both the pins and the hot count need the column; knowledge does not
+        Assert.Equal(new PanelStatus("sqlite", null, null, new PanelKnowledge(1, 1)), status);
+    }
+
+    [Theory]
+    [InlineData("warm_memories", true, false, true)]
+    [InlineData("cold_knowledge", true, true, false)]
+    [InlineData("hot_knowledge", false, true, true)]
+    public void AFailedRead_DropsOnlyItsOwnValue(string dropped, bool pins, bool memory, bool knowledge)
+    {
+        SeedOneOfEach();
+        using (var conn = SyncDb.OpenMigrated(_db))
+            SyncDb.Exec(conn, $"DROP TABLE {dropped}");
+
+        var status = Read();
+
+        Assert.Equal(pins ? 1 : null, status.Pins?.Count);
+        Assert.Equal(memory ? new PanelMemory(0, 1, 0) : null, status.Memory);
+        Assert.Equal(knowledge ? new PanelKnowledge(1, 1) : null, status.Knowledge);
     }
 
     [Fact]
@@ -196,36 +272,41 @@ public sealed class PanelStatusReaderTests : IDisposable
         var status = Read();
 
         Assert.Equal(2, status.Pins!.Count);
+        Assert.Equal(new PanelMemory(0, 0, 0), status.Memory);
+        Assert.Equal(new PanelKnowledge(0, 0), status.Knowledge);
         Assert.Equal(db, Hash(_db));
         Assert.Equal(wal, Hash(_db + "-wal"));
     }
 
     [Theory]
-    [InlineData("cortex")]
-    [InlineData("git")]
-    public void CortexAndGit_StillReadPins(string mode)
+    [InlineData("postgres", false, false)]
+    [InlineData("cortex", true, false)]
+    [InlineData("git", true, true)]
+    public void Modes(string mode, bool local, bool knowledge)
     {
-        SeedOnePin();
+        SeedOneOfEach();
 
         var status = Read($"[storage]\nmode = \"{mode}\"\n");
 
         Assert.Equal(mode, status.Storage);
-        Assert.Equal(1, status.Pins!.Count);
+        Assert.Equal(local ? 1 : null, status.Pins?.Count);
+        Assert.Equal(local ? new PanelMemory(0, 1, 0) : null, status.Memory);
+        Assert.Equal(knowledge ? new PanelKnowledge(1, 1) : null, status.Knowledge);
     }
 
     [Fact]
-    public void BadDatabasePath_PinsNull_StorageKept()
+    public void BadDatabasePath_AllNull_StorageKept()
     {
         var status = PanelStatusReader.Read(
             Config(), () => throw new SqliteDbPathException("TOTAL_RECALL_DB_PATH is bad"), _plainDir);
 
-        Assert.Equal(new PanelStatus("sqlite", null), status);
+        Assert.Equal(new PanelStatus("sqlite", null, null, null), status);
     }
 
     [Fact]
     public void Reading_LeavesTheDatabaseByteIdentical()
     {
-        SeedOnePin();
+        SeedOneOfEach();
         var before = SyncDb.Snapshot(_plainDir);
         var directory = Path.GetDirectoryName(_db)!;
         var data = SyncDb.Snapshot(directory);
@@ -233,7 +314,11 @@ public sealed class PanelStatusReaderTests : IDisposable
         var past = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
         Directory.SetLastWriteTimeUtc(directory, past);
 
-        Assert.Equal(1, Read().Pins!.Count);
+        var status = Read();
+
+        Assert.Equal(1, status.Pins!.Count);
+        Assert.Equal(new PanelMemory(0, 1, 0), status.Memory);
+        Assert.Equal(new PanelKnowledge(1, 1), status.Knowledge);
 
         Assert.Equal(past, Directory.GetLastWriteTimeUtc(directory));
         Assert.Equal(data, SyncDb.Snapshot(directory));
@@ -252,26 +337,30 @@ public sealed class PanelStatusReaderTests : IDisposable
 
         var status = PanelStatusReader.Read(Config(toml), () => { asked = true; return _db; }, _plainDir);
 
-        Assert.Equal(new PanelStatus("postgres", null), status);
+        Assert.Equal(new PanelStatus("postgres", null, null, null), status);
         Assert.False(asked);
     }
 
     [Fact]
-    public void UnreadableConfig_BothNull()
+    public void UnreadableConfig_AllNull()
     {
         SeedOnePin();
 
         var status = PanelStatusReader.Read(() => throw new InvalidDataException("bad toml"), () => _db, _plainDir);
 
-        Assert.Equal(new PanelStatus(null, null), status);
+        Assert.Equal(new PanelStatus(null, null, null, null), status);
     }
 
     [Fact]
-    public void ToJson_WritesNullsExplicitly()
+    public void ToJson_WritesNullsAndKeyOrder()
     {
-        Assert.Equal("{\"storage\":null,\"pins\":null}", PanelStatusReader.ToJson(new PanelStatus(null, null)));
         Assert.Equal(
-            "{\"storage\":\"sqlite\",\"pins\":{\"count\":3,\"tokens\":157}}",
-            PanelStatusReader.ToJson(new PanelStatus("sqlite", new PanelPins(3, 157))));
+            "{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null}",
+            PanelStatusReader.ToJson(new PanelStatus(null, null, null, null)));
+        Assert.Equal(
+            "{\"storage\":\"sqlite\",\"pins\":{\"count\":3,\"tokens\":157},"
+            + "\"memory\":{\"hot\":1,\"warm\":2,\"cold\":3},\"knowledge\":{\"collections\":4,\"chunks\":5}}",
+            PanelStatusReader.ToJson(new PanelStatus(
+                "sqlite", new PanelPins(3, 157), new PanelMemory(1, 2, 3), new PanelKnowledge(4, 5))));
     }
 }
