@@ -2,6 +2,7 @@ using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
+using TotalRecall.Infrastructure.Tests.TestSupport;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
@@ -195,7 +196,7 @@ public sealed class SyncSetupPreconditionTests
         var result = await rig.Service().InitAsync(GitHubAddress, null);
 
         Assert.Equal(SyncSetup.Refusal.PublicRepo, result.Refusal);
-        Assert.All(rig.Recorder.Calls, c => Assert.True(c.Command.IsVersion, $"{c.Command} ran"));
+        Assert.All(rig.Recorder.Calls, c => Assert.True(c.Command.IsVersion, $"{FSharpText.Of(c.Command)} ran"));
         Assert.Empty(rig.Config.Writes);
     }
 

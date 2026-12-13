@@ -38,14 +38,14 @@ public sealed class SyncNowServiceCycleTests
 
     private static void AssertDone(SetupResult result, NowRig[] rigs, int code = 0)
     {
-        Assert.True(code == result.ExitCode, $"exit {result.ExitCode}: {result.Refusal} {result.RefusalText} | {string.Join(" | ", result.Lines)}");
+        Assert.True(code == result.ExitCode, $"exit {result.ExitCode}: {FSharpText.Of(result.Refusal)} {result.RefusalText} | {string.Join(" | ", result.Lines)}");
         Assert.Null(result.Refusal);
         AssertClean(result, rigs);
     }
 
     private static void AssertRefused(SetupResult result, NowRig[] rigs, int code, string name, string? text = null)
     {
-        Assert.True(code == result.ExitCode, $"exit {result.ExitCode}: {result.Refusal} {result.RefusalText} | {string.Join(" | ", result.Lines)}");
+        Assert.True(code == result.ExitCode, $"exit {result.ExitCode}: {FSharpText.Of(result.Refusal)} {result.RefusalText} | {string.Join(" | ", result.Lines)}");
         Assert.NotNull(result.Refusal);
         Assert.Equal(name, SyncSetup.refusalName(result.Refusal));
         if (text is not null)
@@ -326,7 +326,7 @@ public sealed class SyncNowServiceCycleTests
             foreach (var id in pair.Ids)
             {
                 var accepted = await review.AcceptAsync(id, null);
-                Assert.True(accepted.ExitCode == 0, $"{id}: {accepted.Refusal} {accepted.RefusalText}");
+                Assert.True(accepted.ExitCode == 0, $"{id}: {FSharpText.Of(accepted.Refusal)} {accepted.RefusalText}");
             }
         }
 

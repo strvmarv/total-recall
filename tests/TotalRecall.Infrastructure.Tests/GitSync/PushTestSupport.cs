@@ -4,6 +4,7 @@ using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Storage;
 using Xunit;
 using SyncRecordModule = TotalRecall.Core.SyncRecord;
+using TotalRecall.Infrastructure.Tests.TestSupport;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
@@ -139,7 +140,7 @@ internal sealed class PushRig : IDisposable
     {
         var sb = new StringBuilder();
         foreach (var (id, row) in GitSyncRows.ReadAll(Pull.Connection).OrderBy(p => p.Key, StringComparer.Ordinal))
-            sb.Append(id).Append(' ').Append(row).Append('\n');
+            sb.Append(id).Append(' ').Append(FSharpText.Record(row)).Append('\n');
         sb.Append("last=").Append(Pull.Last).Append('\n');
         sb.Append("ref=").Append(Pull.CloneRef("refs/total-recall/last-synced")).Append('\n');
         return sb.ToString();

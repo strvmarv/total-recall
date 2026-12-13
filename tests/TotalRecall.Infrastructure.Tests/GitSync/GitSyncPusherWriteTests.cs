@@ -285,7 +285,7 @@ public sealed class GitSyncPusherWriteTests : IDisposable
 
         var failed = Failed(await pusher.WriteAsync(head, plan, default));
 
-        Assert.Equal(kind.ToString(), failed.Kind);
+        Assert.Equal(kindName, failed.Kind);
         Assert.Equal(expected, failed.Published);
         Assert.Equal(head, _rig.Remote.Head());
     }

@@ -166,7 +166,7 @@ public sealed class EmbeddingReindexerTests : IDisposable
         for (int i = 0; i < pairs.Length; i++)
             if (pairs[i].Tier.Equals(tier) && pairs[i].Type.Equals(type))
                 return i;
-        throw new ArgumentException($"({tier},{type}) is not in TierNames.AllTablePairs");
+        throw new ArgumentException($"({TierNames.TierName(tier)},{TierNames.ContentTypeName(type)}) is not in TierNames.AllTablePairs");
     }
 
     // The sqlite-vec native handle + Microsoft.Data.Sqlite pooling can keep the

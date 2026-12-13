@@ -46,7 +46,7 @@ internal class NowRig : IDisposable
     {
         var result = await Rig.Service().InitAsync(Remote.Url, null);
         if (result.ExitCode != 0)
-            throw new InvalidOperationException($"init failed: {result.Refusal} {result.RefusalText}");
+            throw new InvalidOperationException($"init failed: {FSharpText.Of(result.Refusal)} {result.RefusalText}");
         GitMode();
     }
 
@@ -55,7 +55,7 @@ internal class NowRig : IDisposable
     {
         var result = await Rig.Service().JoinAsync(Remote.Url, null);
         if (result.ExitCode != 0)
-            throw new InvalidOperationException($"join failed: {result.Refusal} {result.RefusalText}");
+            throw new InvalidOperationException($"join failed: {FSharpText.Of(result.Refusal)} {result.RefusalText}");
         GitMode();
     }
 

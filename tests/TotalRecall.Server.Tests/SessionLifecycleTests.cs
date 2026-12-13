@@ -22,6 +22,7 @@ using TotalRecall.Infrastructure.Skills;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using Xunit;
+using TotalRecall.Infrastructure.Memory;
 
 public sealed class SessionLifecycleTests
 {
@@ -179,7 +180,7 @@ public sealed class SessionLifecycleTests
         {
             var parts = filter.OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .Select(kv => $"{kv.Key}={kv.Value}");
-            return $"{tier}|{type}|{string.Join(",", parts)}";
+            return $"{TierNames.TierName(tier)}|{TierNames.ContentTypeName(type)}|{string.Join(",", parts)}";
         }
 
         // Records all UpdateInjectionCounts calls for injection-tracking assertions.

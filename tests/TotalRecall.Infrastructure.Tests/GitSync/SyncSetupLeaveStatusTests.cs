@@ -3,6 +3,7 @@ using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
+using TotalRecall.Infrastructure.Tests.TestSupport;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
@@ -252,7 +253,7 @@ public sealed class SyncSetupLeaveStatusTests
             Assert.Contains(expect, Line(result, "clone"));
             Assert.StartsWith("clone: clone at ", Line(result, "clone"));
             Assert.All(rig.Recorder.Calls, c =>
-                Assert.True(c.Command.IsVersion || c.Command.IsLsTreeRoot || c.Command.IsCatBlob, $"unexpected {c.Command}"));
+                Assert.True(c.Command.IsVersion || c.Command.IsLsTreeRoot || c.Command.IsCatBlob, $"unexpected {FSharpText.Of(c.Command)}"));
         }
     }
 

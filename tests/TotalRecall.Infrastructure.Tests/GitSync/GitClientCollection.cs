@@ -1,6 +1,7 @@
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
+using TotalRecall.Infrastructure.Tests.TestSupport;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
@@ -96,7 +97,7 @@ internal static class OutcomeAssert
 {
     public static T Ok<T>(GitOutcome<T> outcome)
     {
-        Assert.True(outcome.IsOk, outcome.IsOk ? "" : $"failed: {outcome.Failure.Failure} exit {outcome.Failure.ExitCode}: {outcome.Failure.StderrText}");
+        Assert.True(outcome.IsOk, outcome.IsOk ? "" : $"failed: {FSharpText.Of(outcome.Failure.Failure)} exit {outcome.Failure.ExitCode}: {outcome.Failure.StderrText}");
         return outcome.Value;
     }
 

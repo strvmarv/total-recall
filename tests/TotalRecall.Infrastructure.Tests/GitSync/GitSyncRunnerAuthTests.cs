@@ -64,7 +64,7 @@ public sealed class GitSyncRunnerAuthTests
         var line = SyncRunner.lineOf(result.Ending);
         Assert.True(
             SyncRunner.stateName(result.Ending) == "needs-auth",
-            $"ending {SyncRunner.stateName(result.Ending)}: {(Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(line) ? line.Value : "(no line)")}; stop {result.Stop} {result.StopText}");
+            $"ending {SyncRunner.stateName(result.Ending)}: {(Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(line) ? line.Value : "(no line)")}; stop {FSharpText.Of(result.Stop)} {result.StopText}");
         Assert.True(Microsoft.FSharp.Core.FSharpOption<string>.get_IsSome(line), "the needs-auth ending carried no line");
         Assert.StartsWith("clone Auth: ", line.Value, StringComparison.Ordinal);
         Assert.Contains(" clone Auth:", now.Meta(SyncIdentity.MetaKeys.LastError), StringComparison.Ordinal);

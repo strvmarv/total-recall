@@ -4,6 +4,7 @@ using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Storage;
 using Xunit;
 using SyncRecordModule = TotalRecall.Core.SyncRecord;
+using TotalRecall.Infrastructure.Memory;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
@@ -127,7 +128,7 @@ public sealed class GitSyncApplierRepushTests : IDisposable
     private string Snapshot(string id)
     {
         var (tier, e, sticky) = Local(id);
-        return $"{tier}|{e.Content}|{string.Join(",", e.Tags)}|{sticky}";
+        return $"{TierNames.TierName(tier)}|{e.Content}|{string.Join(",", e.Tags)}|{sticky}";
     }
 
     private void AssertScanQuiet()

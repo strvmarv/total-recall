@@ -14,7 +14,8 @@
 #
 # Needs git, sqlite3 and the embedding model (sh scripts/fetch-bge-small.sh). Everything happens
 # in one temporary directory: each "machine" has its own HOME, TOTAL_RECALL_HOME and git config,
-# the remote is a local bare repository, and nothing uses the network.
+# the remote is a local bare repository, and nothing uses the network. The caller's git environment
+# is dropped, so a run from a git hook cannot write into the repository the hook belongs to.
 set -eu
 
 if [ $# -ne 1 ] || [ ! -x "$1" ]; then
@@ -31,6 +32,15 @@ EXE=$(basename "$1")
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/aot-sync-smoke.XXXXXX")
 TMP=$(cd "$TMP" && pwd -P)
 trap 'rm -rf "$TMP"' EXIT
+
+# GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the rest of git's repository variables would point the
+# git calls below at the caller's repository; a template directory or a global config of the
+# caller's could add hooks or settings to the ones they make.
+unset $(git rev-parse --local-env-vars) GIT_TEMPLATE_DIR
+: >"$TMP/gitconfig"
+GIT_CONFIG_NOSYSTEM=1
+GIT_CONFIG_GLOBAL=$TMP/gitconfig
+export GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
 
 # The release layout: the publish tree with models/ beside the executable.
 APP=$TMP/app
@@ -335,7 +345,6 @@ echo "--- a repository written by a newer total-recall"
 git init --quiet "$TMP/edit"
 (
   cd "$TMP/edit" &&
-    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null &&
     git pull --quiet "$REMOTE" main &&
     sed 's|total-recall/v1|total-recall/v2|' manifest.json >manifest.new &&
     mv manifest.new manifest.json &&

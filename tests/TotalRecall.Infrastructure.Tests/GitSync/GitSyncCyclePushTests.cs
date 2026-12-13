@@ -2,6 +2,7 @@ using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Storage;
 using Xunit;
+using TotalRecall.Infrastructure.Tests.TestSupport;
 using static TotalRecall.Infrastructure.Tests.GitSync.ApplyRig;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
@@ -201,7 +202,7 @@ public sealed class GitSyncCyclePushTests : IDisposable
 
         Assert.Equal("push", failed.Step);
         Assert.Equal(kind, failed.Kind);
-        Assert.Equal(published, failed.Published.ToString());
+        Assert.Equal(published, FSharpText.Of(failed.Published));
         Assert.Matches(CycleRig.ErrorLine("push", kind), _rig.LastError!);
         Assert.Equal(okBefore, _rig.LastOk); // a failure leaves last_ok alone
 
