@@ -14,9 +14,13 @@ namespace TotalRecall.Infrastructure.Tests.TestSupport;
 /// </summary>
 internal static class FSharpText
 {
+    /// <remarks>A null (an F# <c>None</c>, or no value) is empty text, as interpolation printed it: <c>%+A</c> throws on
+    /// it.</remarks>
     public static string Of<T>(T value) =>
-        ExtraTopLevelOperators.PrintFormatToString(
-            new PrintfFormat<FSharpFunc<T, string>, Unit, string, string, T>("%+A")).Invoke(value);
+        value is null
+            ? ""
+            : ExtraTopLevelOperators.PrintFormatToString(
+                new PrintfFormat<FSharpFunc<T, string>, Unit, string, string, T>("%+A")).Invoke(value);
 
     /// <summary>Every property of a C# record with its value, the F# ones through <see cref="Of{T}"/>.</summary>
     public static string Record(object record) =>
