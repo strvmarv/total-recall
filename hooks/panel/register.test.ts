@@ -209,13 +209,23 @@ function recordWrites(on: any) {
   return writes
 }
 
-// `$.state` held by the test, so that it can be emptied as /clear and /resume empty it.
-function emptiableState(on: any, seed: Record<string, unknown> = {}) {
+// `$.state` held by the test, so that it can be emptied as /clear and /resume empty it. The first
+// read of `slow.key` answers what was there when asked, once `slow.until` resolves.
+function emptiableState(on: any, seed: Record<string, unknown> = {}, slow?: { key: string; until: Promise<void> }) {
   const held = new Map<string, { value: unknown; version: number }>(
     Object.entries(seed).map(([key, value]) => [key, { value, version: 1 }]),
   )
   const at = (key: string) => held.get(key) ?? { value: undefined, version: 0 }
-  on('state.get', (_: any, e: any) => ({ value: at(e.key) }))
+  let isSlowDue = slow !== undefined
+  on('state.get', async (_: any, e: any) => {
+    const value = at(e.key)
+    if (isSlowDue && e.key === slow!.key) {
+      isSlowDue = false
+      await slow!.until
+    }
+
+    return { value }
+  })
   on('state.set', (_: any, e: any) => {
     const { version } = at(e.key)
     if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
@@ -1981,6 +1991,23 @@ test('a reloaded mod shows none of the warnings and keeps the storage name, also
   await the.clock.settle()
   empty()
   await shown()
+})
+
+test('a session_start recorded while a reload drops the warnings is not overwritten', async ($, on) => {
+  const kept = { storage: 'sqlite (git failed)', isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false }
+  const reading = gate()
+  emptiableState(on, { server: kept }, { key: 'server', until: reading.held })
+  const the = world(on)
+  the.surface.toolAnswer = tools
+  const started = start($)
+  await the.clock.settle()
+
+  await sessionResult($, WARNED)
+  reading.release()
+  await started
+  await the.clock.settle()
+
+  expect(await bar($)).toBe('● total-recall · ! 3 need attention · searches 0 · stored 0')
 })
 
 test('the engine\'s stale embeddings and waiting update show their rows, and null shows none', async ($, on) => {

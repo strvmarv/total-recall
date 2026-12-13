@@ -122,11 +122,11 @@ async function lastServer($: EngineInterface) {
 async function dropWarnings($: EngineInterface) {
   try {
     const kept = await read($, server)
-    if (kept === null) return
+    // A `session_start` recorded while this waits is newer than what was kept.
+    if (kept === null || latestServer !== null) return
 
-    const named = { storage: kept.storage, isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false }
-    latestServer = named
-    await update($, server, () => named)
+    latestServer = { storage: kept.storage, isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false }
+    await update($, server, () => latestServer)
   } catch (error) {
     logError($, error)
   }
