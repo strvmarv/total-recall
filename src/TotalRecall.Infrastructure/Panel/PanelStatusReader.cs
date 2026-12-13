@@ -2,7 +2,8 @@
 //
 // The values the Claude Code panel draws, read without changing anything: no
 // migration, no pragma, no extension, no file created, no connection to a
-// server. A value that cannot be read is null, never zero.
+// server, no embedding model loaded. A value that cannot be read is null, never
+// zero, and one that cannot be read does not drop another.
 
 using System;
 using System.Collections.Generic;
@@ -10,11 +11,13 @@ using System.Text;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Diagnostics;
+using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Json;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Transcripts;
+using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
 namespace TotalRecall.Infrastructure.Panel;
 
@@ -27,8 +30,13 @@ public sealed record PanelMemory(int Hot, int Warm, int Cold);
 /// <summary>The knowledge collections, and the cold knowledge rows that are not one.</summary>
 public sealed record PanelKnowledge(int Collections, int Chunks);
 
-/// <summary>The panel's values; each is null when it could not be read, and the cause goes to stderr.</summary>
-public sealed record PanelStatus(string? Storage, PanelPins? Pins, PanelMemory? Memory, PanelKnowledge? Knowledge);
+/// <summary>
+/// The panel's values; each is null when it could not be read, and the cause goes to stderr.
+/// <see cref="Reembed"/> says whether the stored memory embeddings are of another embedder than the configured one;
+/// <see cref="Update"/> is the newer release that is waiting, null also when there is none.
+/// </summary>
+public sealed record PanelStatus(
+    string? Storage, PanelPins? Pins, PanelMemory? Memory, PanelKnowledge? Knowledge, bool? Reembed, string? Update);
 
 public static class PanelStatusReader
 {
@@ -37,12 +45,16 @@ public static class PanelStatusReader
         new Dictionary<string, string>(StringComparer.Ordinal) { ["type"] = "collection" };
 
     /// <summary>
-    /// Reads the configured storage mode, the pins of <paramref name="projectDir"/>'s project, and the memory and
-    /// knowledge counts. Without the config all are null, because neither the backend nor the pin scoping is then
-    /// known. Never throws.
+    /// Reads the configured storage mode, the pins of <paramref name="projectDir"/>'s project, the memory and
+    /// knowledge counts, whether the stored embeddings are stale, and the waiting release. Without the config all are
+    /// null, because neither the backend nor the pin scoping is then known. Never throws.
     /// </summary>
+    /// <param name="readUpdate">The waiting release (<see cref="PanelUpdate.Read"/>); none is offered without it.</param>
+    /// <param name="describeEmbedder">The configured embedder's identity; the default builds it without loading a model.</param>
     public static PanelStatus Read(
-        Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, string projectDir)
+        Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, string projectDir,
+        Func<string?>? readUpdate = null,
+        Func<Core.Config.EmbeddingConfig, EmbedderDescriptor>? describeEmbedder = null)
     {
         ArgumentNullException.ThrowIfNull(loadConfig);
         ArgumentNullException.ThrowIfNull(dbPath);
@@ -50,6 +62,7 @@ public static class PanelStatusReader
 
         string mode;
         bool projectScoping;
+        Core.Config.EmbeddingConfig embedding;
         try
         {
             var cfg = loadConfig();
@@ -59,17 +72,23 @@ public static class PanelStatusReader
             var pinned = cfg.Tiers.Pinned;
             projectScoping = !FSharpOption<Core.Config.PinnedTierConfig>.get_IsSome(pinned)
                 || pinned.Value.ProjectScoping;
+            embedding = cfg.Embedding;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain("[total-recall] panel status: the config could not be read", ex);
-            return new PanelStatus(null, null, null, null);
+            return new PanelStatus(null, null, null, null, null, null);
         }
 
         var name = mode == "local" ? "sqlite" : mode;
-        var unread = new PanelStatus(name, null, null, null);
+        // the waiting release does not depend on the database, so it is offered in every mode
+        var update = readUpdate is null ? null : ReadValue("waiting update", readUpdate);
+        var unread = new PanelStatus(name, null, null, null, null, update);
+        var describe = describeEmbedder ?? DescribeConfigured;
         // postgres keeps its entries on the server, which this reader does not connect to
-        return mode == "postgres" ? unread : ReadDatabase(unread, dbPath, projectDir, projectScoping);
+        return mode == "postgres"
+            ? unread
+            : ReadDatabase(unread, dbPath, projectDir, projectScoping, () => describe(embedding));
     }
 
     /// <summary>One line of JSON with every key always present; an unread value is <c>null</c>.</summary>
@@ -124,11 +143,20 @@ public static class PanelStatusReader
             sb.Append('}');
         }
 
+        sb.Append(",\"reembed\":");
+        if (status.Reembed is { } reembed) sb.Append(reembed ? "true" : "false");
+        else JsonWriter.AppendNull(sb);
+
+        sb.Append(",\"update\":");
+        if (status.Update is null) JsonWriter.AppendNull(sb);
+        else JsonWriter.AppendString(sb, status.Update);
+
         return sb.Append('}').ToString();
     }
 
     private static PanelStatus ReadDatabase(
-        PanelStatus unread, Func<string> dbPath, string projectDir, bool projectScoping)
+        PanelStatus unread, Func<string> dbPath, string projectDir, bool projectScoping,
+        Func<EmbedderDescriptor> configured)
     {
         try
         {
@@ -151,6 +179,7 @@ public static class PanelStatusReader
                 Knowledge = unread.Storage == "cortex"
                     ? null
                     : ReadValue("knowledge counts", () => ReadKnowledge(store)),
+                Reembed = ReadValue("embeddings state", () => ReadReembed(connection, configured)),
             };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -160,7 +189,7 @@ public static class PanelStatusReader
         }
     }
 
-    private static T? ReadValue<T>(string what, Func<T> read) where T : class
+    private static T? ReadValue<T>(string what, Func<T?> read)
     {
         try
         {
@@ -169,7 +198,27 @@ public static class PanelStatusReader
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain($"[total-recall] panel status: the {what} could not be read", ex);
-            return null;
+            return default;
+        }
+    }
+
+    /// <summary>Null without a complete stamp, and then the configured embedder is not asked about.</summary>
+    private static bool? ReadReembed(MsSqliteConnection connection, Func<EmbedderDescriptor> configured)
+    {
+        var stamp = EmbedderFingerprint.ReadStamp(new ReadOnlyMeta(connection));
+        return stamp is null ? null : stamp != configured();
+    }
+
+    private static EmbedderDescriptor DescribeConfigured(Core.Config.EmbeddingConfig cfg)
+    {
+        var embedder = EmbedderFactory.CreateFromConfigWithoutSideEffects(cfg);
+        try
+        {
+            return embedder.Descriptor;
+        }
+        finally
+        {
+            (embedder as IDisposable)?.Dispose();
         }
     }
 
