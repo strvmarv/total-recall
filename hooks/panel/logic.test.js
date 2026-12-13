@@ -756,6 +756,8 @@ test('parseStatus takes sync as stopped, or joined with every value', () => {
   const halves = [
     undefined, null, 3, 'x', true, [], {}, { joined: 'true' }, { joined: 'false' }, { joined: 0 }, { joined: true },
     ...Object.keys(SYNC).map(without),
+    // Only the boolean says joined, though every other value is there.
+    syncOf({ joined: 'true' }), syncOf({ joined: 1 }),
     syncOf({ lastSuccess: -1 }), syncOf({ lastSuccess: '5' }), syncOf({ lastSuccess: 1.5 }),
     syncOf({ lastError: null }), syncOf({ lastError: 'true' }), syncOf({ lastError: 'database is locked' }),
     syncOf({ intervalSeconds: null }), syncOf({ intervalSeconds: -1 }), syncOf({ intervalSeconds: '300' }),
