@@ -4,6 +4,8 @@
 const AFTER_SUCCESS_MS = 60000;
 const AFTER_FAILURE_MS = 10000;
 const SIDEBAR_MIN_COLUMNS = 110;
+// From this age the shown sidebar reads the status again by itself.
+const STALE_AFTER_MS = 300000;
 
 const TOOL_PREFIXES = ['mcp__plugin_total-recall_total-recall__', 'mcp__total-recall__'];
 const TOOL_COUNTERS = new Map([
@@ -37,6 +39,24 @@ const numbersOf = (value, names) => (isObject(value) && names.every((name) => is
 const pinsOf = (pins) => numbersOf(pins, ['count', 'tokens']);
 const memoryOf = (memory) => numbersOf(memory, ['hot', 'warm', 'cold']);
 const knowledgeOf = (knowledge) => numbersOf(knowledge, ['collections', 'chunks']);
+
+// The token windows, in the order of their rows, each with its row's label.
+const TOKEN_WINDOWS = [['today', 'today'], ['week', '7 days'], ['month', '30 days']];
+
+// A figure the engine could not count is null; anything else that is not a count is not a window.
+const isFigure = (value) => value === null || isCount(value);
+const windowOf = (value) => (isObject(value) && isFigure(value.in) && isFigure(value.out)
+  ? { in: value.in, out: value.out }
+  : null);
+
+// Null unless all three windows and the time of the count are there.
+const tokensOf = (tokens) => {
+  if (!isObject(tokens) || !isFigure(tokens.countedAt)) return null;
+  const windows = TOKEN_WINDOWS.map(([name]) => [name, windowOf(tokens[name])]);
+  return windows.every(([, one]) => one !== null)
+    ? { ...Object.fromEntries(windows), countedAt: tokens.countedAt }
+    : null;
+};
 
 const textOf = (value) => (typeof value === 'string' && value !== '' ? value : null);
 
@@ -72,7 +92,7 @@ const jsonObject = (text) => {
 export function parseStatus(stdout) {
   const value = jsonObject(stdout);
   if (value === null) return null;
-  const { storage, pins, memory, knowledge, reembed, update } = value;
+  const { storage, pins, memory, knowledge, reembed, update, tokens } = value;
   return {
     storage: typeof storage === 'string' ? storage : null,
     pins: pinsOf(pins),
@@ -80,6 +100,7 @@ export function parseStatus(stdout) {
     knowledge: knowledgeOf(knowledge),
     reembed: typeof reembed === 'boolean' ? reembed : null,
     update: versionOf(update),
+    tokens: tokensOf(tokens),
   };
 }
 
@@ -265,6 +286,45 @@ export function agoText(at, now) {
   return `checked ${Math.max(0, Math.floor((now - at) / 60000))}m ago`;
 }
 
+/** Whether an answer that came at `at` is old enough for the shown sidebar to ask again. */
+export function isStale(at, now) {
+  return now - at >= STALE_AFTER_MS;
+}
+
+const UNITS = ['k', 'M', 'B'];
+
+/** A count in at most a few characters: `999`, `9.9k`, `38k`, `1.2M`. */
+export function formatCount(n) {
+  if (n < 1000) return String(n);
+  let value = n / 1000;
+  let unit = 0;
+  // A value that would read as 1000 of a unit takes the next one.
+  while (Math.round(value) >= 1000 && unit < UNITS.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  return `${value < 9.95 ? value.toFixed(1) : Math.round(value)}${UNITS[unit]}`;
+}
+
+/** `counted <n>m ago`, then in hours, then from 48 hours in days. */
+export function countedText(at, now) {
+  const minutes = Math.max(0, Math.floor((now - at) / 60000));
+  if (minutes < 60) return `counted ${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `counted ${hours}h ago` : `counted ${Math.floor(hours / 24)}d ago`;
+}
+
+// The label and the two figures of a token line, in columns that fit the pane.
+const tokenLine = (label, input, output) => `${label.padEnd(13)}${input.padStart(8)}${output.padStart(8)}`;
+const figureText = (figure) => (figure === null ? '—' : formatCount(figure));
+
+const tokensSection = (tokens, now) => {
+  const rows = TOKEN_WINDOWS.map(([name, label]) => tokenLine(label, figureText(tokens[name].in),
+    figureText(tokens[name].out)));
+  if (tokens.countedAt !== null) rows.push(countedText(tokens.countedAt, now));
+  return sectionOf('tokens', tokenLine('TOKENS USED', 'in', 'out'), rows);
+};
+
 // By pattern, not by locale: the same text everywhere.
 const thousands = (count) => String(count).replace(/\B(?=(\d{3})+$)/g, ',');
 const counted = (count, noun) => `${thousands(count)} ${noun}${count === 1 ? '' : 's'}`;
@@ -312,6 +372,9 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks })
     sections.push(sectionOf('knowledge', 'KNOWLEDGE',
       [`${counted(collections, 'collection')} · ${counted(chunks, 'chunk')}`]));
   }
+
+  const tokens = tokensOf(known?.tokens);
+  if (tokens) sections.push(tokensSection(tokens, now));
 
   if (tasks?.length) {
     sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),

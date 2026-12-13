@@ -13,7 +13,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, movesMemories, paneWanted, parseChoice, parseStatus, sessionServer, sidebarModel, tasksAfter } from './logic.js'
+import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, movesMemories, paneWanted, parseChoice, parseStatus, sessionServer, sidebarModel, tasksAfter } from './logic.js'
 import type { PanelChoice, PanelEngine, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -59,7 +59,8 @@ let isOpening = false
 // `isCardSeen` once it has been drawn in the dock.
 let isCardUp = false
 let isCardSeen = false
-// Redraws `checked <n>m ago`. A reload stops it, and the next drawing of the docked pane starts one.
+// Redraws the ages the sidebar shows and reads an old status again. A reload stops it, and the next
+// drawing of the docked pane starts one.
 let minute: Timer | null = null
 
 function logError($: EngineInterface, error: unknown) {
@@ -222,9 +223,19 @@ async function leaveSidebar($: EngineInterface, word: 'line' | 'off') {
   await closePane($)
 }
 
+// A long turn or an idle stretch brings no prompt, so a sidebar that shows reads an old status again
+// by itself. A pane only waiting for width reads nothing.
 async function tickMinute($: EngineInterface) {
   try {
-    if (await ourPane($)) return $.ui.invalidate('ui.render')
+    const pane = await ourPane($)
+    if (pane) {
+      $.ui.invalidate('ui.render')
+      if (pane.isPlaced !== true) return
+      const last = (await read($, engine)) ?? latest
+      if (last && isStale(last.at, await $.clock.now())) void refresh($)
+
+      return
+    }
     minute?.cancel()
     minute = null
   } catch (error) {

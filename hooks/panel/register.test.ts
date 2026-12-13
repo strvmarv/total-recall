@@ -2195,6 +2195,45 @@ test('the checked line advances with the clock, one timer, cancelled when the pa
   expect(await asks(60_000)).toBe(1)
 })
 
+// A long turn or an idle stretch brings no prompt to ask on, so the sidebar's timer does.
+test('the open sidebar reads the status again once it is 5 minutes old', async ($, on) => {
+  const the = await docked($, on)
+  expect(the.engineRuns()).toHaveLength(1)
+
+  await the.clock.advance(4 * 60_000)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(1)
+
+  await the.clock.advance(2 * 60_000)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(2)
+})
+
+test('a pane waiting for width reads nothing on a timer', async ($, on) => {
+  const the = world(on)
+  the.surface.isPlacing = false
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 125)
+  // Listed and not placed, with its timer running.
+  expect(the.panes.map(one => one.isPlaced)).toEqual([false])
+
+  await the.clock.advance(10 * 60_000)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(1)
+})
+
+test('the line bar reads nothing on a timer', async ($, on) => {
+  const the = world(on, { stored: { choice: 'line' } })
+  await start($)
+  await the.clock.settle()
+  expect(await draw($, the.clock, 160)).toEqual(WAITING_BAR)
+
+  await the.clock.advance(10 * 60_000)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(1)
+})
+
 // A reload stops the timers and keeps the pane: the next drawing that finds it starts one.
 for (const [site, drawing] of [['pane', PANE], ['bar', bandAt(160)]] as const) {
   test(`a terminal drawing of the ${site} that finds the pane docked starts the timer`, async ($, on) => {
