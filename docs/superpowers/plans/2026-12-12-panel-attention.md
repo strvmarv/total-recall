@@ -104,7 +104,7 @@
 **Interfaces:**
 - Consumes: Task 3's `sessionServer`, `barText`, `sidebarModel`.
 - `types/index.d.ts`: `PanelServer = { storage: string | null; isFallback: boolean; isRetrievalDropped: boolean; isSelfTestFailed: boolean }`; the `storage` state key becomes `server: PanelServer | null`; `PanelEngine.status` gains `reembed` and `update`.
-- A module variable keeps the last server answer (like `latest`), because `/clear` and `/resume` empty `$.state`: a drawing reads `(await read($, server)) ?? latestServer`, and `session.end` no longer empties the storage name. The variable is set in `tool.call` beside the atom. A reload loses neither the atom nor, therefore, the warnings; a reload after `/clear` shows none until the next `session_start`.
+- A module variable keeps the last server answer (like `latest`), because `/clear` and `/resume` empty `$.state`: a drawing reads `(await read($, server)) ?? latestServer`, and `session.end` no longer empties the storage name. The variable is set in `tool.call` beside the atom. A reload drops the three server warnings and keeps the storage name, as the spec says.
 
 The existing test "clear and resume empty tasks, counts and storage and keep the pane" asserts that `storage` is emptied; rewrite it: tasks and counts are emptied, the storage name and the warnings stay.
 
