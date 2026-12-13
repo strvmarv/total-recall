@@ -360,16 +360,20 @@ public sealed class PanelStatusCommandTests : IDisposable
     private string[] SyncLines() => Lines().Where(l => l.StartsWith("sync:", StringComparison.Ordinal)).ToArray();
 
     [Theory]
-    [InlineData(false, 300, "sync: last success never, last run ok, 0 to review, 0 held back, every 300s")]
-    [InlineData(true, 0, "sync: last success 2026-06-15 14:00, last run failed, 1 to review, 1 held back, background off")]
-    public async Task Plain_PrintsTheSyncLine(bool seeded, int intervalSeconds, string expected)
+    [InlineData(false, false, 300, "sync: last success never, no run recorded, 1 to review, 1 held back, every 300s")]
+    [InlineData(false, false, 0, "sync: last success never, no run recorded, 1 to review, 1 held back, background off")]
+    [InlineData(false, true, 300, "sync: last success never, last run failed, 1 to review, 1 held back, every 300s")]
+    [InlineData(true, false, 300, "sync: last success 2026-06-15 14:00, last run ok, 1 to review, 1 held back, every 300s")]
+    [InlineData(true, true, 0, "sync: last success 2026-06-15 14:00, last run failed, 1 to review, 1 held back, background off")]
+    public async Task Plain_PrintsTheSyncLine(bool succeeded, bool failed, int intervalSeconds, string expected)
     {
         var command = SyncCommand(SyncRemote, intervalSeconds);
-        if (seeded)
+        using (var conn = SqliteConnection.Open(_db, pooling: false))
         {
-            using var conn = SqliteConnection.Open(_db, pooling: false);
-            Execute(conn, "INSERT INTO _meta (key, value) VALUES ($a, $b)", "git_sync_last_ok", SyncCycle.okValue(Now));
-            Execute(conn, "INSERT INTO _meta (key, value) VALUES ($a, $b)", "git_sync_last_error", "an error");
+            if (succeeded)
+                Execute(conn, "INSERT INTO _meta (key, value) VALUES ($a, $b)", "git_sync_last_ok", SyncCycle.okValue(Now));
+            if (failed)
+                Execute(conn, "INSERT INTO _meta (key, value) VALUES ($a, $b)", "git_sync_last_error", "an error");
             Execute(conn, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ($a, $b, 'open', 1)", "a", "new-pin");
             Execute(conn, "INSERT INTO git_sync_entry (entry_id, state, blocked_reason) VALUES ($a, 'active', $b)", "b", "token");
         }

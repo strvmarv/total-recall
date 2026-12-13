@@ -130,11 +130,14 @@ public sealed class PanelStatusCommand : ICliCommand
     {
         if (!sync.Joined)
             return "sync: stopped (this machine is not joined)";
-        var lastRun = sync.LastError ? "failed" : "ok";
+        // no success and no error: nothing says that a run ever ended
+        var lastRun = sync.LastError ? "last run failed"
+            : sync.LastSuccess is null ? "no run recorded"
+            : "last run ok";
         var background = sync.IntervalSeconds == 0
             ? "background off"
             : $"every {sync.IntervalSeconds.ToString(CultureInfo.InvariantCulture)}s";
-        return $"sync: last success {LocalTime(sync.LastSuccess)}, last run {lastRun}, "
+        return $"sync: last success {LocalTime(sync.LastSuccess)}, {lastRun}, "
             + $"{sync.Review} to review, {sync.Blocked} held back, {background}";
     }
 
