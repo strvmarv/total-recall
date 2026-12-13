@@ -134,16 +134,40 @@ public sealed class UsageRefreshCompositionTests : IDisposable
         var composition = File.ReadAllText(Path.Combine(root, "src", "TotalRecall.Server", "ServerComposition.cs"));
         var slices = new[]
         {
-            Slice(composition, "private static ServerCompositionHandles OpenSqlite(", "/// The per-call context of <c>transcript_search</c>"),
-            Slice(composition, "private static ServerCompositionHandles OpenCortexCore(", "private static string ResolveUserId("),
+            (QueueForCortex: "false", Slice: Slice(composition, "private static ServerCompositionHandles OpenSqlite(", "/// The per-call context of <c>transcript_search</c>")),
+            (QueueForCortex: "true", Slice: Slice(composition, "private static ServerCompositionHandles OpenCortexCore(", "private static string ResolveUserId(")),
         };
-        foreach (var slice in slices)
+        foreach (var (queueForCortex, slice) in slices)
         {
             // one current host per composition: the one session_start records into (through BuildRegistry)
             Assert.Single(Regex.Matches(slice, @"var currentHost = NewCurrentHost\(\);"));
             Assert.Single(Regex.Matches(slice, @"\bcurrentHost: currentHost\b"));
             Assert.Single(construct.Matches(slice));
             Assert.Matches(@"UsageRefreshScheduler\s*\(\s*host:\s*currentHost\.Get\s*,", slice);
+            // what the pass runs: the composition's database, and the queue flag the handles report
+            Assert.Matches(@"UsageRefreshPass\.RunAsync\(\s*resolvedDbPath,[^;]*\bqueueForCortex\b", slice);
+            Assert.Matches($@"const bool queueForCortex = {queueForCortex};", slice);
+        }
+    }
+
+    [Fact]
+    public void NeitherTheWebUiNorTheCliNamesTheRefresh()
+    {
+        var root = RepoRoot();
+        // `.UsageRefresh` the handles' property, so an alias cannot start the timer from another surface
+        var property = new Regex(@"\.UsageRefresh\b");
+        foreach (var dir in new[] { "TotalRecall.Web", "TotalRecall.Cli" })
+        {
+            var files = Sources(Path.Combine(root, "src", dir)).ToArray();
+            Assert.NotEmpty(files);
+            foreach (var file in files)
+            {
+                var text = File.ReadAllText(file);
+                Assert.False(
+                    text.Contains("UsageRefreshScheduler", StringComparison.Ordinal),
+                    $"{Rel(root, file)} names UsageRefreshScheduler");
+                Assert.False(property.IsMatch(text), $"{Rel(root, file)} reads the handles' UsageRefresh");
+            }
         }
     }
 }
