@@ -10,10 +10,22 @@ export type PanelEngine = {
     pins: { count: number; tokens: number } | null
     memory: { hot: number; warm: number; cold: number } | null
     knowledge: { collections: number; chunks: number } | null
+    /** Whether the stored memory embeddings were made by another embedder than the configured one. */
+    reembed: boolean | null
+    /** The newer version waiting. */
+    update: string | null
   } | null
   /** The session's project root asked about; absent in a value an earlier version stored. */
   dir?: string
   at: number
+}
+
+/** What a `session_start` result said of the server. */
+export type PanelServer = {
+  storage: string | null
+  isFallback: boolean
+  isRetrievalDropped: boolean
+  isSelfTestFailed: boolean
 }
 
 export type PanelChoice = 'sidebar' | 'line' | 'off'
@@ -27,8 +39,7 @@ declare module 'claude-code' {
       engine: PanelEngine | null
       choice: PanelChoice | null
       tasks: PanelTask[]
-      /** The storage the session's `session_start` result named. */
-      storage: string | null
+      server: PanelServer | null
     }
   }
 }

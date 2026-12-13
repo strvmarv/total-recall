@@ -1459,8 +1459,18 @@ const tools = (e: any) => {
 const create = ($: any, id: string, subject: string, rest = {}) =>
   $.tool.call({ tool: 'TaskCreate', subject, description: id, ...rest })
 const change = ($: any, taskId: string, rest: object) => $.tool.call({ tool: 'TaskUpdate', taskId, ...rest })
+const sessionResult = ($: any, value: object, prefix = PLUGIN_TOOL, rest = {}) =>
+  $.tool.call({ tool: `${prefix}session_start`, text: JSON.stringify(value), ...rest })
 const sessionStart = ($: any, storage: string, prefix = PLUGIN_TOOL, rest = {}) =>
-  $.tool.call({ tool: `${prefix}session_start`, text: JSON.stringify({ storage }), ...rest })
+  sessionResult($, { storage }, prefix, rest)
+
+// A server with all three conditions, and one with none.
+const WARNED = {
+  storage: 'sqlite (cortex failed)',
+  regressionAlerts: [{ kind: 'latency' }],
+  smokeTest: { passed: false },
+}
+const CLEAN = { storage: 'cortex', regressionAlerts: null, smokeTest: null }
 
 test('the pane draws the status line and the five sections from an engine answer', async ($, on) => {
   const the = world(on, { run: answering(() => FULL) })
@@ -1836,19 +1846,19 @@ test('asking for a sidebar that is already docked needs no width', async ($, on)
   expect((await command($, 'sidebar', WIDE, 'bridge')).text).toBe(NO_DOCK)
 })
 
-test('clear and resume empty tasks, counts and storage and keep the pane', async ($, on) => {
+test('clear and resume empty tasks and counts and keep the storage name, the warnings and the pane', async ($, on) => {
   const writes = recordWrites(on)
   const the = await docked($, on)
   the.surface.toolAnswer = tools
   const pane = await $.ui.mount(PANE)
+  await sessionResult($, WARNED)
   const fresh = await textsOf(pane)
+  expect(fresh.slice(0, 2)).toEqual(['● ready · sqlite (cortex failed)', 'checked 0m ago'])
 
   for (const reason of ['clear', 'resume']) {
     await create($, '1', 'brainstorm')
-    await sessionStart($, 'cortex')
     await call($, `${PLUGIN_TOOL}memory_search`)
     expect(await textsOf(pane)).toContain('○ brainstorm')
-    expect((await textsOf(pane))[0]).toBe('● ready · cortex')
     writes.length = 0
 
     await end($, reason)
@@ -1857,11 +1867,140 @@ test('clear and resume empty tasks, counts and storage and keep the pane', async
     expect(await textsOf(pane)).toEqual(fresh)
     const emptied = (key: string) => writes.filter(one => one.key === key).at(-1)?.value
     expect(emptied('tasks')).toEqual([])
-    expect(emptied('storage')).toBe(null)
     expect(emptied('counts')).toEqual({ searches: 0, used: 0, stored: 0 })
+    expect(writes.filter(one => one.key === 'server')).toEqual([])
   }
   expect(the.closes).toEqual([])
   expect(the.panes).toHaveLength(1)
+})
+
+test('session_start\'s warnings show in the bar and the sidebar, and a newer clean one removes them', async ($, on) => {
+  const the = world(on)
+  the.surface.toolAnswer = tools
+  await start($)
+  await the.clock.settle()
+  // Drawn before the call: the write is what draws them again.
+  const band = await $.ui.mount(BAND)
+  expect(await barOf(band)).toBe(FRESH)
+
+  await sessionResult($, WARNED, STANDALONE_TOOL)
+  expect(await barOf(band)).toBe('● total-recall · ! 3 need attention · searches 0 · stored 0')
+  expect(await buttonsOf(band)).toEqual(['Hide'])
+  await band.unmount()
+
+  await draw($, the.clock, 160)
+  const pane = await $.ui.mount(PANE)
+  const texts = await textsOf(pane)
+  expect(texts.slice(texts.indexOf('NEEDS ATTENTION'), texts.indexOf('THIS SESSION'))).toEqual([
+    'NEEDS ATTENTION',
+    '3',
+    '! storage fell back to sqlite',
+    '! retrieval quality dropped',
+    '! startup self-test failed',
+  ])
+  expect(texts.indexOf('NEEDS ATTENTION')).toBe(2)
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+
+  await sessionResult($, CLEAN)
+  expect(await textsOf(pane)).not.toContain('NEEDS ATTENTION')
+  expect((await textsOf(pane))[0]).toBe('● ready · cortex')
+  await pane.unmount()
+  the.panes.splice(0)
+  expect(await bar($)).toBe(FRESH)
+})
+
+test('only a successful session_start of the main loop that can be read changes the warnings', async ($, on) => {
+  const the = world(on)
+  the.surface.toolAnswer = tools
+  await start($)
+  await the.clock.settle()
+  const three = '● total-recall · ! 3 need attention · searches 0 · stored 0'
+
+  await sessionResult($, WARNED, PLUGIN_TOOL, { agentId: 'sub' })
+  expect(await bar($)).toBe(FRESH)
+  await sessionResult($, WARNED)
+  expect(await bar($)).toBe(three)
+
+  await sessionResult($, CLEAN, PLUGIN_TOOL, { agentId: 'sub' })
+  for (const answer of [
+    () => ({ deny: 'no' }),
+    (e: any) => ({ result: e.text, text: e.text, isError: true }),
+    () => ({ result: 'Error: result exceeds maximum allowed size', text: 'Error: result exceeds maximum allowed size' }),
+    // What the shim answers before the engine is ready.
+    () => ({ result: '{"status":"not_ready"}', text: '{"status":"not_ready"}', isError: true }),
+  ]) {
+    the.surface.toolAnswer = answer
+    await sessionResult($, CLEAN)
+    expect(await bar($)).toBe(three)
+  }
+})
+
+test('the warnings and the storage name still show once a clear or a resume has emptied the state', async ($, on) => {
+  const empty = emptiableState(on)
+  const the = await docked($, on)
+  the.surface.toolAnswer = tools
+  await sessionResult($, WARNED)
+
+  for (const reason of ['clear', 'resume']) {
+    await end($, reason)
+    await the.clock.settle()
+    empty()
+
+    const pane = await $.ui.mount(PANE)
+    const texts = await textsOf(pane)
+    expect(texts[0]).toBe('● ready · sqlite (cortex failed)')
+    expect(texts).toContain('! storage fell back to sqlite')
+    expect(texts).toContain('! retrieval quality dropped')
+    expect(texts).toContain('! startup self-test failed')
+    await pane.unmount()
+
+    the.panes[0]!.isPlaced = false
+    expect((await draw($, the.clock, 125)).text).toContain('! 3 need attention')
+    the.panes[0]!.isPlaced = true
+  }
+})
+
+// A reload loses the module's variables and keeps the state.
+test('a reloaded mod draws the warnings its state kept', async ($, on) => {
+  const kept = { storage: 'sqlite (git failed)', isFallback: true, isRetrievalDropped: false, isSelfTestFailed: false }
+  emptiableState(on, { server: kept })
+  await docked($, on)
+  const pane = await $.ui.mount(PANE)
+
+  expect((await textsOf(pane))[0]).toBe('● ready · sqlite (git failed)')
+  expect(await textsOf(pane)).toContain('! storage fell back to sqlite')
+})
+
+test('the engine\'s stale embeddings and waiting update show their rows, and null shows none', async ($, on) => {
+  let values = '"reembed":null,"update":null'
+  const the = world(on, { run: answering(() => `{"storage":"sqlite","pins":{"count":3,"tokens":157},${values}}`) })
+  await start($)
+  await the.clock.settle()
+  expect(await bar($)).toBe(FRESH)
+
+  values = '"reembed":true,"update":"4.10.0"'
+  await the.clock.advance(60_000)
+  await prompt($)
+  await the.clock.settle()
+  expect(await bar($)).toBe('● total-recall · ! 2 need attention · searches 0 · stored 0')
+
+  await draw($, the.clock, 160)
+  const pane = await $.ui.mount(PANE)
+  const texts = await textsOf(pane)
+  expect(texts.slice(texts.indexOf('NEEDS ATTENTION'), texts.indexOf('THIS SESSION'))).toEqual([
+    'NEEDS ATTENTION',
+    '2',
+    '! embeddings out of date',
+    '↑ 4.10.0 is available',
+    '  update it in /plugin',
+  ])
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+
+  values = '"reembed":false,"update":null'
+  await the.clock.advance(60_000)
+  await prompt($)
+  await the.clock.settle()
+  expect(await textsOf(pane)).not.toContain('NEEDS ATTENTION')
 })
 
 test('the first dock shows the card once; Got it shows the sections; a reopen shows none', async ($, on) => {
