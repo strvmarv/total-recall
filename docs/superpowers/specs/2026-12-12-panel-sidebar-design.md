@@ -78,8 +78,11 @@ The choice is Part 1's (`sidebar` by default, `line`, `off`). With nobody at the
   only when fullscreen and at least 110 columns wide. Until it has seen them it does not open it.
 - An open the person did not ask for is placed from 144 columns (110 once they have asked for it); that is
   the engine's rule, and the bar shows while the pane waits.
-- A docked pane that can no longer dock (narrowed under 110) is closed by the mod, the choice unchanged,
-  and the bar shows. Widening opens it again by the same rules.
+- The column thresholds apply to opening only, on widths seen while no pane is docked: what a drawing
+  reports with the dock beside it may be the transcript's width. A docked pane can no longer dock when the
+  engine seats it anywhere but the dock; the mod then closes it, the choice unchanged, and the bar shows.
+  Widening opens it again by the same rules.
+- A sidebar behind another plugin's pane tab counts as there: the bar stays away.
 - Closing the pane with its own close control saves the choice `line`. A close by the mod changes no
   choice.
 - `off` and `line` close the pane.
@@ -151,7 +154,9 @@ nothing. A value or result the mod cannot parse is left out.
   the counters and the sidebar's model for each state.
 - `claude plugin validate` and `claude plugin test`: the drawn pane and bar, the buttons, opening and
   closing, the first-time card, and that nothing runs with nobody at the prompt.
-- A live check in a real terminal, from the temporary copy with a locally published engine: fullscreen at
+- A live check in a real terminal, from the temporary copy with a locally published engine. First it
+  records what width a drawing reports with the pane docked and what happens to a docked pane when the
+  terminal narrows. Then: fullscreen at
   144 columns or more, between 110 and 143, under 110, the normal layout, the close control, the card,
   each button, tasks, `/clear` and `/resume`. What cannot be driven is listed in the PR.
 
