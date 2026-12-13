@@ -72,6 +72,14 @@ Each value fails alone: one that cannot be read never drops another.
 
 The row for embeddings says only what the database shows. A difference can mean a re-embed is running, waiting for a server, failed or turned off, so the row claims none of these. It goes away at the first refresh after the stored fingerprint matches.
 
+## A large `session_start` result must arrive whole
+
+Found while checking this design (Claude Code 2.1.346): a `session_start` result of 155,000 characters, which 150 long pins are enough to produce, is not handed on. Claude Code saves it to a file and puts an error message in its place. The warnings above would then be silently missing, and the assistant does not get its pinned directives inline either, which happens today without any panel.
+
+The engine declares a larger result limit on the two tools that return the session context, `session_start` and `session_refresh`: `_meta["anthropic/maxResultSizeChars"]` of 500,000, the most Claude Code allows, in the tool list the engine serves and in the one the shim serves before the engine is ready. The same test with that setting delivered the whole result. Other hosts ignore the setting. A result above 500,000 characters is still diverted.
+
+This reaches every Claude Code user with the next release, panel or not.
+
 ## Refresh and failures
 
 The two engine values refresh with the rest of the panel status (session start, each prompt, each turn end, at most once a minute). Without a readable status, the server's warnings still show. Every failure rule of Parts 1 and 2 holds: hooks catch their own errors, block and rewrite nothing, and never wait on the engine.
@@ -82,6 +90,7 @@ Nothing is added to the model's context.
 
 - **No Update button.** The row says to update in `/plugin`. The design had a button that ran `/total-recall:commands update`, but for a marketplace install that command only tells the person to use `/plugin`. (The person's choice.)
 - The server's warnings and the storage name survive `/clear` and `/resume`.
+- **One change outside the panel:** the result limit on `session_start` and `session_refresh` (above). The parent design limits engine work to `panel status` and the usage import; this is added because the warnings depend on it. (The person's choice.)
 
 ## Approaches
 
@@ -93,8 +102,9 @@ Nothing is added to the model's context.
 
 - C#: `reembed` over a matching, a differing, a missing and a partial fingerprint, no database, a provider that cannot be described and each storage mode; `update` over a newer, equal, older and prerelease record, a missing and a damaged record, each off switch and a dev build; the command leaves the data directory byte-identical and creates nothing.
 - Node: parsing the two values and the three session fields; which rows and count each state gives; the bar's text with none, one and several.
+- C# and shim: both tool lists carry the limit on the two tools and on no other.
 - `claude plugin validate` and `claude plugin test`: the section in the sidebar, the bar, replacement by a newer result, survival over `/clear` and `/resume`, a subagent's or failed `session_start` ignored, an unparsable result, and no row from a `null` value.
-- A live check from the temporary copy with a locally published engine: a fallback produced by pointing the storage at an unreachable backend, an embeddings mismatch by changing the stored fingerprint in a scratch database, an update by a scratch record and an engine published with a lower version, the bar and the sidebar, and `/clear`. It also checks that a `session_start` result with a large hot context still reaches the mod whole. What cannot be driven (regression, self-test) is listed in the PR.
+- A live check from the temporary copy with a locally published engine: a fallback produced by pointing the storage at an unreachable backend, an embeddings mismatch by changing the stored fingerprint in a scratch database, an update by a scratch record and an engine published with a lower version, the bar and the sidebar, and `/clear`. It also checks that a `session_start` result above 150,000 characters reaches the mod whole from the published engine, and from the shim's tool list before the engine is ready. What cannot be driven (regression, self-test) is listed in the PR.
 
 ## Left to the builder
 
