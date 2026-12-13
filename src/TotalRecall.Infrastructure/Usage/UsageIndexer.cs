@@ -16,6 +16,9 @@
 // block session init on a single importer failure" policy.
 // A run with a failed scan rolls nothing up: the retry reads the same
 // events again, and only their stored rows stop them counting twice.
+//
+// quiet (the timer refresh, UsageRefreshPass) drops the progress lines;
+// files that could not be read and failures are still written.
 
 using System;
 using System.Collections.Generic;
@@ -38,6 +41,7 @@ public sealed class UsageIndexer
     private readonly UsageDailyRollup? _rollup;
     private readonly int _retentionDays;
     private readonly SyncQueue? _syncQueue;
+    private readonly bool _quiet;
 
     // Sentinel host used to store the global rollup watermark in the
     // usage_watermarks table — avoids adding a separate singleton table.
@@ -55,7 +59,8 @@ public sealed class UsageIndexer
         TextWriter? stderr = null,
         UsageDailyRollup? rollup = null,
         int retentionDays = 30,
-        SyncQueue? syncQueue = null)
+        SyncQueue? syncQueue = null,
+        bool quiet = false)
     {
         ArgumentNullException.ThrowIfNull(importers);
         ArgumentNullException.ThrowIfNull(eventLog);
@@ -67,6 +72,7 @@ public sealed class UsageIndexer
         _rollup = rollup;
         _retentionDays = retentionDays;
         _syncQueue = syncQueue;
+        _quiet = quiet;
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -122,7 +128,7 @@ public sealed class UsageIndexer
                         _watermarks.SetLastRollupAt(RollupHostKey, nowMs);
                         if (result.EventsAggregated > 0)
                         {
-                            _stderr.WriteLine(
+                            Progress(
                                 $"total-recall: usage rollup: {result.EventsAggregated} raw events " +
                                 $"aged past cutoff, consolidated into {result.DailyRowsWritten} daily rows");
                         }
@@ -164,13 +170,13 @@ public sealed class UsageIndexer
 
         if (recorded is null)
         {
-            _stderr.WriteLine(
+            Progress(
                 $"total-recall: usage repair: kept {result.Kept}, removed {result.Removed}, " +
                 $"added {result.Added} rows");
         }
         else if (result.Added > 0)
         {
-            _stderr.WriteLine(
+            Progress(
                 $"total-recall: usage indexer: scanned {result.Added} new events from {importer.HostName}");
         }
     }
@@ -198,9 +204,14 @@ public sealed class UsageIndexer
 
         if (inserted > 0)
         {
-            _stderr.WriteLine(
+            Progress(
                 $"total-recall: usage indexer: scanned {inserted} new events from {importer.HostName}");
         }
+    }
+
+    private void Progress(string line)
+    {
+        if (!_quiet) _stderr.WriteLine(line);
     }
 
     /// <summary>Side-channel: push a newly added event upstream to cortex.</summary>
