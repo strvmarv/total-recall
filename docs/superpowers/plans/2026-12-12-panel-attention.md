@@ -37,8 +37,8 @@
 
 **Files:**
 - Modify: `src/TotalRecall.Server/JsonContext.cs` (`ToolSpec`), `src/TotalRecall.Server/ToolRegistry.cs` (`ListTools`)
-- Modify: `catalog.json` (regenerated, never edited by hand: `dotnet run --project src/TotalRecall.Host -- dump-catalog > catalog.json`), `CHANGELOG.md` (`## Unreleased`, a `### Fixed` entry), `AGENTS.md`
-- Test: `tests/TotalRecall.Server.Tests/DumpCatalogTests.cs`, `tests/TotalRecall.Server.Tests/McpServerTests.cs`, and the shim test that already reads `catalog.json` (find it under `bin/shim/*.test.js`)
+- Modify: `catalog.json` (regenerated, never edited by hand: `dotnet build src/TotalRecall.sln` then `dotnet run --project src/TotalRecall.Host --no-build -- dump-catalog > catalog.json`, or build output lands in the file), `CHANGELOG.md` (`## Unreleased`, a `### Fixed` entry), `AGENTS.md`
+- Test: `tests/TotalRecall.Server.Tests/DumpCatalogTests.cs`, `tests/TotalRecall.Server.Tests/McpServerTests.cs`, and a new `bin/shim/catalog.test.js` that reads the real `catalog.json` (`test:shim` picks it up)
 
 **Interfaces:**
 - Produces: `ToolSpec.Meta` (`JsonElement?`, `[JsonPropertyName("_meta")]`, `[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]`); `ToolRegistry.ListTools()` sets it for the names `session_start` and `session_refresh`.
@@ -66,7 +66,9 @@
 - JSON: `...,"knowledge":{...},"reembed":true|false|null,"update":"4.10.0"|null}`. Plain lines: `embeddings: current|out of date|unavailable` and `update: <version> is available|none`.
 - The command passes `CliApp.CurrentVersion`, `WhatsNewState.DefaultDir()`, `ConfigLoader.LoadUpdatesNoticeEnabled()`, `ConfigLoader.LoadUpdatesCheckEnabled()` and `Environment.GetEnvironmentVariable(UpdateSettings.NoUpdateCheckEnvVar)`; a throw in any of them gives `update: null` and nothing else.
 
-- [ ] **Step 1: Write the failing tests.** `reembed`: matching stamp `false`; each of provider, model, revision, dimensions differing `true`; missing and partial stamp `null`; no database `null`; descriptor throws `null` with pins and counts still read; `postgres` `null`; `cortex` computed. `update`: newer `"4.10.0"`; equal and older `null`; prerelease record for a stable engine `null`; prerelease engine reads `latest-pre.json`; missing, damaged and non-version record `null`; `notice=false`, `check=false`, env `1` each `null`; dev build `1.0.0` `null`; already in `seen-<host>.json` `availableSeen` still returned. One test over a seeded data directory: every file's bytes and the file list are unchanged after the command, and no `models` directory appears.
+- The command's test constructor gets an optional update reader (`Func<string?>`, default returns `null`) passed through to the reader, so no CLI test reads the real data directory's `config.toml` or `whats-new/`.
+
+- [ ] **Step 1: Write the failing tests.** `reembed`: matching stamp `false`; each of provider, model, revision, dimensions differing `true`; missing and partial stamp `null`; no database `null`; descriptor throws `null` with pins and counts still read; `postgres` `null`; `cortex` and `git` computed. A non-null `update` for `postgres`, for no database and for a database that cannot be opened. `update`: newer `"4.10.0"`; equal and older `null`; prerelease record for a stable engine `null`; prerelease engine reads `latest-pre.json`; missing, damaged and non-version record `null`; `notice=false`, `check=false`, env `1` each `null`; dev build `1.0.0` `null`; already in `seen-<host>.json` `availableSeen` still returned. One test (non-parallel collection) over a seeded data directory with `HOME` and `USERPROFILE` also pointed at a temporary directory, running the **default** descriptor reader with the local provider: every file's bytes and the file list are unchanged, and no `.total-recall/models` appears under either directory (the side-effecting factory writes under `HOME`, not `TOTAL_RECALL_HOME`).
 - [ ] **Step 2: Run them; they fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: `dotnet test` on the Infrastructure and Cli test projects filtered to `Category!=Integration`; all pass.**
@@ -83,11 +85,12 @@
 - Replace `storageOf`/`sessionStorage` with `serverOf(text)` and `sessionServer(tool, ran, isSubagent)`, both returning `{ storage: string | null, isFallback: boolean, isRetrievalDropped: boolean, isSelfTestFailed: boolean } | null`. `null` when the text is not a JSON object, or (for `sessionServer`) the call is not the main loop's successful `session_start`. `isFallback`: `storage` ends with ` failed)`. `isRetrievalDropped`: `regressionAlerts` is a non-empty array. `isSelfTestFailed`: `smokeTest?.passed === false`.
 - `attentionOf({ engine, status, server }) : string[][]` — one array of rows per condition, in the order of Global Constraints; `reembed` and `update` count only when `engine === 'ready'`.
 - `barText({ engine, status, server, counts, tasks })`: with `n > 0` the attention part goes where the pin part goes, replacing it.
+- In `register.tsx`, rename the import and the one call to `sessionServer` in this task (the atom keeps taking `server?.storage` until Task 4), so no commit imports a missing export.
 - `sidebarModel({ engine, status, server, at, now, counts, tasks })`: with `n > 0` the first section is `{ key: 'attention', title: 'NEEDS ATTENTION', note: String(n), rows: <all rows flattened>, button: null }`; the status line takes `server?.storage` over `status.storage`, as it takes `storage` today.
 
 - [ ] **Step 1: Write the failing tests:** `parseStatus` with each value good, absent, wrong type, hostile; `serverOf` for each field present, absent, wrong type (`regressionAlerts: {}`, `smokeTest: null`, `passed: 'false'`), non-JSON and the oversized-result error text; `attentionOf` for none, each alone, all five (count 5, six rows), `engine: 'failed'` with server warnings; `barText` with none, one, several, each with and without a pin part, exact strings such as `● total-recall · ! 2 need attention · searches 0 · stored 0`; `sidebarModel` section order and absence.
 - [ ] **Step 2: Run `node --test hooks/panel/logic.test.js`; they fail.**
-- [ ] **Step 3: Implement.** Keep `register.tsx` compiling: update its import and calls only as far as Task 4 needs, or do both tasks before running `claude plugin validate`.
+- [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run the tests; all pass.**
 - [ ] **Step 5: Commit** `feat: turn the panel's warnings into rows and a count (#199)`.
 
@@ -103,8 +106,24 @@
 - `types/index.d.ts`: `PanelServer = { storage: string | null; isFallback: boolean; isRetrievalDropped: boolean; isSelfTestFailed: boolean }`; the `storage` state key becomes `server: PanelServer | null`; `PanelEngine.status` gains `reembed` and `update`.
 - A module variable keeps the last server answer (like `latest`), because `/clear` and `/resume` empty `$.state`: a drawing reads `(await read($, server)) ?? latestServer`, and `session.end` no longer empties the storage name. The variable is set in `tool.call` beside the atom. A reload loses neither the atom nor, therefore, the warnings; a reload after `/clear` shows none until the next `session_start`.
 
-- [ ] **Step 1: Write the failing tests:** a `session_start` result with all three warnings shows the section and the bar count; a newer clean result removes them; a subagent's, a denied, an errored and a non-JSON result change nothing; after `session.end` with `clear` and with `resume` (state emptied, as the test host does it) the rows and the storage name still show; `reembed: true` and `update: "4.10.0"` from the engine show their rows and `update it in /plugin`, and `null` shows none; with no conditions there is no `NEEDS ATTENTION` and the bar is as before; no drawing adds a button for the section.
+The existing test "clear and resume empty tasks, counts and storage and keep the pane" asserts that `storage` is emptied; rewrite it: tasks and counts are emptied, the storage name and the warnings stay.
+
+- [ ] **Step 1: Write the failing tests:** a `session_start` result with all three warnings shows the section and the bar count; a newer clean result removes them; a subagent's, a denied, an errored, a non-JSON and the shim's not-ready result (JSON `{"status":"not_ready"}` with `isError: true`) change nothing; after `session.end` with `clear` and with `resume` (state emptied, as the test host does it) the rows and the storage name still show; `reembed: true` and `update: "4.10.0"` from the engine show their rows and `update it in /plugin`, and `null` shows none; with no conditions there is no `NEEDS ATTENTION` and the bar is as before; no drawing adds a button for the section.
 - [ ] **Step 2: Run `node scripts/panel-mod-copy.js <tmp> && claude plugin test <tmp>`; the new tests fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: `claude plugin validate <tmp>` and `claude plugin test <tmp>` pass; `npm run test:shim` passes.**
 - [ ] **Step 5: Commit** `feat: show what needs attention in the panel (#199)`.
+
+---
+
+### Task 5: Live check
+
+Run by the main session, not a subagent: it drives an interactive Claude Code.
+
+**Files:** none committed (scratch directory only; what is found goes in the PR body)
+
+- [ ] **Step 1:** AOT publish `osx-arm64` (`dotnet publish src/TotalRecall.Host/TotalRecall.Host.csproj -c Release -r osx-arm64 -p:PublishAot=true`); 0 IL or AOT warnings.
+- [ ] **Step 2:** Copy the mod (`node scripts/panel-mod-copy.js <dest>`), put the published engine in `<dest>/binaries/osx-arm64`, and run Claude Code on it with a scratch `TOTAL_RECALL_HOME`.
+- [ ] **Step 3:** Drive: a storage fallback (storage pointed at an unreachable backend); an embeddings mismatch (the stored fingerprint changed in the scratch database) and its disappearance when restored; an update (a scratch `latest-*.json` and an engine published with `-p:Version=4.0.0`); the bar and the sidebar; `/clear`; a `session_start` result above 150,000 characters reaching the mod whole.
+- [ ] **Step 4:** Try pi or Codex with the published engine to confirm the tool list with `_meta` is accepted; if neither can be driven, say "untried".
+- [ ] **Step 5:** Record what was not driven (the retrieval and self-test warnings) for the PR body.
