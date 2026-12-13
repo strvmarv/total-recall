@@ -163,6 +163,7 @@ function world(
     isKeeping: false,
     // How often the panes were asked for: what a tick of the mod's timer does.
     paneAsks: 0,
+    redraws: 0,
     submitWait: 0,
     toolAnswer: null as null | ((e: any) => unknown),
   }
@@ -190,6 +191,11 @@ function world(
     if (!surface.isKeeping) panes.splice(0, panes.length)
 
     return { value: undefined }
+  })
+  on('ui.invalidate', (_: any, e: any, next: any) => {
+    surface.redraws += 1
+
+    return next(e)
   })
   on('ui.toast', (_: any, e: any) => {
     toasts.push(e.text)
@@ -811,13 +817,14 @@ test('a prompt, a finished turn or a session end that starts a status run does n
 })
 
 test('a non-interactive session runs no process and draws nothing', { plugins: [CLOSER] }, async ($, on) => {
-  const { clock, runs, store, storeCalls, opens, closes, panes } = world(on, { isNew: true })
+  const { clock, runs, store, storeCalls, opens, closes, panes, surface } = world(on, { isNew: true })
   await start($, false)
   await prompt($)
   await clock.advance(120_000)
   await complete($)
   await end($, 'clear')
   await clock.settle()
+  expect(surface.paneAsks).toBe(0)
 
   // The typed command too: nothing is read, stored or said.
   for (const args of ['status', 'off', 'line', 'sidebar', 'nonsense']) {
@@ -2161,7 +2168,7 @@ test('the card names this machine only for sqlite', async ($, on) => {
   expect((await textsOf(pane))[1]).toBe('It remembers corrections you make and recalls them later.')
 })
 
-test('the checked line advances with the clock, one timer, cancelled when the pane closes', async ($, on) => {
+test('the checked line advances with the clock, one timer, cancelled when the choice is off', async ($, on) => {
   const the = await docked($, on)
   const pane = await $.ui.mount(PANE)
   const checked = async () => (await textsOf(pane))[1]
@@ -2187,12 +2194,15 @@ test('the checked line advances with the clock, one timer, cancelled when the pa
   expect(await asks(60_000)).toBe(1)
   expect(await asks(180_000)).toBe(3)
 
-  await command($, 'off', WIDE)
-  // The tick that finds no pane is the last.
+  // With the pane gone the timer stays, for the line bar.
+  await command($, 'line', WIDE)
+  expect(the.panes).toEqual([])
   expect(await asks(60_000)).toBe(1)
+
+  await command($, 'off', WIDE)
   expect(await asks(600_000)).toBe(0)
 
-  // A new pane gets a new one.
+  // Leaving off starts one again, and only one.
   await command($, 'sidebar', WIDE)
   await the.clock.settle()
   expect(await asks(60_000)).toBe(1)
@@ -2218,25 +2228,29 @@ test('a pane waiting for width reads nothing on a timer', async ($, on) => {
   await start($)
   await the.clock.settle()
   await draw($, the.clock, 125)
-  // Listed and not placed, with its timer running.
+  // Listed and not placed, with the timer running.
   expect(the.panes.map(one => one.isPlaced)).toEqual([false])
 
+  const { redraws } = the.surface
   await the.clock.advance(10 * 60_000)
   await the.clock.settle()
   expect(the.engineRuns()).toHaveLength(1)
+  expect(the.surface.redraws).toBe(redraws)
 })
 
 test('the line bar reads nothing on a timer', async ($, on) => {
   const the = await docked($, on)
-  // Left shortly before the answer is old, so that the next tick of the sidebar's timer finds it so.
+  // Left shortly before the answer is old, so that the next tick of the timer finds it so.
   await the.clock.advance(4 * 60_000)
   await command($, 'line', WIDE)
   await the.clock.settle()
   expect(the.panes).toEqual([])
 
+  const { redraws } = the.surface
   await the.clock.advance(10 * 60_000)
   await the.clock.settle()
   expect(the.engineRuns()).toHaveLength(1)
+  expect(the.surface.redraws).toBe(redraws)
 })
 
 test('a timer read that fails is tried again only once 5 more minutes have passed', async ($, on) => {
@@ -2255,9 +2269,10 @@ test('a timer read that fails is tried again only once 5 more minutes have passe
   expect(the.engineRuns()).toHaveLength(2)
 })
 
-// A reload stops the timers and keeps the pane: the next drawing that finds it starts one.
+// A reload stops the timers and keeps the pane: the session start it raises again starts one, and a
+// drawing that finds the pane adds no other.
 for (const [site, drawing] of [['pane', PANE], ['bar', bandAt(160)]] as const) {
-  test(`a terminal drawing of the ${site} that finds the pane docked starts the timer`, async ($, on) => {
+  test(`a terminal drawing of the ${site} that finds the pane docked has one timer`, async ($, on) => {
     const the = world(on)
     the.panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: true })
     await start($)
@@ -2283,14 +2298,12 @@ for (const [site, drawing] of [['pane', PANE], ['bar', bandAt(160)]] as const) {
   })
 }
 
-test('a pane drawn on another surface shows the content, starts no timer and marks nothing', async ($, on) => {
+test('a pane drawn on another surface shows the content, starts no timer of its own and marks nothing', async ($, on) => {
   const the = world(on, { isNew: true })
   await start($)
   await the.clock.settle()
   await draw($, the.clock, 160)
-  // The terminal's open started one timer; it goes with the pane.
   the.panes.splice(0)
-  await the.clock.advance(60_000)
   the.panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: true })
 
   const pane = await $.ui.mount({ ...PANE, surface: 'mobile' })
@@ -2299,9 +2312,10 @@ test('a pane drawn on another surface shows the content, starts no timer and mar
   expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
   expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
   await pane.unmount()
+  // The session's one timer, and no second.
   const before = the.surface.paneAsks
   await the.clock.advance(60_000)
-  expect(the.surface.paneAsks).toBe(before)
+  expect(the.surface.paneAsks).toBe(before + 1)
   expect(the.store.has('cardSeen')).toBe(false)
 })
 
@@ -2597,4 +2611,162 @@ test('the bar counts the sync rows', async ($, on) => {
   await the.clock.settle()
 
   expect(await bar($)).toBe('● total-recall · ! 3 need attention · searches 0 · stored 0')
+})
+
+const DAY = 86_400_000
+const STALLED = '● total-recall · ! 1 needs attention · searches 0 · stored 0'
+// A joined machine that last synced 3 days ago and records no error, asked about every 5 minutes, so
+// the wait is 15 ticks. `isBroken` makes a status read fail; `ticks` lets that many minutes pass.
+const overdue = async ($: any, on: any, { over = {}, stored = { choice: 'line' } as Record<string, unknown> } = {}) => {
+  const engine = joinedEngine({ lastSuccess: DAY, ...over })
+  const state = { isBroken: false }
+  const the = world(on, {
+    run: argv => (state.isBroken && argv.includes('--json') ? ran('', 1) : engine.run(argv)),
+    stored,
+    now: 4 * DAY,
+  })
+  await start($)
+  await the.clock.settle()
+  const ticks = async (count: number) => {
+    for (let tick = 0; tick < count; tick++) {
+      await the.clock.advance(60_000)
+      await the.clock.settle()
+    }
+  }
+  const reads = () => the.engineRuns().length
+  const ask = async () => {
+    await prompt($)
+    await the.clock.settle()
+  }
+
+  return { the, engine, state, ticks, reads, ask }
+}
+
+test('with no pane a silent stall shows after 15 ticks and the confirming read', async ($, on) => {
+  const { the, ticks, reads } = await overdue($, on)
+  const band = await $.ui.mount(BAND)
+
+  await ticks(14)
+  expect(reads()).toBe(1)
+  expect(await barOf(band)).toBe(NO_PINS)
+
+  await ticks(1)
+  expect(reads()).toBe(2)
+  expect(await barOf(band)).toBe(STALLED)
+  expect(the.panes).toEqual([])
+
+  await ticks(30)
+  expect(reads()).toBe(2)
+})
+
+test('a docked sidebar shows the stall row once sync has stayed overdue', async ($, on) => {
+  const { the, ticks } = await overdue($, on, { stored: {} })
+  await draw($, the.clock, 160)
+  const pane = await $.ui.mount(PANE)
+
+  await ticks(14)
+  expect(await textsOf(pane)).not.toContain('! no sync for 3 days')
+
+  await ticks(1)
+  expect(await textsOf(pane)).toContain('! no sync for 3 days')
+})
+
+test('a read with another last success starts the count again', async ($, on) => {
+  const { engine, ticks, reads, ask } = await overdue($, on)
+
+  await ticks(10)
+  engine.sync = { ...engine.sync, lastSuccess: DAY + 1_000 }
+  await ask()
+  expect(reads()).toBe(2)
+
+  await ticks(14)
+  expect(reads()).toBe(2)
+  expect(await bar($)).toBe(NO_PINS)
+  await ticks(1)
+  expect(reads()).toBe(3)
+  expect(await bar($)).toBe(STALLED)
+
+  // And once more after the warning: the row goes, and the new count has its own confirming read.
+  engine.sync = { ...engine.sync, lastSuccess: DAY + 2_000 }
+  // A minute on, a prompt reads again.
+  await ticks(1)
+  await ask()
+  expect(await bar($)).toBe(NO_PINS)
+  await ticks(15)
+  expect(reads()).toBe(5)
+  expect(await bar($)).toBe(STALLED)
+})
+
+test('a failed confirming read is not repeated, and an ordinary read still ends the wait', async ($, on) => {
+  const { state, ticks, reads, ask } = await overdue($, on)
+
+  await ticks(14)
+  state.isBroken = true
+  await ticks(1)
+  expect(reads()).toBe(2)
+  await ticks(1)
+  expect(reads()).toBe(2)
+  await ticks(20)
+  expect(reads()).toBe(2)
+
+  state.isBroken = false
+  await ask()
+  expect(reads()).toBe(3)
+  expect(await bar($)).toBe(STALLED)
+})
+
+test('with background sync off a stall never shows', async ($, on) => {
+  const { ticks, reads, ask } = await overdue($, on, { over: { intervalSeconds: 0 } })
+
+  await ticks(60)
+  expect(reads()).toBe(1)
+  expect(await bar($)).toBe(NO_PINS)
+  await ask()
+  expect(await bar($)).toBe(NO_PINS)
+})
+
+test('with the choice off there is no timer and no confirming read, until it leaves off', async ($, on) => {
+  const { the, ticks, reads } = await overdue($, on)
+  await ticks(10)
+
+  await command($, 'off')
+  const asks = the.surface.paneAsks
+  await ticks(30)
+  expect(the.surface.paneAsks).toBe(asks)
+  expect(reads()).toBe(1)
+
+  // The count goes on from the ticks there were.
+  await command($, 'line')
+  await ticks(4)
+  expect(reads()).toBe(1)
+  await ticks(1)
+  expect(reads()).toBe(2)
+  expect(await bar($)).toBe(STALLED)
+})
+
+test('a session that starts with the choice off has no timer', async ($, on) => {
+  const { the, ticks, reads } = await overdue($, on, { stored: { choice: 'off' } })
+  await ticks(30)
+
+  expect(the.surface.paneAsks).toBe(0)
+  expect(reads()).toBe(1)
+})
+
+test('a choice made elsewhere stops the timer at its next tick, and a drawing starts it once it leaves off', async ($, on) => {
+  const { the, ticks } = await overdue($, on, { stored: {} })
+  const asksIn = async (count: number) => {
+    const before = the.surface.paneAsks
+    await ticks(count)
+
+    return the.surface.paneAsks - before
+  }
+
+  the.store.set('choice', 'off')
+  await ticks(1)
+  expect(await asksIn(10)).toBe(0)
+
+  the.store.set('choice', 'line')
+  await bar($)
+  await the.clock.settle()
+  expect(await asksIn(3)).toBe(3)
 })
