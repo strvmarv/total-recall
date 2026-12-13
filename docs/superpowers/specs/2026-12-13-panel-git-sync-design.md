@@ -128,6 +128,8 @@ The row shows only once sync has stayed overdue while the panel was running: a r
 
 A joined machine that has never succeeded and records no error shows `○ not synced yet` in its section and no row.
 
+**The tick.** Today the mod's one-minute timer runs only while the sidebar pane exists. It now runs whenever the session is interactive and the choice is not `off`, with or without a pane, so the row can appear on the one-line bar too. Without a pane the timer reads nothing by itself, except the one confirming read once an overdue count has met the wait.
+
 ### Review
 
 The button submits, as a turn of its own once the session is idle, this fixed prompt, where `<root>` is the plugin's own folder:
@@ -143,7 +145,8 @@ The panel reads status when it already does, and after the two buttons above. A 
 ### Known behaviour
 
 - `sync failing for <n> days` follows the parent design: `<n>` counts from the last success, so one failed run after days away (a wake before the network is up) shows it until the next run succeeds.
-- A server that was running through a `sync join` to another address keeps its old setup until it restarts. Its runs fail, and the section says `last try failed`, which is true.
+- A server that was running through a `sync join` to another address keeps its old setup until it restarts. Its runs fail, so the section says `last try failed` and, the last success having been cleared by the join, the row `! sync has never succeeded` shows. Both are true of the running server; restarting Claude Code clears them at the next successful sync.
+- The overdue count starts again with every load of the mod. A person whose sessions are all shorter than the wait is not warned of a silent stall, and with a very long interval (a day) the wait is two days of one session.
 
 ## Deviation from the parent design
 
@@ -161,7 +164,7 @@ The panel reads status when it already does, and after the two buttons above. A 
 ## Testing
 
 - Engine: each row of the `sync` table (a recreated repository included), each count rule, the interval, unreadable state, and that nothing is written.
-- Mod: the pure rules in Node tests (section states, ages, rows, each stall condition, counts, toasts per end); the plugin tests for the two buttons and the refresh after them.
+- Mod: the pure rules in Node tests (section states, ages, rows, each stall condition, counts, toasts per end); the plugin tests for the two buttons, the refresh after them, and the stall row appearing with no docked pane.
 - Live check, from a temporary copy of the plugin with a scratch data directory and a scratch local repository as the remote: the section, Sync now, a review item with its button, and the stopped row after changing the configured remote.
 - `AGENTS.md` records the `sync` value of `panel status` and the mod's sync rules.
 - The panel stays switched off: `hooks/hooks.json` and the plugin manifest are unchanged.
