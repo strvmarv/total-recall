@@ -123,7 +123,8 @@ public sealed class ServerCompositionHandles : IDisposable
 
     /// <summary>
     /// The timer that imports Claude Code's token usage again while the server runs (#198; sqlite, git and cortex;
-    /// null on Postgres). Built unstarted: only <c>Program.RunServeAsync</c> starts it.
+    /// null on Postgres and in the <c>sqlite (cortex failed)</c> fallback). Built unstarted: only
+    /// <c>Program.RunServeAsync</c> starts it.
     /// </summary>
     public Infrastructure.Usage.UsageRefreshScheduler? UsageRefresh { get; }
 
@@ -785,12 +786,15 @@ public static class ServerComposition
             registry.Register(new TranscriptSessionsHandler(transcriptSentinel.IsEnabled, transcriptReads, transcriptSync));
 
             // The usage refresh (#198). Nothing is opened or read here: each pass opens its own connection, and only
-            // Program.RunServeAsync starts the timer. Nothing is queued for Cortex in this mode.
+            // Program.RunServeAsync starts the timer. Nothing is queued for Cortex in this mode, so the cortex fallback
+            // gets no refresh: a stored event is never queued later, and its usage would never reach Cortex.
             const bool queueForCortex = false;
-            var usageRefresh = new Infrastructure.Usage.UsageRefreshScheduler(
-                host: currentHost.Get,
-                pass: ct => Infrastructure.Usage.UsageRefreshPass.RunAsync(
-                    resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, ct));
+            var usageRefresh = string.Equals(storageMode, "sqlite (cortex failed)", StringComparison.Ordinal)
+                ? null
+                : new Infrastructure.Usage.UsageRefreshScheduler(
+                    host: currentHost.Get,
+                    pass: ct => Infrastructure.Usage.UsageRefreshPass.RunAsync(
+                        resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, ct));
 
             return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass, transcriptTasks: transcriptTasks, gitSync: gitSync, gitSyncEmbedderFactory: gitSyncEmbedder, gitSyncSharedEmbedder: gitSyncShared, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex);
         }

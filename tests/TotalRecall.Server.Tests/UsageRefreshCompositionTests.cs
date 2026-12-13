@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using TotalRecall.Infrastructure.Config;
 using Xunit;
 
 [Collection("process-environment-console")]
@@ -18,17 +19,24 @@ public sealed class UsageRefreshCompositionTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "tr-usage-refresh-" + Guid.NewGuid().ToString("N"));
     private readonly string? _prevHome = Environment.GetEnvironmentVariable("TOTAL_RECALL_HOME");
+    private readonly string? _prevCortexUrl = Environment.GetEnvironmentVariable("TOTAL_RECALL_CORTEX_URL");
+    private readonly string? _prevCortexPat = Environment.GetEnvironmentVariable("TOTAL_RECALL_CORTEX_PAT");
 
     public UsageRefreshCompositionTests()
     {
         Directory.CreateDirectory(_root);
         // the composition reads the config and creates the data directory: keep both out of the real home
         Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", Path.Combine(_root, "home"));
+        // these would give a configuration without [cortex] one, and the cortex fallback test needs the open to fail
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_CORTEX_URL", null);
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_CORTEX_PAT", null);
     }
 
     public void Dispose()
     {
         Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", _prevHome);
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_CORTEX_URL", _prevCortexUrl);
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_CORTEX_PAT", _prevCortexPat);
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
@@ -37,6 +45,36 @@ public sealed class UsageRefreshCompositionTests : IDisposable
 
     private ServerCompositionHandles OpenCortex() =>
         ServerComposition.OpenCortexForTest(Path.Combine(_root, "cortex.db"), "https://cortex.test", "tr_test123");
+
+    /// <summary>The composition <c>[storage] mode</c> gives when that backend's own settings are missing.</summary>
+    private ServerCompositionHandles OpenWithoutItsSettings(string mode)
+    {
+        var path = Path.Combine(_root, mode + ".toml");
+        File.WriteAllText(path, $"[storage]\nmode = \"{mode}\"\n");
+        return ServerComposition.OpenConfigured(
+            new ConfigLoader().LoadEffectiveConfig(path), Path.Combine(_root, mode + ".db"), "assistant", pathVariable: null);
+    }
+
+    [Fact]
+    public void CortexFallback_HasNoRefresh()
+    {
+        using var handles = OpenWithoutItsSettings("cortex");
+
+        Assert.Equal("sqlite (cortex failed)", handles.StorageMode);
+        // a refresh here would store events without queueing them, and a stored event is never queued later
+        Assert.Null(handles.UsageRefresh);
+    }
+
+    [Fact]
+    public void GitFallback_HasARefresh_NotForCortex()
+    {
+        using var handles = OpenWithoutItsSettings("git");
+
+        Assert.Equal("sqlite (git failed)", handles.StorageMode);
+        Assert.NotNull(handles.UsageRefresh);
+        Assert.True(handles.UsageRefresh!.Completion.IsCompleted);
+        Assert.False(handles.UsageRefreshQueuesForCortex);
+    }
 
     [Fact]
     public void Sqlite_HasARefresh_NotForCortex()

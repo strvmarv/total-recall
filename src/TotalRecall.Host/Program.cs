@@ -258,9 +258,9 @@ internal static class Program
             gitSync = null;
         }
 
-        // The Claude Code usage refresh (sqlite, git and cortex; null on Postgres). Started here and nowhere else,
-        // as the git sync timer is. Start returns at once (the first pass is one interval away, on its own task)
-        // and writes nothing to stdout. Any failure here means no refresh.
+        // The Claude Code usage refresh (sqlite, git and cortex; null on Postgres and in the cortex fallback).
+        // Started here and nowhere else, as the git sync timer is. Start returns at once (the first pass is one
+        // interval away, on its own task) and writes nothing to stdout. Any failure here means no refresh.
         try
         {
             handles.UsageRefresh?.Start();
