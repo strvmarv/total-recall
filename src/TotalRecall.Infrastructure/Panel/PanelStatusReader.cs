@@ -5,6 +5,7 @@
 // server. A value that cannot be read is null, never zero.
 
 using System;
+using System.Collections.Generic;
 using System.Text;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
@@ -20,14 +21,25 @@ namespace TotalRecall.Infrastructure.Panel;
 /// <summary>The pinned entries that would be injected: how many, and the estimated tokens of their rendered block.</summary>
 public sealed record PanelPins(int Count, int Tokens);
 
+/// <summary>Memory entries of all projects in each tier; <see cref="Hot"/> leaves out the pinned ones.</summary>
+public sealed record PanelMemory(int Hot, int Warm, int Cold);
+
+/// <summary>The knowledge collections, and the cold knowledge rows that are not one.</summary>
+public sealed record PanelKnowledge(int Collections, int Chunks);
+
 /// <summary>The panel's values; each is null when it could not be read, and the cause goes to stderr.</summary>
-public sealed record PanelStatus(string? Storage, PanelPins? Pins);
+public sealed record PanelStatus(string? Storage, PanelPins? Pins, PanelMemory? Memory, PanelKnowledge? Knowledge);
 
 public static class PanelStatusReader
 {
+    // HierarchicalIndex marks a collection row this way; `status` counts them by it too
+    private static readonly IReadOnlyDictionary<string, string> _collectionFilter =
+        new Dictionary<string, string>(StringComparer.Ordinal) { ["type"] = "collection" };
+
     /// <summary>
-    /// Reads the configured storage mode and the pins of <paramref name="projectDir"/>'s project. Without the config
-    /// both are null, because neither the backend nor the pin scoping is then known. Never throws.
+    /// Reads the configured storage mode, the pins of <paramref name="projectDir"/>'s project, and the memory and
+    /// knowledge counts. Without the config all are null, because neither the backend nor the pin scoping is then
+    /// known. Never throws.
     /// </summary>
     public static PanelStatus Read(
         Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, string projectDir)
@@ -51,16 +63,16 @@ public static class PanelStatusReader
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain("[total-recall] panel status: the config could not be read", ex);
-            return new PanelStatus(null, null);
+            return new PanelStatus(null, null, null, null);
         }
 
         var name = mode == "local" ? "sqlite" : mode;
-        // postgres keeps its pins on the server, which this reader does not connect to
-        var pins = mode == "postgres" ? null : ReadPins(dbPath, projectDir, projectScoping);
-        return new PanelStatus(name, pins);
+        var unread = new PanelStatus(name, null, null, null);
+        // postgres keeps its entries on the server, which this reader does not connect to
+        return mode == "postgres" ? unread : ReadDatabase(unread, dbPath, projectDir, projectScoping);
     }
 
-    /// <summary>One line of JSON with both keys always present; an unread value is <c>null</c>.</summary>
+    /// <summary>One line of JSON with every key always present; an unread value is <c>null</c>.</summary>
     public static string ToJson(PanelStatus status)
     {
         ArgumentNullException.ThrowIfNull(status);
@@ -82,10 +94,41 @@ public static class PanelStatusReader
             sb.Append('}');
         }
 
+        sb.Append(",\"memory\":");
+        if (status.Memory is null)
+        {
+            JsonWriter.AppendNull(sb);
+        }
+        else
+        {
+            sb.Append("{\"hot\":");
+            JsonWriter.AppendNumber(sb, status.Memory.Hot);
+            sb.Append(",\"warm\":");
+            JsonWriter.AppendNumber(sb, status.Memory.Warm);
+            sb.Append(",\"cold\":");
+            JsonWriter.AppendNumber(sb, status.Memory.Cold);
+            sb.Append('}');
+        }
+
+        sb.Append(",\"knowledge\":");
+        if (status.Knowledge is null)
+        {
+            JsonWriter.AppendNull(sb);
+        }
+        else
+        {
+            sb.Append("{\"collections\":");
+            JsonWriter.AppendNumber(sb, status.Knowledge.Collections);
+            sb.Append(",\"chunks\":");
+            JsonWriter.AppendNumber(sb, status.Knowledge.Chunks);
+            sb.Append('}');
+        }
+
         return sb.Append('}').ToString();
     }
 
-    private static PanelPins? ReadPins(Func<string> dbPath, string projectDir, bool projectScoping)
+    private static PanelStatus ReadDatabase(
+        PanelStatus unread, Func<string> dbPath, string projectDir, bool projectScoping)
     {
         try
         {
@@ -95,23 +138,67 @@ public static class PanelStatusReader
                 // no reason means there is no database file yet, which is not a fault
                 if (open.Unknown is not null)
                     Console.Error.WriteLine($"[total-recall] panel status: the database was not opened: {open.Unknown}");
-                return null;
+                return unread;
             }
 
             using var connection = open.Connection;
             var store = new SqliteStore(connection);
-            var scope = PinnedScope.OptsFor(new ProjectResolver().Resolve(projectDir), projectScoping)
-                ?? new ListEntriesOpts();
-            var sticky = scope with { StickyOnly = true };
-            var (block, ids) = PinnedBlockRenderer.Render(
-                store.List(Tier.Hot, ContentType.Memory, sticky),
-                store.List(Tier.Hot, ContentType.Knowledge, sticky));
-            return new PanelPins(ids.Count, ExchangeText.Tokens(block));
+            return unread with
+            {
+                Pins = ReadValue("pins", () => ReadPins(store, projectDir, projectScoping)),
+                Memory = ReadValue("memory counts", () => ReadMemory(store)),
+                // cortex keeps its knowledge on the server
+                Knowledge = unread.Storage == "cortex"
+                    ? null
+                    : ReadValue("knowledge counts", () => ReadKnowledge(store)),
+            };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            ExceptionLogger.LogChain("[total-recall] panel status: the pins could not be read", ex);
+            ExceptionLogger.LogChain("[total-recall] panel status: the database could not be read", ex);
+            return unread;
+        }
+    }
+
+    private static T? ReadValue<T>(string what, Func<T> read) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ExceptionLogger.LogChain($"[total-recall] panel status: the {what} could not be read", ex);
             return null;
         }
+    }
+
+    private static PanelPins ReadPins(SqliteStore store, string projectDir, bool projectScoping)
+    {
+        var scope = PinnedScope.OptsFor(new ProjectResolver().Resolve(projectDir), projectScoping)
+            ?? new ListEntriesOpts();
+        var sticky = scope with { StickyOnly = true };
+        var (block, ids) = PinnedBlockRenderer.Render(
+            store.List(Tier.Hot, ContentType.Memory, sticky),
+            store.List(Tier.Hot, ContentType.Knowledge, sticky));
+        return new PanelPins(ids.Count, ExchangeText.Tokens(block));
+    }
+
+    private static PanelMemory ReadMemory(SqliteStore store)
+    {
+        var pinned = store.List(Tier.Hot, ContentType.Memory, new ListEntriesOpts { StickyOnly = true }).Count;
+        // two statements: a live writer can pin between them
+        return new PanelMemory(
+            Math.Max(0, store.Count(Tier.Hot, ContentType.Memory) - pinned),
+            store.Count(Tier.Warm, ContentType.Memory),
+            store.Count(Tier.Cold, ContentType.Memory));
+    }
+
+    /// <summary>Loads the collection rows only, as <c>status</c> does; chunk rows are counted, not loaded.</summary>
+    private static PanelKnowledge ReadKnowledge(SqliteStore store)
+    {
+        var collections = store.ListByMetadata(Tier.Cold, ContentType.Knowledge, _collectionFilter).Count;
+        return new PanelKnowledge(
+            collections, Math.Max(0, store.Count(Tier.Cold, ContentType.Knowledge) - collections));
     }
 }
