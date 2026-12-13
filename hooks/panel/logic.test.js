@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseStatus, storageOf, sessionStorage, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
+  parseStatus, storageOf, sessionStorage, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText,
 } from './logic.js';
 
@@ -74,6 +74,26 @@ test('sessionStorage reads only the main loop\'s successful session_start', () =
   }
   for (const tool of ['session_start', 'mcp__other__session_start', 'mcp__total-recall__session_end']) {
     assert.equal(sessionStorage(tool, ran, false), null, tool);
+  }
+});
+
+test('movesMemories names the successful calls that move, pin or remove memories', () => {
+  const moving = [
+    'memory_demote', 'memory_promote', 'memory_delete', 'memory_pin', 'memory_unpin', 'compact_now',
+    'session_start', 'session_refresh', 'session_end',
+  ];
+  for (const prefix of ['mcp__plugin_total-recall_total-recall__', 'mcp__total-recall__']) {
+    for (const name of moving) {
+      assert.equal(movesMemories(`${prefix}${name}`, { result: 'r' }), true, name);
+      assert.equal(movesMemories(`${prefix}${name}`, { result: 'r', isError: true }), false, name);
+      assert.equal(movesMemories(`${prefix}${name}`, { deny: 'no' }), false, name);
+    }
+    for (const name of ['memory_search', 'memory_store', 'memory_update', 'kb_remove']) {
+      assert.equal(movesMemories(`${prefix}${name}`, { result: 'r' }), false, name);
+    }
+  }
+  for (const tool of ['memory_demote', 'mcp__other__memory_demote', 'Bash']) {
+    assert.equal(movesMemories(tool, { result: 'r' }), false, tool);
   }
 });
 

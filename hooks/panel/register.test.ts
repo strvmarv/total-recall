@@ -1763,6 +1763,61 @@ test('a read owed after Compact survives a run already in flight', async ($, on)
   expect(await memory()).toBe('0 hot · 1 warm · 0 cold')
 })
 
+// The compactor runs in the background: the turn that launched it ends before anything has moved.
+test('memories moved by any agent are read at the next turn end, and only those', async ($, on) => {
+  const { the, pane, state, memory } = await hotAt($, on)
+  const by = (tool: string, rest = {}) => $.tool.call({ tool: `${PLUGIN_TOOL}${tool}`, ...rest } as any)
+  const turnEnd = async () => {
+    await complete($)
+    await the.clock.settle()
+  }
+
+  await pane.press({ key: 'compact' })
+  await the.clock.settle()
+  await turnEnd()
+  expect(the.engineRuns()).toHaveLength(2)
+
+  state.hot = 0
+  await by('memory_demote', { id: 'x', agentId: 'sub' })
+  await the.clock.settle()
+  // A flag only: the tool call itself starts no run.
+  expect(the.engineRuns()).toHaveLength(2)
+  await turnEnd()
+  expect(await memory()).toBe('0 hot · 1 warm · 0 cold')
+  expect(the.engineRuns()).toHaveLength(3)
+
+  // Neither a call that moves nothing nor one that failed owes a read.
+  await by('memory_search', { query: 'q' })
+  await by('memory_demote', { query: 'errored' })
+  await by('memory_delete', { query: 'denied' })
+  await $.tool.call({ tool: 'Bash', query: 'q' } as any)
+  await turnEnd()
+  expect(the.engineRuns()).toHaveLength(3)
+
+  // The main loop's own moves are owed one too.
+  await by('memory_promote', { id: 'x' })
+  await turnEnd()
+  expect(the.engineRuns()).toHaveLength(4)
+})
+
+test('a narrow terminal\'s own command says so, though a pane is listed as docked', async ($, on) => {
+  const the = world(on)
+  // Behind another plugin's tab and seated inline: placed, never drawn, so never closed.
+  the.panes.push({ id: 'total-recall', title: 'total-recall', isShown: false, isFocused: false, isPlaced: true })
+  await start($)
+  await the.clock.settle()
+
+  for (const presentation of [{ isFullscreen: true, columns: 100 }, { isFullscreen: false, columns: 200 }]) {
+    expect((await command($, 'sidebar', presentation)).text).toBe(NO_DOCK)
+  }
+  expect(the.store.get('choice')).toBe('sidebar')
+  expect(the.opens).toHaveLength(0)
+
+  // A command that tells no width still finds it docked.
+  expect((await command($, 'sidebar', { isFullscreen: false, columns: 50 }, 'bridge')).text)
+    .toBe('Showing the sidebar.')
+})
+
 test('asking for a sidebar that is already docked needs no width', async ($, on) => {
   const the = world(on, { stored: { choice: 'line' } })
   the.panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: true })

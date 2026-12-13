@@ -12,6 +12,12 @@ const TOOL_COUNTERS = new Map([
   ['memory_store', 'stored'],
   ['memory_feedback', 'used'],
 ]);
+// The tools that move, pin or remove memories, which changes the counts the panel shows. The session
+// tools sweep or compact the tiers; `memory_update` and the tools that only add are not here.
+const MOVING_TOOLS = new Set([
+  'memory_demote', 'memory_promote', 'memory_delete', 'memory_pin', 'memory_unpin', 'compact_now',
+  'session_start', 'session_refresh', 'session_end',
+]);
 
 const TASK_STATUSES = ['pending', 'in_progress', 'completed'];
 const TASK_MARKS = { completed: '✓', in_progress: '●', pending: '○' };
@@ -91,6 +97,12 @@ export function counterOf(tool, input) {
 }
 
 const failed = (ran) => ran.deny !== undefined || Boolean(ran.isError);
+
+/** Whether a tool call, of any agent, succeeded and may have moved, pinned or removed memories. */
+export function movesMemories(tool, ran) {
+  const prefix = TOOL_PREFIXES.find((p) => tool.startsWith(p));
+  return prefix !== undefined && MOVING_TOOLS.has(tool.slice(prefix.length)) && !failed(ran);
+}
 
 /** The counts after a tool call: one more when a counted tool was neither denied nor errored. */
 export function countAfter(counts, tool, input, ran) {
