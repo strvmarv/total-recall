@@ -113,7 +113,7 @@ export function tasksAfter(tasks, { tool, input, ran, isSubagent }) {
   if (failed(ran)) return known;
 
   if (tool === 'TaskUpdate') {
-    if (ran.result?.success === false) return known;
+    if (ran.result?.success !== true) return known;
     const { taskId, status, subject } = input ?? {};
     if (!known.some((one) => one.id === taskId)) return known;
     if (status === 'deleted') return known.filter((one) => one.id !== taskId);
@@ -154,6 +154,14 @@ export function parseChoice(args) {
 /** Whether a pane can dock where the last drawing was seen; `seen` is null before the first. */
 export function canDock(seen) {
   return seen?.isFullscreen === true && seen.columns >= SIDEBAR_MIN_COLUMNS;
+}
+
+/**
+ * The choice a closed pane leaves behind, or null to keep the one there is: only the person's close
+ * mark (`person`) asks for the line bar. The mod's own close and an unload ask for nothing.
+ */
+export function choiceOnClose(kind) {
+  return kind === 'person' ? 'line' : null;
 }
 
 export function paneWanted(choice, seen) {

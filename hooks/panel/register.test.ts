@@ -10,6 +10,7 @@ const STATUS = '{"storage":"sqlite","pins":{"count":3,"tokens":157}}'
 const SUMMARY = 'storage: sqlite\npins: 3 (~157 tokens each injection)'
 const USAGE = 'Usage: /total-recall-panel sidebar | line | off | status'
 const FRESH = '● total-recall · 3 pins ~157 tok · searches 0 · stored 0'
+const NO_DOCK = 'The sidebar needs the fullscreen layout and at least 110 columns.'
 
 const BAND = {
   plugin: 'total-recall',
@@ -25,6 +26,28 @@ const BAND = {
     view: {},
   },
 } as const
+
+// The band as a terminal of this width draws it, in the fullscreen layout or on the main screen.
+const bandAt = (columns: number, isFullscreen = true) => ({
+  ...BAND,
+  viewport: { columns, rows: 40, isFullscreen },
+})
+
+const PANE = {
+  plugin: 'total-recall',
+  component: 'Pane',
+  surface: 'terminal',
+  requestId: 'total-recall',
+  props: {
+    title: 'total-recall',
+    isFocused: false,
+    bodyColumns: 32,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 30 },
+    view: {},
+  },
+} as const
+const INLINE = { ...PANE, props: { ...PANE.props, placement: 'inline' } } as const
 
 const ran = (stdout = '', exitCode = 0) => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -111,7 +134,48 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
     isRootBroken = isBroken
   }
 
-  return { clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, logs, commands }
+  // This plugin's panes, as `$.ui.panes()` lists them, and how the surface answers an open: it
+  // places the pane unless `isPlacing` is false (too narrow for one nobody asked for).
+  const panes: { id: string; title: string; isShown: boolean; isFocused: boolean; isPlaced: boolean }[] = []
+  const surface = { isPlacing: true, isFailing: false, held: null as Promise<void> | null }
+  const opens: any[] = []
+  const closes: string[] = []
+  const toasts: string[] = []
+  on('ui.panes', () => ({ value: panes.map(one => ({ ...one })) }))
+  on('ui.open', async (_: any, e: any) => {
+    opens.push(e)
+    await surface.held
+    if (surface.isFailing) return { deny: 'private detail' }
+    const pane = { id: e.id, title: e.title, isShown: true, isFocused: false, isPlaced: surface.isPlacing }
+    panes.splice(0, panes.length, pane)
+
+    return { value: surface.isPlacing ? { isPlaced: true } : { isPlaced: false, reason: 'narrow' } }
+  })
+  on('ui.close', (_: any, e: any) => {
+    closes.push(e.origin.kind)
+    panes.splice(0, panes.length)
+
+    return { value: undefined }
+  })
+  on('ui.toast', (_: any, e: any) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+
+  return { panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, logs, commands }
+}
+
+// Every `$.state` write; the kit takes one `state.set` hook from a test.
+function recordWrites(on: any) {
+  const writes: { key: string; value: unknown }[] = []
+  on('state.set', (_: any, e: any, next: any) => {
+    writes.push({ key: e.key, value: e.value })
+
+    return next(e)
+  })
+
+  return writes
 }
 
 // `$.state` held by the test, so that it can be emptied as /clear and /resume empty it.
@@ -137,7 +201,10 @@ const start = ($: any, isInteractive = true) =>
 const prompt = ($: any) => $.prompt.submit({ text: 'hi', origin: { kind: 'composer' } })
 const complete = ($: any) =>
   $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't', reason: 'answered' })
-const command = ($: any, args: string) => $.command.run({ command: 'total-recall-panel', args })
+// Typed on the main screen unless another presentation is given.
+const command = ($: any, args: string, presentation = { isFullscreen: false, columns: 80 }) =>
+  $.command.run({ command: 'total-recall-panel', args, presentation })
+const WIDE = { isFullscreen: true, columns: 160 }
 const end = ($: any, reason: string) => $.session.end({ reason, sessionId: 's', resume: { id: 's' } })
 const call = ($: any, tool: string, query = 'q') => $.tool.call({ tool, query })
 
@@ -149,6 +216,44 @@ const bar = async ($: any) => {
   await ui.unmount()
 
   return text
+}
+// Another plugin closing the pane. The kit raises no close of the person's: every `ui.close` it can
+// cause reads `plugin`, so what the close mark saves is tested on the rule, in logic.test.js.
+const CLOSER = {
+  name: 'closer',
+  register: (on: any) => {
+    on('command.run', { command: 'close-it' }, async ($: any) => {
+      await $.ui.close({ id: 'total-recall' })
+
+      return { text: 'closed' }
+    })
+  },
+}
+const otherClose = ($: any) => $.command.run({ command: 'close-it', args: '' })
+// A drawing of the band, what it opens or closes outside itself done, then taken down again.
+const draw = async ($: any, clock: any, columns: number, isFullscreen = true) => {
+  const ui = await $.ui.mount(bandAt(columns, isFullscreen))
+  await clock.settle()
+  const seen = {
+    text: await barOf(ui),
+    buttons: (await ui.findAll({ type: 'Button' })).map((one: any) => one.text),
+  }
+  await ui.unmount()
+
+  return seen
+}
+const NO_BAR = { text: undefined, buttons: [] }
+const BAR = { text: FRESH, buttons: ['Hide'] }
+const WAITING_BAR = { text: FRESH, buttons: ['Sidebar', 'Hide'] }
+// A started session with the sidebar docked on a 160-column terminal.
+const docked = async ($: any, on: any) => {
+  const the = world(on)
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  expect(the.opens).toHaveLength(1)
+
+  return the
 }
 
 test('the bar shows pins and counts once the engine answers', async ($, on) => {
@@ -447,6 +552,7 @@ test('calls that finish together are all counted', async ($, on) => {
 })
 
 test('clear and resume set the counts back to zero', async ($, on) => {
+  const writes = recordWrites(on)
   const { clock } = world(on)
   await start($)
   await clock.settle()
@@ -458,6 +564,8 @@ test('clear and resume set the counts back to zero', async ($, on) => {
     expect(await barOf(ui)).toBe('● total-recall · 3 pins ~157 tok · searches 1 · stored 1')
     await end($, reason)
     expect(await barOf(ui)).toBe(FRESH)
+    const reset = writes.filter(one => one.key === 'counts').at(-1)?.value
+    expect(reset).toEqual({ searches: 0, used: 0, stored: 0 })
   }
 
   await call($, `${PLUGIN_TOOL}memory_search`)
@@ -658,8 +766,8 @@ test('a prompt, a finished turn or a session end that starts a status run does n
   expect(engineRuns()).toHaveLength(5)
 })
 
-test('a non-interactive session runs no process and draws nothing', async ($, on) => {
-  const { clock, runs, store, storeCalls } = world(on)
+test('a non-interactive session runs no process and draws nothing', { plugins: [CLOSER] }, async ($, on) => {
+  const { clock, runs, store, storeCalls, opens, closes, panes } = world(on)
   await start($, false)
   await prompt($)
   await clock.advance(120_000)
@@ -669,17 +777,27 @@ test('a non-interactive session runs no process and draws nothing', async ($, on
 
   // The typed command too: nothing is read, stored or said.
   for (const args of ['status', 'off', 'line', 'sidebar', 'nonsense']) {
-    const answer = await command($, args)
+    const answer = await command($, args, WIDE)
     expect(answer.isTextDisplayOnly).toBe(true)
     expect(answer.text).toBeUndefined()
   }
 
   expect(runs).toHaveLength(0)
-  expect(storeCalls).toEqual([])
-  expect(store.size).toBe(0)
-  const ui = await $.ui.mount(BAND)
+  const ui = await $.ui.mount(bandAt(160))
   expect(await ui.findAll({ type: 'Text' })).toEqual([])
   expect(await ui.findAll({ type: 'Button' })).toEqual([])
+  // Nor is a pane opened, or one that is up closed or drawn.
+  panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: true })
+  const pane = await $.ui.mount(INLINE)
+  expect(await pane.findAll({ type: 'Button' })).toEqual([])
+  await clock.settle()
+  expect(opens).toHaveLength(0)
+  expect(closes).toEqual([])
+  // Another's close of it stores nothing either.
+  await otherClose($)
+  await clock.settle()
+  expect(storeCalls).toEqual([])
+  expect(store.size).toBe(0)
 })
 
 test('off hides the bar, and the choice is stored', async ($, on) => {
@@ -689,7 +807,7 @@ test('off hides the bar, and the choice is stored', async ($, on) => {
   const ui = await $.ui.mount(BAND)
   expect(await barOf(ui)).toBe(FRESH)
 
-  expect((await command($, 'off')).text).toBe('The line bar is off.')
+  expect((await command($, 'off')).text).toBe('The panel is off.')
   expect(store.get('choice')).toBe('off')
   expect(await barOf(ui)).toBeUndefined()
   expect(await ui.find({ type: 'Button' })).toBeUndefined()
@@ -698,7 +816,7 @@ test('off hides the bar, and the choice is stored', async ($, on) => {
   expect(store.get('choice')).toBe('line')
   expect(await barOf(ui)).toBe(FRESH)
 
-  expect((await command($, 'sidebar')).text).toBe('There is no sidebar yet: showing the line bar.')
+  expect((await command($, 'sidebar')).text).toBe(NO_DOCK)
   expect(store.get('choice')).toBe('sidebar')
   expect(await barOf(ui)).toBe(FRESH)
 })
@@ -826,4 +944,303 @@ test('a count or a choice that cannot be written blocks nothing', async ($, on) 
   expect(answer.isTextDisplayOnly).toBe(true)
   // The count, the reset, the status the end asked for, and the choice.
   expect(logs.map(one => one.text)).toEqual(Array(4).fill('total-recall panel: HooksError'))
+})
+
+test('a wide fullscreen drawing opens the pane once and the bar leaves when it is placed', async ($, on) => {
+  const { clock, opens } = world(on)
+  await start($)
+  await clock.settle()
+
+  const ui = await $.ui.mount(bandAt(160))
+  await clock.settle()
+
+  expect(opens).toHaveLength(1)
+  expect(opens[0]).toMatchObject({ id: 'total-recall', title: 'total-recall', columns: 34 })
+  // Unasked: the keyboard stays where it is.
+  expect(opens[0].focus).toBeUndefined()
+  expect(await barOf(ui)).toBeUndefined()
+  expect(await ui.findAll({ type: 'Button' })).toEqual([])
+  expect(JSON.stringify(await ui.drawn())).toContain('"type":"engine"')
+  await ui.unmount()
+
+  expect(await draw($, clock, 160)).toEqual(NO_BAR)
+  expect(opens).toHaveLength(1)
+})
+
+test('two drawings before the open resolves open one pane', async ($, on) => {
+  const { clock, opens, surface } = world(on)
+  await start($)
+  await clock.settle()
+  let release = () => {}
+  surface.held = new Promise<void>(resolve => {
+    release = resolve
+  })
+
+  const first = await $.ui.mount(bandAt(160))
+  const second = await $.ui.mount(bandAt(160))
+  await clock.settle()
+  expect(opens).toHaveLength(1)
+  // The bar stands until the pane is placed.
+  expect(await barOf(second)).toBe(FRESH)
+
+  release()
+  await clock.settle()
+  expect(opens).toHaveLength(1)
+  expect(await barOf(first)).toBeUndefined()
+  expect(await barOf(second)).toBeUndefined()
+})
+
+test('the main screen, or under 110 columns, never opens a pane', async ($, on) => {
+  const { clock, opens } = world(on)
+  await start($)
+  await clock.settle()
+
+  expect(await draw($, clock, 200, false)).toEqual(BAR)
+  expect(await draw($, clock, 109)).toEqual(BAR)
+  // A drawing whose surface has measured nothing says nothing about the layout.
+  expect(await bar($)).toBe(FRESH)
+  await clock.settle()
+  expect(opens).toHaveLength(0)
+
+  await draw($, clock, 110)
+  expect(opens).toHaveLength(1)
+})
+
+test('a pane that waits for width leaves the bar, with a Sidebar button that opens it', async ($, on) => {
+  const { clock, store, opens, toasts, surface } = world(on)
+  await start($)
+  await clock.settle()
+  surface.isPlacing = false
+
+  expect(await draw($, clock, 125)).toEqual(WAITING_BAR)
+  expect(await draw($, clock, 125)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(1)
+
+  // The person's own open is placed at any width, listed pane or not.
+  surface.isPlacing = true
+  const ui = await $.ui.mount(bandAt(125))
+  await ui.press({ key: 'sidebar' })
+  await clock.settle()
+  expect(opens).toHaveLength(2)
+  expect(store.get('choice')).toBe('sidebar')
+  expect(toasts).toEqual([])
+  expect(await barOf(ui)).toBeUndefined()
+})
+
+test('a drawing while docked, reporting a narrow transcript, closes nothing', async ($, on) => {
+  const { clock, opens, closes } = await docked($, on)
+
+  expect(await draw($, clock, 90)).toEqual(NO_BAR)
+  expect(await draw($, clock, 125)).toEqual(NO_BAR)
+
+  expect(closes).toEqual([])
+  expect(opens).toHaveLength(1)
+})
+
+test('after a clear with the pane docked the bar stays away; a waiting pane that becomes placed takes the bar away', async ($, on) => {
+  const empty = emptiableState(on)
+  const { clock, opens, closes, panes } = await docked($, on)
+
+  await end($, 'clear')
+  await clock.settle()
+  empty()
+  expect(await draw($, clock, 125)).toEqual(NO_BAR)
+  expect(opens).toHaveLength(1)
+
+  const pane = panes[0]!
+  pane.isPlaced = false
+  expect(await draw($, clock, 125)).toEqual({ text: FRESH, buttons: ['Sidebar', 'Hide'] })
+  // The terminal widens and the engine places it by itself.
+  pane.isPlaced = true
+  expect(await draw($, clock, 160)).toEqual(NO_BAR)
+  expect(opens).toHaveLength(1)
+  expect(closes).toEqual([])
+})
+
+test('a sidebar behind another pane\'s tab counts as docked', async ($, on) => {
+  const { clock, opens, panes } = world(on)
+  panes.push({ id: 'total-recall', title: 'total-recall', isShown: false, isFocused: false, isPlaced: true })
+  await start($)
+  await clock.settle()
+
+  expect(await draw($, clock, 160)).toEqual(NO_BAR)
+  expect(opens).toHaveLength(0)
+})
+
+test('a pane seated inline draws nothing and is closed, the choice kept', async ($, on) => {
+  const { clock, store, opens, closes, panes } = await docked($, on)
+  // Narrowed: the band is drawn again, then the pane in its new seat.
+  const band = await $.ui.mount(bandAt(100))
+  await clock.settle()
+  expect(await barOf(band)).toBeUndefined()
+
+  const pane = await $.ui.mount(INLINE)
+  expect(await pane.findAll({ type: 'Text' })).toEqual([])
+  expect(await pane.findAll({ type: 'Button' })).toEqual([])
+  await clock.settle()
+
+  expect(closes).toEqual(['plugin'])
+  expect(panes).toEqual([])
+  expect(store.has('choice')).toBe(false)
+  expect(await barOf(band)).toBe(FRESH)
+  expect(opens).toHaveLength(1)
+  await pane.unmount()
+  await band.unmount()
+
+  // Widening opens it again.
+  expect(await draw($, clock, 160)).toEqual(NO_BAR)
+  expect(opens).toHaveLength(2)
+})
+
+test('the pane header\'s Bar and Hide follow the choice', async ($, on) => {
+  const { clock, store, opens, closes } = await docked($, on)
+  const pane = await $.ui.mount(PANE)
+
+  expect((await pane.findAll({ type: 'Button' })).map(one => one.text)).toEqual(['Bar', 'Hide'])
+  expect((await pane.find({ type: 'Text', text: /ready/ }))?.text).toBe('● ready · sqlite')
+
+  await pane.press({ key: 'bar' })
+  await clock.settle()
+  expect(store.get('choice')).toBe('line')
+  expect(closes).toEqual(['plugin'])
+  // The bar is back, and the wide drawing opens nothing.
+  expect(await draw($, clock, 160)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(1)
+
+  const band = await $.ui.mount(bandAt(160))
+  await band.press({ key: 'sidebar' })
+  await clock.settle()
+  expect(opens).toHaveLength(2)
+  await band.unmount()
+
+  await pane.press({ key: 'hide' })
+  await clock.settle()
+  expect(store.get('choice')).toBe('off')
+  expect(closes).toEqual(['plugin', 'plugin'])
+  expect(await draw($, clock, 160)).toEqual(NO_BAR)
+  expect(opens).toHaveLength(2)
+})
+
+test('a close that is not the person\'s saves no choice', { plugins: [CLOSER] }, async ($, on) => {
+  const { clock, store, opens, closes } = await docked($, on)
+  const band = await $.ui.mount(bandAt(160))
+  await clock.settle()
+  expect(await barOf(band)).toBeUndefined()
+
+  await otherClose($)
+  await clock.settle()
+
+  expect(closes).toEqual(['plugin'])
+  expect(store.has('choice')).toBe(false)
+  // The choice stands, so the band drawn again opens it again.
+  expect(opens).toHaveLength(2)
+})
+
+test('off and line close the pane; sidebar on the main screen says why it cannot dock', async ($, on) => {
+  const { clock, store, opens, closes, toasts, panes } = await docked($, on)
+
+  expect((await command($, 'off', WIDE)).text).toBe('The panel is off.')
+  await clock.settle()
+  expect(closes).toEqual(['plugin'])
+  expect(panes).toEqual([])
+  expect(await draw($, clock, 160)).toEqual(NO_BAR)
+
+  expect((await command($, 'sidebar', WIDE)).text).toBe('Showing the sidebar.')
+  await clock.settle()
+  expect(opens).toHaveLength(2)
+
+  expect((await command($, 'line', WIDE)).text).toBe('Showing the line bar.')
+  await clock.settle()
+  expect(closes).toEqual(['plugin', 'plugin'])
+  expect(store.get('choice')).toBe('line')
+  expect(await draw($, clock, 160)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(2)
+
+  for (const presentation of [{ isFullscreen: false, columns: 200 }, { isFullscreen: true, columns: 109 }]) {
+    await command($, 'line', presentation)
+    expect((await command($, 'sidebar', presentation)).text).toBe(NO_DOCK)
+    expect(store.get('choice')).toBe('sidebar')
+  }
+  await clock.settle()
+  expect(opens).toHaveLength(2)
+
+  // The bar's button says the same in a toast.
+  await command($, 'line', WIDE)
+  const band = await $.ui.mount(bandAt(90))
+  await band.press({ key: 'sidebar' })
+  await clock.settle()
+  expect(toasts).toEqual([NO_DOCK])
+  expect(store.get('choice')).toBe('sidebar')
+  expect(opens).toHaveLength(2)
+})
+
+test('a failing open leaves the bar, is tried once across several drawings, and again after a width change', async ($, on) => {
+  const { clock, logs, opens, surface } = world(on)
+  await start($)
+  await clock.settle()
+  surface.isFailing = true
+
+  for (let drawing = 0; drawing < 3; drawing++) expect(await draw($, clock, 160)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(1)
+  expect(logs).toEqual([{ text: 'total-recall panel: HooksError', to: 'debug' }])
+
+  expect(await draw($, clock, 150)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(2)
+
+  // The person asks: tried again at the same width.
+  expect((await command($, 'sidebar', { isFullscreen: true, columns: 150 })).text)
+    .toBe('The panel command failed.')
+  await clock.settle()
+  expect(opens).toHaveLength(3)
+  expect(await draw($, clock, 150)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(3)
+
+  surface.isFailing = false
+  expect((await command($, 'sidebar', { isFullscreen: true, columns: 150 })).text).toBe('Showing the sidebar.')
+  await clock.settle()
+  expect(opens).toHaveLength(4)
+  expect(await draw($, clock, 150)).toEqual(NO_BAR)
+})
+
+test('a Hide or a command that lands while an open is pending closes the pane it opens', async ($, on) => {
+  const { clock, opens, closes, panes, surface } = world(on)
+  await start($)
+  await clock.settle()
+  let release = () => {}
+  surface.held = new Promise<void>(resolve => {
+    release = resolve
+  })
+
+  const ui = await $.ui.mount(bandAt(160))
+  await clock.settle()
+  expect(opens).toHaveLength(1)
+  await ui.press({ key: 'hide' })
+  expect(closes).toEqual([])
+
+  release()
+  await clock.settle()
+  expect(closes).toEqual(['plugin'])
+  expect(panes).toEqual([])
+  expect(await barOf(ui)).toBeUndefined()
+})
+
+test('no drawing writes state', async ($, on) => {
+  const writes = recordWrites(on)
+  const { clock, opens, closes } = world(on)
+  await start($)
+  await clock.settle()
+  writes.length = 0
+
+  await draw($, clock, 160)
+  const pane = await $.ui.mount(PANE)
+  await clock.settle()
+  await pane.unmount()
+  await draw($, clock, 90)
+  const inline = await $.ui.mount(INLINE)
+  await clock.settle()
+  await inline.unmount()
+  await draw($, clock, 100)
+
+  expect([opens.length, closes.length]).toEqual([1, 1])
+  expect(writes).toEqual([])
 })

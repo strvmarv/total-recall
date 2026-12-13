@@ -1,4 +1,5 @@
-// hooks/panel/register.tsx — the panel mod: one line above the prompt and /total-recall-panel.
+// hooks/panel/register.tsx — the panel mod: a docked sidebar where the terminal has room, one line
+// above the prompt where it has not, and /total-recall-panel.
 //
 // Not loaded for users yet: hooks/hooks.json does not name it, and scripts/panel-mod-copy.js makes
 // a copy that does. Only this file touches the mod API; the rules are in logic.js.
@@ -9,21 +10,24 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, countAfter, counterOf, isBarShown, isDue, parseChoice, parseStatus } from './logic.js'
+import { barText, canDock, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, paneWanted, parseChoice, parseStatus, sidebarModel } from './logic.js'
 import type { PanelChoice, PanelEngine } from '../../types'
 
-const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, stored: 0 })
+const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
 // The choice lives in `$.store`; this copy redraws the bar when it changes.
 const choice = atom({ plugin: 'total-recall', key: 'choice' } as const, null)
 
 const USAGE = 'Usage: /total-recall-panel sidebar | line | off | status'
-// There is no sidebar yet, so `sidebar` shows the line bar.
 const SHOWN = {
-  sidebar: 'There is no sidebar yet: showing the line bar.',
+  sidebar: 'Showing the sidebar.',
   line: 'Showing the line bar.',
-  off: 'The line bar is off.',
+  off: 'The panel is off.',
 }
+const NO_DOCK = 'The sidebar needs the fullscreen layout and at least 110 columns.'
+// The sidebar's pane, and the columns it asks for.
+const PANE = 'total-recall'
+const PANE_COLUMNS = 34
 
 // All are lost on a reload, which raises `session.start` again.
 let isInteractive = false
@@ -33,6 +37,11 @@ let isOwed = false
 // The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
+// A drawing may write no state, so what one learns is kept here; a reload draws again. `seen` is
+// the layout and width of the terminal, `failedAt` the width an open failed at.
+let seen: { isFullscreen: boolean; columns: number } | null = null
+let failedAt: number | null = null
+let isOpening = false
 
 function logError($: EngineInterface, error: unknown) {
   $.ui.log(`total-recall panel: ${(error as Error)?.name ?? 'Error'}`, { to: 'debug' })
@@ -137,12 +146,98 @@ async function choose($: EngineInterface, word: PanelChoice) {
   await update($, choice, () => word)
 }
 
+async function ourPane($: EngineInterface) {
+  return (await $.ui.panes()).find(pane => pane.id === PANE)
+}
+
+// The engine's own record, so it holds after /clear and a reload. A sidebar behind another pane's
+// tab is placed, so it counts.
+async function isDocked($: EngineInterface) {
+  return (await ourPane($))?.isPlaced === true
+}
+
+async function closePane($: EngineInterface) {
+  if (!(await ourPane($))) return
+  await $.ui.close({ id: PANE })
+  $.ui.invalidate('ui.render')
+}
+
+// `line` and `off` take the sidebar away.
+async function leaveSidebar($: EngineInterface, word: 'line' | 'off') {
+  await choose($, word)
+  await closePane($)
+}
+
+// Opens the pane, on the person's behalf where the caller is their command or press. A failure is
+// not tried again at this width.
+async function openPane($: EngineInterface) {
+  const columns = seen?.columns ?? null
+  try {
+    await $.ui.open({ id: PANE, title: PANE, columns: PANE_COLUMNS })
+  } catch (error) {
+    failedAt = columns
+    $.ui.invalidate('ui.render')
+    throw error
+  }
+
+  // A Hide or a command may have landed while the open was pending.
+  if ((await chosen($)) !== 'sidebar') await closePane($)
+  $.ui.invalidate('ui.render')
+}
+
+// Opens the pane unasked where the last drawing left room for it. Callers do not await it, so it
+// never rejects.
+async function autoOpen($: EngineInterface) {
+  // Taken before the first await: two drawings open one pane.
+  if (!isInteractive || isOpening) return
+  isOpening = true
+
+  try {
+    if (!paneWanted(await chosen($), seen) || failedAt === seen?.columns) return
+    // A listed pane that is not placed waits for width, and the engine places it by itself.
+    if (await ourPane($)) return
+    await openPane($)
+  } catch (error) {
+    logError($, error)
+  } finally {
+    isOpening = false
+  }
+}
+
+// The person asked for the sidebar: their open is placed at any width, and places a waiting pane.
+// False where it cannot dock.
+async function askedOpen($: EngineInterface) {
+  // So that the drawing which saving the choice brings does not open one of its own.
+  isOpening = true
+
+  try {
+    await choose($, 'sidebar')
+    failedAt = null
+    if (!canDock(seen)) return false
+    await openPane($)
+
+    return true
+  } finally {
+    isOpening = false
+  }
+}
+
+async function pressSidebar($: EngineInterface) {
+  try {
+    if (!(await askedOpen($))) $.ui.toast(NO_DOCK)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 async function answerCommand($: EngineInterface, args: string) {
   const word = parseChoice(args) as PanelChoice | 'status' | null
   if (word === null) return USAGE
 
+  if (word === 'sidebar') return (await askedOpen($)) ? SHOWN.sidebar : NO_DOCK
+
   if (word !== 'status') {
-    await choose($, word)
+    await leaveSidebar($, word)
 
     return SHOWN[word]
   }
@@ -166,7 +261,7 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'total-recall-panel',
-        description: 'Show or hide the total-recall bar, or print its status',
+        description: 'Show the total-recall sidebar or line bar, hide both, or print the status',
         argumentHint: 'sidebar | line | off | status',
       })
     } catch (error) {
@@ -197,7 +292,7 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
       try {
-        await update($, counts, () => ({ searches: 0, stored: 0 }))
+        await update($, counts, () => ({ searches: 0, used: 0, stored: 0 }))
       } catch (error) {
         logError($, error)
       }
@@ -229,6 +324,11 @@ export const register: Register = on => {
     // With nobody at the prompt nothing is read, stored or said, typed command or not.
     if (!isInteractive) return { isTextDisplayOnly: true }
 
+    // The terminal's own width, pane or no pane.
+    if (e.presentation) {
+      seen = { isFullscreen: e.presentation.isFullscreen, columns: e.presentation.columns }
+    }
+
     let text
 
     try {
@@ -246,7 +346,15 @@ export const register: Register = on => {
     if (!isInteractive || e.props.hasSurvey) return beneath
 
     try {
-      if (!isBarShown(await chosen($))) return beneath
+      const view = await chosen($)
+      const isShowing = await isDocked($)
+      // With the pane beside it a drawing may report the transcript's width, so none is taken then.
+      if (!isShowing && e.viewport) {
+        seen = { isFullscreen: e.viewport.isFullscreen === true, columns: e.viewport.columns }
+      }
+      // The open runs outside the drawing, which may write nothing and does not wait for it.
+      if (!isShowing && paneWanted(view, seen)) $.clock.after(0, () => void autoOpen($))
+      if (!isBarShown(view, isShowing)) return beneath
 
       const known = await lastAnswer($, await $.session.root())
       const line = barText({
@@ -263,11 +371,14 @@ export const register: Register = on => {
             <Box flexShrink={1}>
               <Text wrap="truncate-end">{line}</Text>
             </Box>
-            <Box flexShrink={0}>
+            <Box flexDirection="row" columnGap={2} flexShrink={0}>
+              {hasSidebarButton(view, seen) && (
+                <Button key="sidebar" label="Sidebar" onPress={() => pressSidebar($)} />
+              )}
               <Button
                 key="hide"
                 label="Hide"
-                onPress={() => choose($, 'off').catch(error => logError($, error))}
+                onPress={() => leaveSidebar($, 'off').catch(error => logError($, error))}
               />
             </Box>
           </Box>
@@ -278,5 +389,67 @@ export const register: Register = on => {
 
       return beneath
     }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (!isInteractive) return next(e)
+
+    try {
+      const { Box, Button, Text } = $.ui.resolve(e)
+      // Above the prompt the bar belongs, not the sidebar: the pane is closed, the choice kept.
+      if (e.props.placement === 'inline') {
+        $.clock.after(0, () => void closePane($).catch(error => logError($, error)))
+
+        return <Box />
+      }
+
+      const known = await lastAnswer($, await $.session.root())
+      const { statusLine } = sidebarModel({
+        engine: known?.state ?? 'pending',
+        status: known?.status ?? null,
+        at: known?.at,
+        now: await $.clock.now(),
+        counts: await read($, counts),
+      })
+
+      return (
+        <Box flexDirection="column">
+          <Box flexDirection="row" columnGap={2}>
+            <Button
+              key="bar"
+              label="Bar"
+              onPress={() => leaveSidebar($, 'line').catch(error => logError($, error))}
+            />
+            <Button
+              key="hide"
+              label="Hide"
+              onPress={() => leaveSidebar($, 'off').catch(error => logError($, error))}
+            />
+          </Box>
+          <Text wrap="truncate-end">{statusLine.text}</Text>
+        </Box>
+      )
+    } catch (error) {
+      logError($, error)
+
+      return next(e)
+    }
+  })
+
+  // The close mark means "the line bar instead". The mod's own close changes no choice.
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    const closed = await next(e)
+    if (!isInteractive) return closed
+
+    try {
+      const word = choiceOnClose(e.origin.kind) as 'line' | null
+      if (word !== null) await choose($, word)
+    } catch (error) {
+      logError($, error)
+    }
+
+    $.ui.invalidate('ui.render')
+
+    return closed
   })
 }

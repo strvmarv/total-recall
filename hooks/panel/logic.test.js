@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseStatus, storageOf, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
+  parseStatus, storageOf, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText,
 } from './logic.js';
 
@@ -169,6 +169,11 @@ test('tasksAfter changes nothing for a call that failed or has an unexpected sha
     ['TaskUpdate', { taskId: '1', status: 'completed' }, { deny: 'no' }],
     ['TaskUpdate', { taskId: '1', status: 'completed' }, { ...updated, isError: true }],
     ['TaskUpdate', undefined, updated],
+    // Only a result that says `success: true` is an update.
+    ['TaskUpdate', { taskId: '1', status: 'completed' }, {}],
+    ['TaskUpdate', { taskId: '1', status: 'completed' }, { result: {} }],
+    ['TaskUpdate', { taskId: '1', status: 'completed' }, { result: 'updated' }],
+    ['TaskUpdate', { taskId: '1', status: 'completed' }, { result: { success: 'true' } }],
     ['TaskCreate', { subject: 'x' }, { deny: '' }],
     ['TaskCreate', { subject: 'x' }, { ...made('2'), isError: true }],
     ['TaskCreate', { subject: 'x' }, {}],
@@ -221,6 +226,11 @@ test('parseChoice reads one word, trimmed and in any case', () => {
 const wide = { isFullscreen: true, columns: 110 };
 const narrow = { isFullscreen: true, columns: 109 };
 const mainScreen = { isFullscreen: false, columns: 200 };
+
+test('choiceOnClose saves line for the close mark, and nothing for any other close', () => {
+  assert.equal(choiceOnClose('person'), 'line');
+  for (const kind of ['plugin', 'unload', undefined]) assert.equal(choiceOnClose(kind), null);
+});
 
 test('canDock needs the fullscreen layout and 110 columns', () => {
   assert.equal(canDock(wide), true);
