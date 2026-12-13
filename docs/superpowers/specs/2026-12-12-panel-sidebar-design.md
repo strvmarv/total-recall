@@ -160,7 +160,8 @@ nothing. A value or result the mod cannot parse is left out.
   closing, the first-time card, and that nothing runs with nobody at the prompt.
 - A live check in a real terminal, from the temporary copy with a locally published engine. First it
   records what width a drawing reports with the pane docked and what happens to a docked pane when the
-  terminal narrows. Then: fullscreen at
+  terminal narrows, and whether a subagent's task ids are the main loop's. If they are not, every subagent
+  call is ignored and that deviation is dropped. Then: fullscreen at
   144 columns or more, between 110 and 143, under 110, the normal layout, the close control, the card,
   each button, tasks, `/clear` and `/resume`. What cannot be driven is listed in the PR.
 
