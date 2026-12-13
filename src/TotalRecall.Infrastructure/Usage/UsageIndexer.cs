@@ -2,7 +2,8 @@
 //
 // Orchestrator: iterates registered IUsageImporter adapters, streams
 // their events into UsageEventLog, and advances per-host watermarks
-// on success. Invoked once per session_start.
+// on success. Runs at session_start, and again from UsageRefreshPass while
+// a session is open.
 //
 // A host read as whole messages (IMessageUsageImporter) is written with
 // UsageEventLog.ApplyMessages. Its first pass reads every transcript,
@@ -11,7 +12,7 @@
 //
 // Failure isolation: per-host exceptions are caught, logged via the
 // existing ExceptionLogger pattern, and DO NOT advance the watermark
-// for that host — the next session_start retries cleanly. Other hosts
+// for that host — the next run retries cleanly. Other hosts
 // continue scanning. This matches SessionLifecycle's existing "don't
 // block session init on a single importer failure" policy.
 // A run with a failed scan rolls nothing up: the retry reads the same

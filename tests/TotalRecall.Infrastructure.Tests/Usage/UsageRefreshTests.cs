@@ -52,8 +52,14 @@ public sealed class UsageRefreshTests : IDisposable
     {
         private readonly Channel<TaskCompletionSource> _ticks = Channel.CreateUnbounded<TaskCompletionSource>();
         private readonly List<TimeSpan> _requested = new();
+        private readonly TaskCompletionSource _shutdownRequested =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public bool ShutdownWaitElapsesAtOnce { get; init; }
+        /// <summary>Completes when the shutdown wait is asked for.</summary>
+        public Task ShutdownRequested => _shutdownRequested.Task.WaitAsync(Hang);
+
+        /// <summary>The shutdown wait; it elapses only when the test completes it.</summary>
+        public TaskCompletionSource ShutdownElapses { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public IReadOnlyList<TimeSpan> Requested
         {
@@ -64,7 +70,10 @@ public sealed class UsageRefreshTests : IDisposable
         {
             lock (_requested) _requested.Add(span);
             if (span == ShutdownWait)
-                return ShutdownWaitElapsesAtOnce ? Task.CompletedTask : new TaskCompletionSource().Task;
+            {
+                _shutdownRequested.TrySetResult();
+                return ShutdownElapses.Task;
+            }
 
             var tick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             ct.Register(() => tick.TrySetCanceled(ct));
@@ -221,7 +230,7 @@ public sealed class UsageRefreshTests : IDisposable
     [Fact]
     public async Task Dispose_WithAPassRunning_ReturnsAfterTheBoundedWait()
     {
-        var delay = new FakeDelay { ShutdownWaitElapsesAtOnce = true };
+        var delay = new FakeDelay();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var scheduler = new UsageRefreshScheduler(
             () => "claude-code",
@@ -232,7 +241,12 @@ public sealed class UsageRefreshTests : IDisposable
         (await delay.NextTickAsync()).SetResult();
         await entered.Task.WaitAsync(Hang);
 
-        await DisposeBounded(scheduler);
+        var dispose = Task.Run(scheduler.Dispose);
+        await delay.ShutdownRequested;
+        Assert.False(dispose.IsCompleted);
+
+        delay.ShutdownElapses.SetResult();
+        await dispose.WaitAsync(Hang);
 
         Assert.False(scheduler.Completion.IsCompleted);
         Assert.Equal(new[] { UsageRefreshScheduler.Interval, ShutdownWait }, delay.Requested);
