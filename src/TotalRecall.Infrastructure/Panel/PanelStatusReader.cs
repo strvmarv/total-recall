@@ -2,8 +2,9 @@
 //
 // The values the Claude Code panel draws, read without changing anything: no
 // migration, no pragma, no extension, no file created, no connection to a
-// server, no embedding model loaded. A value that cannot be read is null, never
-// zero, and one that cannot be read does not drop another.
+// server, no embedding model loaded. In git mode the sync join check may run git
+// commands that only read the local clone. A value that cannot be read is null,
+// never zero, and one that cannot be read does not drop another.
 
 using System;
 using System.Collections.Generic;
@@ -45,11 +46,12 @@ public sealed record PanelTokens(PanelTokenWindow Today, PanelTokenWindow Week, 
 /// The panel's values; each is null when it could not be read, and the cause goes to stderr.
 /// <see cref="Reembed"/> says whether the stored memory embeddings are of another embedder than the configured one;
 /// <see cref="Update"/> is the newer release that is waiting, null also when there is none;
-/// <see cref="Tokens"/> is null also when usage was never counted.
+/// <see cref="Tokens"/> is null also when usage was never counted;
+/// <see cref="Sync"/> is null also outside git mode and when no repository is recorded for this machine.
 /// </summary>
 public sealed record PanelStatus(
     string? Storage, PanelPins? Pins, PanelMemory? Memory, PanelKnowledge? Knowledge, bool? Reembed, string? Update,
-    PanelTokens? Tokens = null);
+    PanelTokens? Tokens = null, PanelSync? Sync = null);
 
 public static class PanelStatusReader
 {
@@ -59,18 +61,20 @@ public static class PanelStatusReader
 
     /// <summary>
     /// Reads the configured storage mode, the pins of <paramref name="projectDir"/>'s project, the memory and
-    /// knowledge counts, whether the stored embeddings are stale, the waiting release and the token usage. Without the
-    /// config all are null, because neither the backend nor the pin scoping is then known. Never throws.
+    /// knowledge counts, whether the stored embeddings are stale, the waiting release, the token usage and, in git
+    /// mode, the sync state. Without the config all are null, because neither the backend nor the pin scoping is then
+    /// known. Never throws.
     /// </summary>
     /// <param name="readUpdate">The waiting release (<see cref="PanelUpdate.Read"/>); none is offered without it.</param>
     /// <param name="describeEmbedder">The configured embedder's identity; the default builds it without loading a model.</param>
     /// <param name="now">The end of the token windows; the default is the current time.</param>
     /// <param name="zone">The zone whose midnight starts today's window; the default is the local one.</param>
+    /// <param name="sync">What the sync join check runs on; the default is this machine.</param>
     public static PanelStatus Read(
         Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, string projectDir,
         Func<string?>? readUpdate = null,
         Func<Core.Config.EmbeddingConfig, EmbedderDescriptor>? describeEmbedder = null,
-        Func<DateTimeOffset>? now = null, TimeZoneInfo? zone = null)
+        Func<DateTimeOffset>? now = null, TimeZoneInfo? zone = null, PanelSyncEnvironment? sync = null)
     {
         ArgumentNullException.ThrowIfNull(loadConfig);
         ArgumentNullException.ThrowIfNull(dbPath);
@@ -79,6 +83,7 @@ public static class PanelStatusReader
         string mode;
         bool projectScoping;
         Core.Config.EmbeddingConfig embedding;
+        Core.Config.GitSyncConfig gitSync;
         try
         {
             var cfg = loadConfig();
@@ -89,6 +94,9 @@ public static class PanelStatusReader
             projectScoping = !FSharpOption<Core.Config.PinnedTierConfig>.get_IsSome(pinned)
                 || pinned.Value.ProjectScoping;
             embedding = cfg.Embedding;
+            gitSync = FSharpOption<Core.Config.GitSyncConfig>.get_IsSome(cfg.GitSync)
+                ? cfg.GitSync.Value
+                : Core.Config.GitSyncSettings.defaults;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -106,7 +114,7 @@ public static class PanelStatusReader
             ? unread
             : ReadDatabase(
                 unread, dbPath, projectDir, projectScoping, () => describe(embedding),
-                now ?? (static () => DateTimeOffset.UtcNow), zone);
+                now ?? (static () => DateTimeOffset.UtcNow), zone, gitSync, sync);
     }
 
     /// <summary>One line of JSON with every key always present; an unread value is <c>null</c>.</summary>
@@ -187,7 +195,35 @@ public static class PanelStatusReader
             sb.Append('}');
         }
 
+        sb.Append(",\"sync\":");
+        AppendSync(sb, status.Sync);
+
         return sb.Append('}').ToString();
+    }
+
+    private static void AppendSync(StringBuilder sb, PanelSync? sync)
+    {
+        if (sync is null)
+        {
+            JsonWriter.AppendNull(sb);
+        }
+        else if (!sync.Joined)
+        {
+            sb.Append("{\"joined\":false}");
+        }
+        else
+        {
+            sb.Append("{\"joined\":true,\"lastSuccess\":");
+            AppendNumberOrNull(sb, sync.LastSuccess);
+            sb.Append(",\"lastError\":").Append(sync.LastError ? "true" : "false");
+            sb.Append(",\"intervalSeconds\":");
+            JsonWriter.AppendNumber(sb, sync.IntervalSeconds);
+            sb.Append(",\"review\":");
+            JsonWriter.AppendNumber(sb, sync.Review);
+            sb.Append(",\"blocked\":");
+            JsonWriter.AppendNumber(sb, sync.Blocked);
+            sb.Append('}');
+        }
     }
 
     private static void AppendWindow(StringBuilder sb, PanelTokenWindow window)
@@ -207,11 +243,13 @@ public static class PanelStatusReader
 
     private static PanelStatus ReadDatabase(
         PanelStatus unread, Func<string> dbPath, string projectDir, bool projectScoping,
-        Func<EmbedderDescriptor> configured, Func<DateTimeOffset> now, TimeZoneInfo? zone)
+        Func<EmbedderDescriptor> configured, Func<DateTimeOffset> now, TimeZoneInfo? zone,
+        Core.Config.GitSyncConfig gitSync, PanelSyncEnvironment? sync)
     {
         try
         {
-            var open = ReadOnlyDatabase.Open(dbPath());
+            var path = dbPath();
+            var open = ReadOnlyDatabase.Open(path);
             if (open.Connection is null)
             {
                 // no reason means there is no database file yet, which is not a fault
@@ -232,6 +270,12 @@ public static class PanelStatusReader
                     : ReadValue("knowledge counts", () => ReadKnowledge(store)),
                 Reembed = ReadValue("embeddings state", () => ReadReembed(connection, configured)),
                 Tokens = ReadValue("token usage", () => ReadTokens(connection, now(), zone ?? TimeZoneInfo.Local)),
+                Sync = unread.Storage == "git"
+                    ? ReadValue(
+                        "sync state",
+                        () => PanelSyncReader.Read(
+                            connection, gitSync, path, sync ?? PanelSyncEnvironment.ForCurrentMachine()))
+                    : null,
             };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

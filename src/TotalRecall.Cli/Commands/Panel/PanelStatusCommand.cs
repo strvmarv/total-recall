@@ -25,6 +25,7 @@ public sealed class PanelStatusCommand : ICliCommand
     private readonly TextWriter? _err;
     private readonly Func<DateTimeOffset>? _now;
     private readonly TimeZoneInfo? _zone;
+    private readonly PanelSyncEnvironment? _sync;
 
     public PanelStatusCommand()
     {
@@ -40,7 +41,8 @@ public sealed class PanelStatusCommand : ICliCommand
 
     public PanelStatusCommand(
         Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, TextWriter output, TextWriter error,
-        Func<string?>? readUpdate = null, Func<DateTimeOffset>? now = null, TimeZoneInfo? zone = null)
+        Func<string?>? readUpdate = null, Func<DateTimeOffset>? now = null, TimeZoneInfo? zone = null,
+        PanelSyncEnvironment? sync = null)
     {
         _loadConfig = loadConfig ?? throw new ArgumentNullException(nameof(loadConfig));
         _dbPath = dbPath ?? throw new ArgumentNullException(nameof(dbPath));
@@ -49,6 +51,7 @@ public sealed class PanelStatusCommand : ICliCommand
         _readUpdate = readUpdate ?? (static () => null);
         _now = now;
         _zone = zone;
+        _sync = sync;
     }
 
     public string Name => "status";
@@ -82,7 +85,7 @@ public sealed class PanelStatusCommand : ICliCommand
         }
 
         var status = PanelStatusReader.Read(
-            _loadConfig, _dbPath, projectDir, _readUpdate, now: _now, zone: _zone);
+            _loadConfig, _dbPath, projectDir, _readUpdate, now: _now, zone: _zone, sync: _sync);
         var output = _out ?? Console.Out;
         if (json)
         {
@@ -115,8 +118,24 @@ public sealed class PanelStatusCommand : ICliCommand
             output.WriteLine("tokens: unavailable");
         }
 
+        // no line without a value: someone who never set sync up sees nothing about it
+        if (status.Sync is { } sync)
+            output.WriteLine(SyncLine(sync));
+
         output.WriteLine(status.Update is { } update ? $"update: {update} is available" : "update: none");
         return 0;
+    }
+
+    private string SyncLine(PanelSync sync)
+    {
+        if (!sync.Joined)
+            return "sync: stopped (this machine is not joined)";
+        var lastRun = sync.LastError ? "failed" : "ok";
+        var background = sync.IntervalSeconds == 0
+            ? "background off"
+            : $"every {sync.IntervalSeconds.ToString(CultureInfo.InvariantCulture)}s";
+        return $"sync: last success {LocalTime(sync.LastSuccess)}, last run {lastRun}, "
+            + $"{sync.Review} to review, {sync.Blocked} held back, {background}";
     }
 
     private static string Spent(string window, PanelTokenWindow tokens) =>

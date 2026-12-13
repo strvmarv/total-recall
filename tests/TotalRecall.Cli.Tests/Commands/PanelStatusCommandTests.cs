@@ -10,6 +10,7 @@ using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
+using TotalRecall.Infrastructure.Panel;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Infrastructure.Usage;
@@ -316,6 +317,99 @@ public sealed class PanelStatusCommandTests : IDisposable
         }
     }
 
+    private const string SyncRemote = "https://example.invalid/o/r.git";
+
+    /// <summary>
+    /// The command in git mode over a database that records a repository. There is no clone and no git on the path
+    /// given, so no git process is ever started.
+    /// </summary>
+    private PanelStatusCommand SyncCommand(string configuredRemote, int intervalSeconds)
+    {
+        var host = new HostIdentity(() => new MachineIdResult(MachineIdKind.Found, "machine-one"), _db, false);
+        using (var conn = SqliteConnection.Open(_db, pooling: false))
+        {
+            foreach (var (key, value) in new[]
+            {
+                ("git_sync_remote", SyncRemote), ("git_sync_repo_id", "repo"), ("git_sync_host", host.Fingerprint!),
+            })
+                Execute(conn, "INSERT OR REPLACE INTO _meta (key, value) VALUES ($a, $b)", key, value);
+        }
+
+        var config = Path.Combine(_root, "sync-config.toml");
+        File.WriteAllText(
+            config,
+            "[storage]\nmode = \"git\"\n[git_sync]\n"
+            + $"remote = \"{configuredRemote}\"\ninterval_seconds = {intervalSeconds}\n");
+        var noGit = Path.Combine(_root, "no-git");
+        Directory.CreateDirectory(noGit);
+        var environment = new PanelSyncEnvironment(noGit, new GitProcess(), _ => host, CaseInsensitive: false);
+
+        return new PanelStatusCommand(
+            () => new ConfigLoader().LoadEffectiveConfig(config), () => _db, _out, _err, zone: Zone, sync: environment);
+    }
+
+    private static void Execute(Microsoft.Data.Sqlite.SqliteConnection conn, string sql, object a, object b)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.Parameters.AddWithValue("$a", a);
+        cmd.Parameters.AddWithValue("$b", b);
+        cmd.ExecuteNonQuery();
+    }
+
+    private string[] SyncLines() => Lines().Where(l => l.StartsWith("sync:", StringComparison.Ordinal)).ToArray();
+
+    [Theory]
+    [InlineData(false, 300, "sync: last success never, last run ok, 0 to review, 0 held back, every 300s")]
+    [InlineData(true, 0, "sync: last success 2026-06-15 14:00, last run failed, 1 to review, 1 held back, background off")]
+    public async Task Plain_PrintsTheSyncLine(bool seeded, int intervalSeconds, string expected)
+    {
+        var command = SyncCommand(SyncRemote, intervalSeconds);
+        if (seeded)
+        {
+            using var conn = SqliteConnection.Open(_db, pooling: false);
+            Execute(conn, "INSERT INTO _meta (key, value) VALUES ($a, $b)", "git_sync_last_ok", SyncCycle.okValue(Now));
+            Execute(conn, "INSERT INTO _meta (key, value) VALUES ($a, $b)", "git_sync_last_error", "an error");
+            Execute(conn, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ($a, $b, 'open', 1)", "a", "new-pin");
+            Execute(conn, "INSERT INTO git_sync_entry (entry_id, state, blocked_reason) VALUES ($a, 'active', $b)", "b", "token");
+        }
+
+        var code = await command.RunAsync(["--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        Assert.Equal([expected], SyncLines());
+        Assert.Equal(expected, Lines()[^2]); // after the token lines, before the update line
+    }
+
+    [Fact]
+    public async Task Plain_PrintsThatSyncStopped()
+    {
+        var code = await SyncCommand("https://example.invalid/o/other.git", 300).RunAsync(["--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        Assert.Equal(["sync: stopped (this machine is not joined)"], SyncLines());
+    }
+
+    [Fact]
+    public async Task Plain_HasNoSyncLineWithoutAValue()
+    {
+        var code = await Command().RunAsync(["--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        Assert.Empty(SyncLines());
+        Assert.Equal(7, Lines().Length);
+    }
+
+    [Fact]
+    public async Task Json_CarriesTheSyncValue()
+    {
+        var code = await SyncCommand(SyncRemote, 300).RunAsync(["--json", "--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        using var doc = JsonDocument.Parse(_out.ToString());
+        Assert.True(doc.RootElement.GetProperty("sync").GetProperty("joined").GetBoolean());
+    }
+
     /// <summary>Runs <paramref name="command"/> and returns what it wrote to the process's stderr.</summary>
     private static async Task<string> Stderr(PanelStatusCommand command)
     {
@@ -341,7 +435,7 @@ public sealed class PanelStatusCommandTests : IDisposable
             () => throw new InvalidDataException("bad toml"), () => _db, _out, _err));
 
         Assert.Contains("InvalidDataException: bad toml", stderr);
-        Assert.Equal(["{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null}"], Lines());
+        Assert.Equal(["{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null,\"sync\":null}"], Lines());
     }
 
     [Fact]
@@ -350,7 +444,7 @@ public sealed class PanelStatusCommandTests : IDisposable
         var stderr = await Stderr(Command(() => throw new SqliteDbPathException("bad database path")));
 
         Assert.Contains("SqliteDbPathException: bad database path", stderr);
-        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null}"], Lines());
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null,\"sync\":null}"], Lines());
     }
 
     [Fact]
@@ -361,7 +455,7 @@ public sealed class PanelStatusCommandTests : IDisposable
         var stderr = await Stderr(Command());
 
         Assert.Contains(ReadOnlyDatabase.PendingWalText, stderr);
-        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null}"], Lines());
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null,\"sync\":null}"], Lines());
     }
 
     /// <summary>Runs the command as the registry builds it and returns the last line of its plain output.</summary>

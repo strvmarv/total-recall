@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
+using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Panel;
 using TotalRecall.Infrastructure.Storage;
@@ -498,16 +499,16 @@ public sealed class PanelStatusReaderTests : IDisposable
     {
         Assert.Equal(
             "{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,"
-            + "\"tokens\":null}",
+            + "\"tokens\":null,\"sync\":null}",
             PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, null, null)));
         Assert.Equal(
             "{\"storage\":\"sqlite\",\"pins\":{\"count\":3,\"tokens\":157},"
             + "\"memory\":{\"hot\":1,\"warm\":2,\"cold\":3},\"knowledge\":{\"collections\":4,\"chunks\":5},"
-            + "\"reembed\":true,\"update\":\"4.10.0\",\"tokens\":null}",
+            + "\"reembed\":true,\"update\":\"4.10.0\",\"tokens\":null,\"sync\":null}",
             PanelStatusReader.ToJson(new PanelStatus(
                 "sqlite", new PanelPins(3, 157), new PanelMemory(1, 2, 3), new PanelKnowledge(4, 5), true, "4.10.0")));
         Assert.EndsWith(
-            "\"reembed\":false,\"update\":null,\"tokens\":null}",
+            "\"reembed\":false,\"update\":null,\"tokens\":null,\"sync\":null}",
             PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, false, null)));
     }
 
@@ -763,10 +764,10 @@ public sealed class PanelStatusReaderTests : IDisposable
 
         Assert.EndsWith(
             "\"update\":null,\"tokens\":{\"today\":{\"in\":null,\"out\":2},\"week\":{\"in\":3,\"out\":null},"
-            + "\"month\":{\"in\":5,\"out\":6},\"countedAt\":1797100000000}}",
+            + "\"month\":{\"in\":5,\"out\":6},\"countedAt\":1797100000000},\"sync\":null}",
             PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, null, null, tokens)));
         Assert.EndsWith(
-            ",\"countedAt\":null}}",
+            ",\"countedAt\":null},\"sync\":null}",
             PanelStatusReader.ToJson(
                 new PanelStatus(null, null, null, null, null, null, tokens with { CountedAt = null })));
     }
@@ -774,8 +775,45 @@ public sealed class PanelStatusReaderTests : IDisposable
     [Fact]
     public void ToJson_WritesNullTokens() =>
         Assert.EndsWith(
-            "\"update\":\"4.10.0\",\"tokens\":null}",
+            "\"update\":\"4.10.0\",\"tokens\":null,\"sync\":null}",
             PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, null, "4.10.0", null)));
+
+    [Fact]
+    public void ToJson_WritesTheThreeSyncShapes()
+    {
+        var status = new PanelStatus(null, null, null, null, null, null);
+
+        Assert.EndsWith("\"tokens\":null,\"sync\":null}", PanelStatusReader.ToJson(status));
+        Assert.EndsWith(
+            "\"tokens\":null,\"sync\":{\"joined\":false}}",
+            PanelStatusReader.ToJson(status with { Sync = new PanelSync(false, null, false, 0, 0, 0) }));
+        Assert.EndsWith(
+            "\"tokens\":null,\"sync\":{\"joined\":true,\"lastSuccess\":1797100000000,\"lastError\":true,"
+            + "\"intervalSeconds\":300,\"review\":3,\"blocked\":1}}",
+            PanelStatusReader.ToJson(status with { Sync = new PanelSync(true, 1797100000000, true, 300, 3, 1) }));
+        Assert.EndsWith(
+            "\"sync\":{\"joined\":true,\"lastSuccess\":null,\"lastError\":false,\"intervalSeconds\":0,"
+            + "\"review\":0,\"blocked\":0}}",
+            PanelStatusReader.ToJson(status with { Sync = new PanelSync(true, null, false, 0, 0, 0) }));
+    }
+
+    [Fact]
+    public void AFailedSyncRead_DropsOnlyItsOwnValue()
+    {
+        SeedOneOfEach();
+        Stamp(("git_sync_remote", "https://host/o/r"), ("git_sync_repo_id", "abc"));
+        var environment = new PanelSyncEnvironment(
+            null, new GitProcess(), _ => throw new InvalidOperationException("no host"), CaseInsensitive: false);
+
+        var status = PanelStatusReader.Read(
+            Config("[storage]\nmode = \"git\"\n[git_sync]\nremote = \"https://host/o/r\"\n"), () => _db, _plainDir,
+            sync: environment);
+
+        Assert.Null(status.Sync);
+        Assert.Equal(1, status.Pins!.Count);
+        Assert.Equal(new PanelMemory(0, 1, 0), status.Memory);
+        Assert.Equal(new PanelKnowledge(1, 1), status.Knowledge);
+    }
 }
 
 /// <summary>The default readers over a real data directory, with the home variables redirected.</summary>
