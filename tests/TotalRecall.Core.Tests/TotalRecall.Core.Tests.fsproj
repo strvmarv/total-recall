@@ -37,6 +37,7 @@
     <Compile Include="SyncCycleTests.fs" />
     <Compile Include="SyncReportTests.fs" />
     <Compile Include="SyncRunnerTests.fs" />
+    <Compile Include="AotSafeStringTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
