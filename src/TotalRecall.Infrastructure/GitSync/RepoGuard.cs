@@ -85,5 +85,5 @@ public sealed partial class RepoGuard
         value is null ? FSharpOption<string>.None : FSharpOption<string>.Some(value);
 
     private static string Describe(string what, GitResult failure) =>
-        $"{what}: {failure.Failure?.ToString() ?? "failed"}" + (string.IsNullOrWhiteSpace(failure.StderrText) ? "" : $" ({failure.StderrText.Trim()})");
+        $"{what}: {(failure.Failure is { } kind ? SyncGit.kindName(kind) : "failed")}" + (string.IsNullOrWhiteSpace(failure.StderrText) ? "" : $" ({failure.StderrText.Trim()})");
 }

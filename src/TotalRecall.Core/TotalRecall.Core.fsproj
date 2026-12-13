@@ -4,6 +4,13 @@
     <AssemblyName>TotalRecall.Core</AssemblyName>
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!--
+      No F# format strings reach the NativeAOT binary (#223): PrintfImpl needs generic
+      instantiations AOT never compiled. This flag stops the compiler generating the
+      sprintf-based ToString() of unions and records and makes %A an error. Use an explicit
+      name function (for example SyncGit.kindName) where a case name is needed.
+    -->
+    <OtherFlags>$(OtherFlags) --reflectionfree</OtherFlags>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Types.fs" />

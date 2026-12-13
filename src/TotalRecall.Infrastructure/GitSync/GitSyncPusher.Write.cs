@@ -138,7 +138,7 @@ public sealed partial class GitSyncPusher
             var text = string.IsNullOrWhiteSpace(failure.StderrText) ? "git push failed" : failure.StderrText;
             return new WriteOutcome.Stop(kind == SyncGit.FailureKind.Cancelled
                 ? new PushOutcome.Failed("Cancelled", "the push was cancelled", published)
-                : Fail(kind.ToString(), text, published));
+                : Fail(SyncGit.kindName(kind), text, published));
         }
         catch (OperationCanceledException)
         {

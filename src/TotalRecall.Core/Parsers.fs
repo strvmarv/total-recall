@@ -86,7 +86,9 @@ let rec private patternsFor (language: string) : LanguagePatterns =
         {
             Boundary =
                 Regex(
-                    sprintf "^(export\\s+)?(async\\s+)?function\\s+\\w+|^(export\\s+)?(%s)\\s+\\w+|^(export\\s+)?const\\s+\\w+\\s*=\\s*(async\\s+)?\\(|^(export\\s+)?const\\s+\\w+\\s*=\\s*(async\\s+)?function" classBoundary,
+                    "^(export\\s+)?(async\\s+)?function\\s+\\w+|^(export\\s+)?("
+                    + classBoundary
+                    + ")\\s+\\w+|^(export\\s+)?const\\s+\\w+\\s*=\\s*(async\\s+)?\\(|^(export\\s+)?const\\s+\\w+\\s*=\\s*(async\\s+)?function",
                     rxOpts)
             ImportLine = importLine
             ExtractName = extractByPatterns [

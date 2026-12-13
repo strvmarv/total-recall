@@ -82,6 +82,6 @@ internal static class PullTree
 
     private static TreeRead Failed(string what, GitResult failure) =>
         new TreeRead.Failed(
-            $"{what}: {failure.Failure?.ToString() ?? "failed"}",
+            $"{what}: {(failure.Failure is { } kind ? SyncGit.kindName(kind) : "failed")}",
             failure.Failure == SyncGit.FailureKind.Cancelled);
 }

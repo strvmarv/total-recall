@@ -100,7 +100,7 @@ public sealed partial class GitSyncCycle
             return Cancelled();
         if (kind.IsRemoteBranchMissing)
             return new CycleOutcome.Refused($"the remote has no branch '{_settings.Branch}'", SyncCycle.stepName(SyncCycle.Step.Clone));
-        return Fail(SyncCycle.stepName(SyncCycle.Step.Clone), kind.ToString(), Describe(failure));
+        return Fail(SyncCycle.stepName(SyncCycle.Step.Clone), SyncGit.kindName(kind), Describe(failure));
     }
 
     /// <summary>

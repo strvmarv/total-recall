@@ -400,6 +400,23 @@ type FailureKind =
     | OutputTooLarge
     | Other
 
+/// The case name of a kind, as the failure lines print it and `SyncRunner.endingOf` reads it. Callers use this and not
+/// `ToString()`: the generated one formats with `sprintf`, which NativeAOT cannot run (#223).
+let kindName (kind: FailureKind) : string =
+    match kind with
+    | NoGit -> "NoGit"
+    | GitTooOld -> "GitTooOld"
+    | TimedOut -> "TimedOut"
+    | Cancelled -> "Cancelled"
+    | Auth -> "Auth"
+    | RemoteNotFound -> "RemoteNotFound"
+    | Network -> "Network"
+    | NonFastForward -> "NonFastForward"
+    | RemoteBranchMissing -> "RemoteBranchMissing"
+    | NotARepository -> "NotARepository"
+    | OutputTooLarge -> "OutputTooLarge"
+    | Other -> "Other"
+
 /// Text the user sees is kept to the last this many UTF-16 code units.
 let maxStderrKeptChars = 2048
 

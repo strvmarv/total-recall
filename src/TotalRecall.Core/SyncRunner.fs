@@ -28,7 +28,7 @@ type RunEnding =
     | Refused of line: string
     | Cancelled
 
-let private failedLine (s: string) (k: string) (m: string) = sprintf "%s %s: %s" s k m
+let private failedLine (s: string) (k: string) (m: string) = String.Concat(s, " ", k, ": ", m)
 
 /// The ending of a run, first match wins.
 let endingOf (facts: RunFacts) : RunEnding =
@@ -117,8 +117,9 @@ let networkRetryAt (now: DateTimeOffset) (line: string option) : DateTimeOffset 
     | _ -> None
 
 let pausedLine (until: DateTimeOffset) : string =
-    sprintf "offline: waiting until %s after a network failure"
-        (until.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))
+    "offline: waiting until "
+    + until.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
+    + " after a network failure"
 
 let backgroundLockWaitSeconds (stall: int) (max: int) : int =
     Operators.max 1 (Operators.min stall (max - 1))

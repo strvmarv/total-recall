@@ -155,7 +155,7 @@ let errorLine (now: DateTimeOffset) (step: string) (kind: string) (message: stri
             for c in text do
                 cleaned.Append(if Char.IsControl c || c = '\u2028' || c = '\u2029' then ' ' else c) |> ignore
         cleaned.ToString()
-    let head = sprintf "%s %s %s:" (okValue now) (oneLine step) (oneLine kind)
+    let head = String.Concat(okValue now, " ", oneLine step, " ", oneLine kind, ":")
     let body = oneLine message
     let line = if body.Length = 0 then head else head + " " + body
     if line.Length <= maxErrorLineChars then line
@@ -163,13 +163,13 @@ let errorLine (now: DateTimeOffset) (step: string) (kind: string) (message: stri
         let cut = if Char.IsHighSurrogate line.[maxErrorLineChars - 1] then maxErrorLineChars - 1 else maxErrorLineChars
         line.Substring(0, cut)
 
+let private newerPrefix = "the repository uses a newer format (version "
+let private newerSuffix = "): update total-recall"
+
 /// The reason the fetch gives when the repository's manifest names a newer format (`GitSyncFetcher` builds it with this
 /// function, so the text has one owner).
 let newerFormatReason (version: int) : string =
-    sprintf "the repository uses a newer format (version %d): update total-recall" version
-
-let private newerPrefix = "the repository uses a newer format (version "
-let private newerSuffix = "): update total-recall"
+    newerPrefix + version.ToString(CultureInfo.InvariantCulture) + newerSuffix
 
 /// Whether a reason is a `newerFormatReason` text: the fixed prefix and suffix around an optional `-` and one or more
 /// ASCII digits. Null-safe.
