@@ -41,7 +41,7 @@ The section sits after KNOWLEDGE and before TASKS. It is absent when there is no
 - `today` runs from local midnight to now. `week` and `month` are the last 7 and 30 times 24 hours.
 - `countedAt` is when the Claude Code usage import last completed (Unix milliseconds, from the `claude-code` watermark row), or `null` when it never has.
 - `tokens` is `null` when usage was never counted on this database, when the usage tables are missing or unreadable, and in `postgres` mode. Counted means a watermark row other than `__rollup__` exists; the rollup writes its own row even when no importer found anything.
-- A window that began after `countedAt`, or any window while `countedAt` is `null` and it holds no event, has `in` and `out` `null`: nothing was counted in it, so its total is unknown, not zero. Typically that is `today` on the first read after midnight.
+- A window that holds no event, and either began after `countedAt` or has no `countedAt` to compare with, has `in` and `out` `null`: nothing was counted in it, so its total is unknown, not zero. Typically that is `today` on the first read after midnight. A window with stored events shows their totals.
 - Otherwise a window with no events is `0` in and `0` out. A window that has events but no input figure at all (some hosts record output only) has `in` `null`; the same rule holds for `out`.
 - The command stays read-only: no write, migration or new file.
 
@@ -92,7 +92,7 @@ Reading every transcript on the measuring machine (134 files, 238 MB) took half 
 
 ## Testing
 
-- C#: `panel status` tokens over seeded events either side of local midnight and of the 7 and 30 day limits, with rolled-up days, output-only rows, never counted, only the rollup's row, a last count older than a window, missing tables and `postgres`; the database stays byte-identical.
+- C#: `panel status` tokens over seeded events either side of local midnight and of the 7 and 30 day limits, with rolled-up days, output-only rows, never counted, only the rollup's row, a last count older than a window, both with and without events in it, missing tables and `postgres`; the database stays byte-identical.
 - C#: the refresh with an injected delay (no real waiting): runs for a Claude Code host only, not before one interval, never twice at once, continues after a failure, queues for Cortex, and stops on dispose.
 - Node: parsing, the section, number and age formatting.
 - Plugin tests: the timer reads the status again only while the sidebar shows and only once the answer is 5 minutes old.
