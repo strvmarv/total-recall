@@ -287,8 +287,8 @@ const NO_BAR = { text: undefined, buttons: [] }
 const BAR = { text: FRESH, buttons: ['Hide'] }
 const WAITING_BAR = { text: FRESH, buttons: ['Sidebar', 'Hide'] }
 // A started session with the sidebar docked on a 160-column terminal.
-const docked = async ($: any, on: any) => {
-  const the = world(on)
+const docked = async ($: any, on: any, options?: Parameters<typeof world>[1]) => {
+  const the = world(on, options)
   await start($)
   await the.clock.settle()
   await draw($, the.clock, 160)
@@ -2224,14 +2224,32 @@ test('a pane waiting for width reads nothing on a timer', async ($, on) => {
 })
 
 test('the line bar reads nothing on a timer', async ($, on) => {
-  const the = world(on, { stored: { choice: 'line' } })
-  await start($)
+  const the = await docked($, on)
+  // Left shortly before the answer is old, so that the next tick of the sidebar's timer finds it so.
+  await the.clock.advance(4 * 60_000)
+  await command($, 'line', WIDE)
   await the.clock.settle()
-  expect(await draw($, the.clock, 160)).toEqual(WAITING_BAR)
+  expect(the.panes).toEqual([])
 
   await the.clock.advance(10 * 60_000)
   await the.clock.settle()
   expect(the.engineRuns()).toHaveLength(1)
+})
+
+test('a timer read that fails is tried again only once 5 more minutes have passed', async ($, on) => {
+  let isBroken = false
+  const the = await docked($, on, {
+    run: argv => (isBroken && argv.includes('--json') ? ran('', 1) : answers(argv)),
+  })
+  isBroken = true
+
+  await the.clock.advance(6 * 60_000)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(2)
+
+  await the.clock.advance(3 * 60_000)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(2)
 })
 
 // A reload stops the timers and keeps the pane: the next drawing that finds it starts one.
@@ -2250,6 +2268,15 @@ for (const [site, drawing] of [['pane', PANE], ['bar', bandAt(160)]] as const) {
     await the.clock.advance(60_000)
     expect(the.surface.paneAsks - before).toBe(1)
     expect(the.opens).toHaveLength(0)
+
+    // That timer reads too: once when the answer is 5 minutes old, and not on the next tick.
+    expect(the.engineRuns()).toHaveLength(1)
+    await the.clock.advance(4 * 60_000)
+    await the.clock.settle()
+    expect(the.engineRuns()).toHaveLength(2)
+    await the.clock.advance(60_000)
+    await the.clock.settle()
+    expect(the.engineRuns()).toHaveLength(2)
   })
 }
 
