@@ -5,7 +5,9 @@ using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Panel;
 using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Infrastructure.Tests.GitSync;
+using TotalRecall.Infrastructure.Usage;
 using TotalRecall.Infrastructure.WhatsNew;
 using Xunit;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
@@ -309,6 +311,11 @@ public sealed class PanelStatusReaderTests : IDisposable
     public void Reading_LeavesTheDatabaseByteIdentical()
     {
         SeedOneOfEach();
+        SeedUsage(c =>
+        {
+            Counted(c, Now.AddMinutes(-1));
+            Spend(c, "one", Now.AddHours(-1), input: 1, output: 1);
+        });
         var before = SyncDb.Snapshot(_plainDir);
         var directory = Path.GetDirectoryName(_db)!;
         var data = SyncDb.Snapshot(directory);
@@ -316,11 +323,12 @@ public sealed class PanelStatusReaderTests : IDisposable
         var past = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
         Directory.SetLastWriteTimeUtc(directory, past);
 
-        var status = Read();
+        var status = ReadAt();
 
         Assert.Equal(1, status.Pins!.Count);
         Assert.Equal(new PanelMemory(0, 1, 0), status.Memory);
         Assert.Equal(new PanelKnowledge(1, 1), status.Knowledge);
+        Assert.NotNull(status.Tokens);
 
         Assert.Equal(past, Directory.GetLastWriteTimeUtc(directory));
         Assert.Equal(data, SyncDb.Snapshot(directory));
@@ -489,18 +497,260 @@ public sealed class PanelStatusReaderTests : IDisposable
     public void ToJson_WritesNullsAndKeyOrder()
     {
         Assert.Equal(
-            "{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}",
+            "{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,"
+            + "\"tokens\":null}",
             PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, null, null)));
         Assert.Equal(
             "{\"storage\":\"sqlite\",\"pins\":{\"count\":3,\"tokens\":157},"
             + "\"memory\":{\"hot\":1,\"warm\":2,\"cold\":3},\"knowledge\":{\"collections\":4,\"chunks\":5},"
-            + "\"reembed\":true,\"update\":\"4.10.0\"}",
+            + "\"reembed\":true,\"update\":\"4.10.0\",\"tokens\":null}",
             PanelStatusReader.ToJson(new PanelStatus(
                 "sqlite", new PanelPins(3, 157), new PanelMemory(1, 2, 3), new PanelKnowledge(4, 5), true, "4.10.0")));
         Assert.EndsWith(
-            "\"reembed\":false,\"update\":null}",
+            "\"reembed\":false,\"update\":null,\"tokens\":null}",
             PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, false, null)));
     }
+
+    private static readonly DateTimeOffset Now = new(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+    private static readonly TimeZoneInfo Zone =
+        TimeZoneInfo.CreateCustomTimeZone("utc+2", TimeSpan.FromHours(2), "UTC+2", "UTC+2");
+
+    // the starts of the three windows at Now in Zone
+    private static readonly DateTimeOffset Midnight = new(2026, 6, 14, 22, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset WeekStart = Now.AddDays(-7);
+    private static readonly DateTimeOffset MonthStart = Now.AddDays(-30);
+
+    private static readonly PanelTokenWindow Zero = new(0, 0);
+    private static readonly PanelTokenWindow Unknown = new(null, null);
+
+    private PanelStatus ReadAt(string toml = "") =>
+        PanelStatusReader.Read(Config(toml), () => _db, _plainDir, now: () => Now, zone: Zone);
+
+    private void SeedUsage(Action<MsSqliteConnection> seed)
+    {
+        using var conn = SyncDb.OpenMigrated(_db);
+        seed(conn);
+    }
+
+    /// <summary>The watermark row an import of <paramref name="host"/> leaves when it completes.</summary>
+    private static void Counted(MsSqliteConnection conn, DateTimeOffset at, string host = "claude-code") =>
+        SyncDb.Exec(conn, "INSERT OR REPLACE INTO usage_watermarks (host, last_indexed_ts, last_scan_at) "
+            + $"VALUES ('{host}', 0, {at.ToUnixTimeMilliseconds()})");
+
+    private static void Spend(
+        MsSqliteConnection conn, string id, DateTimeOffset at, int? input = null, int? create5m = null,
+        int? create1h = null, int? read = null, int? output = null, string host = "claude-code") =>
+        new UsageEventLog(conn).InsertOrIgnore(new UsageEvent(
+            host, id, "session", at.ToUnixTimeMilliseconds(), null, null, null, null, null, null, null,
+            input, create5m, create1h, read, output, null, null, null));
+
+    private static void RolledUpDay(MsSqliteConnection conn, DateTimeOffset day) =>
+        SyncDb.Exec(conn, "INSERT INTO usage_daily (day_utc, host, model, project, session_count, turn_count, "
+            + "input_tokens, cache_creation_tokens, cache_read_tokens, output_tokens) "
+            + $"VALUES ({day.ToUnixTimeSeconds()}, 'claude-code', 'm', 'p', 1, 3, 5, 6, 7, 8)");
+
+    [Fact]
+    public void Tokens_SumsEachWindow()
+    {
+        SeedUsage(c =>
+        {
+            Counted(c, Now.AddMinutes(-1));
+            var k = 1;
+            // one second inside, then one second outside, each window's start
+            foreach (var start in new[] { Midnight, WeekStart, MonthStart })
+            {
+                foreach (var at in new[] { start.AddSeconds(1), start.AddSeconds(-1) })
+                {
+                    Spend(c, $"e{k}", at, input: k, create5m: 2 * k, create1h: 3 * k, read: 4 * k, output: k);
+                    k *= 10;
+                }
+            }
+        });
+
+        Assert.Equal(
+            new PanelTokens(
+                new(10, 1), new(1_110, 111), new(111_110, 11_111), Now.AddMinutes(-1).ToUnixTimeMilliseconds()),
+            ReadAt().Tokens);
+    }
+
+    [Fact]
+    public void Tokens_CountsRolledUpDays()
+    {
+        SeedUsage(c =>
+        {
+            Counted(c, Now);
+            RolledUpDay(c, new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
+        });
+
+        var tokens = ReadAt().Tokens!;
+
+        Assert.Equal(Zero, tokens.Today);
+        Assert.Equal(Zero, tokens.Week);
+        Assert.Equal(new PanelTokenWindow(18, 8), tokens.Month);
+    }
+
+    [Fact]
+    public void Tokens_MatchTheUsageQuery()
+    {
+        SeedUsage(c =>
+        {
+            Counted(c, Now);
+            Spend(c, "a", Now.AddDays(-2), input: 11, create5m: 13, read: 17, output: 19);
+            Spend(c, "b", Now.AddDays(-20), create1h: 23, output: 29);
+            Spend(c, "c", Now.AddDays(-3), output: 31, host: "copilot-cli");
+            RolledUpDay(c, new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
+        });
+        UsageTotals total;
+        using (var conn = SyncDb.OpenMigrated(_db))
+        {
+            total = new UsageQueryService(conn)
+                .Query(new UsageQuery(MonthStart, Now, null, null, GroupBy.None, 0)).GrandTotal;
+        }
+
+        var month = ReadAt().Tokens!.Month;
+
+        Assert.Equal(total.InputTokens + total.CacheCreationTokens + total.CacheReadTokens, month.In);
+        Assert.Equal(total.OutputTokens, month.Out);
+        Assert.Equal(82, month.In);
+    }
+
+    [Fact]
+    public void Tokens_OutputOnlyRows_LeaveInNull()
+    {
+        SeedUsage(c =>
+        {
+            Counted(c, Now, host: "copilot-cli");
+            Spend(c, "a", Now.AddHours(-1), output: 5, host: "copilot-cli");
+        });
+
+        var expected = new PanelTokenWindow(null, 5);
+        Assert.Equal(new PanelTokens(expected, expected, expected, null), ReadAt().Tokens);
+    }
+
+    [Fact]
+    public void Tokens_NeverCounted_IsNull()
+    {
+        SeedUsage(c => Spend(c, "a", Now.AddHours(-1), input: 1, output: 1));
+
+        Assert.Null(ReadAt().Tokens);
+    }
+
+    [Fact]
+    public void Tokens_OnlyTheRollupRow_IsNull()
+    {
+        SeedUsage(c => Counted(c, Now, host: "__rollup__"));
+
+        Assert.Null(ReadAt().Tokens);
+    }
+
+    [Fact]
+    public void Tokens_EmptyWindowAfterTheLastCount_IsUnknown()
+    {
+        var counted = Midnight.AddMilliseconds(-1);
+        SeedUsage(c => Counted(c, counted));
+
+        Assert.Equal(new PanelTokens(Unknown, Zero, Zero, counted.ToUnixTimeMilliseconds()), ReadAt().Tokens);
+
+        // counted by another host only: there is no time to compare any window with
+        SeedUsage(c => SyncDb.Exec(c, "UPDATE usage_watermarks SET host = 'copilot-cli'"));
+
+        Assert.Equal(new PanelTokens(Unknown, Unknown, Unknown, null), ReadAt().Tokens);
+    }
+
+    [Fact]
+    public void Tokens_EventsInAWindowAfterTheLastCount_AreShown()
+    {
+        SeedUsage(c =>
+        {
+            Counted(c, Midnight.AddHours(-1));
+            Spend(c, "a", Midnight.AddHours(1), input: 2, output: 3);
+        });
+
+        Assert.Equal(new PanelTokenWindow(2, 3), ReadAt().Tokens!.Today);
+    }
+
+    [Fact]
+    public void Tokens_EmptyWindowBeforeTheLastCount_IsZero()
+    {
+        // a count at the very start of the window is not before it
+        SeedUsage(c => Counted(c, Midnight));
+
+        Assert.Equal(new PanelTokens(Zero, Zero, Zero, Midnight.ToUnixTimeMilliseconds()), ReadAt().Tokens);
+    }
+
+    [Fact]
+    public void Tokens_AreReadWhileAWriterHoldsTheDatabase()
+    {
+        SeedOnePin();
+        using var writer = SyncDb.OpenMigrated(_db);
+        Counted(writer, Now);
+        Spend(writer, "a", Now.AddHours(-1), input: 2, output: 3);
+        Assert.True(new FileInfo(_db + "-wal").Length > 0, "the usage rows must still be in the write-ahead log");
+
+        Assert.Equal(new PanelTokenWindow(2, 3), ReadAt().Tokens!.Today);
+    }
+
+    [Theory]
+    [InlineData("usage_events")]
+    [InlineData("usage_daily")]
+    [InlineData("usage_watermarks")]
+    public void Tokens_MissingTables_IsNull(string dropped)
+    {
+        SeedOneOfEach();
+        SeedUsage(c =>
+        {
+            Counted(c, Now);
+            SyncDb.Exec(c, $"DROP TABLE {dropped}");
+        });
+
+        var status = ReadAt();
+
+        Assert.Null(status.Tokens);
+        Assert.Equal(1, status.Pins!.Count);
+        Assert.Equal(new PanelMemory(0, 1, 0), status.Memory);
+        Assert.Equal(new PanelKnowledge(1, 1), status.Knowledge);
+    }
+
+    [Fact]
+    public void Tokens_Cortex_AreRead()
+    {
+        SeedUsage(c =>
+        {
+            Counted(c, Now);
+            Spend(c, "a", Now.AddHours(-1), input: 2, output: 3);
+        });
+
+        Assert.Equal(new PanelTokenWindow(2, 3), ReadAt("[storage]\nmode = \"cortex\"\n").Tokens!.Today);
+    }
+
+    [Fact]
+    public void Tokens_Postgres_IsNull()
+    {
+        SeedUsage(c => Counted(c, Now));
+
+        Assert.Null(ReadAt("[storage]\nmode = \"postgres\"\n").Tokens);
+    }
+
+    [Fact]
+    public void ToJson_WritesTokens()
+    {
+        var tokens = new PanelTokens(new(null, 2), new(3, null), new(5, 6), 1797100000000);
+
+        Assert.EndsWith(
+            "\"update\":null,\"tokens\":{\"today\":{\"in\":null,\"out\":2},\"week\":{\"in\":3,\"out\":null},"
+            + "\"month\":{\"in\":5,\"out\":6},\"countedAt\":1797100000000}}",
+            PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, null, null, tokens)));
+        Assert.EndsWith(
+            ",\"countedAt\":null}}",
+            PanelStatusReader.ToJson(
+                new PanelStatus(null, null, null, null, null, null, tokens with { CountedAt = null })));
+    }
+
+    [Fact]
+    public void ToJson_WritesNullTokens() =>
+        Assert.EndsWith(
+            "\"update\":\"4.10.0\",\"tokens\":null}",
+            PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, null, "4.10.0", null)));
 }
 
 /// <summary>The default readers over a real data directory, with the home variables redirected.</summary>

@@ -11,6 +11,8 @@ using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Telemetry;
+using TotalRecall.Infrastructure.Usage;
 using Xunit;
 
 namespace TotalRecall.Cli.Tests.Commands;
@@ -71,6 +73,10 @@ public sealed class PanelStatusCommandTests : IDisposable
 
     private PanelStatusCommand Command(Func<string>? dbPath = null, Func<string?>? update = null) =>
         new(LoadConfig, dbPath ?? (() => _db), _out, _err, update);
+
+    private static readonly DateTimeOffset Now = new(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+    private static readonly TimeZoneInfo Zone =
+        TimeZoneInfo.CreateCustomTimeZone("utc+2", TimeSpan.FromHours(2), "UTC+2", "UTC+2");
 
     /// <summary>Stamps the database with the configured local embedder, its model replaced when one is given.</summary>
     private void Stamp(string? model = null)
@@ -143,13 +149,14 @@ public sealed class PanelStatusCommandTests : IDisposable
 
         Assert.Equal(0, code);
         var lines = Lines();
-        Assert.Equal(6, lines.Length);
+        Assert.Equal(7, lines.Length);
         Assert.Equal("storage: sqlite", lines[0]);
         Assert.Matches(@"^pins: 2 \(~[1-9][0-9]* tokens each injection\)$", lines[1]);
         Assert.Equal("memory: 1 hot, 3 warm, 4 cold", lines[2]);
         Assert.Equal("knowledge: 2 collections, 5 chunks", lines[3]);
         Assert.Equal("embeddings: unavailable", lines[4]); // no stamp
-        Assert.Equal("update: none", lines[5]);
+        Assert.Equal("tokens: unavailable", lines[5]); // never counted
+        Assert.Equal("update: none", lines[6]);
     }
 
     [Theory]
@@ -163,8 +170,49 @@ public sealed class PanelStatusCommandTests : IDisposable
         var code = await Command(update: () => update).RunAsync(["--project-dir", _repo]);
 
         Assert.Equal(0, code);
-        Assert.Equal([embeddingsLine, updateLine], Lines()[4..]);
+        Assert.Equal([embeddingsLine, "tokens: unavailable", updateLine], Lines()[4..]);
     }
+
+    [Theory]
+    [InlineData("claude-code", "tokens counted: 2026-06-14 23:30", "unknown in, unknown out")]
+    [InlineData("copilot-cli", "tokens counted: never", "unknown in, unknown out")]
+    public async Task Plain_PrintsTheTokenLines(string countedHost, string countedLine, string today)
+    {
+        using (var conn = SqliteConnection.Open(_db, pooling: false))
+        {
+            // counted at 21:30 UTC, before the local midnight that starts today
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO usage_watermarks (host, last_indexed_ts, last_scan_at) VALUES ($h, 0, $at)";
+            cmd.Parameters.AddWithValue("$h", countedHost);
+            cmd.Parameters.AddWithValue("$at", new DateTimeOffset(2026, 6, 14, 21, 30, 0, TimeSpan.Zero).ToUnixTimeMilliseconds());
+            cmd.ExecuteNonQuery();
+
+            var log = new UsageEventLog(conn);
+            Spend(log, "week", Now.AddDays(-2), input: 40, output: 2);
+            Spend(log, "month", Now.AddDays(-20), input: null, output: 3);
+        }
+        var command = new PanelStatusCommand(
+            LoadConfig, () => _db, _out, _err, now: () => Now, zone: Zone);
+
+        var code = await command.RunAsync(["--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        Assert.Equal(
+            [
+                "embeddings: unavailable",
+                $"tokens today: {today}",
+                "tokens 7 days: 40 in, 2 out",
+                "tokens 30 days: 40 in, 5 out",
+                countedLine,
+                "update: none",
+            ],
+            Lines()[4..]);
+    }
+
+    private static void Spend(UsageEventLog log, string id, DateTimeOffset at, int? input, int? output) =>
+        log.InsertOrIgnore(new UsageEvent(
+            "claude-code", id, "session", at.ToUnixTimeMilliseconds(), null, null, null, null, null, null, null,
+            input, null, null, null, output, null, null, null));
 
     [Fact]
     public async Task Json_CarriesTheEmbeddingsAndTheUpdate()
@@ -222,7 +270,7 @@ public sealed class PanelStatusCommandTests : IDisposable
         Assert.Equal(
             [
                 "storage: unavailable", "pins: unavailable", "memory: unavailable", "knowledge: unavailable",
-                "embeddings: unavailable", "update: none",
+                "embeddings: unavailable", "tokens: unavailable", "update: none",
             ],
             Lines());
     }
@@ -293,7 +341,7 @@ public sealed class PanelStatusCommandTests : IDisposable
             () => throw new InvalidDataException("bad toml"), () => _db, _out, _err));
 
         Assert.Contains("InvalidDataException: bad toml", stderr);
-        Assert.Equal(["{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}"], Lines());
+        Assert.Equal(["{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null}"], Lines());
     }
 
     [Fact]
@@ -302,7 +350,7 @@ public sealed class PanelStatusCommandTests : IDisposable
         var stderr = await Stderr(Command(() => throw new SqliteDbPathException("bad database path")));
 
         Assert.Contains("SqliteDbPathException: bad database path", stderr);
-        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}"], Lines());
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null}"], Lines());
     }
 
     [Fact]
@@ -313,7 +361,7 @@ public sealed class PanelStatusCommandTests : IDisposable
         var stderr = await Stderr(Command());
 
         Assert.Contains(ReadOnlyDatabase.PendingWalText, stderr);
-        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}"], Lines());
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null,\"tokens\":null}"], Lines());
     }
 
     /// <summary>Runs the command as the registry builds it and returns the last line of its plain output.</summary>
