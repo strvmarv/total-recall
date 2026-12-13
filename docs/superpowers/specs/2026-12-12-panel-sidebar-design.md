@@ -80,8 +80,8 @@ The choice is Part 1's (`sidebar` by default, `line`, `off`). With nobody at the
   the engine's rule, and the bar shows while the pane waits.
 - The column thresholds apply to opening only, on widths seen while no pane is docked: what a drawing
   reports with the dock beside it may be the transcript's width. A docked pane can no longer dock when the
-  engine seats it anywhere but the dock; the mod then closes it, the choice unchanged, and the bar shows.
-  Widening opens it again by the same rules.
+  engine seats it `inline`; the mod then closes it, the choice unchanged, and the bar shows. Widening opens
+  it again by the same rules.
 - A sidebar behind another plugin's pane tab counts as there: the bar stays away.
 - Closing the pane with its own close control saves the choice `line`. A close by the mod changes no
   choice.
@@ -101,12 +101,12 @@ put; the sections scroll beneath them. A section with nothing readable is left o
 
 | Part | Content |
 |---|---|
-| Status line | `● ready · <storage>` and `checked <ago>`; or `engine not installed yet`, or `status unavailable` |
+| Status line | `● ready · <storage>` and `checked <ago>`; or `engine not installed yet`, or `status unavailable`; `checking` before the first answer |
 | THIS SESSION | `searches`, `used`, `stored` |
 | MEMORY | `<n> hot · <n> warm · <n> cold`, and `Compact` when hot is over 0 |
 | PINS | the count, and `~<n> tokens each injection` |
 | KNOWLEDGE | `<n> collections · <n> chunks` |
-| TASKS | `<done> of <total>`, one line per task, and `Clear` |
+| TASKS | `<done> of <total>`, one line per task, and `Clear`; present only while there is a task |
 
 - `<storage>` is the storage text of the session's `session_start` result once the mod has seen one, so a
   fallback is not shown as the configured mode; before that, the engine's `storage`.
@@ -116,16 +116,18 @@ put; the sections scroll beneath them. A section with nothing readable is left o
 - A task's line is cut at the pane's width; finished, in-progress and pending tasks are told apart by
   their mark.
 
-**Tasks** are folded from successful `TaskCreate`, `TaskUpdate` and `TodoWrite` calls of the main loop;
-subagents' calls are ignored. `TaskCreate` adds its task, `TaskUpdate` changes or (status `deleted`)
-removes the task it names, one it never saw is ignored, and `TodoWrite` replaces the list. `Clear` empties
+**Tasks** are folded from successful `TaskCreate`, `TaskUpdate` and `TodoWrite` calls of the main loop.
+Of a subagent's calls only `TaskUpdate` is applied, to a task the panel already lists, because subagents
+write the same task list; whether the ids are shared is checked live. `TaskCreate` adds its task,
+`TaskUpdate` changes or (status `deleted`) removes the task it names, one the panel never saw is ignored,
+and `TodoWrite` replaces the list. `Clear` empties
 the panel's view only. `/clear` and `/resume` empty it; a reload of the mod keeps it.
 
 **Compact** submits one fixed prompt asking for hot-tier compaction. The prompt carries no text from
 memory.
 
-**First-time card** (mockup D). The first time the sidebar docks, once ever, the card stands in place of
-the body until `Got it`, `Bar` or the end of the session. It says `on this machine` only when the storage
+**First-time card** (mockup D). The first time the sidebar docks, once ever, the card is the pane's whole
+content, header and status line included, until `Got it`, `Bar` or the end of the session. It says `on this machine` only when the storage
 is `sqlite`.
 
 ## The line bar
@@ -145,6 +147,8 @@ nothing. A value or result the mod cannot parse is left out.
   mislead.
 - The first-time card says `on this machine` only for `sqlite`; it is not true of synced or server
   storage.
+- A subagent's `TaskUpdate` of a listed task is applied, where the notes ignore every subagent call.
+  Ignoring it would leave a task the subagent finished shown as unfinished.
 
 ## Testing
 
