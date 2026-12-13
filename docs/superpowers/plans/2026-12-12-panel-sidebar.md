@@ -129,6 +129,7 @@ Exact strings (the mockup's):
 Rules (spec "Which view shows"):
 - `seen` is taken from `e.viewport` of the `AbovePrompt` drawing **only while `isDocked` is false**, and from `e.presentation` of the command.
 - `autoOpen`: when `paneWanted(choice, seen)`, no pane of ours is listed, `isOpening` is false and `failedAt` is not `seen.columns`, call `$.ui.open` unasked. `isOpening` is taken before the first `await`. The drawing does not await it.
+- When an unasked open resolves, read the choice again and close the pane if it is no longer `sidebar` (a `Hide` or a command may land while the open is pending). The minute timer (Task 4) is also started, if none runs, by any drawing that finds the pane docked, because a reload stops timers and keeps the pane.
 - A rejected or thrown open sets `failedAt` to the width: no retry until the width changes or the person asks. A `{isPlaced:false}` result leaves the pane listed, so nothing retries.
 - A `Pane` drawing with `placement` `inline` draws an empty box and closes the pane outside the drawing (choice unchanged).
 - `ui.close` with `origin.kind` `person` saves the choice `line`; any other origin changes no choice.
