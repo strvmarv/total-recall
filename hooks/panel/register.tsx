@@ -322,8 +322,8 @@ function submitReview($: EngineInterface) {
     .catch(error => logError($, error))
 }
 
-// One `sync now`, ended by the engine or cut off after ten minutes. The press does not wait for it,
-// so it never rejects. Its output only picks the toast's words.
+// One `sync now`, ended by the engine or cut off after ten minutes. It outlives the press, so a timer
+// starts it; nothing awaits it, so it never rejects. Its output only picks the toast's words.
 async function submitSync($: EngineInterface) {
   // Taken before the first await: two presses start one run.
   if (isSyncing) return
@@ -675,7 +675,7 @@ export const register: Register = on => {
         hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
         compact: () => submitCompact($),
         clear: () => update($, tasks, () => []).catch(error => logError($, error)),
-        sync: () => void submitSync($),
+        sync: () => $.clock.after(0, () => void submitSync($)),
         review: () => submitReview($),
       })
     } catch (error) {

@@ -2459,6 +2459,8 @@ test('while a sync runs its row stands in for the button, and a second press sta
 
   // Both before the run has ended, the second on the drawing that still has the button.
   await Promise.all([pane.press({ key: 'sync' }), pane.press({ key: 'sync' })])
+  // The press starts nothing itself: a run this long belongs to a timer, not to the dispatch.
+  expect(syncRuns()).toEqual([])
   await the.clock.settle()
 
   expect(syncRuns()).toHaveLength(1)
