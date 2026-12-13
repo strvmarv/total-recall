@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -7,6 +8,7 @@ using TotalRecall.Cli;
 using TotalRecall.Cli.Commands.Panel;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
+using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Storage;
 using Xunit;
@@ -22,6 +24,13 @@ public sealed class PanelStatusCommandTests : IDisposable
     private readonly string _repo;
     private readonly StringWriter _out = new();
     private readonly StringWriter _err = new();
+
+    // restored after each test; the home variables are redirected for all of them, because the default
+    // embedder description looks under HOME
+    private readonly Dictionary<string, string?> _environment = new[]
+    {
+        "HOME", "USERPROFILE", "TOTAL_RECALL_HOME", "TOTAL_RECALL_DB_PATH", "TOTAL_RECALL_NO_UPDATE_CHECK",
+    }.ToDictionary(name => name, Environment.GetEnvironmentVariable);
 
     public PanelStatusCommandTests()
     {
@@ -42,19 +51,47 @@ public sealed class PanelStatusCommandTests : IDisposable
             var id = store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts(content, Project: project));
             store.SetSticky(ContentType.Memory, id, true);
         }
+
+        var home = Path.Combine(_root, "home");
+        Directory.CreateDirectory(home);
+        Environment.SetEnvironmentVariable("HOME", home);
+        Environment.SetEnvironmentVariable("USERPROFILE", home);
     }
 
     public void Dispose()
     {
+        foreach (var (name, value) in _environment)
+            Environment.SetEnvironmentVariable(name, value);
         try { Directory.Delete(_root, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private PanelStatusCommand Command(Func<string>? dbPath = null)
+    private Core.Config.TotalRecallConfig LoadConfig() =>
+        new ConfigLoader().LoadEffectiveConfig(Path.Combine(_root, "config.toml")); // absent: the defaults
+
+    private PanelStatusCommand Command(Func<string>? dbPath = null, Func<string?>? update = null) =>
+        new(LoadConfig, dbPath ?? (() => _db), _out, _err, update);
+
+    /// <summary>Stamps the database with the configured local embedder, its model replaced when one is given.</summary>
+    private void Stamp(string? model = null)
     {
-        var config = Path.Combine(_root, "config.toml"); // absent: the defaults
-        return new PanelStatusCommand(
-            () => new ConfigLoader().LoadEffectiveConfig(config), dbPath ?? (() => _db), _out, _err);
+        var embedder = EmbedderFactory.CreateFromConfigWithoutSideEffects(LoadConfig().Embedding);
+        var d = embedder.Descriptor;
+        (embedder as IDisposable)?.Dispose();
+
+        using var conn = SqliteConnection.Open(_db, pooling: false);
+        foreach (var (key, value) in new[]
+        {
+            ("embed.provider", d.Provider), ("embed.model", model ?? d.Model), ("embed.revision", d.Revision),
+            ("embed.dimensions", d.Dimensions.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+        })
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT OR REPLACE INTO _meta (key, value) VALUES ($k, $v)";
+            cmd.Parameters.AddWithValue("$k", key);
+            cmd.Parameters.AddWithValue("$v", value);
+            cmd.ExecuteNonQuery();
+        }
     }
 
     private string[] Lines() => _out.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -106,11 +143,54 @@ public sealed class PanelStatusCommandTests : IDisposable
 
         Assert.Equal(0, code);
         var lines = Lines();
-        Assert.Equal(4, lines.Length);
+        Assert.Equal(6, lines.Length);
         Assert.Equal("storage: sqlite", lines[0]);
         Assert.Matches(@"^pins: 2 \(~[1-9][0-9]* tokens each injection\)$", lines[1]);
         Assert.Equal("memory: 1 hot, 3 warm, 4 cold", lines[2]);
         Assert.Equal("knowledge: 2 collections, 5 chunks", lines[3]);
+        Assert.Equal("embeddings: unavailable", lines[4]); // no stamp
+        Assert.Equal("update: none", lines[5]);
+    }
+
+    [Theory]
+    [InlineData(null, null, "embeddings: current", "update: none")]
+    [InlineData("another-model", "4.10.0", "embeddings: out of date", "update: 4.10.0 is available")]
+    public async Task Plain_PrintsTheEmbeddingsAndTheUpdate(
+        string? stampedModel, string? update, string embeddingsLine, string updateLine)
+    {
+        Stamp(stampedModel);
+
+        var code = await Command(update: () => update).RunAsync(["--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        Assert.Equal([embeddingsLine, updateLine], Lines()[4..]);
+    }
+
+    [Fact]
+    public async Task Json_CarriesTheEmbeddingsAndTheUpdate()
+    {
+        Stamp("another-model");
+
+        var code = await Command(update: () => "4.10.0").RunAsync(["--json", "--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        using var doc = JsonDocument.Parse(_out.ToString());
+        Assert.True(doc.RootElement.GetProperty("reembed").GetBoolean());
+        Assert.Equal("4.10.0", doc.RootElement.GetProperty("update").GetString());
+    }
+
+    [Fact]
+    public async Task AnUpdateThatCannotBeRead_IsNullAlone()
+    {
+        Stamp();
+
+        var stderr = await Stderr(Command(update: () => throw new IOException("state unreadable")));
+
+        Assert.Contains("IOException: state unreadable", stderr);
+        using var doc = JsonDocument.Parse(_out.ToString());
+        Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("update").ValueKind);
+        Assert.False(doc.RootElement.GetProperty("reembed").GetBoolean());
+        Assert.Equal("sqlite", doc.RootElement.GetProperty("storage").GetString());
     }
 
     [Fact]
@@ -140,7 +220,11 @@ public sealed class PanelStatusCommandTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Equal(
-            ["storage: unavailable", "pins: unavailable", "memory: unavailable", "knowledge: unavailable"], Lines());
+            [
+                "storage: unavailable", "pins: unavailable", "memory: unavailable", "knowledge: unavailable",
+                "embeddings: unavailable", "update: none",
+            ],
+            Lines());
     }
 
     [Fact]
@@ -209,7 +293,7 @@ public sealed class PanelStatusCommandTests : IDisposable
             () => throw new InvalidDataException("bad toml"), () => _db, _out, _err));
 
         Assert.Contains("InvalidDataException: bad toml", stderr);
-        Assert.Equal(["{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null}"], Lines());
+        Assert.Equal(["{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}"], Lines());
     }
 
     [Fact]
@@ -218,7 +302,7 @@ public sealed class PanelStatusCommandTests : IDisposable
         var stderr = await Stderr(Command(() => throw new SqliteDbPathException("bad database path")));
 
         Assert.Contains("SqliteDbPathException: bad database path", stderr);
-        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null}"], Lines());
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}"], Lines());
     }
 
     [Fact]
@@ -229,7 +313,48 @@ public sealed class PanelStatusCommandTests : IDisposable
         var stderr = await Stderr(Command());
 
         Assert.Contains(ReadOnlyDatabase.PendingWalText, stderr);
-        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null}"], Lines());
+        Assert.Equal(["{\"storage\":\"sqlite\",\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}"], Lines());
+    }
+
+    /// <summary>Runs the command as the registry builds it and returns the last line of its plain output.</summary>
+    private static async Task<string> ProductionUpdateLine()
+    {
+        var before = Console.Out;
+        var captured = new StringWriter();
+        Console.SetOut(captured);
+        try
+        {
+            Assert.Equal(0, await new PanelStatusCommand().RunAsync(["--project-dir", "."]));
+        }
+        finally
+        {
+            Console.SetOut(before);
+        }
+
+        return captured.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)[^1].TrimEnd('\r');
+    }
+
+    [Fact]
+    public async Task TheProductionCommand_ReadsTheRecordedUpdate_AndHonoursItsSwitches()
+    {
+        var data = Path.GetDirectoryName(_db)!;
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", data);
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_DB_PATH", null);
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_NO_UPDATE_CHECK", null);
+        // both channels, and higher than any version the test host can report as its own
+        var state = Path.Combine(data, "whats-new");
+        Directory.CreateDirectory(state);
+        foreach (var channel in new[] { "stable", "pre" })
+            File.WriteAllText(Path.Combine(state, $"latest-{channel}.json"), """{"version":"999.0.0"}""");
+        var config = Path.Combine(data, "config.toml");
+
+        Assert.Equal("update: 999.0.0 is available", await ProductionUpdateLine());
+
+        File.WriteAllText(config, "[updates]\ncheck = false\n");
+        Assert.Equal("update: none", await ProductionUpdateLine());
+
+        File.WriteAllText(config, "[updates]\nnotice = false\n");
+        Assert.Equal("update: none", await ProductionUpdateLine());
     }
 
     [Theory]

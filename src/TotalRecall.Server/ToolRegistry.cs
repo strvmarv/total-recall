@@ -19,6 +19,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 
 namespace TotalRecall.Server;
 
@@ -29,6 +30,18 @@ namespace TotalRecall.Server;
 /// </summary>
 public sealed class ToolRegistry
 {
+    // session_start and session_refresh return the whole session context. Claude Code saves a result
+    // above its default limit to a file and hands the model an error instead, so these two declare
+    // the largest limit it allows (500,000 characters). Other hosts ignore the setting.
+    private static readonly JsonElement SessionContextMeta = ParseMeta(
+        """{"anthropic/maxResultSizeChars":500000}""");
+
+    private static JsonElement ParseMeta(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.Clone();
+    }
+
     private readonly Dictionary<string, IToolHandler> _byName =
         new(StringComparer.Ordinal);
     private readonly List<IToolHandler> _ordered = new();
@@ -71,6 +84,7 @@ public sealed class ToolRegistry
                 Name = h.Name,
                 Description = h.Description,
                 InputSchema = h.InputSchema,
+                Meta = h.Name is "session_start" or "session_refresh" ? SessionContextMeta : null,
             };
         }
         return specs;

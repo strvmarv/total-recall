@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`/develop <n>` follows up on an open pull request.** One pass takes the new review comments (from people with write access, Copilot review and code scanning) and failing checks, fixes what is real and inside the approved spec or approach, reviews, verifies and pushes, posts replies under your account without asking, resolves threads by fixed rules, reports the rest and ends. It does not wait for new results, re-run a check or merge. Before, a run on an open pull request only reported its state. See `docs/develop.md#following-up-on-an-open-pull-request`.
 
+### Fixed
+
+- **A large session context reaches Claude Code whole.** A `session_start` or `session_refresh` result too large for Claude Code's default limit, which many long pinned directives are enough to produce, was saved to a file with an error message put in its place. The two tools now declare the largest limit Claude Code allows (500,000 characters).
+
 ## 4.9.1 - 2026-12-12
 
 A patch for the transcript archive: 4.9.0 could store some secrets in plain text. **If you have the archive on, run `total-recall transcripts rescan` after updating** to redact what is already stored. Also corrects Claude Code token usage figures.

@@ -1,10 +1,12 @@
 using Microsoft.Data.Sqlite;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
+using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Panel;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Tests.GitSync;
+using TotalRecall.Infrastructure.WhatsNew;
 using Xunit;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
@@ -188,7 +190,7 @@ public sealed class PanelStatusReaderTests : IDisposable
         Seed(_ => { });
 
         Assert.Equal(
-            new PanelStatus("sqlite", new PanelPins(0, 0), new PanelMemory(0, 0, 0), new PanelKnowledge(0, 0)),
+            new PanelStatus("sqlite", new PanelPins(0, 0), new PanelMemory(0, 0, 0), new PanelKnowledge(0, 0), null, null),
             Read());
     }
 
@@ -197,7 +199,7 @@ public sealed class PanelStatusReaderTests : IDisposable
     {
         var status = Read();
 
-        Assert.Equal(new PanelStatus("sqlite", null, null, null), status);
+        Assert.Equal(new PanelStatus("sqlite", null, null, null, null, null), status);
         Assert.False(Directory.Exists(Path.GetDirectoryName(_db)));
     }
 
@@ -209,7 +211,7 @@ public sealed class PanelStatusReaderTests : IDisposable
 
         var status = Read();
 
-        Assert.Equal(new PanelStatus("sqlite", null, null, null), status);
+        Assert.Equal(new PanelStatus("sqlite", null, null, null, null, null), status);
         Assert.False(File.Exists(_db + "-shm"));
     }
 
@@ -220,7 +222,7 @@ public sealed class PanelStatusReaderTests : IDisposable
 
         var status = Read();
 
-        Assert.Equal(new PanelStatus("sqlite", null, null, null), status);
+        Assert.Equal(new PanelStatus("sqlite", null, null, null, null, null), status);
     }
 
     [Fact]
@@ -239,7 +241,7 @@ public sealed class PanelStatusReaderTests : IDisposable
         var status = Read();
 
         // both the pins and the hot count need the column; knowledge does not
-        Assert.Equal(new PanelStatus("sqlite", null, null, new PanelKnowledge(1, 1)), status);
+        Assert.Equal(new PanelStatus("sqlite", null, null, new PanelKnowledge(1, 1), null, null), status);
     }
 
     [Theory]
@@ -300,7 +302,7 @@ public sealed class PanelStatusReaderTests : IDisposable
         var status = PanelStatusReader.Read(
             Config(), () => throw new SqliteDbPathException("TOTAL_RECALL_DB_PATH is bad"), _plainDir);
 
-        Assert.Equal(new PanelStatus("sqlite", null, null, null), status);
+        Assert.Equal(new PanelStatus("sqlite", null, null, null, null, null), status);
     }
 
     [Fact]
@@ -337,7 +339,7 @@ public sealed class PanelStatusReaderTests : IDisposable
 
         var status = PanelStatusReader.Read(Config(toml), () => { asked = true; return _db; }, _plainDir);
 
-        Assert.Equal(new PanelStatus("postgres", null, null, null), status);
+        Assert.Equal(new PanelStatus("postgres", null, null, null, null, null), status);
         Assert.False(asked);
     }
 
@@ -348,19 +350,218 @@ public sealed class PanelStatusReaderTests : IDisposable
 
         var status = PanelStatusReader.Read(() => throw new InvalidDataException("bad toml"), () => _db, _plainDir);
 
-        Assert.Equal(new PanelStatus(null, null, null, null), status);
+        Assert.Equal(new PanelStatus(null, null, null, null, null, null), status);
+    }
+
+    private static readonly EmbedderDescriptor Stamped = new("local", "model-a", "rev-1", 384);
+
+    private void Stamp(params (string Key, string Value)[] meta)
+    {
+        using var conn = SyncDb.OpenMigrated(_db);
+        foreach (var (key, value) in meta)
+            SyncDb.Exec(conn, $"INSERT OR REPLACE INTO _meta (key, value) VALUES ('{key}', '{value}')");
+    }
+
+    private void StampAll(EmbedderDescriptor d) => Stamp(
+        ("embed.provider", d.Provider), ("embed.model", d.Model), ("embed.revision", d.Revision),
+        ("embed.dimensions", d.Dimensions.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+    private PanelStatus ReadWith(
+        EmbedderDescriptor? configured = null, string toml = "", Func<string?>? update = null) =>
+        PanelStatusReader.Read(
+            Config(toml), () => _db, _plainDir, update, _ => configured ?? Stamped);
+
+    [Fact]
+    public void Reembed_MatchingStamp_IsFalse()
+    {
+        SeedOneOfEach();
+        StampAll(Stamped);
+
+        Assert.False(ReadWith().Reembed);
+    }
+
+    [Theory]
+    [InlineData("openai", "model-a", "rev-1", 384)]
+    [InlineData("local", "model-b", "rev-1", 384)]
+    [InlineData("local", "model-a", "rev-2", 384)]
+    [InlineData("local", "model-a", "rev-1", 768)]
+    public void Reembed_AnyFieldDiffering_IsTrue(string provider, string model, string revision, int dimensions)
+    {
+        SeedOneOfEach();
+        StampAll(Stamped);
+
+        Assert.True(ReadWith(new EmbedderDescriptor(provider, model, revision, dimensions)).Reembed);
+    }
+
+    [Fact]
+    public void Reembed_MissingOrPartialStamp_IsNull()
+    {
+        SeedOneOfEach();
+        Assert.Null(ReadWith().Reembed);
+
+        Stamp(("embed.provider", "local"), ("embed.model", "model-a"), ("embed.revision", "rev-1"));
+        Assert.Null(ReadWith().Reembed);
+    }
+
+    [Fact]
+    public void Reembed_NoDatabase_IsNull()
+    {
+        Assert.Null(ReadWith().Reembed);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(_db)));
+    }
+
+    [Fact]
+    public void Reembed_DescriptorThrows_DropsOnlyItsOwnValue()
+    {
+        SeedOneOfEach();
+        StampAll(Stamped);
+
+        var status = PanelStatusReader.Read(
+            Config(), () => _db, _plainDir, () => "4.10.0",
+            _ => throw new InvalidOperationException("no API key"));
+
+        Assert.Null(status.Reembed);
+        Assert.Equal(1, status.Pins!.Count);
+        Assert.Equal(new PanelMemory(0, 1, 0), status.Memory);
+        Assert.Equal(new PanelKnowledge(1, 1), status.Knowledge);
+        Assert.Equal("4.10.0", status.Update);
+    }
+
+    [Theory]
+    [InlineData("postgres", null)]
+    [InlineData("cortex", true)]
+    [InlineData("git", true)]
+    public void Reembed_ByMode(string mode, bool? expected)
+    {
+        SeedOneOfEach();
+        StampAll(Stamped);
+
+        var status = ReadWith(
+            new EmbedderDescriptor("local", "model-b", "rev-1", 384), $"[storage]\nmode = \"{mode}\"\n");
+
+        Assert.Equal(expected, status.Reembed);
+    }
+
+    [Theory]
+    [InlineData("[storage]\nmode = \"postgres\"\n", false)]
+    [InlineData("", false)] // no database
+    [InlineData("", true)] // a database that cannot be opened
+    public void Update_IsReadWhateverTheDatabaseAllows(string toml, bool pendingWal)
+    {
+        if (pendingWal)
+        {
+            SeedOneOfEach();
+            File.WriteAllText(_db + "-wal", "pending");
+        }
+
+        Assert.Equal("4.10.0", ReadWith(toml: toml, update: () => "4.10.0").Update);
+    }
+
+    [Fact]
+    public void Update_ThatThrows_DropsOnlyItsOwnValue()
+    {
+        SeedOneOfEach();
+        StampAll(Stamped);
+
+        var status = ReadWith(update: () => throw new IOException("state"));
+
+        Assert.Null(status.Update);
+        Assert.False(status.Reembed);
+        Assert.Equal(1, status.Pins!.Count);
+        Assert.Equal(new PanelKnowledge(1, 1), status.Knowledge);
+    }
+
+    [Fact]
+    public void UnreadableConfig_AsksForNeitherNewValue()
+    {
+        var asked = false;
+
+        var status = PanelStatusReader.Read(
+            () => throw new InvalidDataException("bad toml"), () => _db, _plainDir,
+            () => { asked = true; return "4.10.0"; });
+
+        Assert.Null(status.Update);
+        Assert.Null(status.Reembed);
+        Assert.False(asked);
     }
 
     [Fact]
     public void ToJson_WritesNullsAndKeyOrder()
     {
         Assert.Equal(
-            "{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null}",
-            PanelStatusReader.ToJson(new PanelStatus(null, null, null, null)));
+            "{\"storage\":null,\"pins\":null,\"memory\":null,\"knowledge\":null,\"reembed\":null,\"update\":null}",
+            PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, null, null)));
         Assert.Equal(
             "{\"storage\":\"sqlite\",\"pins\":{\"count\":3,\"tokens\":157},"
-            + "\"memory\":{\"hot\":1,\"warm\":2,\"cold\":3},\"knowledge\":{\"collections\":4,\"chunks\":5}}",
+            + "\"memory\":{\"hot\":1,\"warm\":2,\"cold\":3},\"knowledge\":{\"collections\":4,\"chunks\":5},"
+            + "\"reembed\":true,\"update\":\"4.10.0\"}",
             PanelStatusReader.ToJson(new PanelStatus(
-                "sqlite", new PanelPins(3, 157), new PanelMemory(1, 2, 3), new PanelKnowledge(4, 5))));
+                "sqlite", new PanelPins(3, 157), new PanelMemory(1, 2, 3), new PanelKnowledge(4, 5), true, "4.10.0")));
+        Assert.EndsWith(
+            "\"reembed\":false,\"update\":null}",
+            PanelStatusReader.ToJson(new PanelStatus(null, null, null, null, false, null)));
+    }
+}
+
+/// <summary>The default readers over a real data directory, with the home variables redirected.</summary>
+[Collection("process-environment")]
+public sealed class PanelStatusReaderSideEffectTests : IDisposable
+{
+    private static readonly string[] Variables = ["HOME", "USERPROFILE", "TOTAL_RECALL_HOME"];
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "tr-panelfx-" + Guid.NewGuid().ToString("N"));
+    private readonly Dictionary<string, string?> _saved =
+        Variables.ToDictionary(v => v, Environment.GetEnvironmentVariable);
+
+    public void Dispose()
+    {
+        foreach (var (name, value) in _saved)
+            Environment.SetEnvironmentVariable(name, value);
+        try { Directory.Delete(_root, recursive: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    [Fact]
+    public void TheDefaultReaders_ChangeNothing_AndLoadNoModel()
+    {
+        var home = Path.Combine(_root, "home");
+        var data = Path.Combine(_root, "data");
+        var db = Path.Combine(data, "total-recall.db");
+        var configPath = Path.Combine(data, "config.toml");
+        var plain = Path.Combine(_root, "plain");
+        Directory.CreateDirectory(home);
+        Directory.CreateDirectory(data);
+        Directory.CreateDirectory(plain);
+        Environment.SetEnvironmentVariable("HOME", home);
+        Environment.SetEnvironmentVariable("USERPROFILE", home);
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", data);
+
+        File.WriteAllText(configPath, "[embedding]\nprovider = \"local\"\n");
+        Func<Core.Config.TotalRecallConfig> config = () => new ConfigLoader().LoadEffectiveConfig(configPath);
+        var local = EmbedderFactory.CreateFromConfigWithoutSideEffects(config().Embedding);
+        var d = local.Descriptor;
+        (local as IDisposable)?.Dispose();
+        using (var conn = SyncDb.OpenMigrated(db))
+        {
+            foreach (var (key, value) in new[]
+            {
+                ("embed.provider", d.Provider), ("embed.model", d.Model), ("embed.revision", d.Revision),
+                ("embed.dimensions", "384"),
+            })
+                SyncDb.Exec(conn, $"INSERT OR REPLACE INTO _meta (key, value) VALUES ('{key}', '{value}')");
+        }
+
+        var state = Path.Combine(data, "whats-new");
+        LatestReleaseState.Write(state, UpdateChannel.Stable, new LatestReleaseFile("4.10.0", null, null, null));
+        var before = SyncDb.Snapshot(_root);
+
+        var status = PanelStatusReader.Read(
+            config, () => db, plain, () => PanelUpdate.Read(state, "4.9.0", true, true, null));
+
+        Assert.False(status.Reembed);
+        Assert.Equal("4.10.0", status.Update);
+        Assert.Equal(before, SyncDb.Snapshot(_root));
+        Assert.False(Directory.Exists(Path.Combine(home, ".total-recall", "models")));
+        Assert.False(Directory.Exists(Path.Combine(data, ".total-recall", "models")));
     }
 }

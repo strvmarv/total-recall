@@ -9,6 +9,7 @@ using System.IO;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Panel;
+using TotalRecall.Infrastructure.WhatsNew;
 
 namespace TotalRecall.Cli.Commands.Panel;
 
@@ -18,6 +19,7 @@ public sealed class PanelStatusCommand : ICliCommand
 
     private readonly Func<Core.Config.TotalRecallConfig> _loadConfig;
     private readonly Func<string> _dbPath;
+    private readonly Func<string?> _readUpdate;
     private readonly TextWriter? _out;
     private readonly TextWriter? _err;
 
@@ -25,15 +27,23 @@ public sealed class PanelStatusCommand : ICliCommand
     {
         _loadConfig = static () => new ConfigLoader().LoadEffectiveConfig();
         _dbPath = ConfigLoader.GetDbPath; // not called here: a bad path must not fail the registry
+        _readUpdate = static () => PanelUpdate.Read(
+            WhatsNewState.DefaultDir(),
+            CliApp.CurrentVersion,
+            ConfigLoader.LoadUpdatesNoticeEnabled(),
+            ConfigLoader.LoadUpdatesCheckEnabled(),
+            Environment.GetEnvironmentVariable(UpdateSettings.NoUpdateCheckEnvVar));
     }
 
     public PanelStatusCommand(
-        Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, TextWriter output, TextWriter error)
+        Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, TextWriter output, TextWriter error,
+        Func<string?>? readUpdate = null)
     {
         _loadConfig = loadConfig ?? throw new ArgumentNullException(nameof(loadConfig));
         _dbPath = dbPath ?? throw new ArgumentNullException(nameof(dbPath));
         _out = output ?? throw new ArgumentNullException(nameof(output));
         _err = error ?? throw new ArgumentNullException(nameof(error));
+        _readUpdate = readUpdate ?? (static () => null);
     }
 
     public string Name => "status";
@@ -66,7 +76,7 @@ public sealed class PanelStatusCommand : ICliCommand
             }
         }
 
-        var status = PanelStatusReader.Read(_loadConfig, _dbPath, projectDir);
+        var status = PanelStatusReader.Read(_loadConfig, _dbPath, projectDir, _readUpdate);
         var output = _out ?? Console.Out;
         if (json)
         {
@@ -84,6 +94,10 @@ public sealed class PanelStatusCommand : ICliCommand
         output.WriteLine(status.Knowledge is { } knowledge
             ? $"knowledge: {Counted(knowledge.Collections, "collection")}, {Counted(knowledge.Chunks, "chunk")}"
             : "knowledge: unavailable");
+        output.WriteLine(status.Reembed is { } reembed
+            ? $"embeddings: {(reembed ? "out of date" : "current")}"
+            : "embeddings: unavailable");
+        output.WriteLine(status.Update is { } update ? $"update: {update} is available" : "update: none");
         return 0;
     }
 

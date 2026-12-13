@@ -801,6 +801,9 @@
         "type": "object",
         "properties": {},
         "required": []
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000
       }
     },
     {
@@ -833,6 +836,9 @@
           }
         },
         "required": []
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000
       }
     },
     {

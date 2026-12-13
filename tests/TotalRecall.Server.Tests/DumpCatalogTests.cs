@@ -35,4 +35,30 @@ public class DumpCatalogTests
         Assert.Contains("transcript_sessions", names);
         Assert.DoesNotContain("skill_delete", names); // cortex-only
     }
+
+    // Claude Code diverts a tool result above its default limit to a file, so the two tools that
+    // return the session context declare the largest limit it allows. No other tool carries _meta:
+    // a client that validates the tool list could reject "_meta": null.
+    [Fact]
+    public void LocalCatalog_DeclaresTheResultLimitOnTheSessionContextToolsOnly()
+    {
+        using var doc = JsonDocument.Parse(CatalogDumper.DumpLocalCatalogJson());
+
+        var limited = 0;
+        foreach (var tool in doc.RootElement.GetProperty("tools").EnumerateArray())
+        {
+            var name = tool.GetProperty("name").GetString();
+            if (name is "session_start" or "session_refresh")
+            {
+                Assert.Equal(500000, tool.GetProperty("_meta").GetProperty("anthropic/maxResultSizeChars").GetInt32());
+                limited++;
+            }
+            else
+            {
+                Assert.False(tool.TryGetProperty("_meta", out _), $"{name} must not carry _meta");
+            }
+        }
+
+        Assert.Equal(2, limited);
+    }
 }

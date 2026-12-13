@@ -13,15 +13,15 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, movesMemories, paneWanted, parseChoice, parseStatus, sessionStorage, sidebarModel, tasksAfter } from './logic.js'
-import type { PanelChoice, PanelEngine, PanelTask } from '../../types'
+import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, movesMemories, paneWanted, parseChoice, parseStatus, sessionServer, sidebarModel, tasksAfter } from './logic.js'
+import type { PanelChoice, PanelEngine, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
 // The choice lives in `$.store`; this copy redraws the bar when it changes.
 const choice = atom({ plugin: 'total-recall', key: 'choice' } as const, null)
 const tasks = atom({ plugin: 'total-recall', key: 'tasks' } as const, [] as PanelTask[])
-const storage = atom({ plugin: 'total-recall', key: 'storage' } as const, null)
+const server = atom({ plugin: 'total-recall', key: 'server' } as const, null)
 
 const USAGE = 'Usage: /total-recall-panel sidebar | line | off | status'
 const SHOWN = {
@@ -47,6 +47,9 @@ let isReadDue = false
 // The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
+// What the last `session_start` said of the server, kept here for the same reason: the server
+// process outlives a /clear or a /resume.
+let latestServer: PanelServer | null = null
 // A drawing may write no state, so what one learns is kept here; a reload draws again. `seen` is
 // the layout and width of the terminal, `failedAt` the width an open came to nothing at.
 let seen: { isFullscreen: boolean; columns: number } | null = null
@@ -108,6 +111,25 @@ async function lastAnswer($: EngineInterface, dir: string) {
   const last = (await read($, engine)) ?? latest
 
   return last?.dir === dir ? last : null
+}
+
+async function lastServer($: EngineInterface) {
+  return (await read($, server)) ?? latestServer
+}
+
+// `session.start` is raised on a load and a reload, not on /clear or /resume. The warnings an earlier
+// load left in the state are dropped, and the storage name stays. It never rejects.
+async function dropWarnings($: EngineInterface) {
+  try {
+    const kept = await read($, server)
+    // A `session_start` recorded while this waits is newer than what was kept.
+    if (kept === null || latestServer !== null) return
+
+    latestServer = { storage: kept.storage, isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false }
+    await update($, server, () => latestServer)
+  } catch (error) {
+    logError($, error)
+  }
 }
 
 // Callers do not await it, so it never rejects. `isEnding` is the run asked for at a session's end.
@@ -349,6 +371,7 @@ async function answerCommand($: EngineInterface, args: string, hasWidth: boolean
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    await dropWarnings($)
     isInteractive = e.isInteractive
 
     try {
@@ -390,7 +413,6 @@ export const register: Register = on => {
       try {
         await update($, counts, () => ({ searches: 0, used: 0, stored: 0 }))
         await update($, tasks, () => [])
-        await update($, storage, () => null)
       } catch (error) {
         logError($, error)
       }
@@ -417,8 +439,11 @@ export const register: Register = on => {
       }
       // Only noted: a compaction runs in a background agent, which ends after the turn that began it.
       if (movesMemories(tool, ran)) isReadDue = true
-      const named = sessionStorage(tool, ran, isSubagent) as string | null
-      if (named !== null) await update($, storage, () => named)
+      const told = sessionServer(tool, ran, isSubagent) as PanelServer | null
+      if (told !== null) {
+        latestServer = told
+        await update($, server, () => told)
+      }
     } catch (error) {
       logError($, error)
     }
@@ -476,6 +501,7 @@ export const register: Register = on => {
       const line = barText({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
+        server: await lastServer($),
         counts: await read($, counts),
         tasks: await read($, tasks),
       })
@@ -524,7 +550,7 @@ export const register: Register = on => {
       if (isTerminal) startMinute($)
 
       const known = await lastAnswer($, await $.session.root())
-      const named = await read($, storage)
+      const told = await lastServer($)
       const toLine = () => leaveSidebar($, 'line').catch(error => logError($, error))
 
       // The card is the terminal's, as the rules of the dock are.
@@ -537,7 +563,7 @@ export const register: Register = on => {
 
         return drawCard(
           { Box, Button, Text },
-          cardText(named ?? known?.status?.storage ?? null),
+          cardText(told?.storage ?? known?.status?.storage ?? null),
           {
             gotIt: () => dismissCard($),
             bar: () => {
@@ -552,7 +578,7 @@ export const register: Register = on => {
       const model = sidebarModel({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
-        storage: named,
+        server: told,
         at: known?.at,
         now: await $.clock.now(),
         counts: await read($, counts),

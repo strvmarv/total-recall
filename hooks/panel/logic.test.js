@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseStatus, storageOf, sessionStorage, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
+  parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText,
 } from './logic.js';
 
@@ -9,12 +9,14 @@ const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
 const STANDALONE = 'mcp__total-recall__';
 
 test('parseStatus reads one JSON object and nothing else', () => {
-  const none = { storage: null, pins: null, memory: null, knowledge: null };
+  const none = { storage: null, pins: null, memory: null, knowledge: null, reembed: null, update: null };
   const full = {
     storage: 'sqlite',
     pins: { count: 3, tokens: 157 },
     memory: { hot: 1, warm: 103, cold: 0 },
     knowledge: { collections: 5, chunks: 10876 },
+    reembed: false,
+    update: '4.10.0',
   };
   assert.deepEqual(parseStatus(`${JSON.stringify(full)}\n`), full);
   assert.deepEqual(parseStatus('{"storage":null,"pins":null,"memory":null,"knowledge":null}'), none);
@@ -34,6 +36,8 @@ test('parseStatus reads one JSON object and nothing else', () => {
     pins: { count: 1, tokens: 40 },
     memory: { hot: 0, warm: 0, cold: 0 },
     knowledge: { collections: 0, chunks: 0 },
+    reembed: null,
+    update: null,
   });
 
   // A half-formed value is unknown, never 0, and drops no other.
@@ -54,26 +58,80 @@ test('parseStatus reads one JSON object and nothing else', () => {
   assert.deepEqual(parseStatus('{"storage":7}'), none);
 });
 
-test('storageOf reads the storage of a session_start result text', () => {
-  assert.equal(storageOf('{"sessionId":"s","storage":"sqlite","context":""}'), 'sqlite');
-  assert.equal(storageOf('{"storage":"sqlite (git failed)"}'), 'sqlite (git failed)');
-  for (const text of ['', 'oops', 'null', '[]', '3', '{}', '{"storage":7}', '{"storage":null}', '{"storage":""}',
-    '{"context":{"storage":"sqlite"}}', undefined]) {
-    assert.equal(storageOf(text), null, JSON.stringify(text));
+test('parseStatus takes reembed only as a boolean, and update only as a version', () => {
+  const read = (more) => parseStatus(JSON.stringify({ storage: 'sqlite', ...more }));
+
+  for (const reembed of [true, false]) assert.equal(read({ reembed }).reembed, reembed);
+  for (const reembed of [undefined, null, 'true', 'false', 1, 0, {}, [true]]) {
+    assert.equal(read({ reembed }).reembed, null, JSON.stringify(reembed));
   }
+
+  const longest = `1.2.3-${'a'.repeat(58)}`;
+  assert.equal(longest.length, 64);
+  for (const update of ['4.10.0', '0.0.1', '4.10.0-beta.1', '4.10.0-rc-2', longest]) {
+    assert.equal(read({ update }).update, update, update);
+  }
+  for (const update of [undefined, null, 410, true, {}, ['4.10.0'], '', '4.10', '4.10.0.1', 'v4.10.0', ' 4.10.0',
+    '4.10.0 ', '4.10.0\n', '4.10.0-', '4.10.0+build', '4.10.0-beta_1', '4.10.0 run this', '4.10.0-a b',
+    '4.10.0\u001b[31m', '1.2.3\n4.5.6', '٤.١.٠', `${longest}a`]) {
+    assert.equal(read({ update }).update, null, JSON.stringify(update));
+  }
+  // Either of the two fails alone.
+  assert.deepEqual([read({ reembed: 'yes', update: '4.10.0' }).update, read({ reembed: true, update: 'x' }).reembed],
+    ['4.10.0', true]);
 });
 
-test('sessionStorage reads only the main loop\'s successful session_start', () => {
-  const ran = { result: 'r', text: '{"storage":"cortex"}' };
+const NO_WARNING = { isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false };
+const serverText = (more) => serverOf(JSON.stringify(more));
+
+test('serverOf reads the storage and the three warnings of a session_start result text', () => {
+  assert.deepEqual(serverOf('{"sessionId":"s","storage":"sqlite","context":"","regressionAlerts":null,"smokeTest":null}'),
+    { storage: 'sqlite', ...NO_WARNING });
+  assert.deepEqual(serverOf('{}'), { storage: null, ...NO_WARNING });
+
+  for (const storage of ['sqlite (git failed)', 'sqlite (cortex failed)', 'sqlite (postgres failed)']) {
+    assert.deepEqual(serverText({ storage }), { storage, ...NO_WARNING, isFallback: true });
+  }
+  for (const storage of ['git', 'cortex', 'failed', 'sqlite (failed) x', 'sqlite failed']) {
+    assert.equal(serverText({ storage }).isFallback, false, storage);
+  }
+  for (const storage of [7, null, '', ['sqlite (git failed)'], { name: 'sqlite (git failed)' }]) {
+    assert.deepEqual(serverText({ storage }), { storage: null, ...NO_WARNING }, JSON.stringify(storage));
+  }
+
+  assert.equal(serverText({ regressionAlerts: [{ kind: 'latency' }] }).isRetrievalDropped, true);
+  for (const regressionAlerts of [undefined, null, [], {}, { length: 1 }, 'latency', 1, true]) {
+    assert.equal(serverText({ regressionAlerts }).isRetrievalDropped, false, JSON.stringify(regressionAlerts));
+  }
+
+  assert.equal(serverText({ smokeTest: { passed: false, notes: 'n' } }).isSelfTestFailed, true);
+  for (const smokeTest of [undefined, null, {}, { passed: true }, { passed: 'false' }, { passed: 0 },
+    { passed: null }, false, 'failed', []]) {
+    assert.equal(serverText({ smokeTest }).isSelfTestFailed, false, JSON.stringify(smokeTest));
+  }
+
+  // A result that is not one JSON object, such as the text Claude Code puts in place of an oversized one.
+  for (const text of ['', 'oops', 'null', '[]', '3', '"sqlite"', '{"storage":"sqlite"', undefined,
+    'Error: result (155,000 characters) exceeds maximum allowed tokens. Output has been saved to /tmp/r.txt']) {
+    assert.equal(serverOf(text), null, JSON.stringify(text));
+  }
+  // Only the top of the result is read.
+  assert.deepEqual(serverText({ context: { storage: 'sqlite (git failed)', smokeTest: { passed: false } } }),
+    { storage: null, ...NO_WARNING });
+});
+
+test('sessionServer reads only the main loop\'s successful session_start', () => {
+  const ran = { result: 'r', text: '{"storage":"cortex","smokeTest":{"passed":false}}' };
+  const server = { storage: 'cortex', ...NO_WARNING, isSelfTestFailed: true };
   for (const tool of ['mcp__plugin_total-recall_total-recall__session_start', 'mcp__total-recall__session_start']) {
-    assert.equal(sessionStorage(tool, ran, false), 'cortex');
-    assert.equal(sessionStorage(tool, ran, true), null);
-    assert.equal(sessionStorage(tool, { ...ran, isError: true }, false), null);
-    assert.equal(sessionStorage(tool, { deny: 'no' }, false), null);
-    assert.equal(sessionStorage(tool, { result: 'r', text: 'oops' }, false), null);
+    assert.deepEqual(sessionServer(tool, ran, false), server);
+    assert.equal(sessionServer(tool, ran, true), null);
+    assert.equal(sessionServer(tool, { ...ran, isError: true }, false), null);
+    assert.equal(sessionServer(tool, { deny: 'no' }, false), null);
+    assert.equal(sessionServer(tool, { result: 'r', text: 'oops' }, false), null);
   }
   for (const tool of ['session_start', 'mcp__other__session_start', 'mcp__total-recall__session_end']) {
-    assert.equal(sessionStorage(tool, ran, false), null, tool);
+    assert.equal(sessionServer(tool, ran, false), null, tool);
   }
 });
 
@@ -354,6 +412,77 @@ test('agoText says the whole minutes since the answer', () => {
   assert.equal(agoText(at, at - 120_000), 'checked 0m ago');
 });
 
+const FALLBACK = ['! storage fell back to sqlite'];
+const STALE = ['! embeddings out of date'];
+const DROPPED = ['! retrieval quality dropped'];
+const SELF_TEST = ['! startup self-test failed'];
+const UPDATE = ['↑ 4.10.0 is available', '  update it in /plugin'];
+const CALM = { storage: 'sqlite', pins: { count: 3, tokens: 69 }, reembed: false, update: null };
+const SERVER = { storage: 'sqlite', ...NO_WARNING };
+const BROKEN_SERVER = {
+  storage: 'sqlite (cortex failed)', isFallback: true, isRetrievalDropped: true, isSelfTestFailed: true,
+};
+const BROKEN = { ...CALM, reembed: true, update: '4.10.0' };
+
+test('attentionOf gives one array of rows for each condition that applies, in order', () => {
+  const of = (more) => attentionOf({ engine: 'ready', status: CALM, server: SERVER, ...more });
+
+  assert.deepEqual(of({}), []);
+  assert.deepEqual(of({ server: null }), []);
+  assert.deepEqual(of({ status: null, server: undefined }), []);
+  // A status kept by the mod as it was before has neither value.
+  assert.deepEqual(of({ status: { storage: 'sqlite', pins: null } }), []);
+  assert.deepEqual(of({ status: { ...CALM, reembed: null, update: null } }), []);
+  assert.deepEqual(of({ status: { ...CALM, reembed: 'true', update: 'soon' } }), []);
+
+  assert.deepEqual(of({ server: { ...SERVER, isFallback: true } }), [FALLBACK]);
+  assert.deepEqual(of({ status: { ...CALM, reembed: true } }), [STALE]);
+  assert.deepEqual(of({ server: { ...SERVER, isRetrievalDropped: true } }), [DROPPED]);
+  assert.deepEqual(of({ server: { ...SERVER, isSelfTestFailed: true } }), [SELF_TEST]);
+  assert.deepEqual(of({ status: { ...CALM, update: '4.10.0' } }), [UPDATE]);
+
+  const all = of({ status: BROKEN, server: BROKEN_SERVER });
+  assert.deepEqual(all, [FALLBACK, STALE, DROPPED, SELF_TEST, UPDATE]);
+  assert.equal(all.length, 5);
+  assert.equal(all.flat().length, 6);
+});
+
+test('attentionOf takes the status\'s two values only from a ready engine', () => {
+  for (const engine of ['failed', 'missing', 'pending']) {
+    assert.deepEqual(attentionOf({ engine, status: BROKEN, server: BROKEN_SERVER }),
+      [FALLBACK, DROPPED, SELF_TEST], engine);
+    assert.deepEqual(attentionOf({ engine, status: BROKEN, server: null }), [], engine);
+  }
+});
+
+test('barText puts the count where the pin part goes', () => {
+  const counts = { searches: 0, stored: 0 };
+  const line = (more) => barText({ engine: 'ready', status: CALM, server: SERVER, counts, ...more });
+  const tail = 'searches 0 · stored 0';
+
+  assert.equal(line({}), `● total-recall · 3 pins ~69 tok · ${tail}`);
+  assert.equal(line({ status: { ...CALM, pins: null } }), `● total-recall · ${tail}`);
+
+  // With a pin part, which it replaces.
+  assert.equal(line({ status: { ...CALM, reembed: true } }), `● total-recall · ! 1 needs attention · ${tail}`);
+  assert.equal(line({ server: { ...SERVER, isFallback: true, isSelfTestFailed: true } }),
+    `● total-recall · ! 2 need attention · ${tail}`);
+  // The update is one condition, though it has two rows.
+  assert.equal(line({ status: { ...CALM, update: '4.10.0' } }), `● total-recall · ! 1 needs attention · ${tail}`);
+  assert.equal(line({ status: BROKEN, server: BROKEN_SERVER }), `● total-recall · ! 5 need attention · ${tail}`);
+
+  // Without a pin part: none in the status, and no status at all.
+  assert.equal(line({ status: { ...CALM, pins: null, reembed: true } }),
+    `● total-recall · ! 1 needs attention · ${tail}`);
+  assert.equal(line({ status: { ...BROKEN, pins: null } }), `● total-recall · ! 2 need attention · ${tail}`);
+  assert.equal(line({ engine: 'failed', status: null, server: { ...SERVER, isRetrievalDropped: true } }),
+    `● total-recall · status unavailable · ! 1 needs attention · ${tail}`);
+  assert.equal(line({ engine: 'missing', status: null, server: BROKEN_SERVER }),
+    `● total-recall · engine not installed yet · ! 3 need attention · ${tail}`);
+  assert.equal(line({ engine: 'pending', status: null, server: BROKEN_SERVER, tasks: [{ status: 'completed' }] }),
+    `● total-recall · ! 3 need attention · ${tail} · tasks 1/1`);
+});
+
 const STATUS = {
   storage: 'sqlite',
   pins: { count: 3, tokens: 69 },
@@ -363,7 +492,7 @@ const STATUS = {
 const MODEL = {
   engine: 'ready',
   status: STATUS,
-  storage: null,
+  server: null,
   at: 1_000_000,
   now: 1_060_000,
   counts: { searches: 14, used: 9, stored: 3 },
@@ -395,12 +524,15 @@ test('sidebarModel builds the status line and the sections', () => {
 
 test('sidebarModel says what the engine is doing, and when it answered only if it did', () => {
   const line = (more) => sidebarModel({ ...MODEL, ...more }).statusLine;
+  const git = { ...SERVER, storage: 'git' };
 
-  assert.deepEqual(line({ storage: 'sqlite (git failed)' }),
+  assert.deepEqual(line({ server: { ...SERVER, storage: 'sqlite (git failed)' } }),
     { text: '● ready · sqlite (git failed)', checked: 'checked 1m ago' });
   assert.equal(line({ status: { ...STATUS, storage: null } }).text, '● ready');
-  assert.equal(line({ status: { ...STATUS, storage: null }, storage: 'git' }).text, '● ready · git');
-  assert.deepEqual(line({ engine: 'missing', status: null, storage: 'git' }),
+  assert.equal(line({ status: { ...STATUS, storage: null }, server: git }).text, '● ready · git');
+  // A result that named no storage leaves the configured one.
+  assert.equal(line({ server: { ...SERVER, storage: null } }).text, '● ready · sqlite');
+  assert.deepEqual(line({ engine: 'missing', status: null, server: git }),
     { text: 'engine not installed yet', checked: null });
   assert.deepEqual(line({ engine: 'failed', status: null }), { text: 'status unavailable', checked: null });
   assert.deepEqual(line({ engine: 'pending', status: null, at: null }), { text: 'checking', checked: null });
@@ -448,10 +580,38 @@ test('sidebarModel offers Compact with hot memories, and words each count', () =
   assert.deepEqual(knowledge(1234, 1234567), ['1,234 collections · 1,234,567 chunks']);
 });
 
+test('sidebarModel puts what needs attention first, and leaves the section out when nothing does', () => {
+  const full = ['session', 'memory', 'pins', 'knowledge'];
+  const status = { ...STATUS, reembed: false, update: null };
+  assert.deepEqual(keys({ ...MODEL, status, server: SERVER }), full);
+
+  const broken = { ...MODEL, status: { ...STATUS, reembed: true, update: '4.10.0' }, server: BROKEN_SERVER };
+  assert.deepEqual(keys(broken), ['attention', ...full]);
+  assert.deepEqual(sidebarModel(broken).sections[0], {
+    key: 'attention',
+    title: 'NEEDS ATTENTION',
+    note: '5',
+    rows: [...FALLBACK, ...STALE, ...DROPPED, ...SELF_TEST, ...UPDATE],
+    button: null,
+  });
+  assert.equal(sidebarModel(broken).statusLine.text, '● ready · sqlite (cortex failed)');
+
+  const update = section({ ...MODEL, status: { ...STATUS, update: '4.10.0' } }, 'attention');
+  assert.deepEqual([update.note, update.rows], ['1', UPDATE]);
+
+  // Without a status the server's warnings still show, and the status's two do not.
+  for (const engine of ['missing', 'failed', 'pending']) {
+    const model = { ...broken, engine };
+    assert.deepEqual(keys(model), ['attention', 'session'], engine);
+    assert.deepEqual([section(model, 'attention').note, section(model, 'attention').rows],
+      ['3', [...FALLBACK, ...DROPPED, ...SELF_TEST]], engine);
+  }
+});
+
 // A control character makes Claude Code refuse the whole drawing.
 test('sidebarModel keeps a task and the storage on one line without control characters', () => {
   const tasks = [{ id: '1', subject: 'one\r\ntwo\tthree\u001b[31m\u0007\u009bfour', status: 'pending' }];
-  const model = sidebarModel({ engine: 'ready', status: null, storage: 'sql\u001bite', at: 0, now: 0, tasks });
+  const model = sidebarModel({ engine: 'ready', status: null, server: { storage: 'sql\u001bite' }, at: 0, now: 0, tasks });
   assert.deepEqual(model.sections.at(-1).rows, ['○ one two three [31m four']);
   assert.equal(model.statusLine.text, '● ready · sql ite');
 });
