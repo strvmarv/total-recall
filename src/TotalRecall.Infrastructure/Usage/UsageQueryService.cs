@@ -177,6 +177,17 @@ WHERE 1=1");
             SessionsWithPartialTokenData: partial);
     }
 
+    /// <summary>
+    /// <see cref="Query"/>'s <see cref="UsageReport.GrandTotal"/> alone, for a caller that needs neither buckets nor
+    /// coverage; <see cref="UsageQuery.GroupBy"/> and <see cref="UsageQuery.TopN"/> do not apply.
+    /// </summary>
+    public UsageTotals QueryTotals(UsageQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return QueryGrandTotal(
+            query.Start.ToUnixTimeMilliseconds(), query.End.ToUnixTimeMilliseconds(), query);
+    }
+
     private UsageTotals QueryGrandTotal(long startMs, long endMs, UsageQuery query)
     {
         var sql = new StringBuilder();

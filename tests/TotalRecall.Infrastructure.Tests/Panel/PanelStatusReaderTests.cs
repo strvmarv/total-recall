@@ -679,6 +679,31 @@ public sealed class PanelStatusReaderTests : IDisposable
     }
 
     [Fact]
+    public void Tokens_AMidnightThatComesTwice_StartsTodayTheFirstTime()
+    {
+        // UTC+3 until 01:00 on 15 June, then UTC+2: the hour from midnight comes twice, first at 21:00 UTC
+        var zone = TimeZoneInfo.CreateCustomTimeZone(
+            "repeats-midnight", TimeSpan.FromHours(2), "standard", "standard", "daylight",
+            [
+                TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+                    DateTime.MinValue.Date, DateTime.MaxValue.Date, TimeSpan.FromHours(1),
+                    TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 1),
+                    TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 1, 0, 0), 6, 15)),
+            ]);
+        Assert.True(zone.IsAmbiguousTime(new DateTime(2026, 6, 15)));
+        var now = new DateTimeOffset(2026, 6, 14, 21, 45, 0, TimeSpan.Zero);
+        SeedUsage(c =>
+        {
+            Counted(c, now);
+            Spend(c, "a", now.AddMinutes(-15), input: 2, output: 3);
+        });
+
+        var status = PanelStatusReader.Read(Config(), () => _db, _plainDir, now: () => now, zone: zone);
+
+        Assert.Equal(new PanelTokenWindow(2, 3), status.Tokens!.Today);
+    }
+
+    [Fact]
     public void Tokens_AreReadWhileAWriterHoldsTheDatabase()
     {
         SeedOnePin();

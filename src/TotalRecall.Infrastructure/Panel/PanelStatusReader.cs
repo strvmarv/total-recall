@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
@@ -274,8 +275,12 @@ public static class PanelStatusReader
 
         var usage = new UsageQueryService(connection);
         var today = TimeZoneInfo.ConvertTime(now, zone).Date;
+        // a midnight that comes twice starts the day the first time, which is the one at the larger offset
+        var offset = zone.IsAmbiguousTime(today)
+            ? zone.GetAmbiguousTimeOffsets(today).Max()
+            : zone.GetUtcOffset(today);
         return new PanelTokens(
-            ReadWindow(usage, new DateTimeOffset(today, zone.GetUtcOffset(today)), now, countedAt),
+            ReadWindow(usage, new DateTimeOffset(today, offset), now, countedAt),
             ReadWindow(usage, now.AddDays(-7), now, countedAt),
             ReadWindow(usage, now.AddDays(-30), now, countedAt),
             countedAt);
@@ -284,7 +289,7 @@ public static class PanelStatusReader
     private static PanelTokenWindow ReadWindow(
         UsageQueryService usage, DateTimeOffset start, DateTimeOffset now, long? countedAt)
     {
-        var total = usage.Query(new UsageQuery(start, now, null, null, GroupBy.None, 0)).GrandTotal;
+        var total = usage.QueryTotals(new UsageQuery(start, now, null, null, GroupBy.None, 0));
         if (total.TurnCount == 0)
         {
             // nothing was counted in a window that began after the last count, so its total is unknown, not zero
