@@ -209,10 +209,13 @@ function startMinute($: EngineInterface) {
   minute ??= $.clock.every(60000, () => void tickMinute($))
 }
 
-// Read before an open, so that the first drawing of the first pane ever is the card.
+// Read before an open, so that the first drawing of the first pane ever is the card. A card still
+// waiting for its pane comes down here once another session has shown it.
 async function readCard($: EngineInterface) {
   try {
-    if (!(await $.store.get('cardSeen'))) isCardUp = true
+    const isSeen = await $.store.get('cardSeen')
+    // A card a drawing here has put up stays up, though the store by now says seen.
+    if (!isCardSeen) isCardUp = !isSeen
   } catch (error) {
     logError($, error)
   }

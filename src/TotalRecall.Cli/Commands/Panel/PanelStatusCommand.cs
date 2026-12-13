@@ -82,8 +82,10 @@ public sealed class PanelStatusCommand : ICliCommand
             ? $"memory: {memory.Hot} hot, {memory.Warm} warm, {memory.Cold} cold"
             : "memory: unavailable");
         output.WriteLine(status.Knowledge is { } knowledge
-            ? $"knowledge: {knowledge.Collections} collections, {knowledge.Chunks} chunks"
+            ? $"knowledge: {Counted(knowledge.Collections, "collection")}, {Counted(knowledge.Chunks, "chunk")}"
             : "knowledge: unavailable");
         return 0;
     }
+
+    private static string Counted(long count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 }

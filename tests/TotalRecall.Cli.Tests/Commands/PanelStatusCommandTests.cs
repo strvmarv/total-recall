@@ -114,6 +114,23 @@ public sealed class PanelStatusCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Plain_CountsOfOneReadSingular()
+    {
+        using (var conn = SqliteConnection.Open(_db, pooling: false))
+        {
+            var store = new SqliteStore(conn);
+            store.Insert(Tier.Cold, ContentType.Knowledge,
+                new InsertEntryOpts("c", MetadataJson: """{"type":"collection","name":"c"}"""));
+            store.Insert(Tier.Cold, ContentType.Knowledge, new InsertEntryOpts("chunk"));
+        }
+
+        var code = await Command().RunAsync(["--project-dir", _repo]);
+
+        Assert.Equal(0, code);
+        Assert.Equal("knowledge: 1 collection, 1 chunk", Lines()[3]);
+    }
+
+    [Fact]
     public async Task Unreadable_SaysUnavailable_AndExitsZero()
     {
         var command = new PanelStatusCommand(

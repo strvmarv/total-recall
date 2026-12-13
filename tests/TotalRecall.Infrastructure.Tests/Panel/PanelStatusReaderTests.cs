@@ -202,7 +202,7 @@ public sealed class PanelStatusReaderTests : IDisposable
     }
 
     [Fact]
-    public void PendingWal_PinsNull()
+    public void PendingWal_AllNull()
     {
         SeedOnePin();
         File.WriteAllText(_db + "-wal", "pending");

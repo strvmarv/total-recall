@@ -1776,6 +1776,25 @@ test('a waiting pane that is placed later still shows the card and marks it', as
   expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
 })
 
+test('a waiting pane\'s card shown by another session is not drawn when the sidebar is asked for', async ($, on) => {
+  const the = world(on, { isNew: true })
+  await start($)
+  await the.clock.settle()
+  the.surface.isPlacing = false
+  await draw($, the.clock, 125)
+  // Another session shows the card while this pane still waits for width.
+  the.store.set('cardSeen', true)
+
+  the.surface.isPlacing = true
+  await command($, 'sidebar', { isFullscreen: true, columns: 125 })
+  const pane = await $.ui.mount(PANE)
+  await the.clock.settle()
+
+  expect(the.opens).toHaveLength(2)
+  expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+})
+
 test('the card names this machine only for sqlite', async ($, on) => {
   const the = world(on, { isNew: true, run: answering(() => '{"storage":"cortex"}') })
   await start($)
