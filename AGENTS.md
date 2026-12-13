@@ -226,6 +226,10 @@ The single CI workflow that runs on every push/PR is `.github/workflows/dotnet-c
 
 Windows binaries are not yet Authenticode-signed. Defender's mid-extract scan can hold file handles long enough that npm's temp-then-rename install path fails with `EPERM` on Windows hosts (see "Beta dogfood mechanics" below for the workaround). Authenticode signing is tracked in `docs/TODO.md`.
 
+### No F# format strings in `src/` (NativeAOT)
+
+Do not use `sprintf`, the `printf` family, `failwithf`, interpolated strings or `%A` in F# under `src/`. They go through FSharp.Core's `PrintfImpl`, which creates generic instantiations at run time; the AOT binary has no code for them and fails with "is missing native code" while the JIT tests pass (#223). Use concatenation and `string x` (an invariant `ToString` for a number that can be negative). `TotalRecall.Core` builds with `--reflectionfree`, so unions and records have no generated `ToString()`: print a case name with an explicit function (for example `SyncGit.kindName`), never with `.ToString()` or interpolation from C#. `NoFormatStringsTests.fs` in `TotalRecall.Core.Tests` guards the sources, and `scripts/aot-sync-smoke.sh <published-binary>` (the `aot-sync-smoke` CI job) drives git sync with a published binary; run it after a change that only the AOT build could break.
+
 ---
 
 ## Plugin System

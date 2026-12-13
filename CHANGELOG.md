@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Git sync works in the released binaries.** In the NativeAOT builds, text built with F# format strings failed with `... is missing native code`: `sync now` with something to send was refused at the commit, `sync status` crashed, and an invalid `git_sync` value made the configuration unreadable. The tests run on the JIT and did not see it. CI now publishes an AOT binary and drives git sync with it (`scripts/aot-sync-smoke.sh`).
 - **A large session context reaches Claude Code whole.** A `session_start` or `session_refresh` result too large for Claude Code's default limit, which many long pinned directives are enough to produce, was saved to a file with an error message put in its place. The two tools now declare the largest limit Claude Code allows (500,000 characters).
 
 ## 4.9.1 - 2026-12-12
