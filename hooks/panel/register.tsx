@@ -13,7 +13,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, movesMemories, paneWanted, parseChoice, parseStatus, sessionStorage, sidebarModel, tasksAfter } from './logic.js'
+import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, movesMemories, paneWanted, parseChoice, parseStatus, sessionServer, sidebarModel, tasksAfter } from './logic.js'
 import type { PanelChoice, PanelEngine, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -417,7 +417,7 @@ export const register: Register = on => {
       }
       // Only noted: a compaction runs in a background agent, which ends after the turn that began it.
       if (movesMemories(tool, ran)) isReadDue = true
-      const named = sessionStorage(tool, ran, isSubagent) as string | null
+      const named = sessionServer(tool, ran, isSubagent)?.storage ?? null
       if (named !== null) await update($, storage, () => named)
     } catch (error) {
       logError($, error)
@@ -552,7 +552,7 @@ export const register: Register = on => {
       const model = sidebarModel({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
-        storage: named,
+        server: { storage: named },
         at: known?.at,
         now: await $.clock.now(),
         counts: await read($, counts),

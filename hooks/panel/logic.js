@@ -24,6 +24,9 @@ const TASK_MARKS = { completed: '✓', in_progress: '●', pending: '○' };
 
 const CHOICES = ['sidebar', 'line', 'off', 'status'];
 
+const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const VERSION_LENGTH = 64;
+
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
@@ -36,6 +39,11 @@ const memoryOf = (memory) => numbersOf(memory, ['hot', 'warm', 'cold']);
 const knowledgeOf = (knowledge) => numbersOf(knowledge, ['collections', 'chunks']);
 
 const textOf = (value) => (typeof value === 'string' && value !== '' ? value : null);
+
+// The update's version goes into a row, so nothing but a short version number is taken.
+const versionOf = (value) => (typeof value === 'string' && value.length <= VERSION_LENGTH && VERSION.test(value)
+  ? value
+  : null);
 
 // Claude Code refuses a whole drawing over one control character, and a row is one line.
 const oneLine = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ');
@@ -64,24 +72,39 @@ const jsonObject = (text) => {
 export function parseStatus(stdout) {
   const value = jsonObject(stdout);
   if (value === null) return null;
-  const { storage, pins, memory, knowledge } = value;
+  const { storage, pins, memory, knowledge, reembed, update } = value;
   return {
     storage: typeof storage === 'string' ? storage : null,
     pins: pinsOf(pins),
     memory: memoryOf(memory),
     knowledge: knowledgeOf(knowledge),
+    reembed: typeof reembed === 'boolean' ? reembed : null,
+    update: versionOf(update),
   };
 }
 
-/** The storage a `session_start` result's text names, or null. */
-export function storageOf(text) {
-  return textOf(jsonObject(text)?.storage);
+/**
+ * What a `session_start` result's text says of the server: the storage it names and the three
+ * conditions it warns of. Null when the text is not one JSON object.
+ */
+export function serverOf(text) {
+  const value = jsonObject(text);
+  if (value === null) return null;
+  const storage = textOf(value.storage);
+  return {
+    storage,
+    // `sqlite (cortex failed)` and the like.
+    isFallback: storage?.endsWith(' failed)') ?? false,
+    isRetrievalDropped: Array.isArray(value.regressionAlerts) && value.regressionAlerts.length > 0,
+    // A null `smokeTest` was not due.
+    isSelfTestFailed: value.smokeTest?.passed === false,
+  };
 }
 
-/** The storage a tool call tells of: the main loop's successful `session_start`, else null. */
-export function sessionStorage(tool, ran, isSubagent) {
+/** What a tool call tells of the server: the main loop's successful `session_start`, else null. */
+export function sessionServer(tool, ran, isSubagent) {
   const isSessionStart = TOOL_PREFIXES.some((prefix) => tool === `${prefix}session_start`);
-  return isSessionStart && !isSubagent && !failed(ran) ? storageOf(ran.text) : null;
+  return isSessionStart && !isSubagent && !failed(ran) ? serverOf(ran.text) : null;
 }
 
 /** Whether to ask the engine again; `last` is the previous attempt, or null before the first. */
@@ -203,13 +226,33 @@ function pinsText({ count, tokens }) {
   return `${count} ${count === 1 ? 'pin' : 'pins'} ~${tokens} tok`;
 }
 
-/** The bar's line, without its buttons. */
-export function barText({ engine, status, counts, tasks }) {
+/**
+ * The conditions that need the person's attention, each as its rows. `server` is what the last
+ * `session_start` said, or null; the status's values count only while the engine answers.
+ */
+export function attentionOf({ engine, status, server }) {
+  const known = engine === 'ready' ? status : null;
+  const update = versionOf(known?.update);
+  return [
+    server?.isFallback ? ['! storage fell back to sqlite'] : null,
+    known?.reembed === true ? ['! embeddings out of date'] : null,
+    server?.isRetrievalDropped ? ['! retrieval quality dropped'] : null,
+    server?.isSelfTestFailed ? ['! startup self-test failed'] : null,
+    update === null ? null : [`↑ ${update} is available`, '  update it in /plugin'],
+  ].filter((rows) => rows !== null);
+}
+
+const attentionText = (count) => `! ${count} ${count === 1 ? 'needs' : 'need'} attention`;
+
+/** The bar's line, without its buttons. What needs attention takes the pin part's place. */
+export function barText({ engine, status, server, counts, tasks }) {
   const parts = ['● total-recall'];
   if (engine === 'missing') parts.push('engine not installed yet');
   if (engine === 'failed') parts.push('status unavailable');
   const pins = engine === 'ready' ? pinsOf(status?.pins) : null;
-  if (pins) parts.push(pinsText(pins));
+  const attention = attentionOf({ engine, status, server }).length;
+  if (attention > 0) parts.push(attentionText(attention));
+  else if (pins) parts.push(pinsText(pins));
   const { searches, stored } = countsOf(counts);
   parts.push(`searches ${searches}`, `stored ${stored}`);
   const done = tasksText(tasks);
@@ -235,13 +278,20 @@ const statusText = (engine, storage) => {
 const sectionOf = (key, title, rows, { note = null, button = null } = {}) => ({ key, title, note, rows, button });
 
 /**
- * What the sidebar draws: the status line, then the sections that have something to say. `storage`
- * is the session's own, which wins over the configured one; `session` is always there.
+ * What the sidebar draws: the status line, then the sections that have something to say. The storage
+ * `server` names is the session's own, which wins over the configured one; `session` is always there.
  */
-export function sidebarModel({ engine, status, storage, at, now, counts, tasks }) {
+export function sidebarModel({ engine, status, server, at, now, counts, tasks }) {
   const known = engine === 'ready' ? status : null;
   const { searches, used, stored } = countsOf(counts);
-  const sections = [sectionOf('session', 'THIS SESSION', [`searches ${searches}   used ${used}`, `stored ${stored}`])];
+  const sections = [];
+
+  const attention = attentionOf({ engine, status, server });
+  if (attention.length > 0) {
+    sections.push(sectionOf('attention', 'NEEDS ATTENTION', attention.flat(), { note: String(attention.length) }));
+  }
+
+  sections.push(sectionOf('session', 'THIS SESSION', [`searches ${searches}   used ${used}`, `stored ${stored}`]));
 
   const memory = memoryOf(known?.memory);
   if (memory) {
@@ -270,7 +320,7 @@ export function sidebarModel({ engine, status, storage, at, now, counts, tasks }
 
   return {
     statusLine: {
-      text: statusText(engine, textOf(storage) ?? textOf(known?.storage)),
+      text: statusText(engine, textOf(server?.storage) ?? textOf(known?.storage)),
       checked: engine === 'ready' ? agoText(at, now) : null,
     },
     sections,
