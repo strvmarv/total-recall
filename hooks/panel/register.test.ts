@@ -83,8 +83,9 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
 
     return isStoreBroken ? { deny: 'private detail' } : { value: store.get(e.key) }
   })
-  on('store.set', (_: any, e: any) => {
+  on('store.set', async (_: any, e: any) => {
     storeCalls.push(`set ${e.key}`)
+    await surface.storeHeld
     store.set(e.key, e.value)
 
     return { value: undefined }
@@ -135,9 +136,16 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
   }
 
   // This plugin's panes, as `$.ui.panes()` lists them, and how the surface answers an open: it
-  // places the pane unless `isPlacing` is false (too narrow for one nobody asked for).
+  // places the pane unless `isPlacing` is false (too narrow for one nobody asked for). With
+  // `isSwallowed` another plugin's `ui.open` hook answers, and nothing is opened.
   const panes: { id: string; title: string; isShown: boolean; isFocused: boolean; isPlaced: boolean }[] = []
-  const surface = { isPlacing: true, isFailing: false, held: null as Promise<void> | null }
+  const surface = {
+    isPlacing: true,
+    isFailing: false,
+    isSwallowed: false,
+    held: null as Promise<void> | null,
+    storeHeld: null as Promise<void> | null,
+  }
   const opens: any[] = []
   const closes: string[] = []
   const toasts: string[] = []
@@ -146,6 +154,7 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
     opens.push(e)
     await surface.held
     if (surface.isFailing) return { deny: 'private detail' }
+    if (surface.isSwallowed) return { value: { isPlaced: false, reason: 'answered above' } }
     const pane = { id: e.id, title: e.title, isShown: true, isFocused: false, isPlaced: surface.isPlacing }
     panes.splice(0, panes.length, pane)
 
@@ -201,9 +210,9 @@ const start = ($: any, isInteractive = true) =>
 const prompt = ($: any) => $.prompt.submit({ text: 'hi', origin: { kind: 'composer' } })
 const complete = ($: any) =>
   $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't', reason: 'answered' })
-// Typed on the main screen unless another presentation is given.
-const command = ($: any, args: string, presentation = { isFullscreen: false, columns: 80 }) =>
-  $.command.run({ command: 'total-recall-panel', args, presentation })
+// Typed at the terminal, on the main screen, unless told otherwise.
+const command = ($: any, args: string, presentation = { isFullscreen: false, columns: 80 }, kind = 'composer') =>
+  $.command.run({ command: 'total-recall-panel', args, presentation, origin: { kind } })
 const WIDE = { isFullscreen: true, columns: 160 }
 const end = ($: any, reason: string) => $.session.end({ reason, sessionId: 's', resume: { id: 's' } })
 const call = ($: any, tool: string, query = 'q') => $.tool.call({ tool, query })
@@ -1243,4 +1252,158 @@ test('no drawing writes state', async ($, on) => {
 
   expect([opens.length, closes.length]).toEqual([1, 1])
   expect(writes).toEqual([])
+})
+
+// The kit's stand-in for a promise the test lets go of.
+const gate = () => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+
+  return { held, release: () => release() }
+}
+
+test('another surface closes nothing, opens nothing, and is drawn the bar', async ($, on) => {
+  const { clock, store, opens, closes, panes } = await docked($, on)
+
+  for (const surface of ['mobile', 'desktop'] as const) {
+    // A phone says it docks nothing; a desktop may say it does, at a width of its own.
+    const viewport = { columns: 50, rows: 30, isFullscreen: surface === 'desktop' }
+    const band = await $.ui.mount({ ...BAND, surface, viewport })
+    const pane = await $.ui.mount({ ...INLINE, surface, viewport })
+    await clock.settle()
+
+    expect(await barOf(band)).toBe(FRESH)
+    expect((await band.findAll({ type: 'Button' })).map(one => one.text)).toEqual(['Hide'])
+    expect((await pane.findAll({ type: 'Button' })).map(one => one.text)).toEqual(['Bar', 'Hide'])
+    expect((await pane.find({ type: 'Text', text: /ready/ }))?.text).toBe('● ready · sqlite')
+    await pane.unmount()
+    await band.unmount()
+  }
+  expect(closes).toEqual([])
+  expect(panes).toHaveLength(1)
+  expect(opens).toHaveLength(1)
+
+  // The terminal is still docked, and its drawing says so.
+  expect(await draw($, clock, 160)).toEqual(NO_BAR)
+  expect(opens).toHaveLength(1)
+
+  // Nor does a viewer's drawing follow the choice for the terminal.
+  store.set('choice', 'off')
+  const band = await $.ui.mount({ ...BAND, surface: 'mobile' })
+  await clock.settle()
+  expect(await barOf(band)).toBeUndefined()
+  expect(closes).toEqual([])
+})
+
+test('a wide drawing on another surface opens no pane', async ($, on) => {
+  const { clock, opens } = world(on)
+  await start($)
+  await clock.settle()
+
+  const band = await $.ui.mount({ ...bandAt(200), surface: 'desktop' })
+  await clock.settle()
+
+  expect(await barOf(band)).toBe(FRESH)
+  expect(opens).toHaveLength(0)
+})
+
+test('a command from another client leaves the terminal layout as the terminal drew it', async ($, on) => {
+  const { clock, opens } = await docked($, on)
+  await command($, 'line', WIDE)
+  await clock.settle()
+  const viewer = await $.ui.mount({ ...bandAt(50, false), surface: 'mobile' })
+  await clock.settle()
+  await viewer.unmount()
+
+  const answer = await command($, 'sidebar', { isFullscreen: false, columns: 50 }, 'bridge')
+  await clock.settle()
+
+  expect(answer.text).toBe('Showing the sidebar.')
+  expect(opens).toHaveLength(2)
+})
+
+test('a choice made elsewhere closes the pane, never leaving bar and sidebar together', async ($, on) => {
+  const { clock, store, opens, closes, panes } = await docked($, on)
+
+  for (const [word, text] of [['line', FRESH], ['off', undefined]] as const) {
+    store.set('choice', word)
+    const ui = await $.ui.mount(bandAt(160))
+    await clock.settle()
+    expect(panes).toEqual([])
+    expect(await barOf(ui)).toBe(text)
+    await ui.unmount()
+
+    const before = closes.length
+    await draw($, clock, 160)
+    expect(closes).toHaveLength(before)
+    expect(store.get('choice')).toBe(word)
+
+    store.set('choice', 'sidebar')
+    expect(await draw($, clock, 160)).toEqual(NO_BAR)
+  }
+  expect(closes).toEqual(['plugin', 'plugin'])
+  expect(opens).toHaveLength(3)
+
+  // A pane that only waits for width goes too.
+  panes[0]!.isPlaced = false
+  store.set('choice', 'off')
+  await draw($, clock, 125)
+  expect(panes).toEqual([])
+  expect(closes).toHaveLength(3)
+})
+
+test('a drawing while the person picks the sidebar closes nothing', async ($, on) => {
+  const { clock, opens, closes, panes, surface } = world(on, { stored: { choice: 'line' } })
+  panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: false })
+  await start($)
+  await clock.settle()
+  const write = gate()
+  surface.storeHeld = write.held
+
+  // The pick is on its way: the store still reads `line`.
+  const picked = command($, 'sidebar', WIDE)
+  await clock.settle()
+  const ui = await $.ui.mount(bandAt(160))
+  await clock.settle()
+  expect(closes).toEqual([])
+
+  write.release()
+  expect((await picked).text).toBe('Showing the sidebar.')
+  await clock.settle()
+  expect(closes).toEqual([])
+  expect(opens).toHaveLength(1)
+  expect(panes).toHaveLength(1)
+  expect(await barOf(ui)).toBeUndefined()
+})
+
+test('a close asked for by an old drawing is dropped once the sidebar is picked', async ($, on) => {
+  const { clock, closes, panes } = world(on, { stored: { choice: 'line' } })
+  panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: false })
+  await start($)
+  await clock.settle()
+
+  // Drawn under `line`; what it calls for has not run yet.
+  const ui = await $.ui.mount(bandAt(160))
+  expect(closes).toEqual([])
+  expect((await command($, 'sidebar', WIDE)).text).toBe('Showing the sidebar.')
+  await clock.settle()
+
+  expect(closes).toEqual([])
+  expect(panes).toHaveLength(1)
+  expect(await barOf(ui)).toBeUndefined()
+})
+
+test('an open answered without a pane is tried once at that width', async ($, on) => {
+  const { clock, opens, surface } = world(on)
+  await start($)
+  await clock.settle()
+  surface.isSwallowed = true
+
+  for (let drawing = 0; drawing < 3; drawing++) expect(await draw($, clock, 160)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(1)
+
+  expect(await draw($, clock, 150)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(2)
 })

@@ -38,7 +38,7 @@ let isOwed = false
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
 // A drawing may write no state, so what one learns is kept here; a reload draws again. `seen` is
-// the layout and width of the terminal, `failedAt` the width an open failed at.
+// the layout and width of the terminal, `failedAt` the width an open came to nothing at.
 let seen: { isFullscreen: boolean; columns: number } | null = null
 let failedAt: number | null = null
 let isOpening = false
@@ -162,6 +162,17 @@ async function closePane($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
 
+// Closes a pane the choice no longer asks for. The drawing that called for it may be old by now, so
+// the choice is read again, and a pending open is left to read it itself. Callers do not await it,
+// so it never rejects.
+async function closeUnwanted($: EngineInterface) {
+  try {
+    if ((await chosen($)) !== 'sidebar' && !isOpening) await closePane($)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 // `line` and `off` take the sidebar away.
 async function leaveSidebar($: EngineInterface, word: 'line' | 'off') {
   await choose($, word)
@@ -172,13 +183,18 @@ async function leaveSidebar($: EngineInterface, word: 'line' | 'off') {
 // not tried again at this width.
 async function openPane($: EngineInterface) {
   const columns = seen?.columns ?? null
+  let opened
   try {
-    await $.ui.open({ id: PANE, title: PANE, columns: PANE_COLUMNS })
+    opened = await $.ui.open({ id: PANE, title: PANE, columns: PANE_COLUMNS })
   } catch (error) {
     failedAt = columns
     $.ui.invalidate('ui.render')
     throw error
   }
+
+  // Another plugin's `ui.open` hook may answer in the engine's place: with no pane listed, every
+  // drawing would ask again.
+  if (!opened.isPlaced && !(await ourPane($))) failedAt = columns
 
   // A Hide or a command may have landed while the open was pending.
   if ((await chosen($)) !== 'sidebar') await closePane($)
@@ -324,8 +340,9 @@ export const register: Register = on => {
     // With nobody at the prompt nothing is read, stored or said, typed command or not.
     if (!isInteractive) return { isTextDisplayOnly: true }
 
-    // The terminal's own width, pane or no pane.
-    if (e.presentation) {
+    // The terminal's own width, pane or no pane. A command names no surface, so only the person's
+    // Enter at the terminal tells of it, not one from a phone or an SDK host.
+    if (e.origin?.kind === 'composer' && e.presentation) {
       seen = { isFullscreen: e.presentation.isFullscreen, columns: e.presentation.columns }
     }
 
@@ -347,13 +364,20 @@ export const register: Register = on => {
 
     try {
       const view = await chosen($)
-      const isShowing = await isDocked($)
-      // With the pane beside it a drawing may report the transcript's width, so none is taken then.
-      if (!isShowing && e.viewport) {
-        seen = { isFullscreen: e.viewport.isFullscreen === true, columns: e.viewport.columns }
+      // The sidebar and its rules are the terminal's. Another surface, say a phone beside a docked
+      // terminal, is drawn the bar and decides nothing.
+      const isTerminal = e.surface === 'terminal'
+      const isShowing = isTerminal && (await isDocked($))
+      if (isTerminal) {
+        // With the pane beside it a drawing may report the transcript's width, so none is taken then.
+        if (!isShowing && e.viewport) {
+          seen = { isFullscreen: e.viewport.isFullscreen === true, columns: e.viewport.columns }
+        }
+        // Both run outside the drawing, which may write nothing and does not wait for them.
+        if (!isShowing && paneWanted(view, seen)) $.clock.after(0, () => void autoOpen($))
+        // A `line` or `off` picked in another session, read here once the state holds no pick.
+        if (view !== 'sidebar' && (await ourPane($))) $.clock.after(0, () => void closeUnwanted($))
       }
-      // The open runs outside the drawing, which may write nothing and does not wait for it.
-      if (!isShowing && paneWanted(view, seen)) $.clock.after(0, () => void autoOpen($))
       if (!isBarShown(view, isShowing)) return beneath
 
       const known = await lastAnswer($, await $.session.root())
@@ -372,7 +396,7 @@ export const register: Register = on => {
               <Text wrap="truncate-end">{line}</Text>
             </Box>
             <Box flexDirection="row" columnGap={2} flexShrink={0}>
-              {hasSidebarButton(view, seen) && (
+              {isTerminal && hasSidebarButton(view, seen) && (
                 <Button key="sidebar" label="Sidebar" onPress={() => pressSidebar($)} />
               )}
               <Button
@@ -396,8 +420,9 @@ export const register: Register = on => {
 
     try {
       const { Box, Button, Text } = $.ui.resolve(e)
-      // Above the prompt the bar belongs, not the sidebar: the pane is closed, the choice kept.
-      if (e.props.placement === 'inline') {
+      // Above the terminal's prompt the bar belongs, not the sidebar: the pane is closed, the choice
+      // kept. Another surface may seat it where it likes.
+      if (e.surface === 'terminal' && e.props.placement === 'inline') {
         $.clock.after(0, () => void closePane($).catch(error => logError($, error)))
 
         return <Box />
