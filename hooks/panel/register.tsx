@@ -213,9 +213,10 @@ export const register: Register = on => {
     const ran = await next(e)
     const tool = String(e.tool)
 
-    if (counterOf(tool) !== null) {
+    // The tool's arguments are spread on the event, so it is the call's input too.
+    if (counterOf(tool, e) !== null) {
       try {
-        await update($, counts, known => countAfter(known, tool, ran))
+        await update($, counts, known => countAfter(known, tool, e, ran))
       } catch (error) {
         logError($, error)
       }

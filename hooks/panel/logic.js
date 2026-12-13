@@ -3,44 +3,70 @@
 
 const AFTER_SUCCESS_MS = 60000;
 const AFTER_FAILURE_MS = 10000;
+const SIDEBAR_MIN_COLUMNS = 110;
 
 const TOOL_PREFIXES = ['mcp__plugin_total-recall_total-recall__', 'mcp__total-recall__'];
 const TOOL_COUNTERS = new Map([
   ['memory_search', 'searches'],
   ['kb_search', 'searches'],
   ['memory_store', 'stored'],
+  ['memory_feedback', 'used'],
 ]);
+
+const TASK_STATUSES = ['pending', 'in_progress', 'completed'];
+const TASK_MARKS = { completed: '✓', in_progress: '●', pending: '○' };
 
 const CHOICES = ['sidebar', 'line', 'off', 'status'];
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
-// The pins of a status, or null unless both numbers are there.
-const pinsOf = (pins) => (isObject(pins) && isCount(pins.count) && isCount(pins.tokens)
-  ? { count: pins.count, tokens: pins.tokens }
+// One value of a status with the named counts, or null unless every one of them is there.
+const numbersOf = (value, names) => (isObject(value) && names.every((name) => isCount(value[name]))
+  ? Object.fromEntries(names.map((name) => [name, value[name]]))
   : null);
+const pinsOf = (pins) => numbersOf(pins, ['count', 'tokens']);
+const memoryOf = (memory) => numbersOf(memory, ['hot', 'warm', 'cold']);
+const knowledgeOf = (knowledge) => numbersOf(knowledge, ['collections', 'chunks']);
+
+const textOf = (value) => (typeof value === 'string' && value !== '' ? value : null);
 
 // The counts are the mod's own, so a missing object or key is a true 0.
-const countsOf = (counts) => ({ ...counts, searches: counts?.searches ?? 0, stored: counts?.stored ?? 0 });
+const countsOf = (counts) => ({
+  ...counts,
+  searches: counts?.searches ?? 0,
+  used: counts?.used ?? 0,
+  stored: counts?.stored ?? 0,
+});
+
+const jsonObject = (text) => {
+  try {
+    const value = JSON.parse(text);
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
+};
 
 /**
  * The output of `panel status --json`, or null when it is not one JSON object. A part that is
  * missing or half-formed is null, never 0; names this version does not know are dropped.
  */
 export function parseStatus(stdout) {
-  let value;
-  try {
-    value = JSON.parse(stdout);
-  } catch {
-    return null;
-  }
-  if (!isObject(value)) return null;
-  const { storage, pins } = value;
+  const value = jsonObject(stdout);
+  if (value === null) return null;
+  const { storage, pins, memory, knowledge } = value;
   return {
     storage: typeof storage === 'string' ? storage : null,
     pins: pinsOf(pins),
+    memory: memoryOf(memory),
+    knowledge: knowledgeOf(knowledge),
   };
+}
+
+/** The storage a `session_start` result's text names, or null. */
+export function storageOf(text) {
+  return textOf(jsonObject(text)?.storage);
 }
 
 /** Whether to ask the engine again; `last` is the previous attempt, or null before the first. */
@@ -48,18 +74,75 @@ export function isDue(last, now) {
   return last == null || now - last.at >= (last.isOk ? AFTER_SUCCESS_MS : AFTER_FAILURE_MS);
 }
 
-/** The counter a tool call belongs to, or null. */
-export function counterOf(toolName) {
-  const prefix = TOOL_PREFIXES.find((p) => toolName.startsWith(p));
-  return prefix === undefined ? null : TOOL_COUNTERS.get(toolName.slice(prefix.length)) ?? null;
+/** The counter a tool call belongs to, or null. Feedback that says a memory was not used counts nowhere. */
+export function counterOf(tool, input) {
+  const prefix = TOOL_PREFIXES.find((p) => tool.startsWith(p));
+  const counter = prefix === undefined ? null : TOOL_COUNTERS.get(tool.slice(prefix.length)) ?? null;
+  return counter === 'used' && input?.used === false ? null : counter;
 }
 
+const failed = (ran) => ran.deny !== undefined || Boolean(ran.isError);
+
 /** The counts after a tool call: one more when a counted tool was neither denied nor errored. */
-export function countAfter(counts, toolName, ran) {
+export function countAfter(counts, tool, input, ran) {
   const known = countsOf(counts);
-  const counter = counterOf(toolName);
-  if (counter === null || ran.deny !== undefined || ran.isError) return known;
+  const counter = counterOf(tool, input);
+  if (counter === null || failed(ran)) return known;
   return { ...known, [counter]: known[counter] + 1 };
+}
+
+const withTask = (tasks, task) => (tasks.some((one) => one.id === task.id)
+  ? tasks.map((one) => (one.id === task.id ? task : one))
+  : [...tasks, task]);
+
+// A TodoWrite list has no ids of its own, so its entries are numbered apart from the task ids.
+const todoTasks = (todos) => todos.flatMap((todo, index) => (typeof todo?.content === 'string'
+  ? [{
+    id: `todo-${index + 1}`,
+    subject: todo.content,
+    status: TASK_STATUSES.includes(todo.status) ? todo.status : 'pending',
+  }]
+  : []));
+
+/**
+ * The task list after a tool call. A call that failed or has an unexpected shape changes nothing,
+ * and of a subagent's calls only an update of a listed task applies.
+ */
+export function tasksAfter(tasks, { tool, input, ran, isSubagent }) {
+  const known = tasks ?? [];
+  if (failed(ran)) return known;
+
+  if (tool === 'TaskUpdate') {
+    if (ran.result?.success === false) return known;
+    const { taskId, status, subject } = input ?? {};
+    if (!known.some((one) => one.id === taskId)) return known;
+    if (status === 'deleted') return known.filter((one) => one.id !== taskId);
+    return known.map((one) => (one.id !== taskId ? one : {
+      ...one,
+      subject: typeof subject === 'string' ? subject : one.subject,
+      status: TASK_STATUSES.includes(status) ? status : one.status,
+    }));
+  }
+
+  if (isSubagent) return known;
+
+  if (tool === 'TaskCreate') {
+    const id = textOf(ran.result?.task?.id);
+    const subject = input?.subject;
+    if (id === null || typeof subject !== 'string') return known;
+    return withTask(known, { id, subject, status: 'pending' });
+  }
+
+  if (tool === 'TodoWrite' && Array.isArray(input?.todos)) return todoTasks(input.todos);
+
+  return known;
+}
+
+const doneOf = (tasks) => tasks.filter((one) => one.status === 'completed').length;
+
+/** `tasks <done>/<total>`, or null while there are none. */
+export function tasksText(tasks) {
+  return tasks?.length ? `tasks ${doneOf(tasks)}/${tasks.length}` : null;
 }
 
 /** The command's word, or null for anything else. */
@@ -68,9 +151,22 @@ export function parseChoice(args) {
   return CHOICES.includes(word) ? word : null;
 }
 
-// There is no sidebar yet, so `sidebar` draws the bar too.
-export function isBarShown(choice) {
-  return choice === 'sidebar' || choice === 'line';
+/** Whether a pane can dock where the last drawing was seen; `seen` is null before the first. */
+export function canDock(seen) {
+  return seen?.isFullscreen === true && seen.columns >= SIDEBAR_MIN_COLUMNS;
+}
+
+export function paneWanted(choice, seen) {
+  return choice === 'sidebar' && canDock(seen);
+}
+
+export function isBarShown(choice, isPaneShowing) {
+  return choice === 'line' || (choice === 'sidebar' && !isPaneShowing);
+}
+
+/** Whether the bar offers the sidebar; asked only while the bar shows. */
+export function hasSidebarButton(choice, seen) {
+  return choice === 'line' || paneWanted(choice, seen);
 }
 
 function pinsText({ count, tokens }) {
@@ -78,8 +174,8 @@ function pinsText({ count, tokens }) {
   return `${count} ${count === 1 ? 'pin' : 'pins'} ~${tokens} tok`;
 }
 
-/** The bar's line, without its `Hide` button. */
-export function barText({ engine, status, counts }) {
+/** The bar's line, without its buttons. */
+export function barText({ engine, status, counts, tasks }) {
   const parts = ['● total-recall'];
   if (engine === 'missing') parts.push('engine not installed yet');
   if (engine === 'failed') parts.push('status unavailable');
@@ -87,5 +183,77 @@ export function barText({ engine, status, counts }) {
   if (pins) parts.push(pinsText(pins));
   const { searches, stored } = countsOf(counts);
   parts.push(`searches ${searches}`, `stored ${stored}`);
+  const done = tasksText(tasks);
+  if (done !== null) parts.push(done);
   return parts.join(' · ');
+}
+
+/** `checked <n>m ago`, in whole minutes. */
+export function agoText(at, now) {
+  return `checked ${Math.max(0, Math.floor((now - at) / 60000))}m ago`;
+}
+
+// By pattern, not by locale: the same text everywhere.
+const thousands = (count) => String(count).replace(/\B(?=(\d{3})+$)/g, ',');
+const counted = (count, noun) => `${thousands(count)} ${noun}${count === 1 ? '' : 's'}`;
+
+const statusText = (engine, storage) => {
+  if (engine === 'ready') return storage === null ? '● ready' : `● ready · ${storage}`;
+  if (engine === 'missing') return 'engine not installed yet';
+  return engine === 'failed' ? 'status unavailable' : 'checking';
+};
+
+const sectionOf = (key, title, rows, { note = null, button = null } = {}) => ({ key, title, note, rows, button });
+
+/**
+ * What the sidebar draws: the status line, then the sections that have something to say. `storage`
+ * is the session's own, which wins over the configured one; `session` is always there.
+ */
+export function sidebarModel({ engine, status, storage, at, now, counts, tasks }) {
+  const known = engine === 'ready' ? status : null;
+  const { searches, used, stored } = countsOf(counts);
+  const sections = [sectionOf('session', 'THIS SESSION', [`searches ${searches}   used ${used}`, `stored ${stored}`])];
+
+  const memory = memoryOf(known?.memory);
+  if (memory) {
+    const { hot, warm, cold } = memory;
+    sections.push(sectionOf('memory', 'MEMORY', [`${hot} hot · ${warm} warm · ${cold} cold`],
+      { button: hot > 0 ? 'compact' : null }));
+  }
+
+  const pins = pinsOf(known?.pins);
+  if (pins) {
+    sections.push(sectionOf('pins', 'PINS', pins.count > 0 ? [`~${pins.tokens} tokens each injection`] : [],
+      { note: String(pins.count) }));
+  }
+
+  const knowledge = knowledgeOf(known?.knowledge);
+  if (knowledge) {
+    const { collections, chunks } = knowledge;
+    sections.push(sectionOf('knowledge', 'KNOWLEDGE',
+      [`${counted(collections, 'collection')} · ${counted(chunks, 'chunk')}`]));
+  }
+
+  if (tasks?.length) {
+    sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${one.subject}`),
+      { note: `${doneOf(tasks)} of ${tasks.length}`, button: 'clear' }));
+  }
+
+  return {
+    statusLine: {
+      text: statusText(engine, textOf(storage) ?? textOf(known?.storage)),
+      checked: engine === 'ready' ? agoText(at, now) : null,
+    },
+    sections,
+  };
+}
+
+/** The first-time card's paragraphs. */
+export function cardText(storage) {
+  const where = storage === 'sqlite' ? ', on this machine' : '';
+  return [
+    'total-recall is on',
+    `It remembers corrections you make and recalls them later${where}.`,
+    'This panel shows it working.',
+  ];
 }
