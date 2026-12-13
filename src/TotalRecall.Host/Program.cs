@@ -258,6 +258,18 @@ internal static class Program
             gitSync = null;
         }
 
+        // The Claude Code usage refresh (sqlite, git and cortex; null on Postgres and in the cortex fallback).
+        // Started here and nowhere else, as the git sync timer is. Start returns at once (the first pass is one
+        // interval away, on its own task) and writes nothing to stdout. Any failure here means no refresh.
+        try
+        {
+            handles.UsageRefresh?.Start();
+        }
+        catch
+        {
+            // the session_start import still runs
+        }
+
         // Step 4: run the MCP server. Dispose handles on shutdown.
         try
         {
@@ -273,6 +285,7 @@ internal static class Program
         {
             // The run first: it waits briefly for a live sync before the handles close anything.
             gitSync?.Dispose();
+            handles.UsageRefresh?.Dispose();
             updateCheck?.Dispose();
             handles.Dispose();
         }

@@ -2,14 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
-  canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText,
+  canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount, countedText,
+  isStale,
 } from './logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
 const STANDALONE = 'mcp__total-recall__';
 
 test('parseStatus reads one JSON object and nothing else', () => {
-  const none = { storage: null, pins: null, memory: null, knowledge: null, reembed: null, update: null };
+  const none = {
+    storage: null, pins: null, memory: null, knowledge: null, reembed: null, update: null, tokens: null,
+  };
   const full = {
     storage: 'sqlite',
     pins: { count: 3, tokens: 157 },
@@ -17,6 +20,7 @@ test('parseStatus reads one JSON object and nothing else', () => {
     knowledge: { collections: 5, chunks: 10876 },
     reembed: false,
     update: '4.10.0',
+    tokens: null,
   };
   assert.deepEqual(parseStatus(`${JSON.stringify(full)}\n`), full);
   assert.deepEqual(parseStatus('{"storage":null,"pins":null,"memory":null,"knowledge":null}'), none);
@@ -38,6 +42,7 @@ test('parseStatus reads one JSON object and nothing else', () => {
     knowledge: { collections: 0, chunks: 0 },
     reembed: null,
     update: null,
+    tokens: null,
   });
 
   // A half-formed value is unknown, never 0, and drops no other.
@@ -83,6 +88,33 @@ test('parseStatus takes reembed only as a boolean, and update only as a version'
 
 const NO_WARNING = { isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false };
 const serverText = (more) => serverOf(JSON.stringify(more));
+
+test('parseStatus takes tokens only whole, with each figure a count or null', () => {
+  const stdout = '{"tokens":{"today":{"in":1,"out":2},"week":{"in":3,"out":4},"month":{"in":5,"out":6},"countedAt":7}}';
+  const tokens = { today: { in: 1, out: 2 }, week: { in: 3, out: 4 }, month: { in: 5, out: 6 }, countedAt: 7 };
+  assert.deepEqual(parseStatus(stdout).tokens, tokens);
+
+  const read = (more) => parseStatus(JSON.stringify({ tokens: { ...tokens, ...more } })).tokens;
+  const unknown = { ...tokens, today: { in: null, out: null }, week: { in: null, out: 4 }, countedAt: null };
+  assert.deepEqual(read(unknown), unknown);
+  // Names it does not know are dropped.
+  assert.deepEqual(read({ later: 1, today: { in: 1, out: 2, more: 3 } }), tokens);
+
+  // A missing window, or anything in it that is neither a count nor null, drops the whole value.
+  const halves = [undefined, null, 3, [], {}, { in: 1 }, { out: 1 }, { in: -1, out: 0 }, { in: 0, out: -1 },
+    { in: '1', out: 0 }, { in: 0, out: 1.5 }];
+  for (const name of ['today', 'week', 'month']) {
+    for (const value of halves) {
+      assert.equal(read({ [name]: value }), null, `${name} ${JSON.stringify(value)}`);
+    }
+  }
+  for (const countedAt of [undefined, -1, 1.5, '7']) {
+    assert.equal(read({ countedAt }), null, `countedAt ${JSON.stringify(countedAt)}`);
+  }
+  for (const value of [null, 3, 'x', [], {}]) {
+    assert.equal(parseStatus(JSON.stringify({ tokens: value })).tokens, null, JSON.stringify(value));
+  }
+});
 
 test('serverOf reads the storage and the three warnings of a session_start result text', () => {
   assert.deepEqual(serverOf('{"sessionId":"s","storage":"sqlite","context":"","regressionAlerts":null,"smokeTest":null}'),
@@ -412,6 +444,32 @@ test('agoText says the whole minutes since the answer', () => {
   assert.equal(agoText(at, at - 120_000), 'checked 0m ago');
 });
 
+test('formatCount shortens a count to k, M or B', () => {
+  const cases = [
+    [0, '0'], [999, '999'], [1000, '1.0k'], [9949, '9.9k'], [9950, '10k'], [38000, '38k'], [999999, '1.0M'],
+    [1200000, '1.2M'], [196000000, '196M'], [1100000000, '1.1B'],
+  ];
+  for (const [count, text] of cases) assert.equal(formatCount(count), text, String(count));
+});
+
+test('countedText says how long ago usage was counted, in minutes, hours or days', () => {
+  const at = 1_000_000_000;
+  const minute = 60_000;
+  const hour = 60 * minute;
+  assert.equal(countedText(at, at), 'counted 0m ago');
+  // A clock set back says nothing negative.
+  assert.equal(countedText(at, at - 2 * minute), 'counted 0m ago');
+  assert.equal(countedText(at, at + 59 * minute), 'counted 59m ago');
+  assert.equal(countedText(at, at + 60 * minute), 'counted 1h ago');
+  assert.equal(countedText(at, at + 47 * hour), 'counted 47h ago');
+  assert.equal(countedText(at, at + 48 * hour), 'counted 2d ago');
+});
+
+test('isStale is true from five minutes', () => {
+  assert.equal(isStale(1_000_000, 1_299_999), false);
+  assert.equal(isStale(1_000_000, 1_300_000), true);
+});
+
 const FALLBACK = ['! storage fell back to sqlite'];
 const STALE = ['! embeddings out of date'];
 const DROPPED = ['! retrieval quality dropped'];
@@ -605,6 +663,50 @@ test('sidebarModel puts what needs attention first, and leaves the section out w
     assert.deepEqual(keys(model), ['attention', 'session'], engine);
     assert.deepEqual([section(model, 'attention').note, section(model, 'attention').rows],
       ['3', [...FALLBACK, ...DROPPED, ...SELF_TEST]], engine);
+  }
+});
+
+const TOKENS = {
+  today: { in: 1200000, out: 38000 },
+  week: { in: 6400000, out: 210000 },
+  month: { in: 24000000, out: 902000 },
+  countedAt: MODEL.now - 180000,
+};
+const withTokens = (tokens, more) => ({ ...MODEL, status: { ...STATUS, tokens }, ...more });
+
+test('sidebarModel shows the tokens used between knowledge and tasks', () => {
+  const tasks = [task('1', 'a')];
+
+  assert.deepEqual(section(withTokens(TOKENS), 'tokens'), {
+    key: 'tokens',
+    title: 'TOKENS USED        in     out',
+    note: null,
+    rows: [
+      'today            1.2M     38k',
+      '7 days           6.4M    210k',
+      '30 days           24M    902k',
+      'counted 3m ago',
+    ],
+    button: null,
+  });
+  assert.deepEqual(keys(withTokens(TOKENS, { tasks })), ['session', 'memory', 'pins', 'knowledge', 'tokens', 'tasks']);
+
+  // A figure nothing was counted for is a dash, and without a time of counting there is no age row.
+  const unknown = { ...TOKENS, today: { in: null, out: 5 }, countedAt: null };
+  assert.deepEqual(section(withTokens(unknown), 'tokens').rows, [
+    'today               —       5',
+    '7 days           6.4M    210k',
+    '30 days           24M    902k',
+  ]);
+});
+
+test('sidebarModel leaves the tokens out when there are none, or the engine is not ready', () => {
+  const without = ['session', 'memory', 'pins', 'knowledge'];
+  assert.deepEqual(keys(withTokens(null)), without);
+  // A status kept by the mod as it was before has no tokens at all.
+  assert.deepEqual(keys(MODEL), without);
+  for (const engine of ['missing', 'failed', 'pending']) {
+    assert.deepEqual(keys(withTokens(TOKENS, { engine })), ['session'], engine);
   }
 });
 

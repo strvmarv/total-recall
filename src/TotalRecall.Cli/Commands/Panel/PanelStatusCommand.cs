@@ -5,6 +5,7 @@
 // that could not be read is null (plain output: "unavailable").
 
 using System;
+using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Config;
@@ -22,6 +23,8 @@ public sealed class PanelStatusCommand : ICliCommand
     private readonly Func<string?> _readUpdate;
     private readonly TextWriter? _out;
     private readonly TextWriter? _err;
+    private readonly Func<DateTimeOffset>? _now;
+    private readonly TimeZoneInfo? _zone;
 
     public PanelStatusCommand()
     {
@@ -37,13 +40,15 @@ public sealed class PanelStatusCommand : ICliCommand
 
     public PanelStatusCommand(
         Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, TextWriter output, TextWriter error,
-        Func<string?>? readUpdate = null)
+        Func<string?>? readUpdate = null, Func<DateTimeOffset>? now = null, TimeZoneInfo? zone = null)
     {
         _loadConfig = loadConfig ?? throw new ArgumentNullException(nameof(loadConfig));
         _dbPath = dbPath ?? throw new ArgumentNullException(nameof(dbPath));
         _out = output ?? throw new ArgumentNullException(nameof(output));
         _err = error ?? throw new ArgumentNullException(nameof(error));
         _readUpdate = readUpdate ?? (static () => null);
+        _now = now;
+        _zone = zone;
     }
 
     public string Name => "status";
@@ -76,7 +81,8 @@ public sealed class PanelStatusCommand : ICliCommand
             }
         }
 
-        var status = PanelStatusReader.Read(_loadConfig, _dbPath, projectDir, _readUpdate);
+        var status = PanelStatusReader.Read(
+            _loadConfig, _dbPath, projectDir, _readUpdate, now: _now, zone: _zone);
         var output = _out ?? Console.Out;
         if (json)
         {
@@ -97,9 +103,31 @@ public sealed class PanelStatusCommand : ICliCommand
         output.WriteLine(status.Reembed is { } reembed
             ? $"embeddings: {(reembed ? "out of date" : "current")}"
             : "embeddings: unavailable");
+        if (status.Tokens is { } tokens)
+        {
+            output.WriteLine(Spent("today", tokens.Today));
+            output.WriteLine(Spent("7 days", tokens.Week));
+            output.WriteLine(Spent("30 days", tokens.Month));
+            output.WriteLine($"tokens counted: {LocalTime(tokens.CountedAt)}");
+        }
+        else
+        {
+            output.WriteLine("tokens: unavailable");
+        }
+
         output.WriteLine(status.Update is { } update ? $"update: {update} is available" : "update: none");
         return 0;
     }
+
+    private static string Spent(string window, PanelTokenWindow tokens) =>
+        $"tokens {window}: {Figure(tokens.In)} in, {Figure(tokens.Out)} out";
+
+    private static string Figure(long? tokens) => tokens?.ToString(CultureInfo.InvariantCulture) ?? "unknown";
+
+    private string LocalTime(long? milliseconds) => milliseconds is { } at
+        ? TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(at), _zone ?? TimeZoneInfo.Local)
+            .ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+        : "never";
 
     private static string Counted(long count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 }

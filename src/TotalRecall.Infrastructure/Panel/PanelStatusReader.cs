@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
@@ -17,6 +18,7 @@ using TotalRecall.Infrastructure.Json;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Transcripts;
+using TotalRecall.Infrastructure.Usage;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
 namespace TotalRecall.Infrastructure.Panel;
@@ -30,13 +32,24 @@ public sealed record PanelMemory(int Hot, int Warm, int Cold);
 /// <summary>The knowledge collections, and the cold knowledge rows that are not one.</summary>
 public sealed record PanelKnowledge(int Collections, int Chunks);
 
+/// <summary>Input (with cache writes and cache reads) and output tokens of one window; null is unknown.</summary>
+public sealed record PanelTokenWindow(long? In, long? Out);
+
+/// <summary>
+/// Token usage of all hosts since local midnight and over the last 7 and 30 days. <see cref="CountedAt"/> is when the
+/// Claude Code usage import last completed (Unix milliseconds), null when it never has.
+/// </summary>
+public sealed record PanelTokens(PanelTokenWindow Today, PanelTokenWindow Week, PanelTokenWindow Month, long? CountedAt);
+
 /// <summary>
 /// The panel's values; each is null when it could not be read, and the cause goes to stderr.
 /// <see cref="Reembed"/> says whether the stored memory embeddings are of another embedder than the configured one;
-/// <see cref="Update"/> is the newer release that is waiting, null also when there is none.
+/// <see cref="Update"/> is the newer release that is waiting, null also when there is none;
+/// <see cref="Tokens"/> is null also when usage was never counted.
 /// </summary>
 public sealed record PanelStatus(
-    string? Storage, PanelPins? Pins, PanelMemory? Memory, PanelKnowledge? Knowledge, bool? Reembed, string? Update);
+    string? Storage, PanelPins? Pins, PanelMemory? Memory, PanelKnowledge? Knowledge, bool? Reembed, string? Update,
+    PanelTokens? Tokens = null);
 
 public static class PanelStatusReader
 {
@@ -46,15 +59,18 @@ public static class PanelStatusReader
 
     /// <summary>
     /// Reads the configured storage mode, the pins of <paramref name="projectDir"/>'s project, the memory and
-    /// knowledge counts, whether the stored embeddings are stale, and the waiting release. Without the config all are
-    /// null, because neither the backend nor the pin scoping is then known. Never throws.
+    /// knowledge counts, whether the stored embeddings are stale, the waiting release and the token usage. Without the
+    /// config all are null, because neither the backend nor the pin scoping is then known. Never throws.
     /// </summary>
     /// <param name="readUpdate">The waiting release (<see cref="PanelUpdate.Read"/>); none is offered without it.</param>
     /// <param name="describeEmbedder">The configured embedder's identity; the default builds it without loading a model.</param>
+    /// <param name="now">The end of the token windows; the default is the current time.</param>
+    /// <param name="zone">The zone whose midnight starts today's window; the default is the local one.</param>
     public static PanelStatus Read(
         Func<Core.Config.TotalRecallConfig> loadConfig, Func<string> dbPath, string projectDir,
         Func<string?>? readUpdate = null,
-        Func<Core.Config.EmbeddingConfig, EmbedderDescriptor>? describeEmbedder = null)
+        Func<Core.Config.EmbeddingConfig, EmbedderDescriptor>? describeEmbedder = null,
+        Func<DateTimeOffset>? now = null, TimeZoneInfo? zone = null)
     {
         ArgumentNullException.ThrowIfNull(loadConfig);
         ArgumentNullException.ThrowIfNull(dbPath);
@@ -88,7 +104,9 @@ public static class PanelStatusReader
         // postgres keeps its entries on the server, which this reader does not connect to
         return mode == "postgres"
             ? unread
-            : ReadDatabase(unread, dbPath, projectDir, projectScoping, () => describe(embedding));
+            : ReadDatabase(
+                unread, dbPath, projectDir, projectScoping, () => describe(embedding),
+                now ?? (static () => DateTimeOffset.UtcNow), zone);
     }
 
     /// <summary>One line of JSON with every key always present; an unread value is <c>null</c>.</summary>
@@ -151,12 +169,45 @@ public static class PanelStatusReader
         if (status.Update is null) JsonWriter.AppendNull(sb);
         else JsonWriter.AppendString(sb, status.Update);
 
+        sb.Append(",\"tokens\":");
+        if (status.Tokens is null)
+        {
+            JsonWriter.AppendNull(sb);
+        }
+        else
+        {
+            sb.Append("{\"today\":");
+            AppendWindow(sb, status.Tokens.Today);
+            sb.Append(",\"week\":");
+            AppendWindow(sb, status.Tokens.Week);
+            sb.Append(",\"month\":");
+            AppendWindow(sb, status.Tokens.Month);
+            sb.Append(",\"countedAt\":");
+            AppendNumberOrNull(sb, status.Tokens.CountedAt);
+            sb.Append('}');
+        }
+
         return sb.Append('}').ToString();
+    }
+
+    private static void AppendWindow(StringBuilder sb, PanelTokenWindow window)
+    {
+        sb.Append("{\"in\":");
+        AppendNumberOrNull(sb, window.In);
+        sb.Append(",\"out\":");
+        AppendNumberOrNull(sb, window.Out);
+        sb.Append('}');
+    }
+
+    private static void AppendNumberOrNull(StringBuilder sb, long? value)
+    {
+        if (value is { } number) JsonWriter.AppendNumber(sb, number);
+        else JsonWriter.AppendNull(sb);
     }
 
     private static PanelStatus ReadDatabase(
         PanelStatus unread, Func<string> dbPath, string projectDir, bool projectScoping,
-        Func<EmbedderDescriptor> configured)
+        Func<EmbedderDescriptor> configured, Func<DateTimeOffset> now, TimeZoneInfo? zone)
     {
         try
         {
@@ -180,6 +231,7 @@ public static class PanelStatusReader
                     ? null
                     : ReadValue("knowledge counts", () => ReadKnowledge(store)),
                 Reembed = ReadValue("embeddings state", () => ReadReembed(connection, configured)),
+                Tokens = ReadValue("token usage", () => ReadTokens(connection, now(), zone ?? TimeZoneInfo.Local)),
             };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -200,6 +252,56 @@ public static class PanelStatusReader
             ExceptionLogger.LogChain($"[total-recall] panel status: the {what} could not be read", ex);
             return default;
         }
+    }
+
+    /// <summary>
+    /// Null when no usage import has ever completed. The row the rollup keeps for itself does not count: it is
+    /// written even when no importer found anything.
+    /// </summary>
+    private static PanelTokens? ReadTokens(MsSqliteConnection connection, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        long? countedAt;
+        // read before the windows: a count that completes in between then leaves a window unknown, not zero
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*), MAX(CASE WHEN host = 'claude-code' THEN last_scan_at END) "
+                + "FROM usage_watermarks WHERE host <> '__rollup__'";
+            using var r = cmd.ExecuteReader();
+            r.Read();
+            if (r.GetInt64(0) == 0)
+                return null;
+            countedAt = r.IsDBNull(1) ? null : r.GetInt64(1);
+        }
+
+        var usage = new UsageQueryService(connection);
+        var today = TimeZoneInfo.ConvertTime(now, zone).Date;
+        // a midnight that comes twice starts the day the first time, which is the one at the larger offset
+        var offset = zone.IsAmbiguousTime(today)
+            ? zone.GetAmbiguousTimeOffsets(today).Max()
+            : zone.GetUtcOffset(today);
+        return new PanelTokens(
+            ReadWindow(usage, new DateTimeOffset(today, offset), now, countedAt),
+            ReadWindow(usage, now.AddDays(-7), now, countedAt),
+            ReadWindow(usage, now.AddDays(-30), now, countedAt),
+            countedAt);
+    }
+
+    private static PanelTokenWindow ReadWindow(
+        UsageQueryService usage, DateTimeOffset start, DateTimeOffset now, long? countedAt)
+    {
+        var total = usage.QueryTotals(new UsageQuery(start, now, null, null, GroupBy.None, 0));
+        if (total.TurnCount == 0)
+        {
+            // nothing was counted in a window that began after the last count, so its total is unknown, not zero
+            return countedAt is { } at && start.ToUnixTimeMilliseconds() <= at
+                ? new PanelTokenWindow(0, 0)
+                : new PanelTokenWindow(null, null);
+        }
+
+        long? input = total is { InputTokens: null, CacheCreationTokens: null, CacheReadTokens: null }
+            ? null
+            : (total.InputTokens ?? 0) + (total.CacheCreationTokens ?? 0) + (total.CacheReadTokens ?? 0);
+        return new PanelTokenWindow(input, total.OutputTokens);
     }
 
     /// <summary>Null without a complete stamp, and then the configured embedder is not asked about.</summary>

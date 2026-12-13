@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- **Claude Code token usage is counted while a session is open.** Usage was imported only when a session started. Under Claude Code the server now imports it again every 5 minutes, so `total-recall usage` and `usage_status` include the running session.
+
 ### Added
 
 - **`/develop <n>` follows up on an open pull request.** One pass takes the new review comments (from people with write access, Copilot review and code scanning) and failing checks, fixes what is real and inside the approved spec or approach, reviews, verifies and pushes, posts replies under your account without asking, resolves threads by fixed rules, reports the rest and ends. It does not wait for new results, re-run a check or merge. Before, a run on an open pull request only reported its state. See `docs/develop.md#following-up-on-an-open-pull-request`.

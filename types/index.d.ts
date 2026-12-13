@@ -2,6 +2,9 @@
 
 export type PanelCounts = { searches: number; used: number; stored: number }
 
+/** Tokens in and out of one window; null where nothing counted the figure. */
+export type PanelTokens = { in: number | null; out: number | null }
+
 /** The last answer from the engine, and when it came (milliseconds). */
 export type PanelEngine = {
   state: 'ready' | 'missing' | 'failed'
@@ -14,6 +17,14 @@ export type PanelEngine = {
     reembed: boolean | null
     /** The newer version waiting. */
     update: string | null
+    /** Token usage since local midnight, and over 7 and 30 days. */
+    tokens: {
+      today: PanelTokens
+      week: PanelTokens
+      month: PanelTokens
+      /** When usage was last counted (milliseconds), or null when never. */
+      countedAt: number | null
+    } | null
   } | null
   /** The session's project root asked about; absent in a value an earlier version stored. */
   dir?: string
