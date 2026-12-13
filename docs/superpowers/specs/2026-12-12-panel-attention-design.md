@@ -109,7 +109,7 @@ Nothing is added to the model's context.
 ## Testing
 
 - C#: `reembed` over a matching, a differing, a missing and a partial fingerprint, no database, a provider that cannot be described and each storage mode; `update` over a newer, equal, older and prerelease record, a missing and a damaged record, each off switch and a dev build; the command leaves the data directory byte-identical and creates nothing.
-- Node: parsing the two values and the three session fields; which rows and count each state gives; the bar's text with none, one and several.
+- Node: parsing the two values and the three session fields; which rows and count each state gives; the bar's text with none, one and several, with and without a pin part.
 - C# and shim: both tool lists carry the limit on the two tools, and no `_meta` key at all on any other. The list the shim serves before the engine is ready is covered by this test alone.
 - `claude plugin validate` and `claude plugin test`: the section in the sidebar, the bar, replacement by a newer result, survival over `/clear` and `/resume`, a subagent's or failed `session_start` ignored, an unparsable result, and no row from a `null` value.
 - A live check from the temporary copy with a locally published engine: a fallback produced by pointing the storage at an unreachable backend, an embeddings mismatch by changing the stored fingerprint in a scratch database, an update by a scratch record and an engine published with a lower version, the bar and the sidebar, and `/clear`. It also checks that a `session_start` result above 150,000 characters reaches the mod whole from the published engine. What cannot be driven (regression, self-test) is listed in the PR.
