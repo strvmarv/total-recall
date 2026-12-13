@@ -5,6 +5,24 @@ export type PanelCounts = { searches: number; used: number; stored: number }
 /** Tokens in and out of one window; null where nothing counted the figure. */
 export type PanelTokens = { in: number | null; out: number | null }
 
+/**
+ * Git sync on this machine: stopped (it had joined), or joined. A null time or count is unknown.
+ * `lastSuccess` is in milliseconds, and null when sync never succeeded.
+ */
+export type PanelSync =
+  | { joined: false }
+  | {
+    joined: true
+    lastSuccess: number | null
+    lastError: boolean
+    /** The background sync's interval; 0 when it is off. */
+    intervalSeconds: number
+    /** Items waiting for the person's review. */
+    review: number | null
+    /** Memories held back from sync. */
+    blocked: number | null
+  }
+
 /** The last answer from the engine, and when it came (milliseconds). */
 export type PanelEngine = {
   state: 'ready' | 'missing' | 'failed'
@@ -25,10 +43,14 @@ export type PanelEngine = {
       /** When usage was last counted (milliseconds), or null when never. */
       countedAt: number | null
     } | null
+    /** Null outside git mode and where no repository was joined; absent in a value an earlier version stored. */
+    sync: PanelSync | null
   } | null
   /** The session's project root asked about; absent in a value an earlier version stored. */
   dir?: string
   at: number
+  /** Whether sync has stayed overdue, without an error, while the panel was running. */
+  isStalled?: boolean
 }
 
 /** What a `session_start` result said of the server. */
