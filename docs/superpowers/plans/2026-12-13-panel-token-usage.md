@@ -43,7 +43,7 @@
 - Produces:
   - `UsageIndexer(..., SyncQueue? syncQueue = null, bool quiet = false)`: `quiet` drops the "scanned", "repair" and "rollup" progress lines; "could not read" and failures are still written.
   - `public static class UsageRefreshPass { public static Task RunAsync(string dbPath, IUsageImporter importer, bool queueForCortex, TextWriter errors, CancellationToken ct); }` opens `Storage.SqliteConnection.Open(dbPath)`, builds `UsageEventLog`, `UsageWatermarkStore`, a `SyncQueue` only when `queueForCortex`, and runs a quiet `UsageIndexer` over that one importer with no rollup. No migration.
-  - `public sealed class UsageRefreshScheduler : IDisposable` with `public static readonly TimeSpan Interval` (5 minutes), constructor `(Func<string?> host, Func<CancellationToken, Task> pass, Func<TimeSpan, CancellationToken, Task>? delay = null, TextWriter? errors = null)`, `void Start()` (returns at once, idempotent, no-op after dispose), `Task Completion`, `Dispose()` (cancels, waits at most 5 s through `delay`, never throws).
+  - `public sealed class UsageRefreshScheduler : IDisposable` with `public static readonly TimeSpan Interval` (5 minutes), constructor `(Func<string?> host, Func<CancellationToken, Task> pass, Func<TimeSpan, CancellationToken, Task>? delay = null, TextWriter? errors = null)`, `void Start()` (returns at once, idempotent, no-op after dispose), `Task Completion` (`Task.CompletedTask` until `Start`), `Dispose()` (cancels, waits at most 5 s through `delay`, never throws; a second call returns at once).
 
 Follow `GitSync/GitSyncScheduler.cs` for the loop, cancellation and error handling. The loop is sequential, so two passes cannot overlap. `host()` is read at every tick.
 
@@ -54,7 +54,8 @@ Follow `GitSync/GitSyncScheduler.cs` for the loop, cancellation and error handli
   - `FailedPass_IsLogged_AndTheNextOneRuns`: errors contain the exception message; `passes == 2`.
   - `Start_Twice_RunsOneLoop` and `Dispose_EndsTheLoop` (`Completion` completes).
   - `Dispose_WithAPassRunning_ReturnsAfterTheBoundedWait`: the pass never completes; the injected shutdown delay completes; `Dispose` returns.
-  - Pass tests over a temporary transcripts directory (`new ClaudeCodeUsageImporter(projectsDir)`) and a migrated temporary database:
+  - `Dispose_Twice_WaitsOnce`.
+  - Pass tests over a temporary transcripts directory (`new ClaudeCodeUsageImporter(projectsDir)`) and a migrated temporary database. After each rewrite of a transcript set its mtime later explicitly with `File.SetLastWriteTimeUtc` (as `ClaudeCodeUsageImporterTests.SetModified` does): the importer skips files older than the last scan, and Linux file times are coarse.
     - `Pass_StoresTheMessage_AndPrintsNothing`: one row, a `claude-code` watermark row, `errors` empty.
     - `Pass_Again_AddsNothing_AndALargerLineRaisesTheStoredCounts`.
     - `Pass_SkipsAHalfWrittenLine_AndTakesItNextTime`.
@@ -69,7 +70,7 @@ Follow `GitSync/GitSyncScheduler.cs` for the loop, cancellation and error handli
 
 **Files:**
 - Modify: `src/TotalRecall.Server/ServerComposition.cs` (`ServerCompositionHandles`, `OpenSqlite`, `OpenCortexCore`), `src/TotalRecall.Host/Program.cs` (`RunServeAsync`)
-- Test: `tests/TotalRecall.Server.Tests/UsageRefreshCompositionTests.cs`
+- Test: `tests/TotalRecall.Server.Tests/UsageRefreshCompositionTests.cs` (source-scan tests follow `GitSyncSchedulerIsolationTests`)
 
 **Interfaces:**
 - Consumes: Task 1.
@@ -77,7 +78,7 @@ Follow `GitSync/GitSyncScheduler.cs` for the loop, cancellation and error handli
 
 The composition builds the scheduler with `host: currentHost.Get` and a pass of `UsageRefreshPass.RunAsync(resolvedDbPath, new ClaudeCodeUsageImporter(), queueForCortex, Console.Error, ct)`. `Program.RunServeAsync` starts it beside the git sync timer, inside its own `try`, and disposes it in the `finally` before `handles.Dispose()`. `ServerCompositionHandles.Dispose` disposes it too.
 
-- [ ] **Step 1: Write the failing tests**, using the temporary-database helpers the existing composition tests use: `Sqlite_HasARefresh_NotForCortex` (`UsageRefresh` not null, `Completion.IsCompleted` semantics show it was not started, `UsageRefreshQueuesForCortex` false); `Cortex_HasARefresh_ForCortex` (`ServerComposition.OpenCortexForTest`, flag true); `Dispose_IsSafe_WhenNeverStarted`.
+- [ ] **Step 1: Write the failing tests**, using the temporary-database helpers the existing composition tests use: `Sqlite_HasARefresh_NotForCortex` (`UsageRefresh` not null, `Completion.IsCompleted` semantics show it was not started, `UsageRefreshQueuesForCortex` false); `Cortex_HasARefresh_ForCortex` (`ServerComposition.OpenCortexForTest`, flag true); `Dispose_IsSafe_WhenNeverStarted`; and two source-scan tests: `Start_IsCalledOnlyBy_RunServeAsync` (`UsageRefresh?.Start(` appears nowhere else in `src/`) and `Refresh_ReadsTheHostSessionStartRecords` (both `new UsageRefreshScheduler(` sites pass `currentHost.Get`, the `currentHost` their `BuildRegistry` call receives). Without these every other test passes while nothing is ever counted in a session.
 - [ ] **Step 2: Run** `dotnet test tests/TotalRecall.Server.Tests --filter FullyQualifiedName~UsageRefreshComposition` — expected: build error.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the filter, then `dotnet run --project src/TotalRecall.Host -- dump-catalog | diff -u catalog.json -` — expected: pass, no diff.
@@ -104,6 +105,8 @@ Rules (spec, "Engine: `panel status`"):
 - Starts: today = local midnight in `zone`; week = now − 7×24 h; month = now − 30×24 h.
 - A window with `TurnCount == 0` is `(null, null)` when `CountedAt` is null or the window start is after it, else `(0, 0)`.
 
+In the JSON `"tokens"` comes after `"update"`. In the plain text the token lines go before the `update:` line.
+
 Plain text: `tokens today: <in> in, <out> out`, the same for `7 days` and `30 days`, then `tokens counted: <local time, yyyy-MM-dd HH:mm>` (or `never`); an unknown figure is `unknown`; `tokens: unavailable` when null.
 
 - [ ] **Step 1: Write the failing tests** with `now` = `2026-06-15T12:00:00Z` and a custom zone of UTC+2:
@@ -115,7 +118,8 @@ Plain text: `tokens today: <in> in, <out> out`, the same for `7 days` and `30 da
   - `Tokens_EmptyWindowAfterTheLastCount_IsUnknown` and `Tokens_EventsInAWindowAfterTheLastCount_AreShown`; `Tokens_EmptyWindowBeforeTheLastCount_IsZero`.
   - `Tokens_AreReadWhileAWriterHoldsTheDatabase` (an open writer connection with an uncheckpointed insert).
   - `Tokens_MissingTables_IsNull`; `Tokens_Cortex_AreRead`; `Tokens_Postgres_IsNull`.
-  - `ToJson_WritesTokens` (exact string, with a null cell) and `ToJson_WritesNullTokens`; the existing byte-identical-database test covers the new read.
+  - `ToJson_WritesTokens` (exact string, with a null cell) and `ToJson_WritesNullTokens`; in `Reading_LeavesTheDatabaseByteIdentical` also seed a `claude-code` watermark row and one usage event and assert `Tokens` is not null (without them the usage query never runs).
+  - Update the existing assertions the new part breaks: in `PanelStatusCommandTests` the line counts, `Lines()[4..]`, the exact JSON strings and `ProductionUpdateLine()`; in the reader tests `ToJson_WritesNullsAndKeyOrder`.
   - CLI: the plain summary lines, with a figure, an `unknown` and `unavailable`.
 - [ ] **Step 2: Run** `dotnet test tests/TotalRecall.Infrastructure.Tests --filter FullyQualifiedName~PanelStatus` and the Cli tests with the same filter — expected: build error.
 - [ ] **Step 3: Implement.** Read through the existing `ReadValue("token usage", …)` so a failure drops only this part.
@@ -129,7 +133,9 @@ Plain text: `tokens today: <in> in, <out> out`, the same for `7 days` and `30 da
 - Test: `hooks/panel/logic.test.js`, `hooks/panel/register.test.ts`
 
 **Interfaces:**
-- Consumes: the JSON of Task 3.
+- Consumes: `panel status --json`, whose new key is exactly
+  `"tokens":{"today":{"in":N,"out":N},"week":{"in":N,"out":N},"month":{"in":N,"out":N},"countedAt":N}`
+  (each `N` may be `null`, and `"tokens"` itself may be `null`). The rows labelled `today`, `7 days`, `30 days` are `today`, `week`, `month`.
 - Produces, in `logic.js`: `formatCount(n)`, `countedText(at, now)`, `isStale(at, now)` (true from 300 000 ms), `parseStatus(...).tokens` (`null` unless all three windows are objects whose `in` and `out` are each a count or `null`, and `countedAt` is a count or `null`), and a `tokens` section from `sidebarModel` after `knowledge` and before `tasks`, with `note: null` and `button: null`.
 
 Layout: a line is `label.padEnd(13) + in.padStart(8) + out.padStart(8)`. The title is that line for `TOKENS USED`, `in`, `out`; the rows are `today`, `7 days`, `30 days`, then `countedText` when `countedAt` is not null. A null figure is `—`. `draw.tsx` needs no change.
@@ -138,17 +144,17 @@ Layout: a line is `label.padEnd(13) + in.padStart(8) + out.padStart(8)`. The tit
 
 `countedText`: `counted <n>m ago` under 60 minutes, `counted <n>h ago` under 48 hours, then `counted <n>d ago`; never negative.
 
-In `register.tsx`, `tickMinute` also calls `refresh($)` (not awaited) when the pane exists and the last answer is stale.
+In `register.tsx`, `tickMinute` also calls `refresh($)` (not awaited) when the sidebar shows (`(await ourPane($))?.isPlaced === true`, not merely listed) and the last answer is stale.
 
 - [ ] **Step 1: Write the failing tests.** `logic.test.js`:
   - `formatCount`: `0→'0'`, `999→'999'`, `1000→'1.0k'`, `9949→'9.9k'`, `9950→'10k'`, `38000→'38k'`, `999999→'1.0M'`, `1200000→'1.2M'`, `196000000→'196M'`, `1100000000→'1.1B'`.
   - `countedText`: 0 and a future `at` → `counted 0m ago`; 59 min → `59m`; 60 min → `1h`; 47 h → `47h`; 48 h → `2d`.
   - `isStale`: false at 299 999 ms, true at 300 000.
-  - `parseStatus`: a full `tokens` object, null cells kept, and `null` for a missing window, a negative number or a string.
+  - `parseStatus`: the literal string `{"tokens":{"today":{"in":1,"out":2},"week":{"in":3,"out":4},"month":{"in":5,"out":6},"countedAt":7}}` parsed with those values, null cells kept, and `null` for a missing window, a negative number or a string. Update the existing `deepEqual` cases, which now also carry `tokens: null`.
   - `sidebarModel`: the exact section `{key: 'tokens', title: 'TOKENS USED        in     out', note: null, rows: ['today            1.2M     38k', '7 days           6.4M    210k', '30 days           24M    902k', 'counted 3m ago'], button: null}`, its place between `knowledge` and `tasks`, a `—` cell, no age row for a null `countedAt`, and no section when `tokens` is null or the engine is not ready.
 - [ ] **Step 2: Run** `node --test hooks/panel/logic.test.js` — expected: the new tests fail.
 - [ ] **Step 3: Implement** logic and types; rerun — expected: pass.
-- [ ] **Step 4: Write the failing plugin test** in `register.test.ts`, with its `mock.clock`: `the open sidebar reads the status again once it is 5 minutes old` (one engine run after drawing; none added after 4 minutes; one added by 6 minutes) and `the line bar reads nothing on a timer`.
+- [ ] **Step 4: Write the failing plugin test** in `register.test.ts`, with its `mock.clock`: `the open sidebar reads the status again once it is 5 minutes old` (one engine run after drawing; none added after 4 minutes; one added by 6 minutes) `a pane waiting for width reads nothing on a timer` (`surface.isPlacing = false`) and `the line bar reads nothing on a timer`.
 - [ ] **Step 5: Run** `d=$(mktemp -d)/p && node scripts/panel-mod-copy.js "$d" && claude plugin test "$d"` — expected: the new test fails; implement; rerun — expected: all pass. Then `claude plugin validate "$d"`.
 - [ ] **Step 6: Commit** — `feat(panel): show token usage in the sidebar (#198)`
 
