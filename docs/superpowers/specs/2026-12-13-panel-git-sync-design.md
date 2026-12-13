@@ -166,5 +166,6 @@ The panel reads status when it already does, and after the two buttons above. A 
 - Engine: each row of the `sync` table (a recreated repository included), each count rule, the interval, unreadable state, and that nothing is written.
 - Mod: the pure rules in Node tests (section states, ages, rows, each stall condition, counts, toasts per end); the plugin tests for the two buttons, the refresh after them, and the stall row appearing with no docked pane.
 - Live check, from a temporary copy of the plugin with a scratch data directory and a scratch local repository as the remote: the section, Sync now, a review item with its button, and the stopped row after changing the configured remote.
+- Two existing plugin tests assume the timer goes away with the pane and change with the new tick rule.
 - `AGENTS.md` records the `sync` value of `panel status` and the mod's sync rules.
 - The panel stays switched off: `hooks/hooks.json` and the plugin manifest are unchanged.
