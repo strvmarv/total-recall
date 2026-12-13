@@ -110,8 +110,10 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
   on('session.cwd', () => ({ value: cwd }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
-  on('prompt.submit', (_: any, e: any) => {
+  on('prompt.submit', async (_: any, e: any) => {
     submits.push(e.text)
+    // As a prompt submitted during a turn waits for it: the call resolves when its own turn starts.
+    if (surface.submitWait && e.text !== 'hi') await clock.sleep(surface.submitWait)
 
     return { text: e.text }
   })
@@ -158,6 +160,7 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
     isKeeping: false,
     // How often the panes were asked for: what a tick of the mod's timer does.
     paneAsks: 0,
+    submitWait: 0,
     toolAnswer: null as null | ((e: any) => unknown),
   }
   const opens: any[] = []
@@ -1665,6 +1668,117 @@ test('Compact shows only with hot memories and submits the fixed prompt once', a
   await pane.press({ key: 'compact' })
   await the.clock.settle()
   expect(the.submits).toEqual([COMPACT, COMPACT])
+})
+
+// The sidebar on an engine whose hot count the test sets, well inside the minute after its answer.
+const hotAt = async ($: any, on: any) => {
+  const state = { hot: 2, isHeld: false, release: () => {} }
+  const the = world(on, {
+    run: argv => {
+      const answer = answering(() => `{"storage":"sqlite","memory":{"hot":${state.hot},"warm":1,"cold":0}}`)(argv)
+      if (argv[0] === 'node' || !state.isHeld) return answer
+
+      return new Promise(resolve => {
+        state.release = () => resolve(answer)
+      })
+    },
+  })
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  const pane = await $.ui.mount(PANE)
+  await the.clock.advance(1_000)
+  const memory = async () => (await textsOf(pane)).find((text: string) => text.includes(' hot '))
+
+  return { the, pane, state, memory }
+}
+const subagentDone = ($: any) =>
+  $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 's', reason: 'answered', agentId: 'sub' })
+
+test('the turn after Compact reads the status however recent the last answer is', async ($, on) => {
+  const { the, pane, state, memory } = await hotAt($, on)
+
+  await pane.press({ key: 'compact' })
+  await the.clock.settle()
+  await prompt($)
+  await the.clock.settle()
+  state.hot = 0
+  // A compacting subagent's end is not the end of the turn.
+  await subagentDone($)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(1)
+
+  await complete($)
+  await the.clock.settle()
+
+  expect(await memory()).toBe('0 hot · 1 warm · 0 cold')
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  // Once: the next turn end waits the minute again.
+  await complete($)
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(2)
+})
+
+test('a Compact pressed during a turn is read again at the end of its own turn', async ($, on) => {
+  const { the, pane, state, memory } = await hotAt($, on)
+  the.surface.submitWait = 5_000
+
+  await pane.press({ key: 'compact' })
+  // The turn under way ends before the compaction has begun.
+  await complete($)
+  await the.clock.settle()
+  expect(await memory()).toBe('2 hot · 1 warm · 0 cold')
+
+  await the.clock.advance(5_000)
+  state.hot = 0
+  await complete($)
+  await the.clock.settle()
+
+  expect(await memory()).toBe('0 hot · 1 warm · 0 cold')
+  expect(the.engineRuns()).toHaveLength(3)
+})
+
+test('a read owed after Compact survives a run already in flight', async ($, on) => {
+  const { the, pane, state, memory } = await hotAt($, on)
+  await the.clock.advance(60_000)
+  state.isHeld = true
+  await prompt($)
+  await the.clock.settle()
+
+  await pane.press({ key: 'compact' })
+  await the.clock.settle()
+  await complete($)
+  await the.clock.settle()
+  // The held run answers with what it read before the compaction.
+  state.isHeld = false
+  state.release()
+  await the.clock.settle()
+  expect(await memory()).toBe('2 hot · 1 warm · 0 cold')
+
+  state.hot = 0
+  await the.clock.advance(1_000)
+  await complete($)
+  await the.clock.settle()
+
+  expect(await memory()).toBe('0 hot · 1 warm · 0 cold')
+})
+
+test('asking for a sidebar that is already docked needs no width', async ($, on) => {
+  const the = world(on, { stored: { choice: 'line' } })
+  the.panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: true })
+  await start($)
+  await the.clock.settle()
+
+  // After a reload nothing has been drawn, and a phone's command tells of no width.
+  const answer = await command($, 'sidebar', { isFullscreen: false, columns: 50 }, 'bridge')
+
+  expect(answer.text).toBe('Showing the sidebar.')
+  expect(the.store.get('choice')).toBe('sidebar')
+  expect(the.closes).toEqual([])
+
+  // A pane that only waits for width is not one.
+  the.panes[0]!.isPlaced = false
+  expect((await command($, 'sidebar', WIDE, 'bridge')).text).toBe(NO_DOCK)
 })
 
 test('clear and resume empty tasks, counts and storage and keep the pane', async ($, on) => {

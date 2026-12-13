@@ -42,6 +42,8 @@ let isInteractive = false
 let isRefreshing = false
 // The run at a session's end came to nothing: ask again, however recent the last answer is.
 let isOwed = false
+// A Compact press owes a read at the end of a turn of the main loop: compaction changes the counts.
+let isCompactDue = false
 // The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
@@ -110,17 +112,21 @@ async function lastAnswer($: EngineInterface, dir: string) {
 
 // Callers do not await it, so it never rejects. `isEnding` is the run asked for at a session's end.
 // It asks however recent the last answer is. That call is cut short after 1.5 s, so a failure says
-// nothing about the engine: the earlier answer stays and the next prompt asks.
-async function refresh($: EngineInterface, isEnding = false) {
+// nothing about the engine: the earlier answer stays and the next prompt asks. `isTurnEnd` is a main
+// loop's, where the read Compact owes is made, however recent the last answer is.
+async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) {
   // Taken before the first await: two prompts at once start one process.
   if (!isInteractive || isRefreshing) return
   isRefreshing = true
+  // Spent only by a run that starts: one already in flight may have read before the compaction.
+  const isCompacted = isTurnEnd && isCompactDue
+  if (isCompacted) isCompactDue = false
 
   try {
     // The project's root, which a shell `cd` does not move. Read before the run: an answer that lands
     // after a move is not about the new directory.
     const dir = await $.session.root()
-    if (!isEnding && !isOwed) {
+    if (!isEnding && !isOwed && !isCompacted) {
       const last = await lastAnswer($, dir)
       const attempt = last && { at: last.at, isOk: last.state === 'ready' }
       if (!isDue(attempt, await $.clock.now())) return
@@ -236,7 +242,14 @@ function dismissCard($: EngineInterface) {
 
 // A turn of its own once the session is idle, which the press does not wait for.
 function submitCompact($: EngineInterface) {
-  void $.prompt.submit({ text: COMPACT_PROMPT }).catch(error => logError($, error))
+  isCompactDue = true
+  void $.prompt
+    .submit({ text: COMPACT_PROMPT })
+    // Resolves as its turn starts: a turn that was under way has ended, and may have spent the read.
+    .then(() => {
+      isCompactDue = true
+    })
+    .catch(error => logError($, error))
 }
 
 // Opens the pane, on the person's behalf where the caller is their command or press. A failure is
@@ -282,7 +295,7 @@ async function autoOpen($: EngineInterface) {
 }
 
 // The person asked for the sidebar: their open is placed at any width, and places a waiting pane.
-// False where it cannot dock.
+// False where it cannot dock and is not docked.
 async function askedOpen($: EngineInterface) {
   // So that the drawing which saving the choice brings does not open one of its own.
   isOpening = true
@@ -290,7 +303,9 @@ async function askedOpen($: EngineInterface) {
   try {
     await choose($, 'sidebar')
     failedAt = null
-    if (!canDock(seen)) return false
+    // One that is docked needs no room found for it: after a reload no width is known, and a
+    // command from a phone or an SDK host tells none.
+    if (!canDock(seen)) return await isDocked($)
     await openPane($)
 
     return true
@@ -360,7 +375,7 @@ export const register: Register = on => {
   })
 
   on('turn.complete', ($, e, next) => {
-    void refresh($)
+    void refresh($, false, e.agentId === undefined)
 
     return next(e)
   })
