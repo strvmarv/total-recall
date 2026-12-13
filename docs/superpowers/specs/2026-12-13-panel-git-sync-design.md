@@ -24,7 +24,7 @@ A person who has not set git sync up sees nothing about it.
 - While the MCP server runs in git mode it already syncs in the background every `interval_seconds` (300 by default). Sync now is for not waiting.
 - `GitSync/GitSyncStatusReader` reads the last success, the last error and the counts read-only. It does not say whether this machine is joined.
 - `GitSync/RepoGuard` decides whether this machine is joined, the check `sync status` prints. It answers without `git` too. `session_start` says nothing about it.
-- A run can stop without recording an error: the machine is found not joined before the fetch, `git` is missing or too old, the repository is public, or the machine's identity cannot be read. So sync can stop silently.
+- A run can stop in its preflight without recording an error: the machine is found not joined, `git` is missing or too old, the repository is public, or the machine's identity cannot be read. So sync can stop silently. (A server that is already running can also find, inside the cycle, that it is no longer joined, and that is recorded as a refused run.)
 - A repository recreated on the server is found after the fetch and is recorded as a refused run, with the not-joined reason as the last error. The join check, which reads the clone as it was, still says joined.
 - `total-recall sync now` runs one cycle, waits 3 seconds for another run to finish, and exits 0 (done), 3 (done, deletions held for an answer), 4 (the repository has a newer format), 5 (not joined) or 1 (anything else, "another run holds the lock" included).
 - `total-recall sync leave` sets `storage.mode` to `local`.
@@ -43,10 +43,11 @@ One new key, `sync`, computed read-only under the parent's rules (no write, migr
 
 | Value | When |
 |---|---|
-| `null` | the effective storage mode is not `git`; or no repository is recorded for this machine; or neither fact can be read |
-| `{"joined": false}` | the mode is `git`, a repository is recorded for this machine, and either the join check `sync status` uses says it is not joined, for any reason, or the recorded last error carries one of the not-joined reasons |
+| `null` | the effective storage mode is not `git`; or no repository is recorded for this machine; or either fact cannot be read |
+| `{"joined": false}` | the mode is `git`, a repository is recorded for this machine, and either the join check `sync status` uses says it is not joined, for any reason, or the recorded last error carries the reason for a recreated repository |
 | `{"joined": true, "lastSuccess": <unix ms or null>, "lastError": <bool>, "intervalSeconds": <n>, "review": <n or null>, "blocked": <n or null>}` | the mode is `git` and the machine is joined |
 
+- Only the recreated-repository reason is taken from the last error, because it is the one case the local check cannot see. The other reasons stay in the last error of a server that still holds the old setup after a `sync join`, so trusting them would tell a person who has just rejoined to rejoin. The row clears at the next successful sync.
 - `review` is the number of items a person can still answer: pin items and conflict items that are open or unseen, plus held deletions that are open. A held deletion already accepted is not counted.
 - `blocked` is the number of memories held back from sync.
 - `intervalSeconds` is the configured background sync interval as the server applies it; `0` means background sync is off.
@@ -54,7 +55,7 @@ One new key, `sync`, computed read-only under the parent's rules (no write, migr
 - When the state cannot be read on a joined machine (`GitSyncStatusReader` reports it unreadable), the value is `null`: unknown, not zero.
 - The plain-text form of `panel status` gains one `sync:` line with the same facts.
 
-The status command may run local read-only `git` commands, as the join check does. The value follows the check's answer, which it gives without `git` too; if the check itself fails, the value is `null`.
+The status command may run local read-only `git` commands, as the join check does. The value follows the check's answer, which it gives without `git` too; if the check itself fails, the value is `null`. Writing nothing includes the empty helper folders the git client creates when they are missing: without them the check runs without `git`. A `git` call here is limited to a few seconds, well under the time the mod gives `panel status`, so a hung `git` costs the `sync` value and nothing else.
 
 ## Mod
 
@@ -117,14 +118,15 @@ The rows show only while the engine answers, like the other rows that come from 
 
 ### Silent stall
 
-For the stops that record nothing. The row shows when all of these hold:
+For the stops that record nothing. A status read is **overdue** when all of these hold:
 
 - joined, with no last error;
 - background sync is on (`intervalSeconds` > 0);
-- the last success is older than a day and older than two intervals;
-- the panel has been loaded for at least 15 minutes and at least two intervals.
+- there is a last success, older than a day and older than two intervals.
 
-The last condition is what keeps it from flashing when a person returns after days away: the server's first background run comes one interval after it starts. `<n>` is whole days. A joined machine that has never succeeded and records no error shows `○ not synced yet` in its section and no row.
+The row shows only once sync has stayed overdue while the panel was running: a read made at least 15 minutes, and at least two intervals, after the first overdue read is still overdue with the same last success. Those minutes are counted in the mod's own one-minute ticks and not as elapsed time, so time the machine sleeps does not count. The count starts again when a read is not overdue or shows another last success, and when the mod is reloaded. This keeps the row away when a person returns after days, wakes a laptop, or has just rejoined: the background run that was due gets its chance first. `<n>` is whole days since the last success.
+
+A joined machine that has never succeeded and records no error shows `○ not synced yet` in its section and no row.
 
 ### Review
 
@@ -137,6 +139,11 @@ It holds nothing from memory, the sync repository or the engine's output. When t
 ### Freshness
 
 The panel reads status when it already does, and after the two buttons above. A background sync therefore shows in an open sidebar within about five minutes.
+
+### Known behaviour
+
+- `sync failing for <n> days` follows the parent design: `<n>` counts from the last success, so one failed run after days away (a wake before the network is up) shows it until the next run succeeds.
+- A server that was running through a `sync join` to another address keeps its old setup until it restarts. Its runs fail, and the section says `last try failed`, which is true.
 
 ## Deviation from the parent design
 
@@ -156,4 +163,5 @@ The panel reads status when it already does, and after the two buttons above. A 
 - Engine: each row of the `sync` table (a recreated repository included), each count rule, the interval, unreadable state, and that nothing is written.
 - Mod: the pure rules in Node tests (section states, ages, rows, each stall condition, counts, toasts per end); the plugin tests for the two buttons and the refresh after them.
 - Live check, from a temporary copy of the plugin with a scratch data directory and a scratch local repository as the remote: the section, Sync now, a review item with its button, and the stopped row after changing the configured remote.
+- `AGENTS.md` records the `sync` value of `panel status` and the mod's sync rules.
 - The panel stays switched off: `hooks/hooks.json` and the plugin manifest are unchanged.
