@@ -63,10 +63,12 @@ const answers = (argv: readonly string[]) => {
   return ran(argv.includes('--json') ? `${STATUS}\n` : `${SUMMARY}\n`)
 }
 
-// Claude Code and the engine beneath the mod. `run` answers `$.process.run`.
-function world(on: any, { run = answers as (argv: readonly string[]) => any, stored = {} } = {}) {
+// Claude Code and the engine beneath the mod. `run` answers `$.process.run`. With `isNew` nothing has
+// marked the first-time card as seen.
+function world(on: any, { run = answers as (argv: readonly string[]) => any, stored = {}, isNew = false } = {}) {
   const clock = mock.clock(on, { now: 1_000_000 })
-  const store = new Map<string, unknown>(Object.entries(stored))
+  const store = new Map<string, unknown>(Object.entries(isNew ? stored : { cardSeen: true, ...stored }))
+  const submits: string[] = []
   const runs: { argv: string[]; init?: any }[] = []
   const logs: { text: string; to: string }[] = []
   const commands: any[] = []
@@ -108,9 +110,15 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
   on('session.cwd', () => ({ value: cwd }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
-  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('prompt.submit', (_: any, e: any) => {
+    submits.push(e.text)
+
+    return { text: e.text }
+  })
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
   on('tool.call', (_: any, e: any) => {
+    const answer = surface.toolAnswer?.(e)
+    if (answer !== undefined) return answer
     if (e.query === 'denied') return { deny: 'not allowed' }
 
     return { result: `ran ${e.query}`, ...(e.query === 'errored' ? { isError: true } : {}) }
@@ -145,16 +153,27 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
     isSwallowed: false,
     held: null as Promise<void> | null,
     storeHeld: null as Promise<void> | null,
+    // Another plugin's hooks: an open answered as placed with no pane, a close that keeps the pane.
+    isSwallowedAsPlaced: false,
+    isKeeping: false,
+    // How often the panes were asked for: what a tick of the mod's timer does.
+    paneAsks: 0,
+    toolAnswer: null as null | ((e: any) => unknown),
   }
   const opens: any[] = []
   const closes: string[] = []
   const toasts: string[] = []
-  on('ui.panes', () => ({ value: panes.map(one => ({ ...one })) }))
+  on('ui.panes', () => {
+    surface.paneAsks += 1
+
+    return { value: panes.map(one => ({ ...one })) }
+  })
   on('ui.open', async (_: any, e: any) => {
     opens.push(e)
     await surface.held
     if (surface.isFailing) return { deny: 'private detail' }
     if (surface.isSwallowed) return { value: { isPlaced: false, reason: 'answered above' } }
+    if (surface.isSwallowedAsPlaced) return { value: { isPlaced: true } }
     const pane = { id: e.id, title: e.title, isShown: true, isFocused: false, isPlaced: surface.isPlacing }
     panes.splice(0, panes.length, pane)
 
@@ -162,7 +181,7 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
   })
   on('ui.close', (_: any, e: any) => {
     closes.push(e.origin.kind)
-    panes.splice(0, panes.length)
+    if (!surface.isKeeping) panes.splice(0, panes.length)
 
     return { value: undefined }
   })
@@ -172,7 +191,7 @@ function world(on: any, { run = answers as (argv: readonly string[]) => any, sto
     return { value: undefined }
   })
 
-  return { panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, logs, commands }
+  return { submits, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, logs, commands }
 }
 
 // Every `$.state` write; the kit takes one `state.set` hook from a test.
@@ -776,7 +795,7 @@ test('a prompt, a finished turn or a session end that starts a status run does n
 })
 
 test('a non-interactive session runs no process and draws nothing', { plugins: [CLOSER] }, async ($, on) => {
-  const { clock, runs, store, storeCalls, opens, closes, panes } = world(on)
+  const { clock, runs, store, storeCalls, opens, closes, panes } = world(on, { isNew: true })
   await start($, false)
   await prompt($)
   await clock.advance(120_000)
@@ -1400,6 +1419,500 @@ test('an open answered without a pane is tried once at that width', async ($, on
   await start($)
   await clock.settle()
   surface.isSwallowed = true
+
+  for (let drawing = 0; drawing < 3; drawing++) expect(await draw($, clock, 160)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(1)
+
+  expect(await draw($, clock, 150)).toEqual(WAITING_BAR)
+  expect(opens).toHaveLength(2)
+})
+
+const FULL =
+  '{"storage":"sqlite","pins":{"count":3,"tokens":157},"memory":{"hot":2,"warm":103,"cold":0},"knowledge":{"collections":5,"chunks":10876}}'
+const COMPACT = 'Compact the total-recall hot tier: run /total-recall:commands compact.'
+const CARD = [
+  '● total-recall is on',
+  'It remembers corrections you make and recalls them later, on this machine.',
+  'This panel shows it working.',
+]
+
+// An engine whose `panel status --json` prints what `json` answers.
+const answering = (json: () => string) => (argv: readonly string[]) =>
+  argv[0] === 'node' || !argv.includes('--json') ? answers(argv) : ran(`${json()}\n`)
+
+const textsOf = async (ui: any) => (await ui.findAll({ type: 'Text' })).map((one: any) => one.text)
+const buttonsOf = async (ui: any) => (await ui.findAll({ type: 'Button' })).map((one: any) => one.text)
+
+// What the tools answer, by name: the shapes Claude Code gives them.
+const tools = (e: any) => {
+  if (e.tool === 'TaskCreate') return { result: { task: { id: e.description, subject: e.subject } } }
+  if (e.tool === 'TaskUpdate') return { result: { success: true, taskId: e.taskId, updatedFields: [] } }
+  if (e.tool === 'TodoWrite') return { result: { oldTodos: [], newTodos: e.todos } }
+  if (e.tool.endsWith('session_start')) return { result: e.text, text: e.text }
+
+  return undefined
+}
+// The test's `description` doubles as the id the tool gives the task.
+const create = ($: any, id: string, subject: string, rest = {}) =>
+  $.tool.call({ tool: 'TaskCreate', subject, description: id, ...rest })
+const change = ($: any, taskId: string, rest: object) => $.tool.call({ tool: 'TaskUpdate', taskId, ...rest })
+const sessionStart = ($: any, storage: string, prefix = PLUGIN_TOOL, rest = {}) =>
+  $.tool.call({ tool: `${prefix}session_start`, text: JSON.stringify({ storage }), ...rest })
+
+test('the pane draws the status line and the five sections from an engine answer', async ($, on) => {
+  const the = world(on, { run: answering(() => FULL) })
+  the.surface.toolAnswer = tools
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  await create($, '1', 'write tests')
+
+  const pane = await $.ui.mount(PANE)
+
+  expect(await textsOf(pane)).toEqual([
+    '● ready · sqlite',
+    'checked 0m ago',
+    'THIS SESSION',
+    'searches 0   used 0',
+    'stored 0',
+    'MEMORY',
+    '2 hot · 103 warm · 0 cold',
+    'PINS',
+    '3',
+    '~157 tokens each injection',
+    'KNOWLEDGE',
+    '5 collections · 10,876 chunks',
+    'TASKS',
+    '0 of 1',
+    '○ write tests',
+  ])
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Compact', 'Clear'])
+  // The rows are cut at the pane's width.
+  for (const text of ['2 hot · 103 warm · 0 cold', '○ write tests']) {
+    const row = (await pane.findAll({ type: 'Text' })).find((one: any) => one.text === text)
+    expect(row?.props.wrap).toBe('truncate-end')
+  }
+  // One box scrolls; it holds the sections and neither the header nor the status line.
+  const scrolls = (await pane.findAll({ type: 'Box' })).filter((one: any) => one.props.overflowY === 'scroll')
+  expect(scrolls).toHaveLength(1)
+  expect(scrolls[0]!.text).toContain('THIS SESSION')
+  expect(scrolls[0]!.text).toContain('write tests')
+  expect(scrolls[0]!.text).not.toContain('ready')
+  expect(scrolls[0]!.text).not.toContain('Hide')
+})
+
+test('a value the engine could not read leaves its section out', async ($, on) => {
+  // The default engine tells of no memory or knowledge.
+  await docked($, on)
+  const pane = await $.ui.mount(PANE)
+
+  expect(await textsOf(pane)).toEqual([
+    '● ready · sqlite',
+    'checked 0m ago',
+    'THIS SESSION',
+    'searches 0   used 0',
+    'stored 0',
+    'PINS',
+    '3',
+    '~157 tokens each injection',
+  ])
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+})
+
+test('a status with nothing readable keeps the session section alone', async ($, on) => {
+  const the = world(on, {
+    run: answering(() => '{"storage":null,"pins":null,"memory":{"hot":1},"knowledge":null}'),
+  })
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+
+  const pane = await $.ui.mount(PANE)
+
+  expect(await textsOf(pane)).toEqual(['● ready', 'checked 0m ago', 'THIS SESSION', 'searches 0   used 0', 'stored 0'])
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+})
+
+test('engine missing and failed say so; before an answer it reads checking', async ($, on) => {
+  let engine: 'held' | 'missing' | 'failed' = 'held'
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const the = world(on, {
+    run: argv => {
+      if (engine === 'held') return held.then(() => ran(''))
+      if (argv[0] === 'node') return engine === 'missing' ? ran('') : answers(argv)
+
+      return ran('', 1)
+    },
+  })
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  const pane = await $.ui.mount(PANE)
+  const session = ['THIS SESSION', 'searches 0   used 0', 'stored 0']
+
+  expect(await textsOf(pane)).toEqual(['checking', ...session])
+
+  engine = 'missing'
+  release()
+  await the.clock.settle()
+  expect(await textsOf(pane)).toEqual(['engine not installed yet', ...session])
+
+  engine = 'failed'
+  await the.clock.advance(10_000)
+  await prompt($)
+  await the.clock.settle()
+  expect(await textsOf(pane)).toEqual(['status unavailable', ...session])
+})
+
+test('session_start\'s storage wins over the configured mode', async ($, on) => {
+  const the = await docked($, on)
+  the.surface.toolAnswer = tools
+  const pane = await $.ui.mount(PANE)
+  const line = async () => (await textsOf(pane))[0]
+
+  // A subagent's, a denied or an errored one says nothing about this session.
+  await sessionStart($, 'cortex', PLUGIN_TOOL, { agentId: 'sub' })
+  the.surface.toolAnswer = () => ({ deny: 'no' })
+  await sessionStart($, 'cortex')
+  the.surface.toolAnswer = (e: any) => ({ result: e.text, text: e.text, isError: true })
+  await sessionStart($, 'cortex')
+  expect(await line()).toBe('● ready · sqlite')
+
+  the.surface.toolAnswer = tools
+  const answered = await sessionStart($, 'sqlite (git failed)')
+  expect(await line()).toBe('● ready · sqlite (git failed)')
+  expect(answered).toMatchObject({ text: '{"storage":"sqlite (git failed)"}' })
+
+  await sessionStart($, 'cortex', STANDALONE_TOOL)
+  expect(await line()).toBe('● ready · cortex')
+
+  // Text that names no storage leaves the last one.
+  await $.tool.call({ tool: `${PLUGIN_TOOL}session_start`, text: 'not json' })
+  expect(await line()).toBe('● ready · cortex')
+})
+
+test('task calls build the list, a subagent adds none, Clear empties it, and the bar counts it', async ($, on) => {
+  const the = await docked($, on)
+  the.surface.toolAnswer = tools
+  const pane = await $.ui.mount(PANE)
+  const tasks = async () => {
+    const texts = await textsOf(pane)
+    const from = texts.indexOf('TASKS')
+
+    return from < 0 ? [] : texts.slice(from + 1)
+  }
+
+  await create($, '1', 'brainstorm')
+  await create($, '2', 'spec review')
+  await create($, '9', 'a subagent\'s own', { agentId: 'sub' })
+  await change($, '1', { status: 'in_progress' })
+  expect(await tasks()).toEqual(['0 of 2', '● brainstorm', '○ spec review'])
+
+  // A subagent finishes a task the panel lists.
+  await change($, '1', { status: 'completed', agentId: 'sub' })
+  expect(await tasks()).toEqual(['1 of 2', '✓ brainstorm', '○ spec review'])
+
+  // With the sidebar gone, the bar counts them.
+  await pane.press({ key: 'bar' })
+  await the.clock.settle()
+  expect(await bar($)).toBe('● total-recall · 3 pins ~157 tok · searches 0 · stored 0 · tasks 1/2')
+
+  await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'sign-off', status: 'pending', activeForm: 'x' }] })
+  expect(await tasks()).toEqual(['0 of 1', '○ sign-off'])
+
+  await pane.press({ key: 'clear' })
+  expect(await tasks()).toEqual([])
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await bar($)).toBe(FRESH)
+})
+
+test('memory_feedback counts as used unless used is false', async ($, on) => {
+  await docked($, on)
+  const pane = await $.ui.mount(PANE)
+
+  await $.tool.call({ tool: `${PLUGIN_TOOL}memory_feedback`, retrievalId: 'r' })
+  await $.tool.call({ tool: `${STANDALONE_TOOL}memory_feedback`, retrievalId: 'r', used: true })
+  await $.tool.call({ tool: `${PLUGIN_TOOL}memory_feedback`, retrievalId: 'r', used: false })
+
+  expect(await textsOf(pane)).toContain('searches 0   used 2')
+})
+
+test('Compact shows only with hot memories and submits the fixed prompt once', async ($, on) => {
+  let hot = 0
+  const the = world(on, {
+    run: answering(() => `{"storage":"sqlite","memory":{"hot":${hot},"warm":1,"cold":0}}`),
+  })
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  const pane = await $.ui.mount(PANE)
+  expect(await textsOf(pane)).toContain('0 hot · 1 warm · 0 cold')
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+
+  hot = 2
+  await the.clock.advance(60_000)
+  await complete($)
+  await the.clock.settle()
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Compact'])
+  expect(the.submits).toEqual([])
+
+  await pane.press({ key: 'compact' })
+  await the.clock.settle()
+  expect(the.submits).toEqual([COMPACT])
+  await pane.press({ key: 'compact' })
+  await the.clock.settle()
+  expect(the.submits).toEqual([COMPACT, COMPACT])
+})
+
+test('clear and resume empty tasks, counts and storage and keep the pane', async ($, on) => {
+  const writes = recordWrites(on)
+  const the = await docked($, on)
+  the.surface.toolAnswer = tools
+  const pane = await $.ui.mount(PANE)
+  const fresh = await textsOf(pane)
+
+  for (const reason of ['clear', 'resume']) {
+    await create($, '1', 'brainstorm')
+    await sessionStart($, 'cortex')
+    await call($, `${PLUGIN_TOOL}memory_search`)
+    expect(await textsOf(pane)).toContain('○ brainstorm')
+    expect((await textsOf(pane))[0]).toBe('● ready · cortex')
+    writes.length = 0
+
+    await end($, reason)
+    await the.clock.settle()
+
+    expect(await textsOf(pane)).toEqual(fresh)
+    const emptied = (key: string) => writes.filter(one => one.key === key).at(-1)?.value
+    expect(emptied('tasks')).toEqual([])
+    expect(emptied('storage')).toBe(null)
+    expect(emptied('counts')).toEqual({ searches: 0, used: 0, stored: 0 })
+  }
+  expect(the.closes).toEqual([])
+  expect(the.panes).toHaveLength(1)
+})
+
+test('the first dock shows the card once; Got it shows the sections; a reopen shows none', async ($, on) => {
+  const the = world(on, { isNew: true })
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  expect(the.store.has('cardSeen')).toBe(false)
+
+  const pane = await $.ui.mount(PANE)
+  await the.clock.settle()
+
+  expect(await textsOf(pane)).toEqual(CARD)
+  expect(await buttonsOf(pane)).toEqual(['Got it', 'Bar'])
+  expect(the.store.get('cardSeen')).toBe(true)
+
+  // Asking again while it is up leaves it up.
+  await command($, 'sidebar', WIDE)
+  await the.clock.settle()
+  expect(await textsOf(pane)).toEqual(CARD)
+
+  await pane.press({ key: 'got-it' })
+  expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+
+  await command($, 'off', WIDE)
+  await command($, 'sidebar', WIDE)
+  await the.clock.settle()
+  expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
+  expect(the.storeCalls.filter(one => one === 'set cardSeen')).toHaveLength(1)
+})
+
+test('the card\'s Bar saves line and takes the card down', async ($, on) => {
+  const the = world(on, { isNew: true })
+  await start($)
+  await the.clock.settle()
+  // Asked for by command: the person's own open shows the card too.
+  await command($, 'sidebar', WIDE)
+  const pane = await $.ui.mount(PANE)
+  await the.clock.settle()
+  expect(await textsOf(pane)).toEqual(CARD)
+
+  await pane.press({ key: 'bar' })
+  await the.clock.settle()
+
+  expect(the.store.get('choice')).toBe('line')
+  expect(the.closes).toEqual(['plugin'])
+  expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
+})
+
+test('a later session shows no card', async ($, on) => {
+  await docked($, on)
+  const pane = await $.ui.mount(PANE)
+
+  expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+})
+
+test('a waiting pane that is placed later still shows the card and marks it', async ($, on) => {
+  const the = world(on, { isNew: true })
+  await start($)
+  await the.clock.settle()
+  the.surface.isPlacing = false
+  await draw($, the.clock, 125)
+  expect(the.opens).toHaveLength(1)
+  // A /clear before anyone has seen the card leaves it due.
+  await end($, 'clear')
+  await the.clock.settle()
+  expect(the.store.has('cardSeen')).toBe(false)
+
+  the.panes[0]!.isPlaced = true
+  const pane = await $.ui.mount(PANE)
+  await the.clock.settle()
+
+  expect(await textsOf(pane)).toEqual(CARD)
+  expect(the.store.get('cardSeen')).toBe(true)
+
+  // Once seen, the end of the session takes it down.
+  await end($, 'clear')
+  await the.clock.settle()
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+})
+
+test('the card names this machine only for sqlite', async ($, on) => {
+  const the = world(on, { isNew: true, run: answering(() => '{"storage":"cortex"}') })
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  the.surface.toolAnswer = tools
+  const pane = await $.ui.mount(PANE)
+  await the.clock.settle()
+
+  expect((await textsOf(pane))[1]).toBe('It remembers corrections you make and recalls them later.')
+  await sessionStart($, 'sqlite')
+  expect(await textsOf(pane)).toEqual(CARD)
+  await sessionStart($, 'sqlite (git failed)')
+  expect((await textsOf(pane))[1]).toBe('It remembers corrections you make and recalls them later.')
+})
+
+test('the checked line advances with the clock, one timer, cancelled when the pane closes', async ($, on) => {
+  const the = await docked($, on)
+  const pane = await $.ui.mount(PANE)
+  const checked = async () => (await textsOf(pane))[1]
+  expect(await checked()).toBe('checked 0m ago')
+
+  await the.clock.advance(60_000)
+  expect(await checked()).toBe('checked 1m ago')
+  await the.clock.advance(60_000)
+  expect(await checked()).toBe('checked 2m ago')
+  // Asking again, and drawing again, start no second timer.
+  await command($, 'sidebar', WIDE)
+  await draw($, the.clock, 160)
+  await pane.redraw()
+  await pane.unmount()
+
+  // With nothing mounted only the ticks ask for the panes.
+  const asks = async (ms: number) => {
+    const before = the.surface.paneAsks
+    await the.clock.advance(ms)
+
+    return the.surface.paneAsks - before
+  }
+  expect(await asks(60_000)).toBe(1)
+  expect(await asks(180_000)).toBe(3)
+
+  await command($, 'off', WIDE)
+  // The tick that finds no pane is the last.
+  expect(await asks(60_000)).toBe(1)
+  expect(await asks(600_000)).toBe(0)
+
+  // A new pane gets a new one.
+  await command($, 'sidebar', WIDE)
+  await the.clock.settle()
+  expect(await asks(60_000)).toBe(1)
+})
+
+// A reload stops the timers and keeps the pane: the next drawing that finds it starts one.
+for (const [site, drawing] of [['pane', PANE], ['bar', bandAt(160)]] as const) {
+  test(`a terminal drawing of the ${site} that finds the pane docked starts the timer`, async ($, on) => {
+    const the = world(on)
+    the.panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: true })
+    await start($)
+    await the.clock.settle()
+
+    const ui = await $.ui.mount(drawing)
+    await the.clock.settle()
+    await ui.unmount()
+
+    const before = the.surface.paneAsks
+    await the.clock.advance(60_000)
+    expect(the.surface.paneAsks - before).toBe(1)
+    expect(the.opens).toHaveLength(0)
+  })
+}
+
+test('a pane drawn on another surface shows the content, starts no timer and marks nothing', async ($, on) => {
+  const the = world(on, { isNew: true })
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  // The terminal's open started one timer; it goes with the pane.
+  the.panes.splice(0)
+  await the.clock.advance(60_000)
+  the.panes.push({ id: 'total-recall', title: 'total-recall', isShown: true, isFocused: false, isPlaced: true })
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'mobile' })
+  await the.clock.settle()
+
+  expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  await pane.unmount()
+  const before = the.surface.paneAsks
+  await the.clock.advance(60_000)
+  expect(the.surface.paneAsks).toBe(before)
+  expect(the.store.has('cardSeen')).toBe(false)
+})
+
+test('a tool result of an unexpected shape changes nothing and is returned unchanged', async ($, on) => {
+  const the = await docked($, on)
+  the.surface.toolAnswer = tools
+  const pane = await $.ui.mount(PANE)
+  await create($, '1', 'brainstorm')
+  const before = await textsOf(pane)
+
+  const odd = [
+    [{ tool: 'TaskCreate', subject: 's', description: 'd' }, { result: 'oops' }],
+    [{ tool: 'TaskCreate', subject: 's', description: 'd' }, { result: {} }],
+    [{ tool: 'TaskUpdate', taskId: '1', status: 'completed' }, { result: {} }],
+    [{ tool: 'TaskUpdate', taskId: '1', status: 'completed' }, { deny: 'no' }],
+    [{ tool: 'TodoWrite', todos: 'oops' }, { result: {} }],
+    [{ tool: `${PLUGIN_TOOL}session_start` }, { result: null }],
+    [{ tool: `${PLUGIN_TOOL}session_start` }, { result: [], text: '[]' }],
+  ] as const
+  for (const [input, answer] of odd) {
+    the.surface.toolAnswer = () => answer
+    expect(await $.tool.call(input as any)).toMatchObject(answer)
+  }
+
+  expect(await textsOf(pane)).toEqual(before)
+  expect(the.logs).toEqual([])
+})
+
+test('a close another hook keeps from happening is asked for once', async ($, on) => {
+  const the = await docked($, on)
+  the.surface.isKeeping = true
+  the.store.set('choice', 'line')
+
+  const band = await $.ui.mount(bandAt(160))
+  await the.clock.settle()
+
+  expect(the.closes).toEqual(['plugin'])
+  expect(the.panes).toHaveLength(1)
+  await band.unmount()
+})
+
+test('an open answered as placed without a pane is tried once at that width', async ($, on) => {
+  const { clock, opens, surface } = world(on)
+  await start($)
+  await clock.settle()
+  surface.isSwallowedAsPlaced = true
 
   for (let drawing = 0; drawing < 3; drawing++) expect(await draw($, clock, 160)).toEqual(WAITING_BAR)
   expect(opens).toHaveLength(1)

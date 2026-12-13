@@ -31,6 +31,9 @@ const knowledgeOf = (knowledge) => numbersOf(knowledge, ['collections', 'chunks'
 
 const textOf = (value) => (typeof value === 'string' && value !== '' ? value : null);
 
+// Claude Code refuses a whole drawing over one control character, and a row is one line.
+const oneLine = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ');
+
 // The counts are the mod's own, so a missing object or key is a true 0.
 const countsOf = (counts) => ({
   ...counts,
@@ -67,6 +70,12 @@ export function parseStatus(stdout) {
 /** The storage a `session_start` result's text names, or null. */
 export function storageOf(text) {
   return textOf(jsonObject(text)?.storage);
+}
+
+/** The storage a tool call tells of: the main loop's successful `session_start`, else null. */
+export function sessionStorage(tool, ran, isSubagent) {
+  const isSessionStart = TOOL_PREFIXES.some((prefix) => tool === `${prefix}session_start`);
+  return isSessionStart && !isSubagent && !failed(ran) ? storageOf(ran.text) : null;
 }
 
 /** Whether to ask the engine again; `last` is the previous attempt, or null before the first. */
@@ -206,7 +215,7 @@ const thousands = (count) => String(count).replace(/\B(?=(\d{3})+$)/g, ',');
 const counted = (count, noun) => `${thousands(count)} ${noun}${count === 1 ? '' : 's'}`;
 
 const statusText = (engine, storage) => {
-  if (engine === 'ready') return storage === null ? '● ready' : `● ready · ${storage}`;
+  if (engine === 'ready') return storage === null ? '● ready' : `● ready · ${oneLine(storage)}`;
   if (engine === 'missing') return 'engine not installed yet';
   return engine === 'failed' ? 'status unavailable' : 'checking';
 };
@@ -243,7 +252,7 @@ export function sidebarModel({ engine, status, storage, at, now, counts, tasks }
   }
 
   if (tasks?.length) {
-    sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${one.subject}`),
+    sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),
       { note: `${doneOf(tasks)} of ${tasks.length}`, button: 'clear' }));
   }
 

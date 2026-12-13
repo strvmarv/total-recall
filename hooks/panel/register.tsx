@@ -2,21 +2,26 @@
 // above the prompt where it has not, and /total-recall-panel.
 //
 // Not loaded for users yet: hooks/hooks.json does not name it, and scripts/panel-mod-copy.js makes
-// a copy that does. Only this file touches the mod API; the rules are in logic.js.
+// a copy that does. Only this file touches the mod API; the rules are in logic.js and the sidebar is
+// drawn by draw.tsx.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
+
+import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, paneWanted, parseChoice, parseStatus, sidebarModel } from './logic.js'
-import type { PanelChoice, PanelEngine } from '../../types'
+import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, paneWanted, parseChoice, parseStatus, sessionStorage, sidebarModel, tasksAfter } from './logic.js'
+import type { PanelChoice, PanelEngine, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
 // The choice lives in `$.store`; this copy redraws the bar when it changes.
 const choice = atom({ plugin: 'total-recall', key: 'choice' } as const, null)
+const tasks = atom({ plugin: 'total-recall', key: 'tasks' } as const, [] as PanelTask[])
+const storage = atom({ plugin: 'total-recall', key: 'storage' } as const, null)
 
 const USAGE = 'Usage: /total-recall-panel sidebar | line | off | status'
 const SHOWN = {
@@ -28,6 +33,9 @@ const NO_DOCK = 'The sidebar needs the fullscreen layout and at least 110 column
 // The sidebar's pane, and the columns it asks for.
 const PANE = 'total-recall'
 const PANE_COLUMNS = 34
+const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TodoWrite'])
+// What the Compact button asks of the model: fixed, with nothing from memory in it.
+const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:commands compact.'
 
 // All are lost on a reload, which raises `session.start` again.
 let isInteractive = false
@@ -42,6 +50,12 @@ let latest: PanelEngine | null = null
 let seen: { isFullscreen: boolean; columns: number } | null = null
 let failedAt: number | null = null
 let isOpening = false
+// The first-time card is up from the first open ever until `Got it`, `Bar` or the session's end;
+// `isCardSeen` once it has been drawn in the dock.
+let isCardUp = false
+let isCardSeen = false
+// Redraws `checked <n>m ago`. A reload stops it, and the next drawing of the docked pane starts one.
+let minute: Timer | null = null
 
 function logError($: EngineInterface, error: unknown) {
   $.ui.log(`total-recall panel: ${(error as Error)?.name ?? 'Error'}`, { to: 'debug' })
@@ -156,10 +170,11 @@ async function isDocked($: EngineInterface) {
   return (await ourPane($))?.isPlaced === true
 }
 
+// Another plugin's `ui.close` hook may keep the pane: drawing again would only ask again, and again.
 async function closePane($: EngineInterface) {
   if (!(await ourPane($))) return
   await $.ui.close({ id: PANE })
-  $.ui.invalidate('ui.render')
+  if (!(await ourPane($))) $.ui.invalidate('ui.render')
 }
 
 // Closes a pane the choice no longer asks for. The drawing that called for it may be old by now, so
@@ -179,22 +194,65 @@ async function leaveSidebar($: EngineInterface, word: 'line' | 'off') {
   await closePane($)
 }
 
+async function tickMinute($: EngineInterface) {
+  try {
+    if (await ourPane($)) return $.ui.invalidate('ui.render')
+    minute?.cancel()
+    minute = null
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// At most one. It writes no state, so a drawing may start it.
+function startMinute($: EngineInterface) {
+  minute ??= $.clock.every(60000, () => void tickMinute($))
+}
+
+// Read before an open, so that the first drawing of the first pane ever is the card.
+async function readCard($: EngineInterface) {
+  try {
+    if (!(await $.store.get('cardSeen'))) isCardUp = true
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+async function markCardSeen($: EngineInterface) {
+  try {
+    await $.store.set('cardSeen', true)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+function dismissCard($: EngineInterface) {
+  isCardUp = false
+  $.ui.invalidate('ui.render')
+}
+
+// A turn of its own once the session is idle, which the press does not wait for.
+function submitCompact($: EngineInterface) {
+  void $.prompt.submit({ text: COMPACT_PROMPT }).catch(error => logError($, error))
+}
+
 // Opens the pane, on the person's behalf where the caller is their command or press. A failure is
 // not tried again at this width.
 async function openPane($: EngineInterface) {
   const columns = seen?.columns ?? null
-  let opened
+  await readCard($)
   try {
-    opened = await $.ui.open({ id: PANE, title: PANE, columns: PANE_COLUMNS })
+    await $.ui.open({ id: PANE, title: PANE, columns: PANE_COLUMNS })
   } catch (error) {
     failedAt = columns
     $.ui.invalidate('ui.render')
     throw error
   }
 
-  // Another plugin's `ui.open` hook may answer in the engine's place: with no pane listed, every
-  // drawing would ask again.
-  if (!opened.isPlaced && !(await ourPane($))) failedAt = columns
+  // Another plugin's `ui.open` hook may answer in the engine's place, saying placed or not: with no
+  // pane listed, every drawing would ask again.
+  if (await ourPane($)) startMinute($)
+  else failedAt = columns
 
   // A Hide or a command may have landed while the open was pending.
   if ((await chosen($)) !== 'sidebar') await closePane($)
@@ -307,8 +365,13 @@ export const register: Register = on => {
   // Neither is followed by a `session.start`, so the status is asked for here.
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
+      // A card that was drawn goes with its session; one still waiting for its pane stays due.
+      if (isCardSeen) dismissCard($)
+
       try {
         await update($, counts, () => ({ searches: 0, used: 0, stored: 0 }))
+        await update($, tasks, () => [])
+        await update($, storage, () => null)
       } catch (error) {
         logError($, error)
       }
@@ -325,12 +388,18 @@ export const register: Register = on => {
     const tool = String(e.tool)
 
     // The tool's arguments are spread on the event, so it is the call's input too.
-    if (counterOf(tool, e) !== null) {
-      try {
+    try {
+      const isSubagent = e.agentId !== undefined
+      if (counterOf(tool, e) !== null) {
         await update($, counts, known => countAfter(known, tool, e, ran))
-      } catch (error) {
-        logError($, error)
       }
+      if (TASK_TOOLS.has(tool)) {
+        await update($, tasks, known => tasksAfter(known, { tool, input: e, ran, isSubagent }))
+      }
+      const named = sessionStorage(tool, ran, isSubagent) as string | null
+      if (named !== null) await update($, storage, () => named)
+    } catch (error) {
+      logError($, error)
     }
 
     return ran
@@ -368,6 +437,7 @@ export const register: Register = on => {
       // terminal, is drawn the bar and decides nothing.
       const isTerminal = e.surface === 'terminal'
       const isShowing = isTerminal && (await isDocked($))
+      if (isShowing) startMinute($)
       if (isTerminal) {
         // With the pane beside it a drawing may report the transcript's width, so none is taken then.
         if (!isShowing && e.viewport) {
@@ -385,6 +455,7 @@ export const register: Register = on => {
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
         counts: await read($, counts),
+        tasks: await read($, tasks),
       })
       const { Box, Button, Text } = $.ui.resolve(e)
 
@@ -420,40 +491,58 @@ export const register: Register = on => {
 
     try {
       const { Box, Button, Text } = $.ui.resolve(e)
+      const isTerminal = e.surface === 'terminal'
       // Above the terminal's prompt the bar belongs, not the sidebar: the pane is closed, the choice
       // kept. Another surface may seat it where it likes.
-      if (e.surface === 'terminal' && e.props.placement === 'inline') {
+      if (isTerminal && e.props.placement === 'inline') {
         $.clock.after(0, () => void closePane($).catch(error => logError($, error)))
 
         return <Box />
       }
+      if (isTerminal) startMinute($)
 
       const known = await lastAnswer($, await $.session.root())
-      const { statusLine } = sidebarModel({
+      const named = await read($, storage)
+      const toLine = () => leaveSidebar($, 'line').catch(error => logError($, error))
+
+      // The card is the terminal's, as the rules of the dock are.
+      if (isTerminal && isCardUp) {
+        if (!isCardSeen) {
+          isCardSeen = true
+          // Outside the drawing, which may write nothing.
+          $.clock.after(0, () => void markCardSeen($))
+        }
+
+        return drawCard(
+          { Box, Button, Text },
+          cardText(named ?? known?.status?.storage ?? null),
+          {
+            gotIt: () => dismissCard($),
+            bar: () => {
+              dismissCard($)
+
+              return toLine()
+            },
+          },
+        )
+      }
+
+      const model = sidebarModel({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
+        storage: named,
         at: known?.at,
         now: await $.clock.now(),
         counts: await read($, counts),
+        tasks: await read($, tasks),
       })
 
-      return (
-        <Box flexDirection="column">
-          <Box flexDirection="row" columnGap={2}>
-            <Button
-              key="bar"
-              label="Bar"
-              onPress={() => leaveSidebar($, 'line').catch(error => logError($, error))}
-            />
-            <Button
-              key="hide"
-              label="Hide"
-              onPress={() => leaveSidebar($, 'off').catch(error => logError($, error))}
-            />
-          </Box>
-          <Text wrap="truncate-end">{statusLine.text}</Text>
-        </Box>
-      )
+      return drawSidebar({ Box, Button, Text }, model, {
+        bar: toLine,
+        hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
+        compact: () => submitCompact($),
+        clear: () => update($, tasks, () => []).catch(error => logError($, error)),
+      })
     } catch (error) {
       logError($, error)
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseStatus, storageOf, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
+  parseStatus, storageOf, sessionStorage, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText,
 } from './logic.js';
 
@@ -60,6 +60,20 @@ test('storageOf reads the storage of a session_start result text', () => {
   for (const text of ['', 'oops', 'null', '[]', '3', '{}', '{"storage":7}', '{"storage":null}', '{"storage":""}',
     '{"context":{"storage":"sqlite"}}', undefined]) {
     assert.equal(storageOf(text), null, JSON.stringify(text));
+  }
+});
+
+test('sessionStorage reads only the main loop\'s successful session_start', () => {
+  const ran = { result: 'r', text: '{"storage":"cortex"}' };
+  for (const tool of ['mcp__plugin_total-recall_total-recall__session_start', 'mcp__total-recall__session_start']) {
+    assert.equal(sessionStorage(tool, ran, false), 'cortex');
+    assert.equal(sessionStorage(tool, ran, true), null);
+    assert.equal(sessionStorage(tool, { ...ran, isError: true }, false), null);
+    assert.equal(sessionStorage(tool, { deny: 'no' }, false), null);
+    assert.equal(sessionStorage(tool, { result: 'r', text: 'oops' }, false), null);
+  }
+  for (const tool of ['session_start', 'mcp__other__session_start', 'mcp__total-recall__session_end']) {
+    assert.equal(sessionStorage(tool, ran, false), null, tool);
   }
 });
 
@@ -412,6 +426,14 @@ test('sidebarModel offers Compact with hot memories, and words each count', () =
   assert.deepEqual(knowledge(0, 0), ['0 collections · 0 chunks']);
   assert.deepEqual(knowledge(999, 1000), ['999 collections · 1,000 chunks']);
   assert.deepEqual(knowledge(1234, 1234567), ['1,234 collections · 1,234,567 chunks']);
+});
+
+// A control character makes Claude Code refuse the whole drawing.
+test('sidebarModel keeps a task and the storage on one line without control characters', () => {
+  const tasks = [{ id: '1', subject: 'one\r\ntwo\tthree\u001b[31m\u0007\u009bfour', status: 'pending' }];
+  const model = sidebarModel({ engine: 'ready', status: null, storage: 'sql\u001bite', at: 0, now: 0, tasks });
+  assert.deepEqual(model.sections.at(-1).rows, ['○ one two three [31m four']);
+  assert.equal(model.statusLine.text, '● ready · sql ite');
 });
 
 test('cardText names this machine only for sqlite', () => {

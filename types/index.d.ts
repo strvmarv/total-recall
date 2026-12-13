@@ -18,8 +18,17 @@ export type PanelEngine = {
 
 export type PanelChoice = 'sidebar' | 'line' | 'off'
 
+export type PanelTask = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' }
+
 declare module 'claude-code' {
   interface PluginState {
-    'total-recall': { counts: PanelCounts; engine: PanelEngine | null; choice: PanelChoice | null }
+    'total-recall': {
+      counts: PanelCounts
+      engine: PanelEngine | null
+      choice: PanelChoice | null
+      tasks: PanelTask[]
+      /** The storage the session's `session_start` result named. */
+      storage: string | null
+    }
   }
 }
