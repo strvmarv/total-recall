@@ -44,7 +44,7 @@ Rows, in this order. The count is the number of conditions, not of lines.
 
 The section sits above THIS SESSION. With no rows it is absent.
 
-**Line bar.** With one or more conditions, `! <n> need attention` (`! 1 needs attention` for one) takes the place of the pin part, and the rest of the line is unchanged: `● total-recall · ! 2 need attention · searches 14 · stored 3`. With none, the bar is as before.
+**Line bar.** With one or more conditions, `! <n> need attention` (`! 1 needs attention` for one) goes where the pin part goes, replacing it when there is one (there is none with `postgres` or without a readable status), and the rest of the line is unchanged: `● total-recall · ! 2 need attention · searches 14 · stored 3`. With none, the bar is as before.
 
 ## Warnings from the server
 
@@ -60,6 +60,12 @@ Behaviour:
 - They stay after `/clear` and `/resume`, as does the storage name on the status line: they describe the server process, which is still the same. (Part 2 emptied the storage name there; this changes that.)
 - When the mod has seen no `session_start` result (the assistant has not called it, or the panel was loaded or reloaded after it did), the three are not shown.
 - A result the mod cannot parse changes nothing.
+
+Limits, which are the server's behaviour and not faults to fix here:
+
+- The server builds the result once per process, so another `session_start` in the same process reports the same conditions. A condition can clear only after the server restarts.
+- A failed self-test threshold is recorded as run, so after a restart `smokeTest` is normally `null` and that row is gone although nothing was repaired.
+- After the server reconnects, the old rows stay until `session_start` is called again.
 
 ## Engine: two more values in `panel status`
 
@@ -78,7 +84,9 @@ Found while checking this design (Claude Code 2.1.346): a `session_start` result
 
 The engine declares a larger result limit on the two tools that return the session context, `session_start` and `session_refresh`: `_meta["anthropic/maxResultSizeChars"]` of 500,000, the most Claude Code allows, in the tool list the engine serves and in the one the shim serves before the engine is ready. The same test with that setting delivered the whole result. Other hosts ignore the setting. A result above 500,000 characters is still diverted.
 
-This reaches every Claude Code user with the next release, panel or not.
+This reaches every Claude Code user with the next release, panel or not, so this part adds a `CHANGELOG.md` entry for it and notes it in `AGENTS.md`, alongside the usual panel notes.
+
+The field is absent, not `null`, on every other tool: a client that validates the tool list could reject `"_meta": null`. Other hosts receive the field on these two tools. MCP's tool definition allows `_meta`; that another host accepts it is checked on one (pi or Codex) if it can be driven on the build machine, and listed as untried otherwise.
 
 ## Refresh and failures
 
@@ -102,9 +110,9 @@ Nothing is added to the model's context.
 
 - C#: `reembed` over a matching, a differing, a missing and a partial fingerprint, no database, a provider that cannot be described and each storage mode; `update` over a newer, equal, older and prerelease record, a missing and a damaged record, each off switch and a dev build; the command leaves the data directory byte-identical and creates nothing.
 - Node: parsing the two values and the three session fields; which rows and count each state gives; the bar's text with none, one and several.
-- C# and shim: both tool lists carry the limit on the two tools and on no other.
+- C# and shim: both tool lists carry the limit on the two tools, and no `_meta` key at all on any other. The list the shim serves before the engine is ready is covered by this test alone.
 - `claude plugin validate` and `claude plugin test`: the section in the sidebar, the bar, replacement by a newer result, survival over `/clear` and `/resume`, a subagent's or failed `session_start` ignored, an unparsable result, and no row from a `null` value.
-- A live check from the temporary copy with a locally published engine: a fallback produced by pointing the storage at an unreachable backend, an embeddings mismatch by changing the stored fingerprint in a scratch database, an update by a scratch record and an engine published with a lower version, the bar and the sidebar, and `/clear`. It also checks that a `session_start` result above 150,000 characters reaches the mod whole from the published engine, and from the shim's tool list before the engine is ready. What cannot be driven (regression, self-test) is listed in the PR.
+- A live check from the temporary copy with a locally published engine: a fallback produced by pointing the storage at an unreachable backend, an embeddings mismatch by changing the stored fingerprint in a scratch database, an update by a scratch record and an engine published with a lower version, the bar and the sidebar, and `/clear`. It also checks that a `session_start` result above 150,000 characters reaches the mod whole from the published engine. What cannot be driven (regression, self-test) is listed in the PR.
 
 ## Left to the builder
 
