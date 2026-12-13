@@ -11,19 +11,27 @@ export type SidebarModel = {
     key: string
     title: string
     note: string | null
-    rows: string[]
-    button: 'compact' | 'clear' | null
+    // A button among the rows is drawn in its place.
+    rows: (string | { button: 'review' })[]
+    button: 'compact' | 'clear' | 'sync' | null
   }[]
 }
 
-const LABELS = { compact: 'Compact', clear: 'Clear' }
+const LABELS = { compact: 'Compact', clear: 'Clear', sync: 'Sync now', review: 'Review' }
 
 // The header and the status line stay put; the sections scroll beneath them.
 export function drawSidebar(
   { Box, Button, Text }: Table,
   { statusLine, sections }: SidebarModel,
-  press: { bar: Press; hide: Press; compact: Press; clear: Press },
+  press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
 ) {
+  // A box of its own keeps a button to its label's width.
+  const buttonRow = (key: keyof typeof LABELS) => (
+    <Box flexDirection="row">
+      <Button key={key} label={LABELS[key]} onPress={press[key]} />
+    </Box>
+  )
+
   return (
     <Box flexDirection="column">
       <Box flexDirection="row" columnGap={2}>
@@ -41,14 +49,10 @@ export function drawSidebar(
               <Text bold>{title}</Text>
               {note !== null && <Text>{note}</Text>}
             </Box>
-            {rows.map(row => (
-              <Text wrap="truncate-end">{row}</Text>
-            ))}
-            {button !== null && (
-              <Box flexDirection="row">
-                <Button key={button} label={LABELS[button]} onPress={press[button]} />
-              </Box>
+            {rows.map(row =>
+              typeof row === 'string' ? <Text wrap="truncate-end">{row}</Text> : buttonRow(row.button),
             )}
+            {button !== null && buttonRow(button)}
           </Box>
         ))}
       </Box>
