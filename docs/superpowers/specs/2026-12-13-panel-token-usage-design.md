@@ -39,9 +39,10 @@ The section sits after KNOWLEDGE and before TASKS. It is absent when there is no
 - The figures come from the query `total-recall usage` uses (`UsageQueryService`: stored events plus rolled-up days), over all hosts, so the two agree for the same window.
 - `in` is input plus cache writes plus cache reads. `out` is output.
 - `today` runs from local midnight to now. `week` and `month` are the last 7 and 30 times 24 hours.
-- `countedAt` is when the Claude Code usage import last completed (Unix milliseconds, from the host's watermark row), or `null` when it never has.
-- `tokens` is `null` when no usage import of any host has ever completed on this database, when the usage tables are missing or unreadable, and in `postgres` mode.
-- Once usage has been counted, a window with no events is `0` in and `0` out. A window that has events but no input figure at all (some hosts record output only) has `in` `null`; the same rule holds for `out`.
+- `countedAt` is when the Claude Code usage import last completed (Unix milliseconds, from the `claude-code` watermark row), or `null` when it never has.
+- `tokens` is `null` when usage was never counted on this database, when the usage tables are missing or unreadable, and in `postgres` mode. Counted means a watermark row other than `__rollup__` exists; the rollup writes its own row even when no importer found anything.
+- A window that began after `countedAt`, or any window while `countedAt` is `null` and it holds no event, has `in` and `out` `null`: nothing was counted in it, so its total is unknown, not zero. Typically that is `today` on the first read after midnight.
+- Otherwise a window with no events is `0` in and `0` out. A window that has events but no input figure at all (some hosts record output only) has `in` `null`; the same rule holds for `out`.
 - The command stays read-only: no write, migration or new file.
 
 The plain-text summary gains one line per window and the time of the count, or `tokens: unavailable`.
@@ -52,16 +53,16 @@ While `total-recall serve` runs, it imports Claude Code usage again every 5 minu
 
 - **Where:** the storage modes that keep usage locally (`sqlite`, `git`, `cortex`). Not `postgres`, and not from the `ui` or other commands.
 - **Who:** only when the session's host is Claude Code, as `CurrentHost` reports it (recorded by `session_start`, else `TOTAL_RECALL_HOST`). It is checked at each tick, so the first ticks before `session_start` do nothing.
-- **Known gap (builder's call):** an engine that the shim restarted after a crash knows no host until `session_start` is called again, and neither does one whose model never called it. The refresh is off until then, and the age line shows how old the figures are. Closing the gap would change the shim every host shares.
+- **Known gap (builder's call):** the host is held in memory. A server process that was restarted in mid-session (the shim after an engine crash, or the host reconnecting or reloading the plugin) knows no host until `session_start` is called again, and neither does one whose model never called it. The refresh is off until then, and the age line shows how old the figures are. Closing the gap would change the shim every host shares.
 - **What:** the Claude Code importer only, through `UsageIndexer`. No rollup.
-- **How:** in the background on its own database connection, never on a request or startup path. The first run is one interval after start, because `session_start` already imports. One refresh at a time in a process.
+- **How:** in the background on its own database connection, which the event log, the watermark store and the Cortex queue all share (events are queued inside the import's write transaction, so a queue on another connection would block and roll the batch back). Never on a request or startup path. The first run is one interval after start, because `session_start` already imports. One refresh at a time in a process.
 - **Cortex:** events found by a refresh are queued for Cortex exactly as those found at `session_start` are. A refresh that did not queue them would lose them, since an already stored event is never queued later.
-- **Failure:** logged and retried at the next tick. It never ends the server or fails a request. A successful refresh prints nothing.
+- **Failure:** logged and retried at the next tick. It never ends the server or fails a request. A successful refresh prints nothing: `UsageIndexer` gains a quiet mode that drops its progress lines and still logs failures.
 - **Shutdown:** the timer is cancelled and the server waits a few seconds at most for a running refresh.
 
 Running it beside `session_start`'s import or another session's server is safe: events are keyed by message id, a repeat keeps the larger counts, and writes are short immediate transactions.
 
-A refresh can read a message while Claude Code is still writing it. The next refresh raises the stored counts. Cortex keeps the figure sent first; measured over 2,971 messages, no first line carried less output than the message's final figure.
+A refresh can read a message while Claude Code is still writing it. The next refresh raises the stored counts, but Cortex keeps the figure sent first, so it can under-report such a message. Accepted: of 2,971 messages measured, none had a first line below its final figure, though Part 3 once observed one.
 
 ## Mod
 
@@ -85,12 +86,13 @@ Reading every transcript on the measuring machine (134 files, 238 MB) took half 
 
 - The parent lists live token usage as a non-goal, "as of the engine's last usage import". That still holds, but the engine now imports during a Claude Code session too. Chosen by the person.
 - The server gains a periodic write in Claude Code sessions. Other hosts behave as before.
+- Part 4's scope was the status values and the section. The refresh widens it, and it takes effect with the engine, not with the switched-off mod, so it does not wait for Part 7.
 - The section has a `counted … ago` line that the mockup does not.
 - The parent reads the status at session start, on prompts and at turn ends. The sidebar now also reads it on a timer.
 
 ## Testing
 
-- C#: `panel status` tokens over seeded events either side of local midnight and of the 7 and 30 day limits, with rolled-up days, output-only rows, never counted, missing tables and `postgres`; the database stays byte-identical.
+- C#: `panel status` tokens over seeded events either side of local midnight and of the 7 and 30 day limits, with rolled-up days, output-only rows, never counted, only the rollup's row, a last count older than a window, missing tables and `postgres`; the database stays byte-identical.
 - C#: the refresh with an injected delay (no real waiting): runs for a Claude Code host only, not before one interval, never twice at once, continues after a failure, queues for Cortex, and stops on dispose.
 - Node: parsing, the section, number and age formatting.
 - Plugin tests: the timer reads the status again only while the sidebar shows and only once the answer is 5 minutes old.
