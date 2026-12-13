@@ -34,8 +34,9 @@ public sealed record PanelSyncEnvironment(
 
 public static class PanelSyncReader
 {
-    // a hung git must cost this value only, well under the time the panel gives the whole command
+    // a hung git must not use up the time the panel gives the whole command: one limit for each call, one for the check
     private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(4);
 
     /// <summary>
     /// For a machine in git mode. Null when no repository is recorded for it or the state cannot be read; a read error
@@ -87,7 +88,9 @@ public static class PanelSyncReader
 
         var guard = new RepoGuard(
             settings, meta, client, env.Host(databasePath), new NoProbe(), static () => DateTimeOffset.UtcNow);
-        var verdict = await guard.EvaluateIdentityAsync(null).ConfigureAwait(false);
+        // a cancelled git call reads as an unreadable manifest, so the local facts still answer
+        using var deadline = new CancellationTokenSource(JoinTimeout);
+        var verdict = await guard.EvaluateIdentityAsync(null, deadline.Token).ConfigureAwait(false);
         return verdict.Join.IsJoined;
     }
 

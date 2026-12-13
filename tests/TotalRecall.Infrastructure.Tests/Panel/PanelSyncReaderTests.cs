@@ -14,11 +14,18 @@ internal sealed class IsolatedGitProcess(IReadOnlyDictionary<string, string?> is
     private readonly GitProcess _inner = new();
 
     public List<(SyncGit.GitCommand Command, TimeSpan Timeout)> Calls { get; } = [];
+    public List<CancellationToken> Tokens { get; } = [];
+
+    /// <summary>When set, every call ends this way and no git is started.</summary>
+    public SyncGit.FailureKind? Ending { get; set; }
 
     public Task<GitResult> RunAsync(
         SyncGit.GitCommand command, GitContext context, GitRunOptions options, CancellationToken cancellationToken)
     {
         Calls.Add((command, options.Timeout));
+        Tokens.Add(cancellationToken);
+        if (Ending is { } ending)
+            return Task.FromResult(new GitResult(null, [], "", ending, TimeSpan.Zero));
         var environment = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var (name, value) in options.EnvironmentOverrides ?? new Dictionary<string, string?>())
             environment[name] = value;
@@ -239,6 +246,34 @@ public sealed class PanelSyncReaderTests
 
         Assert.NotEmpty(machine.Git.Calls);
         Assert.All(machine.Git.Calls, call => Assert.Equal(TimeSpan.FromSeconds(3), call.Timeout));
+    }
+
+    [GitFact]
+    public async Task GitCalls_ShareOneDeadline()
+    {
+        using var machine = await JoinedMachine.CreateAsync();
+
+        Assert.True(machine.Read()!.Joined);
+
+        Assert.True(machine.Git.Tokens.Count > 1);
+        var deadline = Assert.Single(machine.Git.Tokens.Distinct());
+        Assert.True(deadline.CanBeCanceled);
+    }
+
+    [GitTheory]
+    [InlineData(true)] // the call's own limit
+    [InlineData(false)] // the limit of the whole check
+    public async Task AGitCallThatDoesNotFinish_LeavesTheAnswerToTheLocalFacts(bool timedOut)
+    {
+        using var machine = await JoinedMachine.CreateAsync();
+        var at = new DateTimeOffset(2026, 11, 16, 9, 0, 0, TimeSpan.Zero);
+        machine.Meta(SyncIdentity.MetaKeys.LastOk, SyncCycle.okValue(at));
+        machine.Sql(c => SyncDb.Exec(
+            c, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ('a','new-pin','open',1)"));
+        machine.Git.Ending = timedOut ? SyncGit.FailureKind.TimedOut : SyncGit.FailureKind.Cancelled;
+
+        Assert.Equal(new PanelSync(true, at.ToUnixTimeMilliseconds(), false, 300, 1, 0), machine.Read());
+        Assert.Single(machine.Git.Calls);
     }
 
     [GitFact]
