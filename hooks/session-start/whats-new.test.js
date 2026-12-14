@@ -596,7 +596,8 @@ describe('run.sh instructions length (process level)', { skip: skipProcess }, ()
   });
 
   for (const [host, env] of [
-    ['Cursor', (tree) => baseEnv(tree, { CURSOR_PLUGIN_ROOT: tree.root })],
+    // Cursor may set CLAUDE_PLUGIN_ROOT too; CURSOR_PLUGIN_ROOT decides.
+    ['Cursor', (tree) => claudeEnv(tree, { CURSOR_PLUGIN_ROOT: tree.root })],
     ['Copilot CLI', (tree) => claudeEnv(tree, { COPILOT_CLI: '1' })],
     ['a hand-wired host', (tree) => baseEnv(tree)],
   ]) {
