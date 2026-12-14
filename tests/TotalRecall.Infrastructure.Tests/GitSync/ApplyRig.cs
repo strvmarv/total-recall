@@ -7,6 +7,8 @@ using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Storage;
 using Xunit;
 using SyncRecordModule = TotalRecall.Core.SyncRecord;
+using TotalRecall.Infrastructure.Tests.TestSupport;
+using TotalRecall.Infrastructure.Memory;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
@@ -134,7 +136,7 @@ internal sealed class ApplyRig : IDisposable
     {
         var sb = new StringBuilder(Scan.Dump());
         foreach (var (id, row) in Scan.Rows().OrderBy(p => p.Key, StringComparer.Ordinal))
-            sb.Append(id).Append(' ').Append(row).Append('\n');
+            sb.Append(id).Append(' ').Append(FSharpText.Record(row)).Append('\n');
         if (issues)
             foreach (var issue in Scan.Issues())
                 sb.Append(issue).Append('\n');
@@ -165,7 +167,7 @@ internal sealed class ApplyRig : IDisposable
     public int VectorCount(Tier tier)
     {
         using var cmd = Scan.Connection.CreateCommand();
-        cmd.CommandText = $"SELECT count(*) FROM {tier.ToString().ToLowerInvariant()}_memories_vec";
+        cmd.CommandText = $"SELECT count(*) FROM {TierNames.TierName(tier)}_memories_vec";
         return Convert.ToInt32(cmd.ExecuteScalar());
     }
 

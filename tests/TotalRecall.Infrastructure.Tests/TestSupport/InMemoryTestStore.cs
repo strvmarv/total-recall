@@ -11,6 +11,7 @@ using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Memory;
 
 namespace TotalRecall.Infrastructure.Tests.TestSupport;
 
@@ -67,7 +68,7 @@ public sealed class InMemoryTestStore : IStore
         var slot = Slot(tier, type);
         var idx = slot.FindIndex(e => e.Id == id);
         if (idx < 0)
-            throw new InvalidOperationException($"entry '{id}' not found in {tier}/{type}");
+            throw new InvalidOperationException($"entry '{id}' not found in {TierNames.TierName(tier)}/{TierNames.ContentTypeName(type)}");
         var e = slot[idx];
         // NOTE: F# records are immutable, so an update is a full reconstruction.
         // This positional Entry ctor mirrors every field by position — adding or
@@ -84,7 +85,7 @@ public sealed class InMemoryTestStore : IStore
     {
         var src = Slot(fromTier, fromType);
         var entry = src.FirstOrDefault(e => e.Id == id)
-            ?? throw new InvalidOperationException($"entry '{id}' not found in {fromTier}/{fromType}");
+            ?? throw new InvalidOperationException($"entry '{id}' not found in {TierNames.TierName(fromTier)}/{TierNames.ContentTypeName(fromType)}");
         src.Remove(entry);
         Slot(toTier, toType).Add(entry);
     }

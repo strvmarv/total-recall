@@ -117,9 +117,9 @@ let modeVerdict (mode: string) : Result<unit, string> =
     if mode = "local" || mode = "git" then Ok()
     else
         Error(
-            sprintf
-                "storage mode is '%s'; set `storage.mode = \"local\"` in config.toml first, then run this command again (memories already in another store are not moved)"
-                mode
+            "storage mode is '"
+            + mode
+            + "'; set `storage.mode = \"local\"` in config.toml first, then run this command again (memories already in another store are not moved)"
         )
 
 // ---------------------------------------------------------------------------
@@ -324,7 +324,7 @@ let renderStatus (facts: StatusFacts) : string list =
         match f with
         | Known v -> render v
         | Missing -> absent
-        | Unknown r -> sprintf "unknown (%s)" r
+        | Unknown r -> "unknown (" + r + ")"
     let plain = id
     let host =
         match facts.Host with
@@ -332,26 +332,26 @@ let renderStatus (facts: StatusFacts) : string list =
         | Differs -> "differs"
         | Unavailable -> "unavailable"
         | NotRecorded -> "not recorded"
-        | HostUnknown r -> sprintf "unknown (%s)" r
+        | HostUnknown r -> "unknown (" + r + ")"
     let blocked =
         match facts.Blocked with
         | Listed(total, shown) ->
-            [ yield sprintf "blocked: %d" total
+            [ yield "blocked: " + string total
               for id, reason in shown do
-                  yield sprintf "  %s  %s" id reason
+                  yield String.Concat("  ", id, "  ", reason)
               if total > List.length shown then
-                  yield sprintf "  and %d more" (total - List.length shown) ]
-        | BlockedUnreadable r -> [ sprintf "blocked: unknown (%s)" r ]
+                  yield "  and " + string (total - List.length shown) + " more" ]
+        | BlockedUnreadable r -> [ "blocked: unknown (" + r + ")" ]
         | NoDatabase -> [ "blocked: unknown (no database)" ]
-    [ sprintf "storage mode: %s" facts.Mode
-      sprintf "git: %s" facts.Git
-      sprintf "configured remote: %s" (show "not set" displayRemote facts.ConfiguredRemote)
-      sprintf "configured branch: %s" (show "not set" plain facts.ConfiguredBranch)
-      sprintf "recorded remote: %s" (show "not recorded" displayRemote facts.StoredRemote)
-      sprintf "repository id: %s" (show "not recorded" plain facts.RepoId)
-      sprintf "machine id: %s" (show "not recorded" plain facts.MachineId)
-      sprintf "host check: %s" host
-      sprintf "join state: %s" facts.Join
-      sprintf "clone: %s" facts.Clone ]
+    [ "storage mode: " + facts.Mode
+      "git: " + facts.Git
+      "configured remote: " + show "not set" displayRemote facts.ConfiguredRemote
+      "configured branch: " + show "not set" plain facts.ConfiguredBranch
+      "recorded remote: " + show "not recorded" displayRemote facts.StoredRemote
+      "repository id: " + show "not recorded" plain facts.RepoId
+      "machine id: " + show "not recorded" plain facts.MachineId
+      "host check: " + host
+      "join state: " + facts.Join
+      "clone: " + facts.Clone ]
     @ blocked
     @ facts.Sync

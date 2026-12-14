@@ -2,6 +2,7 @@ using System.Text;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
+using TotalRecall.Infrastructure.Tests.TestSupport;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
@@ -68,7 +69,7 @@ public sealed class RepoGuardIdentityTests : IDisposable
         {
             Assert.False(
                 command.IsClone || command.IsLsRemote || command.IsFetch || command.IsPush || command.IsAddOrigin || command.IsSetOriginUrl,
-                $"a network or remote-changing command ran: {command}");
+                $"a network or remote-changing command ran: {FSharpText.Of(command)}");
         }
     }
 
@@ -250,7 +251,7 @@ public sealed class RepoGuardIdentityTests : IDisposable
     }
 
     private static SyncIdentity.NotJoinedReason Reason(GuardVerdict verdict) =>
-        verdict.Join is SyncIdentity.JoinState.NotJoined notJoined ? notJoined.Item : throw new Xunit.Sdk.XunitException($"joined: {verdict}");
+        verdict.Join is SyncIdentity.JoinState.NotJoined notJoined ? notJoined.Item : throw new Xunit.Sdk.XunitException($"joined: {FSharpText.Record(verdict)}");
 
     [GitFact]
     public async Task TheRevision_ReachesTheIdentityCheck_ARecreatedRepositoryIsSeenBeforeTheReset()

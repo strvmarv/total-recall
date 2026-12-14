@@ -226,6 +226,10 @@ The single CI workflow that runs on every push/PR is `.github/workflows/dotnet-c
 
 Windows binaries are not yet Authenticode-signed. Defender's mid-extract scan can hold file handles long enough that npm's temp-then-rename install path fails with `EPERM` on Windows hosts (see "Beta dogfood mechanics" below for the workaround). Authenticode signing is tracked in `docs/TODO.md`.
 
+### No F# format strings in `src/` (NativeAOT)
+
+Do not use `sprintf`, the `printf` family, `failwithf`, interpolated strings or `%A` in F# under `src/`. They go through FSharp.Core's `PrintfImpl`, which creates generic instantiations at run time; the AOT binary has no code for them and fails with "is missing native code" while the JIT tests pass (#223). Use concatenation and `string x` (an invariant `ToString` for a number that can be negative). `TotalRecall.Core` builds with `--reflectionfree` because the compiler otherwise generates a `sprintf`-based `ToString()` for every union and record, which is the same failure with no format string in the source. What it changes: `ToString()` of a Core union or record (interpolation, `string.Join`, `StringBuilder.Append`, an exception's actual value) now gives the type name, the same for every value, without an error, and `%A` does not compile in Core. Print a case name with an explicit function (`TierNames.TierName`, `TierNames.ContentTypeName`, `SyncGit.kindName`, `SyncSetup.refusalName`, or a new one beside the type), never with `.ToString()` or interpolation from C#. In tests (JIT only) use `FSharpText.Of` / `FSharpText.Record` (`tests/TotalRecall.Infrastructure.Tests/TestSupport/FSharpText.cs`): a snapshot or a "does not contain" assertion built on `ToString()` passes without checking anything. `NoFormatStringsTests.fs` in `TotalRecall.Core.Tests` guards the sources, and `scripts/aot-sync-smoke.sh <published-binary>` (the `aot-sync-smoke` CI job) drives git sync with a published binary; run it after a change that only the AOT build could break.
+
 ---
 
 ## Plugin System

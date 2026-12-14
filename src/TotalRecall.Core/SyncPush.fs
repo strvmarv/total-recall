@@ -431,7 +431,10 @@ let publishedAfterPush (kind: SyncGit.FailureKind) (stderr: string) : Published 
 
 /// `sync: <label> +<added> ~<changed> -<removed>` (milestone 1b-ii, D14: a removed record counts as `-`).
 let commitMessage (added: int) (changed: int) (removed: int) (label: string) : string =
-    sprintf "sync: %s +%d ~%d -%d" label added changed removed
+    "sync: " + label
+    + " +" + added.ToString(Globalization.CultureInfo.InvariantCulture)
+    + " ~" + changed.ToString(Globalization.CultureInfo.InvariantCulture)
+    + " -" + removed.ToString(Globalization.CultureInfo.InvariantCulture)
 
 /// The OS machine name reduced to `A-Z a-z 0-9 . _ -` (every other character removed), at most 40 characters, else
 /// `unknown`. Display only: never identity, never in a path.
@@ -472,7 +475,7 @@ let parseStagedSet (stdout: byte[]) : Result<StagedEntry list, string> =
                 let entries =
                     [ for i in 0 .. 2 .. fields.Length - 2 -> { Status = fields.[i]; Path = fields.[i + 1] } ]
                 match entries |> List.tryFind (fun e -> e.Status.Length <> 1 || not (Char.IsAsciiLetterUpper e.Status.[0]) || e.Path = "") with
-                | Some bad -> Error(sprintf "an unexpected status '%s'" bad.Status)
+                | Some bad -> Error("an unexpected status '" + bad.Status + "'")
                 | None -> Ok entries
 
 /// True when every written path is staged exactly once as an addition or a modification, every removed path exactly

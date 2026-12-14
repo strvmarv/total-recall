@@ -89,7 +89,7 @@ public sealed class ReviewServiceConflictTests : IDisposable
 
     private static string VectorHex(ApplyRig rig, Tier tier)
     {
-        var t = tier.ToString().ToLowerInvariant();
+        var t = TierNames.TierName(tier);
         using var cmd = rig.Scan.Connection.CreateCommand();
         cmd.CommandText = $"SELECT v.embedding FROM {t}_memories_vec v JOIN {t}_memories m ON m.rowid = v.rowid WHERE m.id = $id";
         cmd.Parameters.AddWithValue("$id", Id);

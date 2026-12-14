@@ -1,6 +1,7 @@
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
+using TotalRecall.Infrastructure.Tests.TestSupport;
 using static TotalRecall.Infrastructure.Tests.GitSync.OutcomeAssert;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
@@ -60,7 +61,7 @@ public sealed class GitClientSetupTests(RecordingFixture fixture)
         using var rig = Rig();
         Assert.False(Directory.Exists(Path.GetDirectoryName(rig.DbPath)));
         var outcome = await rig.Client.VersionAsync();
-        Assert.True(outcome.IsOk, outcome.IsOk ? "" : outcome.Failure.Failure?.ToString());
+        Assert.True(outcome.IsOk, outcome.IsOk ? "" : FSharpText.Of(outcome.Failure.Failure));
     }
 
     [GitFact]

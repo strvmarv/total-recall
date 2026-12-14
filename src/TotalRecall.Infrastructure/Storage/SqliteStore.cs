@@ -585,7 +585,7 @@ internal static class SourceToolMapping
         if (tool.IsCline) return "cline";
         if (tool.IsHermes) return "hermes";
         if (tool.IsManualSource) return "manual";
-        throw new ArgumentOutOfRangeException(nameof(tool), tool, "Unknown SourceTool");
+        throw new ArgumentOutOfRangeException(nameof(tool), tool.Tag, "Unknown SourceTool");
     }
 
     /// <summary>
@@ -650,7 +650,7 @@ internal static class EntryTypeMapping
         if (type.IsImported) return "Imported";
         if (type.IsCompacted) return "Compacted";
         if (type.IsIngested) return "Ingested";
-        throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown EntryType");
+        throw new ArgumentOutOfRangeException(nameof(type), type.Tag, "Unknown EntryType");
     }
 
     public static EntryType ParseOrDefault(string? value) =>

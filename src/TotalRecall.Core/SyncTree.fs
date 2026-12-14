@@ -81,7 +81,7 @@ let parseLsTree (buffer: byte[]) : Result<TreeEntry list, string> =
     | Error e -> Error e
     | Ok records ->
         let results = records |> List.mapi (fun i r -> i, (try parseLsRecord r with _ -> Error "unreadable"))
-        match results |> List.tryPick (fun (i, r) -> match r with Error e -> Some(sprintf "record %d: %s" i e) | Ok _ -> None) with
+        match results |> List.tryPick (fun (i, r) -> match r with Error e -> Some("record " + string i + ": " + e) | Ok _ -> None) with
         | Some e -> Error e
         | None -> Ok(results |> List.choose (fun (_, r) -> match r with Ok v -> Some v | Error _ -> None))
 
@@ -131,11 +131,11 @@ let parseDiffTree (buffer: byte[]) : Result<DiffEntry list, string> =
     match splitRecords buffer with
     | Error e -> Error e
     | Ok records ->
-        if records.Length % 2 <> 0 then Error(sprintf "record %d: a metadata record has no path" (records.Length / 2))
+        if records.Length % 2 <> 0 then Error("record " + string (records.Length / 2) + ": a metadata record has no path")
         else
             let pairs = records |> List.chunkBySize 2
             let results = pairs |> List.mapi (fun i p -> i, (try parseDiffPair p.[0] p.[1] with _ -> Error "unreadable"))
-            match results |> List.tryPick (fun (i, r) -> match r with Error e -> Some(sprintf "record %d: %s" i e) | Ok _ -> None) with
+            match results |> List.tryPick (fun (i, r) -> match r with Error e -> Some("record " + string i + ": " + e) | Ok _ -> None) with
             | Some e -> Error e
             | None -> Ok(results |> List.choose (fun (_, r) -> match r with Ok v -> Some v | Error _ -> None))
 

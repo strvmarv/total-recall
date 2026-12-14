@@ -67,6 +67,53 @@ jobs:
       - name: Test
         run: dotnet test src/TotalRecall.sln --no-build --configuration Release --logger "console;verbosity=normal" --filter "Category!=Integration"
 
+  # The tests above run on the JIT. NativeAOT has no code for generic instantiations nobody asked
+  # for at compile time, so git sync could pass every test and still fail in the released binary
+  # (#223). Publish it as the release does and drive git sync with the result.
+  aot-sync-smoke:
+    name: AOT git sync smoke (linux-x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Install npm dependencies (provides sqlite-vec native lib)
+        run: npm ci
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      # As in release.yml: install only what the runner image lacks.
+      - name: Ensure clang for NativeAOT
+        run: |
+          set -euo pipefail
+          if ! command -v clang >/dev/null 2>&1 || ! dpkg -s zlib1g-dev >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y clang zlib1g-dev
+          fi
+          clang --version
+
+      - name: Fetch bge-small model (not committed)
+        run: sh scripts/fetch-bge-small.sh
+
+      - name: Publish (AOT)
+        run: |
+          dotnet publish src/TotalRecall.Host/TotalRecall.Host.csproj \
+            -c Release \
+            -r linux-x64 \
+            -p:PublishAot=true \
+            -o "$RUNNER_TEMP/aot"
+
+      - name: Smoke-test git sync with the published binary
+        run: sh scripts/aot-sync-smoke.sh "$RUNNER_TEMP/aot/total-recall"
+
   shim-tests:
     name: Shim tests (Node)
     runs-on: ubuntu-latest

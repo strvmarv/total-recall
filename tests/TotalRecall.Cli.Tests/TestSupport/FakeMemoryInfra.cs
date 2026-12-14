@@ -14,6 +14,7 @@ using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Memory;
 
 namespace TotalRecall.Cli.Tests.TestSupport;
 
@@ -49,7 +50,7 @@ internal sealed class FakeStore : IStore
     {
         MoveCalls.Add((fromTier, fromType, toTier, toType, id));
         if (!_rows.TryGetValue((fromTier, fromType, id), out var e))
-            throw new InvalidOperationException($"no row at {fromTier}/{fromType}/{id}");
+            throw new InvalidOperationException($"no row at {TierNames.TierName(fromTier)}/{TierNames.ContentTypeName(fromType)}/{id}");
         _rows.Remove((fromTier, fromType, id));
         _rows[(toTier, toType, id)] = e;
         if (_rowids.Remove((fromTier, fromType, id)))

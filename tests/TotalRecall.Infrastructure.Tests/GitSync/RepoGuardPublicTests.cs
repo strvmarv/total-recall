@@ -125,7 +125,9 @@ public sealed class RepoGuardPublicTests : IDisposable
 
         Assert.Equal(("o", "r"), probe.Asked.Single());
         Assert.DoesNotContain("tok3n12345", result.Notice);
-        Assert.DoesNotContain("tok3n12345", result.Verdict.ToString());
+        var unknown = Assert.IsType<SyncPublic.PublicVerdict.Unknown>(result.Verdict);
+        Assert.Equal("GitHub answered 403", unknown.Item);
+        Assert.DoesNotContain("tok3n12345", unknown.Item);
     }
 
     [Fact]

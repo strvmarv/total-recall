@@ -212,6 +212,8 @@ module GitSyncSettings =
           DeleteGuardPercent = DefaultDeleteGuardPercent
           Warnings = [] }
 
+    let private invariant = System.Globalization.CultureInfo.InvariantCulture
+
     let private described (v: GitRawValue) : string =
         match v with
         | RawAbsent -> "nothing"
@@ -255,11 +257,11 @@ module GitSyncSettings =
         match raw with
         | RawAbsent -> dflt, None, false
         | RawInt n when n >= int64 lo && n <= int64 hi -> int n, None, true
-        | RawInt n -> dflt, Some (sprintf "%d is outside %d to %d" n lo hi), false
-        | other -> dflt, Some (sprintf "expected an integer, got %s" (described other)), false
+        | RawInt n -> dflt, Some (n.ToString(invariant) + " is outside " + string lo + " to " + string hi), false
+        | other -> dflt, Some ("expected an integer, got " + described other), false
 
     let private warn (key: string) (problem: string option) (used: int) : string option =
-        problem |> Option.map (fun p -> sprintf "git_sync.%s: %s; using %d" key p used)
+        problem |> Option.map (fun p -> "git_sync." + key + ": " + p + "; using " + string used)
 
     let normalise (raw: RawGitSync) : GitSyncConfig =
         // a null string (only a hand-built caller can make one) is treated as an empty string
@@ -276,28 +278,30 @@ module GitSyncSettings =
                 elif isUsableRemote t then Some t, None
                 else None, Some "git_sync.remote: not a usable repository address; treated as not set"
             | other ->
-                None, Some (sprintf "git_sync.remote: expected a string, got %s; treated as not set" (described other))
+                None, Some ("git_sync.remote: expected a string, got " + described other + "; treated as not set")
         let branch, branchWarn =
             match orEmpty raw.BranchRaw with
             | RawAbsent -> Some DefaultBranch, None
             | RawStr s when isUsableBranch s -> Some s, None
             | RawStr _ -> None, Some "git_sync.branch: not a usable branch name; treated as not set"
             | other ->
-                None, Some (sprintf "git_sync.branch: expected a string, got %s; treated as not set" (described other))
+                None, Some ("git_sync.branch: expected a string, got " + described other + "; treated as not set")
         let interval, intervalWarn =
             match raw.IntervalRaw with
             | RawAbsent -> DefaultIntervalSeconds, None
             | RawInt 0L -> 0, None
             | RawInt n when n >= 1L && n < int64 MinIntervalSeconds ->
                 MinIntervalSeconds,
-                Some (sprintf "git_sync.interval_seconds: %d is below the minimum of %d; using %d" n MinIntervalSeconds MinIntervalSeconds)
+                Some ("git_sync.interval_seconds: " + n.ToString(invariant) + " is below the minimum of " + string MinIntervalSeconds
+                      + "; using " + string MinIntervalSeconds)
             | RawInt n when n >= int64 MinIntervalSeconds && n <= int64 MaxIntervalSeconds -> int n, None
             | RawInt n ->
                 DefaultIntervalSeconds,
-                Some (sprintf "git_sync.interval_seconds: %d is outside 0 or %d to %d; using %d" n MinIntervalSeconds MaxIntervalSeconds DefaultIntervalSeconds)
+                Some ("git_sync.interval_seconds: " + n.ToString(invariant) + " is outside 0 or " + string MinIntervalSeconds
+                      + " to " + string MaxIntervalSeconds + "; using " + string DefaultIntervalSeconds)
             | other ->
                 DefaultIntervalSeconds,
-                Some (sprintf "git_sync.interval_seconds: expected an integer, got %s; using %d" (described other) DefaultIntervalSeconds)
+                Some ("git_sync.interval_seconds: expected an integer, got " + described other + "; using " + string DefaultIntervalSeconds)
         let sessionStart, sessionStartWarn =
             match orEmpty raw.SessionStartRaw with
             | RawAbsent -> Blocking, None
@@ -307,7 +311,7 @@ module GitSyncSettings =
             | RawStr _ ->
                 Blocking, Some "git_sync.session_start: not one of \"blocking\", \"background\", \"off\"; using \"blocking\""
             | other ->
-                Blocking, Some (sprintf "git_sync.session_start: expected a string, got %s; using \"blocking\"" (described other))
+                Blocking, Some ("git_sync.session_start: expected a string, got " + described other + "; using \"blocking\"")
         let soft, softProblem, softValid = intKey 1 MaxSeconds DefaultSoftSeconds raw.SoftRaw
         let maxSeconds, maxProblem, _ = intKey 1 MaxSeconds DefaultMaxSeconds raw.MaxRaw
         let stall, stallProblem, _ = intKey 1 MaxSeconds DefaultStallSeconds raw.StallRaw
@@ -315,7 +319,7 @@ module GitSyncSettings =
             match raw.SessionEndRaw with
             | RawAbsent -> true, None
             | RawBool b -> b, None
-            | other -> true, Some (sprintf "git_sync.session_end: expected a boolean, got %s; using true" (described other))
+            | other -> true, Some ("git_sync.session_end: expected a boolean, got " + described other + "; using true")
         let endSeconds, endProblem, _ = intKey 1 MaxSeconds DefaultSessionEndSeconds raw.SessionEndSecondsRaw
         let guard, guardProblem, _ = intKey 0 100 DefaultDeleteGuardPercent raw.DeleteGuardRaw
         // The soft limit never exceeds the hard one. The warning is given only for a valid explicit soft; a bad
@@ -323,7 +327,7 @@ module GitSyncSettings =
         let finalSoft = if soft > maxSeconds then maxSeconds else soft
         let softWarn =
             if softValid && soft > maxSeconds then
-                Some (sprintf "git_sync.session_start_soft_seconds: %d is above session_start_max_seconds; using %d" soft maxSeconds)
+                Some ("git_sync.session_start_soft_seconds: " + string soft + " is above session_start_max_seconds; using " + string maxSeconds)
             else warn "session_start_soft_seconds" softProblem finalSoft
         let warnings =
             [ remoteWarn
@@ -383,7 +387,7 @@ let setNestedKey
     : Map<string, obj> =
     let parts = dotKey.Split('.')
     if parts |> Array.exists (isSafeKey >> not) then
-        raise (System.ArgumentException(sprintf "Invalid config key segment in %s" dotKey))
+        raise (System.ArgumentException("Invalid config key segment in " + dotKey))
 
     let rec setAt (current: Map<string, obj>) (idx: int) : Map<string, obj> =
         let part = parts.[idx]

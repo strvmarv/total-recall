@@ -21,6 +21,7 @@ using TotalRecall.Core;
 using TotalRecall.Server.Handlers;
 using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
+using TotalRecall.Infrastructure.Memory;
 
 public sealed class StatusHandlerTests
 {
@@ -73,7 +74,7 @@ public sealed class StatusHandlerTests
     {
         for (var i = 0; i < count; i++)
         {
-            var id = $"sticky-{type}-{i}";
+            var id = $"sticky-{TierNames.ContentTypeName(type)}-{i}";
             var e = new Entry(
                 id, "sticky " + i,
                 FSharpOption<string>.None, FSharpOption<string>.None,

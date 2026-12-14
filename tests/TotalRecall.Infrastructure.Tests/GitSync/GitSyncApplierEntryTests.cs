@@ -2,6 +2,8 @@ using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
+using TotalRecall.Infrastructure.Tests.TestSupport;
+using TotalRecall.Infrastructure.Memory;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
@@ -173,7 +175,7 @@ public sealed class GitSyncApplierEntryTests : IDisposable
         _rig.Now = 1_780_000_000_000L; // the local pin is older than the record's unpin (2026-11-12)
         var scan = _rig.RunScan(); // the pin is stamped locally
         var local = _rig.Scan.Rows()[Id];
-        Assert.True(local.StickyStamp is not null, $"scan sticky={scan.Sticky} tier={scan.Tier} skipped={scan.Skipped.Count} row={local} tier={_rig.Entry(Id)!.Tier}");
+        Assert.True(local.StickyStamp is not null, $"scan sticky={scan.Sticky} tier={scan.Tier} skipped={scan.Skipped.Count} row={FSharpText.Record(local)} tier={TierNames.TierName(_rig.Entry(Id)!.Tier)}");
 
         var result = _rig.Apply(ApplyRig.Rec(Id, tier: Tier.Hot, minute: 10, stickyMinute: 59));
 

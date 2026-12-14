@@ -243,7 +243,7 @@ public sealed class GitSyncFetcher(GitClient client, RepoGuard guard, IMetaStore
 
     private static FetchOutcome.Failed FailedFrom(GitResult failure)
     {
-        var kind = failure.Failure?.ToString() ?? nameof(SyncGit.FailureKind.Other);
+        var kind = SyncGit.kindName(failure.Failure ?? SyncGit.FailureKind.Other);
         var text = string.IsNullOrWhiteSpace(failure.StderrText) ? "the git call failed" : OneLine(failure.StderrText);
         return new FetchOutcome.Failed(kind, text);
     }

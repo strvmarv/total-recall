@@ -1,3 +1,5 @@
+using TotalRecall.Core;
+
 namespace TotalRecall.Infrastructure.GitSync;
 
 /// <summary>The success value of a git operation that returns nothing (not named <c>Unit</c>, which is an F# type).</summary>
@@ -31,7 +33,7 @@ public readonly struct GitOutcome<T>
         !_ok && _failure is not null ? _failure : throw new InvalidOperationException("the operation succeeded or has no result");
 
     public override string ToString() =>
-        _ok ? $"Ok({_value})" : _failure is null ? "default" : $"Failed(exit {_failure.ExitCode?.ToString() ?? "none"}, {_failure.Failure})";
+        _ok ? $"Ok({_value})" : _failure is null ? "default" : $"Failed(exit {_failure.ExitCode?.ToString() ?? "none"}, {(_failure.Failure is { } kind ? SyncGit.kindName(kind) : "")})";
 
     public static GitOutcome<T> Ok(T value) => new(true, value, null);
 

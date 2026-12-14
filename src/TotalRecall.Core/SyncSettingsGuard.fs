@@ -22,4 +22,4 @@ let isProtectedKey (key: string) : bool =
 
 /// The refusal message, naming the key.
 let refusal (key: string) : string =
-    sprintf "config: refusing to set '%s'. This setting is changed by you, in `config.toml`; an agent cannot change it." key
+    "config: refusing to set '" + key + "'. This setting is changed by you, in `config.toml`; an agent cannot change it."

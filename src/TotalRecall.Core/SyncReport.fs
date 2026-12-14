@@ -130,7 +130,7 @@ let sidelinedClones (cloneName: string) (siblingNames: string list) : int * stri
 let ageText (now: DateTimeOffset) (at: DateTimeOffset) : string =
     let span = now - at
     let unitText (n: int64) (unit: string) =
-        if n = 1L then sprintf "1 %s ago" unit else sprintf "%d %ss ago" n unit
+        if n = 1L then "1 " + unit + " ago" else string n + " " + unit + "s ago"
     if span < TimeSpan.Zero then "in the future"
     elif span < TimeSpan.FromMinutes 1.0 then "just now"
     elif span < TimeSpan.FromHours 1.0 then unitText (int64 (floor span.TotalMinutes)) "minute"
@@ -142,38 +142,36 @@ let private waitingTotal (b: Block) = b.PinsAwaitingReview + b.Conflicts + b.Hel
 /// The `sync status` lines of the block (spec D6); remote, branch and the blocked list are printed elsewhere.
 let renderBlock (now: DateTimeOffset) (block: Block) : string list =
     match block.Unreadable with
-    | Some reason -> [ sprintf "last sync: unknown (%s)" reason ]
+    | Some reason -> [ "last sync: unknown (" + reason + ")" ]
     | None ->
         [ match block.LastSuccess with
           | None -> "last sync: never"
           | Some at ->
               let utc = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
-              sprintf "last sync: %s (%s)" utc (ageText now at)
+              String.Concat("last sync: ", utc, " (", ageText now at, ")")
           match block.LastError with
           | None -> "last error: none"
           | Some line -> "last error: " + line
           if block.FormatTooNew then "repository format: newer than this build: update total-recall"
-          sprintf "rejected records: %d" block.Rejected
-          sprintf "ineligible ids: %d" block.Ineligible
+          "rejected records: " + string block.Rejected
+          "ineligible ids: " + string block.Ineligible
           if block.ApplyFailed > 0 then
-              sprintf "apply failures: %d (most attempts: %d)" block.ApplyFailed block.ApplyFailedMaxAttempts
+              "apply failures: " + string block.ApplyFailed + " (most attempts: " + string block.ApplyFailedMaxAttempts + ")"
           else
-              sprintf "apply failures: %d" block.ApplyFailed
-          sprintf "pins awaiting review: %d" block.PinsAwaitingReview
-          sprintf "conflicts: %d" block.Conflicts
+              "apply failures: " + string block.ApplyFailed
+          "pins awaiting review: " + string block.PinsAwaitingReview
+          "conflicts: " + string block.Conflicts
           if block.HeldDeletionsAccepted > 0 then
-              sprintf
-                  "held deletions: %d waiting for you (%d accepted, carried out by the next sync)"
-                  block.HeldDeletions
-                  block.HeldDeletionsAccepted
+              "held deletions: " + string block.HeldDeletions + " waiting for you ("
+              + string block.HeldDeletionsAccepted + " accepted, carried out by the next sync)"
           else
-              sprintf "held deletions: %d waiting for you" block.HeldDeletions
+              "held deletions: " + string block.HeldDeletions + " waiting for you"
           match block.ClockWarnings with
           | [] -> "clock warnings (ever seen): none"
           | kinds -> "clock warnings (ever seen): " + String.Join(", ", kinds)
           match block.NewestSidelinedClone with
-          | Some path -> sprintf "damaged clones kept: %d (newest: %s)" block.SidelinedClones path
-          | None -> sprintf "damaged clones kept: %d" block.SidelinedClones
+          | Some path -> "damaged clones kept: " + string block.SidelinedClones + " (newest: " + path + ")"
+          | None -> "damaged clones kept: " + string block.SidelinedClones
           if waitingTotal block > 0 then "waiting for you: total-recall sync review list" ]
 
 // ---------------------------------------------------------------------------
@@ -270,11 +268,11 @@ let nowRefusal (facts: NowFacts) : (SyncSetup.Refusal * string) option =
 let private parts (items: (int * string) list) : string option =
     match items |> List.filter (fun (n, _) -> n <> 0) with
     | [] -> None
-    | kept -> Some(String.Join(", ", kept |> List.map (fun (n, label) -> sprintf "%d %s" n label)))
+    | kept -> Some(String.Join(", ", kept |> List.map (fun (n, label) -> string n + " " + label)))
 
 let private summaryLines (s: NowSummary) : string list =
     [ match s.SidelinedClone with
-      | Some path -> sprintf "the local copy of the repository was damaged: moved aside to %s, nothing deleted; cloned again" path
+      | Some path -> "the local copy of the repository was damaged: moved aside to " + path + ", nothing deleted; cloned again"
       | None -> if s.Cloned then "cloned the repository"
       match
           parts
@@ -288,9 +286,8 @@ let private summaryLines (s: NowSummary) : string list =
       | Some p -> "this machine: " + p
       | None -> "this machine: no changes"
       if s.NewlyBlocked <> 0 then
-          sprintf
-              "held back from the push: %d newly blocked (a token or private key): total-recall sync status lists them"
-              s.NewlyBlocked
+          "held back from the push: " + string s.NewlyBlocked
+          + " newly blocked (a token or private key): total-recall sync status lists them"
       if s.NothingNew then
           "the repository: nothing new"
       else
@@ -304,23 +301,23 @@ let private summaryLines (s: NowSummary) : string list =
           | Some p -> "pulled: " + p
           | None -> ()
       if s.Held <> 0 then
-          sprintf "%d deletions held for your answer%s" s.Held (if s.GuardTripped then " (the delete guard stopped them)" else "")
+          string s.Held + " deletions held for your answer" + (if s.GuardTripped then " (the delete guard stopped them)" else "")
       if not s.Proven then "the repository's history could not be proven: nothing was deleted"
-      if s.ApplyFailed <> 0 then sprintf "%d could not be applied and are tried again next sync" s.ApplyFailed
-      if s.Rejected <> 0 then sprintf "%d records were rejected" s.Rejected
-      if s.PullDeferred <> 0 then sprintf "%d changed while syncing and wait for the next sync" s.PullDeferred
+      if s.ApplyFailed <> 0 then string s.ApplyFailed + " could not be applied and are tried again next sync"
+      if s.Rejected <> 0 then string s.Rejected + " records were rejected"
+      if s.PullDeferred <> 0 then string s.PullDeferred + " changed while syncing and wait for the next sync"
       match s.Push with
       | PushedCommit commit ->
           let c = if isNull commit then "" else commit
           let short = if c.Length > 12 then c.Substring(0, 12) else c
           match parts [ s.PushedNew, "new"; s.PushedChanged, "changed"; s.PushedRemoved, "removed" ] with
-          | Some p -> sprintf "pushed %s: %s" short p
+          | Some p -> String.Concat("pushed ", short, ": ", p)
           | None -> "pushed " + short
       | NothingPushed -> "nothing to push"
       | PushNotRun -> "not pushed: the pull is not complete; the next sync pushes"
-      if s.PushBlocked <> 0 then sprintf "%d not pushed: total-recall sync status lists them" s.PushBlocked
-      if s.PushDeferred <> 0 then sprintf "%d changed during the push and wait for the next sync" s.PushDeferred
-      if s.Attempts > 1 then sprintf "pushed after %d tries (another machine pushed at the same time)" s.Attempts ]
+      if s.PushBlocked <> 0 then string s.PushBlocked + " not pushed: total-recall sync status lists them"
+      if s.PushDeferred <> 0 then string s.PushDeferred + " changed during the push and wait for the next sync"
+      if s.Attempts > 1 then "pushed after " + string s.Attempts + " tries (another machine pushed at the same time)" ]
 
 /// What `sync now` prints on standard output (spec D3).
 let renderNow (facts: NowFacts) : string list =
@@ -330,7 +327,7 @@ let renderNow (facts: NowFacts) : string list =
       match readable facts with
       | Some b ->
           match parts [ b.PinsAwaitingReview, "pins"; b.Conflicts, "conflicts"; b.HeldDeletions, "held deletions" ] with
-          | Some p -> sprintf "waiting for you: %s: total-recall sync review list" p
+          | Some p -> "waiting for you: " + p + ": total-recall sync review list"
           | None -> ()
       | None -> () ]
 
@@ -338,7 +335,7 @@ let renderNow (facts: NowFacts) : string list =
 let nowNotes (facts: NowFacts) : string list =
     [ let held = openHeld facts
       if held > 0 then
-          sprintf "note: deletions-held: %d deletions wait for your answer: total-recall sync review list" held
+          "note: deletions-held: " + string held + " deletions wait for your answer: total-recall sync review list"
       if facts.MayBePublished then "note: the commit may have reached the repository; the next sync checks"
       match facts.Ending, facts.Block with
       | Finished, Some { Unreadable = Some reason } -> "note: the waiting counts could not be read: " + reason

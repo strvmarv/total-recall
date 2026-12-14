@@ -79,7 +79,7 @@ let ofStatus (status: int option) : PublicVerdict =
     match status with
     | Some 200 -> Public
     | Some 404 -> Private
-    | Some n -> Unknown(sprintf "GitHub answered %d" n)
+    | Some n -> Unknown("GitHub answered " + n.ToString(CultureInfo.InvariantCulture))
     | None -> Unknown "no answer from GitHub"
 
 /// The first 16 lowercase hex digits of the SHA-256 of `owner/repo`, lower-cased.
@@ -90,7 +90,7 @@ let slugKey (slug: GitHubSlug) : string =
 
 /// The cache value: `v1|<slugKey>|<unix seconds>`.
 let formatCache (slug: GitHubSlug) (unixSeconds: int64) : string =
-    sprintf "v1|%s|%d" (slugKey slug) unixSeconds
+    "v1|" + slugKey slug + "|" + unixSeconds.ToString(CultureInfo.InvariantCulture)
 
 /// The key and the time of a cache value, or `None` when it is not a `v1` value.
 let parseCache (value: string) : (string * int64) option =
@@ -110,8 +110,8 @@ let isFresh (nowUnix: int64) (cachedAt: int64) : bool =
 
 /// The warning for an unknown answer. It carries no address.
 let unknownNotice (reason: string) : string =
-    sprintf "Could not check whether the sync repository is public (%s). Continuing; keep the repository private, because it holds your memories in plain text." reason
+    "Could not check whether the sync repository is public (" + reason + "). Continuing; keep the repository private, because it holds your memories in plain text."
 
 /// The notice for a remote the check does not cover. It carries no address.
 let skippedNotice (reason: string) : string =
-    sprintf "The public-repository check was skipped (%s); it only covers github.com. Keep the sync repository private: it holds your memories in plain text." reason
+    "The public-repository check was skipped (" + reason + "); it only covers github.com. Keep the sync repository private: it holds your memories in plain text."
