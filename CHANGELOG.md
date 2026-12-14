@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **The panel shows tasks when Claude Code has no task tool.** Three MCP tools, `task_create`, `task_update` and `task_list`, keep a task list for the session in the server's memory, and Claude Code is told to use them for work of several steps when it has no task tool of its own ([the panel's tasks](docs/panel.md#tasks)).
+
 ## 4.10.0 - 2026-12-13
 
 The Claude Code panel, and a fix for git sync in the released binaries.
