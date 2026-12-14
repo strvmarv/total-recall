@@ -18,7 +18,7 @@ It was tested on macOS. Windows and Linux have not been tried.
 /total-recall-panel off
 ```
 
-`/total-recall-panel sidebar` or `/total-recall-panel line` brings it back. The choice is remembered across sessions; the default is `sidebar`. `/total-recall-panel status` prints the engine's summary to you (the model does not see it). The command does nothing in a non-interactive session, such as `claude -p`, and the panel is not shown there.
+`/total-recall-panel sidebar` or `/total-recall-panel line` brings it back. Off means off: the panel runs nothing until you turn it on again. The choice is remembered across sessions; the default is `sidebar`. `/total-recall-panel status` prints the engine's summary to you (the model does not see it). The command does nothing in a non-interactive session, such as `claude -p`, and the panel is not shown there.
 
 ## The sidebar
 
@@ -58,17 +58,17 @@ When something needs attention, `! 2 need attention` takes the place of the pin 
 | `<n> sync items to review` | `Review` asks the assistant to list them; it answers none without your say-so |
 | `<n> memories held back` | Entries not synced, usually because they look like they hold a secret. `total-recall sync status` lists them. There is no button on purpose |
 | `sync failing for <n> days`, `sync has never succeeded`, `no sync for <n> days` | Run `total-recall sync status` for the error |
-| `<version> is available` | `Update` runs `/total-recall:commands update` |
+| `<version> is available` | A newer release exists. Update it in `/plugin`; `/total-recall:commands update` gives the steps. There is no button |
 
 The fallback, retrieval and self-test rows come from the session's start, so they are absent if the panel did not see it, for example after a reload.
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant, and `Update` runs the update command. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync now` runs one sync in the background and says how it ended. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown.
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync now` runs one sync in the background and says how it ended. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown.
 
 ## What it runs
 
-The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen.
+The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
 
 ## Known limits
 

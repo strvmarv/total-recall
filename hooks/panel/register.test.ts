@@ -945,10 +945,27 @@ test('off holds when the choice is unset in state, as after a clear', async ($, 
 
   expect(await bar($)).toBeUndefined()
   store.set('choice', 'line')
+  // The drawing asks for what was left out while it was off.
+  await bar($)
+  await clock.settle()
   expect(await bar($)).toBe(FRESH)
   // A value this version does not know reads as the default.
   store.set('choice', 'bogus')
   expect(await bar($)).toBe(FRESH)
+})
+
+test('off runs no engine at any event, and turning it on reads at once', async ($, on) => {
+  const { clock, runs, engineRuns } = world(on, { stored: { choice: 'off' } })
+  await start($)
+  await prompt($)
+  await complete($)
+  await end($, 'clear')
+  await clock.settle()
+  expect(runs).toEqual([])
+
+  await command($, 'line')
+  await clock.settle()
+  expect(engineRuns()).toHaveLength(1)
 })
 
 test('pressing Hide stores off and the bar goes', async ($, on) => {
@@ -995,6 +1012,8 @@ test('a count or a choice that cannot be written blocks nothing', async ($, on) 
 
   expect(await call($, `${PLUGIN_TOOL}memory_search`)).toMatchObject({ result: 'ran q' })
   expect(await end($, 'clear')).toMatchObject({ sessionId: 's' })
+  // The end's read runs before the panel is turned off.
+  await clock.settle()
   const answer = await command($, 'off')
   await clock.settle()
 
@@ -2764,7 +2783,7 @@ test('a session that starts with the choice off has no timer', async ($, on) => 
   await ticks(30)
 
   expect(the.surface.paneAsks).toBe(0)
-  expect(reads()).toBe(1)
+  expect(reads()).toBe(0)
 })
 
 test('a choice made elsewhere stops the timer at its next tick, and a drawing starts it once it leaves off', async ($, on) => {

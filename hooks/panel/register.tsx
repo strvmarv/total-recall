@@ -39,6 +39,8 @@ const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:com
 
 // All are lost on a reload, which raises `session.start` again.
 let isInteractive = false
+// A run was left out because the panel was off.
+let isSkipped = false
 // The build takes a box that scrolls. Unknown is no: a box it refuses empties the pane.
 let isScrolling = false
 let isRefreshing = false
@@ -177,6 +179,11 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
       if (!isDue(attempt, await $.clock.now())) return
     }
 
+    // Off runs nothing: the person turned the panel off, not only its drawing. The choice is read
+    // only once a run is due, and the run is owed until the panel is on again.
+    isSkipped = (await chosen($)) === 'off'
+    if (isSkipped) return
+
     const found = await askEngine($, dir)
     if (isEnding && found.state === 'failed') {
       isOwed = true
@@ -218,11 +225,19 @@ async function chosen($: EngineInterface): Promise<PanelChoice> {
   return stored === 'line' || stored === 'off' ? stored : 'sidebar'
 }
 
+// Reads what was left out while the panel was off, once it is on.
+function readSkipped($: EngineInterface) {
+  if (!isSkipped) return
+  isSkipped = false
+  forceRead($)
+}
+
 async function choose($: EngineInterface, word: PanelChoice) {
   await $.store.set('choice', word)
   await update($, choice, () => word)
-  if (word === 'off') stopMinute()
-  else startMinute($)
+  if (word === 'off') return stopMinute()
+  startMinute($)
+  readSkipped($)
 }
 
 async function ourPane($: EngineInterface) {
@@ -607,7 +622,11 @@ export const register: Register = on => {
       const isTerminal = e.surface === 'terminal'
       const isShowing = isTerminal && (await isDocked($))
       // An `off` of another session's may have stopped the timer, and since been taken back.
-      if (view !== 'off') startMinute($)
+      if (view !== 'off') {
+        startMinute($)
+        // Another session may have turned it on. Outside the drawing, which may write nothing.
+        if (isSkipped) $.clock.after(0, () => readSkipped($))
+      }
       if (isTerminal) {
         // With the pane beside it a drawing may report the transcript's width, so none is taken then.
         if (!isShowing && e.viewport) {
