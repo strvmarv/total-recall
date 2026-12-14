@@ -335,6 +335,44 @@ test('tasksAfter takes only a listed task\'s update from a subagent', () => {
     [task('1', 'brainstorm', 'completed')]);
 });
 
+// What total-recall's task tools answer: the whole list, as text.
+const listed = (tasks) => ({ result: [], text: JSON.stringify({ tasks }) });
+
+test('tasksAfter takes the whole list from total-recall\'s task tools, a subagent\'s included', () => {
+  const held = [task('1', 'held')];
+  const answer = [task('2', 'spec review', 'in_progress'), task('3', 'plan')];
+  for (const prefix of [PLUGIN, STANDALONE]) {
+    for (const name of ['task_create', 'task_update', 'task_list']) {
+      for (const isSubagent of [false, true]) {
+        assert.deepEqual(after(held, `${prefix}${name}`, {}, listed(answer), isSubagent), answer, name);
+      }
+    }
+  }
+  assert.deepEqual(after(held, `${PLUGIN}task_list`, {}, listed([])), []);
+});
+
+test('tasksAfter keeps its list when such a tool fails or answers something else', () => {
+  const held = [task('1', 'held')];
+  const good = [task('2', 'new')];
+  const answers = [
+    { ...listed(good), isError: true },
+    { ...listed(good), deny: 'no' },
+    {},
+    { text: 'Invalid arguments: nothing to change' },
+    { text: '{}' },
+    { text: '{"tasks":"none"}' },
+    { text: JSON.stringify({ tasks: [good[0], null] }) },
+    { text: JSON.stringify({ tasks: [{ id: 2, subject: 'x', status: 'pending' }] }) },
+    { text: JSON.stringify({ tasks: [{ id: '2', status: 'pending' }] }) },
+    { text: JSON.stringify({ tasks: [{ id: '2', subject: 'x', status: 'done' }] }) },
+  ];
+  for (const ran of answers) {
+    assert.deepEqual(after(held, `${PLUGIN}task_update`, {}, ran), held, JSON.stringify(ran));
+  }
+  // Another server's tool of the same name is not ours.
+  assert.deepEqual(after(held, 'mcp__other__task_list', {}, listed(good)), held);
+});
+
 test('tasksText counts the finished tasks, and says nothing without any', () => {
   assert.equal(tasksText([]), null);
   assert.equal(tasksText(undefined), null);

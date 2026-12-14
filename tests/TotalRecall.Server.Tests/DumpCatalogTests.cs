@@ -2,7 +2,7 @@
 //
 // Contract test for CatalogDumper.DumpLocalCatalogJson():
 //   - output is valid JSON with shape { "tools": [...] }
-//   - exactly 53 tools (local/sqlite mode registers 53: 42 core + 8 sqlite-only + 3 archive tools)
+//   - exactly 56 tools (local/sqlite mode registers 56: 45 core + 8 sqlite-only + 3 archive tools)
 //   - contains memory_store and usage_status (always in local mode)
 //   - does NOT contain skill_delete (cortex-only)
 
@@ -22,7 +22,7 @@ public class DumpCatalogTests
         var json = CatalogDumper.DumpLocalCatalogJson();
         using var doc = JsonDocument.Parse(json);
         var tools = doc.RootElement.GetProperty("tools");
-        Assert.Equal(53, tools.GetArrayLength());
+        Assert.Equal(56, tools.GetArrayLength());
 
         var names = new System.Collections.Generic.HashSet<string>();
         foreach (var t in tools.EnumerateArray())
@@ -33,6 +33,7 @@ public class DumpCatalogTests
         Assert.Contains("transcript_search", names);
         Assert.Contains("transcript_get", names);
         Assert.Contains("transcript_sessions", names);
+        Assert.Contains("task_create", names);
         Assert.DoesNotContain("skill_delete", names); // cortex-only
     }
 

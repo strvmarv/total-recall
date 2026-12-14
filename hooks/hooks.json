@@ -12,6 +12,11 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PLUGIN_ROOT/hooks/live-marker/run.sh\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PLUGIN_ROOT/hooks/task-nudge/run.sh\"",
+            "timeout": 5
           }
         ]
       },

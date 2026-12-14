@@ -42,6 +42,7 @@ export const SHIM_TEST_TARGETS = [
   'hooks/session-start/whats-new.test.js',
   'hooks/live-marker/',
   'hooks/compaction-breadcrumb/',
+  'hooks/task-nudge/',
   'hooks/panel/',
 ];
 

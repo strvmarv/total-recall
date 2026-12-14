@@ -1497,6 +1497,7 @@ const tools = (e: any) => {
   if (e.tool === 'TaskUpdate') return { result: { success: true, taskId: e.taskId, updatedFields: [] } }
   if (e.tool === 'TodoWrite') return { result: { oldTodos: [], newTodos: e.todos } }
   if (e.tool.endsWith('session_start')) return { result: e.text, text: e.text }
+  if (/__task_(create|update|list)$/.test(e.tool)) return { result: e.text, text: e.text }
 
   return undefined
 }
@@ -1689,6 +1690,14 @@ test('task calls build the list, a subagent adds none, Clear empties it, and the
 
   await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'sign-off', status: 'pending', activeForm: 'x' }] })
   expect(await tasks()).toEqual(['0 of 1', '○ sign-off'])
+
+  // total-recall's own task tools answer the whole list, which takes the place of the one held.
+  const ours = JSON.stringify({ tasks: [
+    { id: '1', subject: 'measure', status: 'completed' },
+    { id: '2', subject: 'fix', status: 'in_progress' },
+  ] })
+  await $.tool.call({ tool: `${PLUGIN_TOOL}task_create`, text: ours, subjects: ['measure', 'fix'] } as any)
+  expect(await tasks()).toEqual(['1 of 2', '✓ measure', '● fix'])
 
   await pane.press({ key: 'clear' })
   expect(await tasks()).toEqual([])

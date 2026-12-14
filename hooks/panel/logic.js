@@ -197,13 +197,38 @@ const todoTasks = (todos) => todos.flatMap((todo, index) => (typeof todo?.conten
   }]
   : []));
 
+// total-recall's own task tools (#229). Each answers the server's whole list.
+const LISTING_TOOLS = new Set(TOOL_PREFIXES.flatMap((prefix) => ['task_create', 'task_update', 'task_list']
+  .map((name) => `${prefix}${name}`)));
+const CLAUDE_TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TodoWrite']);
+
+/** Whether a call of this tool may change the task list. */
+export function isTaskTool(tool) {
+  return CLAUDE_TASK_TOOLS.has(tool) || LISTING_TOOLS.has(tool);
+}
+
+const isListedTask = (one) => typeof one?.id === 'string' && typeof one.subject === 'string'
+  && TASK_STATUSES.includes(one.status);
+
+/** The list in an answer of total-recall's task tools, or null when it cannot be read. */
+function listedTasks(text) {
+  const tasks = jsonObject(text)?.tasks;
+  return Array.isArray(tasks) && tasks.every(isListedTask)
+    ? tasks.map(({ id, subject, status }) => ({ id, subject, status }))
+    : null;
+}
+
 /**
- * The task list after a tool call. A call that failed or has an unexpected shape changes nothing,
- * and of a subagent's calls only an update of a listed task applies.
+ * The task list after a tool call. A call that failed or has an unexpected shape changes nothing.
+ * An answer of total-recall's task tools is the whole list, whichever loop asked: the server has one
+ * list for the main conversation and its subagents. Of a subagent's calls of Claude Code's own task
+ * tools only an update of a listed task applies.
  */
 export function tasksAfter(tasks, { tool, input, ran, isSubagent }) {
   const known = tasks ?? [];
   if (failed(ran)) return known;
+
+  if (LISTING_TOOLS.has(tool)) return listedTasks(ran.text) ?? known;
 
   if (tool === 'TaskUpdate') {
     if (ran.result?.success !== true) return known;

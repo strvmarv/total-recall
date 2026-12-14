@@ -56,6 +56,7 @@ function pluginTree() {
     'hooks/session-start',
     'hooks/live-marker',
     'hooks/compaction-breadcrumb/run.sh',
+    'hooks/task-nudge/run.sh',
     'hooks/engine-path.js',
     'skills/commands/SKILL.md',
     'pi/whatsNew.js',
@@ -128,13 +129,13 @@ describe('SessionStart hooks as Claude Code runs them', { skip }, () => {
       const { contexts, ran } = sessionStart(tree, source, env);
       assert.equal(mentions(contexts), 0, `${source} adds no note`);
       assert.ok(contexts.some((c) => c.includes('session_start')), `${source}: the startup instructions are still delivered`);
-      assert.equal(ran, 2, `${source}: the original group runs (the startup script and the marker writer)`);
+      assert.equal(ran, 3, `${source}: the original group runs (the startup script, the marker writer and the task-tools line)`);
     }
 
     // Two compactions in a row: each run carries the note exactly once.
     for (let i = 0; i < 2; i++) {
       const { contexts, ran } = sessionStart(tree, 'compact', env);
-      assert.equal(ran, 3, 'the original group (2 entries) and the breadcrumb entry run');
+      assert.equal(ran, 4, 'the original group (3 entries) and the breadcrumb entry run');
       assert.equal(mentions(contexts), 1, `compaction ${i + 1}: the note is in the output exactly once`);
       assert.ok(contexts.some((c) => c.includes('session_start')), 'the startup instructions are still delivered on compact');
     }
@@ -145,7 +146,7 @@ describe('SessionStart hooks as Claude Code runs them', { skip }, () => {
     const dataDir = tmpDir('data'); // no sentinel
     const env = hostEnv(dataDir);
     const { contexts, ran } = sessionStart(tree, 'compact', env);
-    assert.equal(ran, 3);
+    assert.equal(ran, 4);
     assert.equal(mentions(contexts), 0, 'the archive is off: no note');
     assert.ok(contexts.some((c) => c.includes('session_start')), 'the original hooks are unchanged');
     assert.equal(fs.existsSync(path.join(dataDir, 'live')), false, 'the archive-off run creates no live directory');
