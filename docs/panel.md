@@ -1,0 +1,77 @@
+# The panel (Claude Code)
+
+The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory and the knowledge base, what the pinned directives cost, token usage, git sync, the session's tasks, and anything that needs your attention.
+
+No other harness has it.
+
+## What it needs
+
+- **Claude Code 2.1.346 or later.** That is the version it was built and tested on. Older builds with mods (2.1.301, 2.1.325 and 2.1.326 were tried) show it too, except that the whole sidebar scrolls, header included. A build without mod support loads the plugin's hooks and MCP server as before and shows no panel.
+- **For the sidebar:** the terminal's fullscreen layout, and 144 columns for it to open by itself. From 110 columns you can open it with the `Sidebar` button or `/total-recall-panel sidebar`. Narrower, or not fullscreen (as under tmux by default), you get the one-line bar above the prompt instead.
+- **The engine** that the plugin downloads on first launch. Until it is there the panel says `engine not installed yet`.
+
+It was tested on macOS. Windows and Linux have not been tried.
+
+## Turning it off
+
+```
+/total-recall-panel off
+```
+
+`/total-recall-panel sidebar` or `/total-recall-panel line` brings it back. Off means off: the panel runs nothing until you turn it on again. The choice is remembered across sessions; the default is `sidebar`. `/total-recall-panel status` prints the engine's summary to you (the model does not see it). The command does nothing in a non-interactive session, such as `claude -p`, and the panel is not shown there.
+
+## The sidebar
+
+| Section | What it shows |
+|---|---|
+| Status line | `● ready`, the storage in use and when it was last read; or `engine not installed yet`, or `status unavailable` |
+| NEEDS ATTENTION | Only when something is wrong (see below) |
+| THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
+| MEMORY | Hot, warm and cold memory counts, with `Compact` when hot is not empty |
+| PINS | How many pinned directives apply to this project and about how many tokens each injection costs |
+| KNOWLEDGE | Collections and chunks |
+| TOKENS USED | Input and output tokens today, over 7 days and over 30 days, across all harnesses total-recall imports from, as of the last import. Input includes cache writes and reads |
+| SYNC | Only on a machine joined to [git sync](configuration.md): when the last sync succeeded, and `Sync now` |
+| TASKS | The session's task list, with `Clear` (which empties the panel's view only) |
+
+A value that cannot be read is left out, never shown as 0. In `postgres` mode the memory, pin, knowledge and token sections are absent; in `cortex` mode the knowledge section is.
+
+The first time the sidebar opens it shows a short card instead, until you press `Got it`.
+
+## The line bar
+
+```
+● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 2/5        Sidebar  Hide
+```
+
+When something needs attention, `! 2 need attention` takes the place of the pin part.
+
+## Needs attention
+
+| Row | What it means |
+|---|---|
+| `storage fell back to sqlite` | The configured backend failed when the session started |
+| `embeddings out of date` | Stored memories were embedded by another model than the configured one |
+| `retrieval quality dropped` | Retrieval misses or latency rose after a settings change (the [`[regression]` settings](configuration.md)) |
+| `startup self-test failed` | The bundled retrieval smoke test did not pass |
+| `sync stopped on this machine` | Run `sync join` to resume |
+| `<n> sync items to review` | `Review` asks the assistant to list them; it answers none without your say-so |
+| `<n> memories held back` | Entries not synced, usually because they look like they hold a secret. `total-recall sync status` lists them. There is no button on purpose |
+| `sync failing for <n> days`, `sync has never succeeded`, `no sync for <n> days` | Run `total-recall sync status` for the error |
+| `<version> is available` | A newer release exists. Update it in `/plugin`; `/total-recall:commands update` gives the steps. There is no button |
+
+The fallback, retrieval and self-test rows come from the session's start, so they are absent if the panel did not see it, for example after a reload.
+
+## Buttons and what they send
+
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync now` runs one sync in the background and says how it ended. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown.
+
+## What it runs
+
+The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
+
+## Known limits
+
+- With another plugin's pane docked, the sidebar may not open by itself and the bar may offer no `Sidebar` button. `/total-recall-panel sidebar` still works.
+- If the total-recall pane is behind another plugin's tab and the terminal is narrowed below 110 columns, neither the bar nor the sidebar shows until you click the total-recall tab.
+- The first-time card can appear again if the pane was placed automatically and another session had already shown it.

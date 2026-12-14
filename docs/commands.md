@@ -39,6 +39,10 @@ All commands are routed through the `/total-recall:commands` skill:
 
 Benchmark candidates captured from retrieval misses are reviewed (accepted or rejected) with `eval grow`, which calls the `eval_grow` tool; the CLI forms are `total-recall eval grow list` and `total-recall eval grow resolve`.
 
+## The panel (Claude Code)
+
+`/total-recall-panel sidebar | line | off | status` chooses how the [panel](panel.md) shows, or turns it off. The panel reads its values with `total-recall panel status [--json] [--project-dir <dir>]`, which you can also run yourself; it changes nothing.
+
 ## Transcript archive commands
 
 The opt-in [transcript archive](transcripts.md) is managed with the `total-recall transcripts` command line (not the `/total-recall:commands` skill). Once enabled it archives your interactive Claude Code and pi sessions in the background (automated sessions, such as subagent runs and `claude -p`, are skipped unless `[transcripts] automated = "keep"`) at each session start, embeds them on your machine and can be searched by the assistant with `transcript_search`, read with `transcript_get` and browsed with `transcript_sessions`; these commands enable it, fill and embed it on demand, inspect, prune, repair and empty it.

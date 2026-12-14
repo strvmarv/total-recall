@@ -67,7 +67,10 @@ const answers = (argv: readonly string[]) => {
 // marked the first-time card as seen.
 function world(
   on: any,
-  { run = answers as (argv: readonly string[]) => any, stored = {}, isNew = false, now = 1_000_000 } = {},
+  {
+    run = answers as (argv: readonly string[]) => any, stored = {}, isNew = false, now = 1_000_000,
+    version = '2.1.346',
+  } = {},
 ) {
   const clock = mock.clock(on, { now })
   const store = new Map<string, unknown>(Object.entries(isNew ? stored : { cardSeen: true, ...stored }))
@@ -112,6 +115,7 @@ function world(
   let isRootBroken = false
   on('session.root', () => (isRootBroken ? { deny: 'aborted' } : { value: root }))
   on('session.cwd', () => ({ value: cwd }))
+  on('session.version', () => ({ value: { version, base: version } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('prompt.submit', async (_: any, e: any) => {
@@ -941,10 +945,27 @@ test('off holds when the choice is unset in state, as after a clear', async ($, 
 
   expect(await bar($)).toBeUndefined()
   store.set('choice', 'line')
+  // The drawing asks for what was left out while it was off.
+  await bar($)
+  await clock.settle()
   expect(await bar($)).toBe(FRESH)
   // A value this version does not know reads as the default.
   store.set('choice', 'bogus')
   expect(await bar($)).toBe(FRESH)
+})
+
+test('off runs no engine at any event, and turning it on reads at once', async ($, on) => {
+  const { clock, runs, engineRuns } = world(on, { stored: { choice: 'off' } })
+  await start($)
+  await prompt($)
+  await complete($)
+  await end($, 'clear')
+  await clock.settle()
+  expect(runs).toEqual([])
+
+  await command($, 'line')
+  await clock.settle()
+  expect(engineRuns()).toHaveLength(1)
 })
 
 test('pressing Hide stores off and the bar goes', async ($, on) => {
@@ -991,6 +1012,8 @@ test('a count or a choice that cannot be written blocks nothing', async ($, on) 
 
   expect(await call($, `${PLUGIN_TOOL}memory_search`)).toMatchObject({ result: 'ran q' })
   expect(await end($, 'clear')).toMatchObject({ sessionId: 's' })
+  // The end's read runs before the panel is turned off.
+  await clock.settle()
   const answer = await command($, 'off')
   await clock.settle()
 
@@ -1534,6 +1557,15 @@ test('the pane draws the status line and the five sections from an engine answer
   expect(scrolls[0]!.text).toContain('write tests')
   expect(scrolls[0]!.text).not.toContain('ready')
   expect(scrolls[0]!.text).not.toContain('Hide')
+})
+
+test('a build that refuses a box that scrolls is drawn without one', async ($, on) => {
+  await docked($, on, { run: answering(() => FULL), version: '2.1.326' })
+  const pane = await $.ui.mount(PANE)
+
+  expect(await textsOf(pane)).toContain('THIS SESSION')
+  const boxes = await pane.findAll({ type: 'Box' })
+  expect(boxes.filter((one: any) => one.props.overflowY !== undefined)).toEqual([])
 })
 
 test('a value the engine could not read leaves its section out', async ($, on) => {
@@ -2751,7 +2783,7 @@ test('a session that starts with the choice off has no timer', async ($, on) => 
   await ticks(30)
 
   expect(the.surface.paneAsks).toBe(0)
-  expect(reads()).toBe(1)
+  expect(reads()).toBe(0)
 })
 
 test('a choice made elsewhere stops the timer at its next tick, and a drawing starts it once it leaves off', async ($, on) => {

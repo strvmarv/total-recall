@@ -1,9 +1,8 @@
 // hooks/panel/register.tsx — the panel mod: a docked sidebar where the terminal has room, one line
 // above the prompt where it has not, and /total-recall-panel.
 //
-// Not loaded for users yet: hooks/hooks.json does not name it, and scripts/panel-mod-copy.js makes
-// a copy that does. Only this file touches the mod API; the rules are in logic.js and the sidebar is
-// drawn by draw.tsx.
+// hooks/hooks.json names it in `modules`. Only this file touches the mod API; the rules are in
+// logic.js and the sidebar is drawn by draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
@@ -14,7 +13,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
 import type { PanelChoice, PanelEngine, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -40,6 +39,10 @@ const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:com
 
 // All are lost on a reload, which raises `session.start` again.
 let isInteractive = false
+// A run was left out because the panel was off.
+let isSkipped = false
+// The build takes a box that scrolls. Unknown is no: a box it refuses empties the pane.
+let isScrolling = false
 let isRefreshing = false
 // The run at a session's end came to nothing: ask again, however recent the last answer is.
 let isOwed = false
@@ -176,6 +179,11 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
       if (!isDue(attempt, await $.clock.now())) return
     }
 
+    // Off runs nothing: the person turned the panel off, not only its drawing. The choice is read
+    // only once a run is due, and the run is owed until the panel is on again.
+    isSkipped = (await chosen($)) === 'off'
+    if (isSkipped) return
+
     const found = await askEngine($, dir)
     if (isEnding && found.state === 'failed') {
       isOwed = true
@@ -217,11 +225,19 @@ async function chosen($: EngineInterface): Promise<PanelChoice> {
   return stored === 'line' || stored === 'off' ? stored : 'sidebar'
 }
 
+// Reads what was left out while the panel was off, once it is on.
+function readSkipped($: EngineInterface) {
+  if (!isSkipped) return
+  isSkipped = false
+  forceRead($)
+}
+
 async function choose($: EngineInterface, word: PanelChoice) {
   await $.store.set('choice', word)
   await update($, choice, () => word)
-  if (word === 'off') stopMinute()
-  else startMinute($)
+  if (word === 'off') return stopMinute()
+  startMinute($)
+  readSkipped($)
 }
 
 async function ourPane($: EngineInterface) {
@@ -481,6 +497,12 @@ export const register: Register = on => {
     isInteractive = e.isInteractive
 
     try {
+      isScrolling = canScroll((await $.session.version()).version)
+    } catch (error) {
+      logError($, error)
+    }
+
+    try {
       await $.command.register({
         name: 'total-recall-panel',
         description: 'Show the total-recall sidebar or line bar, hide both, or print the status',
@@ -600,7 +622,11 @@ export const register: Register = on => {
       const isTerminal = e.surface === 'terminal'
       const isShowing = isTerminal && (await isDocked($))
       // An `off` of another session's may have stopped the timer, and since been taken back.
-      if (view !== 'off') startMinute($)
+      if (view !== 'off') {
+        startMinute($)
+        // Another session may have turned it on. Outside the drawing, which may write nothing.
+        if (isSkipped) $.clock.after(0, () => readSkipped($))
+      }
       if (isTerminal) {
         // With the pane beside it a drawing may report the transcript's width, so none is taken then.
         if (!isShowing && e.viewport) {
@@ -710,7 +736,7 @@ export const register: Register = on => {
         clear: () => update($, tasks, () => []).catch(error => logError($, error)),
         sync: () => $.clock.after(0, () => void submitSync($)),
         review: () => submitReview($),
-      })
+      }, isScrolling)
     } catch (error) {
       logError($, error)
 
