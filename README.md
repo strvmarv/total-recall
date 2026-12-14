@@ -54,7 +54,7 @@ claude plugin marketplace add strvmarv/total-recall-marketplace
 claude plugin install total-recall@strvmarv-total-recall-marketplace
 ```
 
-Inside a session the same two steps are `/plugin marketplace add strvmarv/total-recall-marketplace` and `/plugin install total-recall@strvmarv-total-recall-marketplace`. Details, permissions and known gaps: [Claude Code](docs/hosts/claude-code.md).
+Inside a session the same two steps are `/plugin marketplace add strvmarv/total-recall-marketplace` and `/plugin install total-recall@strvmarv-total-recall-marketplace`. On Claude Code 2.1.346 or later the plugin also shows [a panel](docs/panel.md) with what total-recall is doing; `/total-recall-panel off` turns it off. Details, permissions and known gaps: [Claude Code](docs/hosts/claude-code.md).
 
 ### pi
 
@@ -120,6 +120,7 @@ New memories land in the **warm** tier, where they are searched for every questi
 | [How total-recall works](docs/how-it-works.md) | Entry types, tiers, search, embeddings, session start, the pinned floor |
 | [Commands](docs/commands.md) | Every `/total-recall:commands` subcommand |
 | [Web UI](docs/web-ui.md) | The local dashboard and its sections |
+| [The panel](docs/panel.md) | The Claude Code sidebar and line bar: what they show, their buttons, turning them off |
 | [Configuration](docs/configuration.md) | `config.toml`, Postgres, remote embedders |
 | [Transcript archive](docs/transcripts.md) | The opt-in archive of conversation transcripts: enabling, archiving and embedding Claude Code and pi sessions, searching them by meaning and words, reading around a hit, listing sessions, status, forgetting |
 | [Relocating the database](docs/database-location.md) | Cloud-synced and shared databases |
