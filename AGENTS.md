@@ -67,6 +67,7 @@ npm wrapper layer (zero-dep Node):
 | What's-new update instruction per host | `src/TotalRecall.Infrastructure/WhatsNew/UpdateInstructions.cs` (checked against `docs/hosts/` by `scripts/host-docs.test.js`) |
 | What's-new `whats-new` command (the direct-delivery backend) | `src/TotalRecall.Cli/Commands/WhatsNewCommand.cs`, registered in `CliApp.BuildRegistry` |
 | What's-new direct delivery: stamp writer and engine runner (pi and Claude Code) | `pi/whatsNew.js`; pi handler in `pi/extension.js` (`showNotice`) |
+| Claude Code's startup instructions (`skills/commands/SKILL.md` up to `## Commands` plus a pointer: a hook's context reaches the model whole only up to 10,000 characters, so keep the part before that heading under it; a test enforces this; other hosts get the whole file) | `hooks/session-start/run.sh`, `hooks/session-start/whats-new.test.js` |
 | What's-new notice in the Claude Code SessionStart hook | `hooks/session-start/whats-new.js` (called from `hooks/session-start/run.sh`), tests in `hooks/session-start/whats-new.test.js` |
 | Pinned floor (throttle / state / hook backend) | `src/TotalRecall.Infrastructure/Memory/PinnedFloorDecider.cs`, `PinnedFloorState.cs`; `src/TotalRecall.Cli/Commands/PinnedFloorCommand.cs` |
 | pi harness support (extension, floor runner, `/total-recall`) | `pi/extension.js`, `pi/floor.js`, `pi/command.js`; manifest = `package.json` `pi` block |

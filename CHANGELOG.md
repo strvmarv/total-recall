@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- **Claude Code's model now gets total-recall's startup instructions whole.** The hook sent about 20,000 characters, of which Claude Code passed on a preview of about 2 KB, so most of the capture, retrieval and pin rules never reached the model. It now sends the rules only; the command reference loads with `/total-recall:commands`.
+- **The `SessionStart` hook no longer takes about 6 seconds with macOS's own `bash`** while preparing those instructions.
+
 ### Added
 
 - **The panel shows tasks when Claude Code has no task tool.** Three MCP tools, `task_create`, `task_update` and `task_list`, keep a task list for the session in the server's memory, and Claude Code is told to use them for work of several steps when it has no task tool of its own ([the panel's tasks](docs/panel.md#tasks)).

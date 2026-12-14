@@ -14,8 +14,11 @@ fi
 
 SKILL_CONTENT=$(cat "$SKILL_FILE")
 
-# Escape string for JSON embedding using bash parameter substitution
+# Escape string for JSON embedding using bash parameter substitution.
+# LC_ALL=C: macOS's bash 3.2 takes seconds over a long multibyte string; only ASCII is replaced, so
+# the bytes are the same.
 escape_for_json() {
+    local LC_ALL=C
     local s="$1"
     s="${s//\\/\\\\}"
     s="${s//\"/\\\"}"
@@ -25,11 +28,20 @@ escape_for_json() {
     printf '%s' "$s"
 }
 
-skill_escaped=$(escape_for_json "$SKILL_CONTENT")
+# Claude Code passes a hook's context on whole only up to 10,000 characters; past that the model sees
+# a short preview (#231). So it gets the text before "## Commands" and a pointer to the rest, which
+# loading the skill shows. A file without that heading, and every other host, gets the whole text.
+instructions=$SKILL_CONTENT
+if [ -z "${CURSOR_PLUGIN_ROOT:-}" ] && [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${COPILOT_CLI:-}" ]; then
+  instructions=${SKILL_CONTENT%%$'\n## Commands'*}
+  if [ "$instructions" != "$SKILL_CONTENT" ]; then
+    instructions+=$'\n'"The command reference is in the /total-recall:commands skill. Load it before you act on a request to forget, pin, ingest, configure or run any other total-recall command, however the user words it."
+  fi
+fi
 
 # Wrap with plain framing — the session_start directive is embedded in the skill content itself
 # Avoid XML-like tags (<IMPORTANT>) as some hosts strip them from hook output
-session_context="${skill_escaped}"
+session_context=$(escape_for_json "$instructions")
 
 # Platform-aware JSON output:
 # - Cursor: additional_context (snake_case)
