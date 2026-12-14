@@ -19,11 +19,13 @@ export type SidebarModel = {
 
 const LABELS = { compact: 'Compact', clear: 'Clear', sync: 'Sync now', review: 'Review' }
 
-// The header and the status line stay put; the sections scroll beneath them.
+// The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
+// says the build takes a box that scrolls.
 export function drawSidebar(
   { Box, Button, Text }: Table,
   { statusLine, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
+  isScrolling: boolean,
 ) {
   // A box of its own keeps a button to its label's width.
   const buttonRow = (key: keyof typeof LABELS) => (
@@ -42,7 +44,7 @@ export function drawSidebar(
         <Text wrap="truncate-end">{statusLine.text}</Text>
         {statusLine.checked !== null && <Text dimColor>{statusLine.checked}</Text>}
       </Box>
-      <Box flexDirection="column" overflowY="scroll">
+      <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
         {sections.map(({ key, title, note, rows, button }) => (
           <Box key={key} flexDirection="column" marginTop={1}>
             <Box flexDirection="row" justifyContent="space-between" columnGap={1}>

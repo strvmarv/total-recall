@@ -13,7 +13,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
 import type { PanelChoice, PanelEngine, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -39,6 +39,8 @@ const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:com
 
 // All are lost on a reload, which raises `session.start` again.
 let isInteractive = false
+// The build takes a box that scrolls. Unknown is no: a box it refuses empties the pane.
+let isScrolling = false
 let isRefreshing = false
 // The run at a session's end came to nothing: ask again, however recent the last answer is.
 let isOwed = false
@@ -480,6 +482,12 @@ export const register: Register = on => {
     isInteractive = e.isInteractive
 
     try {
+      isScrolling = canScroll((await $.session.version()).version)
+    } catch (error) {
+      logError($, error)
+    }
+
+    try {
       await $.command.register({
         name: 'total-recall-panel',
         description: 'Show the total-recall sidebar or line bar, hide both, or print the status',
@@ -709,7 +717,7 @@ export const register: Register = on => {
         clear: () => update($, tasks, () => []).catch(error => logError($, error)),
         sync: () => $.clock.after(0, () => void submitSync($)),
         review: () => submitReview($),
-      })
+      }, isScrolling)
     } catch (error) {
       logError($, error)
 

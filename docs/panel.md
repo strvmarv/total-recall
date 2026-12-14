@@ -6,7 +6,7 @@ No other harness has it.
 
 ## What it needs
 
-- **Claude Code 2.1.346 or later.** That is the version it was built and tested on. A build without mod support loads the plugin's hooks and MCP server as before and shows no panel.
+- **Claude Code 2.1.346 or later.** That is the version it was built and tested on. Older builds with mods (2.1.301, 2.1.325 and 2.1.326 were tried) show it too, except that the whole sidebar scrolls, header included. A build without mod support loads the plugin's hooks and MCP server as before and shows no panel.
 - **For the sidebar:** the terminal's fullscreen layout, and 144 columns for it to open by itself. From 110 columns you can open it with the `Sidebar` button or `/total-recall-panel sidebar`. Narrower, or not fullscreen (as under tmux by default), you get the one-line bar above the prompt instead.
 - **The engine** that the plugin downloads on first launch. Until it is there the panel says `engine not installed yet`.
 

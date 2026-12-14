@@ -67,7 +67,10 @@ const answers = (argv: readonly string[]) => {
 // marked the first-time card as seen.
 function world(
   on: any,
-  { run = answers as (argv: readonly string[]) => any, stored = {}, isNew = false, now = 1_000_000 } = {},
+  {
+    run = answers as (argv: readonly string[]) => any, stored = {}, isNew = false, now = 1_000_000,
+    version = '2.1.346',
+  } = {},
 ) {
   const clock = mock.clock(on, { now })
   const store = new Map<string, unknown>(Object.entries(isNew ? stored : { cardSeen: true, ...stored }))
@@ -112,6 +115,7 @@ function world(
   let isRootBroken = false
   on('session.root', () => (isRootBroken ? { deny: 'aborted' } : { value: root }))
   on('session.cwd', () => ({ value: cwd }))
+  on('session.version', () => ({ value: { version, base: version } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('prompt.submit', async (_: any, e: any) => {
@@ -1534,6 +1538,15 @@ test('the pane draws the status line and the five sections from an engine answer
   expect(scrolls[0]!.text).toContain('write tests')
   expect(scrolls[0]!.text).not.toContain('ready')
   expect(scrolls[0]!.text).not.toContain('Hide')
+})
+
+test('a build that refuses a box that scrolls is drawn without one', async ($, on) => {
+  await docked($, on, { run: answering(() => FULL), version: '2.1.326' })
+  const pane = await $.ui.mount(PANE)
+
+  expect(await textsOf(pane)).toContain('THIS SESSION')
+  const boxes = await pane.findAll({ type: 'Box' })
+  expect(boxes.filter((one: any) => one.props.overflowY !== undefined)).toEqual([])
 })
 
 test('a value the engine could not read leaves its section out', async ($, on) => {

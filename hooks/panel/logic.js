@@ -29,6 +29,19 @@ const TASK_MARKS = { completed: '✓', in_progress: '●', pending: '○' };
 
 const CHOICES = ['sidebar', 'line', 'off', 'status'];
 
+// The first build seen to take a Box that scrolls. 2.1.326 refuses one: the pane comes out empty,
+// with an error the person sees.
+const SCROLL_SINCE = [2, 1, 346];
+
+/** Whether the sidebar's sections may scroll in this version of Claude Code. */
+export function canScroll(version) {
+  const found = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
+  if (found === null) return false;
+  const parts = found.slice(1).map(Number);
+  const at = parts.findIndex((part, i) => part !== SCROLL_SINCE[i]);
+  return at === -1 || parts[at] > SCROLL_SINCE[at];
+}
+
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const VERSION_LENGTH = 64;
 
