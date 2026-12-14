@@ -275,7 +275,7 @@ function syncAttention(sync, now, isStalled) {
   const days = lastSuccess === null ? NaN : Math.floor((now - lastSuccess) / DAY_MS);
   return [
     review > 0 ? [`! ${counted(review, 'sync item')} to review`, { button: 'review' }] : null,
-    blocked > 0 ? [`! ${thousands(blocked)} ${blocked === 1 ? 'memory' : 'memories'} held back from sync`] : null,
+    blocked > 0 ? [`! ${thousands(blocked)} ${blocked === 1 ? 'memory' : 'memories'} held back`] : null,
     lastError && days >= 1 ? [`! sync failing for ${counted(days, 'day')}`] : null,
     lastError && lastSuccess === null ? ['! sync has never succeeded'] : null,
     isStalled && days >= 1 ? [`! no sync for ${counted(days, 'day')}`] : null,

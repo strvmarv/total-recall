@@ -840,8 +840,8 @@ test('attentionOf gives a row for each sync condition', () => {
 
   assert.deepEqual(syncRows(syncOf({ review: 1 })), [['! 1 sync item to review', REVIEW]]);
   assert.deepEqual(syncRows(syncOf({ review: 3 })), [['! 3 sync items to review', REVIEW]]);
-  assert.deepEqual(syncRows(syncOf({ blocked: 1 })), [['! 1 memory held back from sync']]);
-  assert.deepEqual(syncRows(syncOf({ blocked: 2 })), [['! 2 memories held back from sync']]);
+  assert.deepEqual(syncRows(syncOf({ blocked: 1 })), [['! 1 memory held back']]);
+  assert.deepEqual(syncRows(syncOf({ blocked: 2 })), [['! 2 memories held back']]);
 
   const failing = (age) => syncRows(syncOf({ lastError: true, lastSuccess: NOW - age }));
   assert.deepEqual(failing(DAY - 1), []);
@@ -865,11 +865,18 @@ test('attentionOf gives a row for each sync condition', () => {
   assert.deepEqual(syncRows({ joined: true, review: 3 }), []);
 });
 
+test('attentionOf keeps the held-back row short enough for the sidebar', () => {
+  // The pane asks for 34 columns; a longer row is cut off.
+  const [[row]] = syncRows(syncOf({ blocked: 999 }));
+  assert.equal(row, '! 999 memories held back');
+  assert.ok(row.length <= 32, `${row.length} columns`);
+});
+
 test('attentionOf puts the sync rows after the fault rows and before the update', () => {
   const sync = syncOf({ review: 2, blocked: 1, lastError: true, lastSuccess: NOW - 2 * DAY });
   assert.deepEqual(syncRows(sync, { status: { ...BROKEN, sync }, server: BROKEN_SERVER }), [
     FALLBACK, STALE, DROPPED, SELF_TEST,
-    ['! 2 sync items to review', REVIEW], ['! 1 memory held back from sync'], ['! sync failing for 2 days'],
+    ['! 2 sync items to review', REVIEW], ['! 1 memory held back'], ['! sync failing for 2 days'],
     UPDATE,
   ]);
 });
