@@ -13,7 +13,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, isTaskTool, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
 import type { PanelChoice, PanelEngine, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -33,7 +33,6 @@ const NO_DOCK = 'The sidebar needs the fullscreen layout and at least 110 column
 // The sidebar's pane, and the columns it asks for.
 const PANE = 'total-recall'
 const PANE_COLUMNS = 34
-const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TodoWrite'])
 // What the Compact button asks of the model: fixed, with nothing from memory in it.
 const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:commands compact.'
 
@@ -571,7 +570,7 @@ export const register: Register = on => {
       if (counterOf(tool, e) !== null) {
         await update($, counts, known => countAfter(known, tool, e, ran))
       }
-      if (TASK_TOOLS.has(tool)) {
+      if (isTaskTool(tool)) {
         await update($, tasks, known => tasksAfter(known, { tool, input: e, ran, isSubagent }))
       }
       // Only noted: a compaction runs in a background agent, which ends after the turn that began it.
