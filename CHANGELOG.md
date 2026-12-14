@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 4.10.0 - 2026-12-13
+
+The Claude Code panel, and a fix for git sync in the released binaries.
 
 ### Changed
 
@@ -13,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A panel in Claude Code (2.1.346 or later).** A sidebar in a wide fullscreen terminal, or one line above the prompt, shows what total-recall is doing: the session's searches and stored memories, memory and knowledge counts, the cost of your pins, token usage, git sync, the task list, and what needs your attention. It is on by default; `/total-recall-panel off` turns it off. It reads through the new read-only `total-recall panel status`, and does not change what the model sees unless you press a button. Tested on macOS. See [the panel](docs/panel.md).
 - **`/develop <n>` follows up on an open pull request.** One pass takes the new review comments (from people with write access, Copilot review and code scanning) and failing checks, fixes what is real and inside the approved spec or approach, reviews, verifies and pushes, posts replies under your account without asking, resolves threads by fixed rules, reports the rest and ends. It does not wait for new results, re-run a check or merge. Before, a run on an open pull request only reported its state. See `docs/develop.md#following-up-on-an-open-pull-request`.
 
 ### Fixed
