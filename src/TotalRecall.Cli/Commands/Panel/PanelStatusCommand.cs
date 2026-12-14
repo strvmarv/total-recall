@@ -58,9 +58,6 @@ public sealed class PanelStatusCommand : ICliCommand
     public string? Group => "panel";
     public string Description => "Print the values the Claude Code panel shows (read-only)";
 
-    // user documentation arrives with the panel's last part
-    public bool Hidden => true;
-
     public Task<int> RunAsync(string[] args) => Task.FromResult(Execute(args));
 
     private int Execute(string[] args)

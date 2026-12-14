@@ -520,12 +520,12 @@ public sealed class PanelStatusCommandTests : IDisposable
     }
 
     [Fact]
-    public void IsRegistered_AndHiddenFromTopLevelHelp()
+    public void IsRegistered_AndListedInTopLevelHelp()
     {
         var command = Assert.Single(
             CliApp.GetRegistryForTestsInternal(), c => c.Group == "panel" && c.Name == "status");
 
         Assert.IsType<PanelStatusCommand>(command);
-        Assert.True(command.Hidden);
+        Assert.False(command.Hidden);
     }
 }
