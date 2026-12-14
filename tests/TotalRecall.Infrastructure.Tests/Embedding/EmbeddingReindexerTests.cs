@@ -143,6 +143,25 @@ public sealed class EmbeddingReindexerTests : IDisposable
             $"expected a partial cursor (100 <= rowid < 1000) but got {cursorRowid}");
     }
 
+    // Shutdown waits for the worker for a bounded time, so a cancel must take effect after the
+    // embed in progress, not at the end of a 256-row batch. What was embedded is still committed.
+    [Fact]
+    public void RunBatched_Cancellation_StopsAfterTheEmbedInProgress_AndCommitsWhatWasEmbedded()
+    {
+        ReindexHarness.Seed(_store, _vec, warmMemories: 300, coldKnowledge: 0);
+        using var cts = new CancellationTokenSource();
+        var cancelling = new CancelAfterEmbedder(_newEmbedder, cts, afterCalls: 3);
+        var progress = new ReindexProgress();
+
+        Assert.Throws<OperationCanceledException>(() =>
+            EmbeddingReindexer.RunBatched(
+                _conn, _store, _vec, cancelling, progress, cts.Token, null, 256));
+
+        Assert.Equal(3, cancelling.Calls);
+        Assert.Equal("3", _store.GetMeta(EmbeddingReindexer.CursorRowidKey));
+        Assert.Equal(3, progress.Done);
+    }
+
     [Fact]
     public void RunBatched_SkipsRowDeletedMidBatch_DoesNotThrow()
     {
@@ -218,6 +237,8 @@ internal sealed class CancelAfterEmbedder : IEmbedder
     private readonly CancellationTokenSource _cts;
     private readonly int _afterCalls;
     private int _calls;
+
+    public int Calls => _calls;
 
     public CancelAfterEmbedder(IEmbedder inner, CancellationTokenSource cts, int afterCalls)
     {

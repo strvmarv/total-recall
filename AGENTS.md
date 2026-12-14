@@ -479,6 +479,12 @@ To add a schema change:
 
 ---
 
+## Shutdown and background work
+
+Returning from `Main` runs the native libraries' static destructors while other threads keep running, so a thread still inside ONNX Runtime segfaults (#226). Any background work that can call the embedder must therefore (1) observe a cancellation token between embeds, and (2) expose a task that `ServerCompositionHandles.Dispose` cancels and then passes to `WaitForStop` (today the re-index, the archive pass and the git sync loop). When that bounded wait runs out, `ShutdownExit` ends the process without the destructors (`_exit` / `TerminateProcess`). SQLite-only and network-only work (usage refresh, Cortex `PeriodicSync`, update check) needs no wait.
+
+---
+
 ## develop skill
 
 `skills/develop/` is the `/develop` skill: **Define** turns an idea into a reviewed GitHub issue, **Deliver** turns that issue into a pull request. It never merges, rebases or force-pushes. Its scripts in `skills/develop/scripts/` are zero-dependency Node CLIs; the skill prose calls them as CLIs only, and `skills/develop/scripts/*.test.js` run in the `test:shim` job.

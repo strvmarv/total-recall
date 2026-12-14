@@ -32,6 +32,7 @@ public static partial class WebUiServer
             return 1;
         }
 
+        var exitCode = 1;
         try
         {
             var info = typeof(WebUiServer).Assembly
@@ -75,17 +76,19 @@ public static partial class WebUiServer
                 // Explicit shutdown uses None, not the caller's ct: a cancelled ct
                 // would collapse the graceful-shutdown grace period to zero.
                 await app.StopAsync(CancellationToken.None);
-                return ok ? 0 : 1;
+                return exitCode = ok ? 0 : 1;
             }
 
             if (options.OpenBrowser) TryOpenBrowser(url);
 
             await app.WaitForShutdownAsync(ct);
-            return 0;
+            return exitCode = 0;
         }
         finally
         {
             handles.Dispose();
+            // Does not return when background work outlived the wait in Dispose (#226).
+            ShutdownExit.IfBackgroundWorkStillRunning(handles, exitCode);
         }
     }
 

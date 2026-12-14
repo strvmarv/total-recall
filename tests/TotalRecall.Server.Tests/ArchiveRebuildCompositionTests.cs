@@ -240,7 +240,7 @@ public sealed class ArchiveRebuildCompositionTests : IDisposable
 
         using var completed = new ManualResetEventSlim(false);
         var embedder = new ModelEmbedder("new-model");
-        var (progress, cts) = ServerComposition.MaybeStartBackgroundReindex(
+        var (progress, cts, _) = ServerComposition.MaybeStartBackgroundReindex(
             EmbedderCompatibility.ReindexInBackground, db, new ConfigLoader().LoadDefaults().Embedding,
             embedderFactory: () => embedder,
             onCompleted: () =>

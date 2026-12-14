@@ -60,7 +60,24 @@ public sealed class ServerCompositionHandles : IDisposable
     private readonly IDisposable _resource;
     private readonly Infrastructure.Sync.PeriodicSync? _periodicSync;
     private readonly System.Threading.CancellationTokenSource? _reindexCts;
+    private readonly System.Threading.Tasks.Task? _reindexTask;
     public ToolRegistry Registry { get; }
+
+    /// <summary>
+    /// How long <see cref="Dispose"/> waits, after cancelling it, for background work that can be inside ONNX Runtime.
+    /// A cancel takes effect after the embed or model load in progress; neither can be interrupted.
+    /// </summary>
+    internal static readonly TimeSpan BackgroundStopWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>The delay behind <see cref="BackgroundStopWait"/>. A test seam.</summary>
+    internal Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task> ShutdownDelay { get; set; } =
+        (budget, ct) => System.Threading.Tasks.Task.Delay(budget, ct);
+
+    /// <summary>
+    /// Set by <see cref="Dispose"/> when the wait ran out. The process must then end without running native static
+    /// destructors (<see cref="ShutdownExit"/>): the work still running may be inside ONNX Runtime (#226).
+    /// </summary>
+    public bool BackgroundWorkStillRunning { get; private set; }
 
     /// <summary>
     /// The <see cref="IStore"/> backing this composition (SqliteStore, PostgresStore,
@@ -131,8 +148,9 @@ public sealed class ServerCompositionHandles : IDisposable
     /// <summary>Whether <see cref="UsageRefresh"/>'s pass queues what it stores for Cortex. For tests.</summary>
     internal bool UsageRefreshQueuesForCortex { get; }
 
-    internal ServerCompositionHandles(IDisposable resource, ToolRegistry registry, IStore store, string storageMode = "sqlite", Infrastructure.Sync.PeriodicSync? periodicSync = null, ReindexProgress? reindexProgress = null, System.Threading.CancellationTokenSource? reindexCts = null, bool skillAutoImportEnabled = false, Infrastructure.Transcripts.ArchivePass? archivePass = null, Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null, Infrastructure.GitSync.IGitSyncScheduler? gitSync = null, Func<IEmbedder>? gitSyncEmbedderFactory = null, IEmbedder? gitSyncSharedEmbedder = null, Infrastructure.Usage.UsageRefreshScheduler? usageRefresh = null, bool usageRefreshQueuesForCortex = false)
+    internal ServerCompositionHandles(IDisposable resource, ToolRegistry registry, IStore store, string storageMode = "sqlite", Infrastructure.Sync.PeriodicSync? periodicSync = null, ReindexProgress? reindexProgress = null, System.Threading.CancellationTokenSource? reindexCts = null, bool skillAutoImportEnabled = false, Infrastructure.Transcripts.ArchivePass? archivePass = null, Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null, Infrastructure.GitSync.IGitSyncScheduler? gitSync = null, Func<IEmbedder>? gitSyncEmbedderFactory = null, IEmbedder? gitSyncSharedEmbedder = null, Infrastructure.Usage.UsageRefreshScheduler? usageRefresh = null, bool usageRefreshQueuesForCortex = false, System.Threading.Tasks.Task? reindexTask = null)
     {
+        _reindexTask = reindexTask;
         _resource = resource;
         Registry = registry;
         Store = store;
@@ -159,16 +177,45 @@ public sealed class ServerCompositionHandles : IDisposable
         try { UsageRefresh?.Dispose(); } catch { /* best-effort */ }
         // Signal the background re-index worker to stop BEFORE tearing down the
         // primary resource. The worker owns its OWN connection (so it isn't using
-        // _resource), but RunBatched commits per batch + persists a resume cursor,
-        // so cancelling between batches is a clean, resumable shutdown. Best-effort
+        // _resource), but RunBatched persists a resume cursor with what it commits,
+        // so cancelling is a clean, resumable shutdown. Best-effort
         // — disposal must never throw.
         // The archive pass owns its connection and embedder too; Dispose cancels its source (it stops between
         // sessions or batches) and disposes the source once the pass has ended.
         try { ArchivePass?.Dispose(); } catch { /* best-effort */ }
         try { _reindexCts?.Cancel(); } catch { /* best-effort */ }
+        // The re-index, the archive pass and a git sync run ONNX Runtime on their own threads. Returning while one is
+        // inside it crashes the process in the runtime's static destructors (#226), so wait for them here.
+        BackgroundWorkStillRunning = !WaitForStop(
+            ShutdownDelay, _reindexTask, ArchivePass?.WaitIdleAsync(), GitSync?.Completion);
         try { _reindexCts?.Dispose(); } catch { /* best-effort */ }
         try { _periodicSync?.Dispose(); } catch { /* best-effort */ }
         try { _resource.Dispose(); } catch { /* best-effort */ }
+    }
+
+    /// <summary>
+    /// Waits at most <see cref="BackgroundStopWait"/> for the cancelled work; false when some of it still runs. Returns
+    /// at once, without calling <paramref name="delay"/>, when nothing runs. Never throws.
+    /// </summary>
+    internal static bool WaitForStop(
+        Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task> delay,
+        params System.Threading.Tasks.Task?[] work)
+    {
+        try
+        {
+            var all = System.Threading.Tasks.Task.WhenAll(work.OfType<System.Threading.Tasks.Task>());
+            if (!all.IsCompleted)
+            {
+                System.Threading.Tasks.Task
+                    .WhenAny(all, delay(BackgroundStopWait, System.Threading.CancellationToken.None))
+                    .GetAwaiter().GetResult();
+            }
+            return all.IsCompleted;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
 
@@ -426,8 +473,8 @@ public static class ServerComposition
     /// Given the <see cref="EmbedderMigration.EnsureCompatibleSqlite"/> decision,
     /// start an IN-PROCESS background re-index worker when (and only when) the
     /// decision is <see cref="EmbedderCompatibility.ReindexInBackground"/>. Returns
-    /// the live <see cref="ReindexProgress"/> and the <see cref="System.Threading.CancellationTokenSource"/>
-    /// that owns the worker's lifetime (both null when no worker is started) so the
+    /// the live <see cref="ReindexProgress"/>, the <see cref="System.Threading.CancellationTokenSource"/>
+    /// that owns the worker's lifetime and the worker's task (all null when no worker is started) so the
     /// composition handles can surface progress and cancel on dispose.
     ///
     /// Fire-and-forget: the slow re-embed stays off the MCP handshake path — this
@@ -442,11 +489,11 @@ public static class ServerComposition
     /// <param name="onCompleted">Run by <see cref="ReindexCoordinator.Run"/> after a full pass (the memories carry the new
     /// stamp); the compositions pass a forced kick of the archive pass, late bound because the pass is built after this
     /// call. Never on a failure, a cancellation or a lock held elsewhere.</param>
-    internal static (ReindexProgress?, System.Threading.CancellationTokenSource?) MaybeStartBackgroundReindex(
+    internal static (ReindexProgress?, System.Threading.CancellationTokenSource?, System.Threading.Tasks.Task?) MaybeStartBackgroundReindex(
         EmbedderCompatibility decision, string resolvedDbPath, Core.Config.EmbeddingConfig embCfg,
         Func<IEmbedder>? embedderFactory = null, Action? onCompleted = null)
     {
-        if (decision != EmbedderCompatibility.ReindexInBackground) return (null, null);
+        if (decision != EmbedderCompatibility.ReindexInBackground) return (null, null, null);
 
         var progress = new ReindexProgress();
         var cts = new System.Threading.CancellationTokenSource();
@@ -457,7 +504,7 @@ public static class ServerComposition
             "[total-recall] embedding model changed; starting background re-index of local vectors. " +
             "Retrieval quality is degraded until it completes.");
 
-        System.Threading.Tasks.Task.Run(() =>
+        var worker = System.Threading.Tasks.Task.Run(() =>
         {
             // OWN connection + OWN embedder: the server's primary connection is used by
             // request handlers on other threads; Microsoft.Data.Sqlite connections are not
@@ -481,7 +528,16 @@ public static class ServerComposition
             finally { try { (wembedder as IDisposable)?.Dispose(); } catch { /* best-effort */ } }
         }, ct);
 
-        return (progress, cts);
+        return (progress, cts, worker);
+    }
+
+    // A composition that fails must not leave its re-index worker running: the caller may fall back to another
+    // composition, whose handles would neither stop nor wait for this one.
+    private static void StopReindex(System.Threading.CancellationTokenSource? cts, System.Threading.Tasks.Task? worker)
+    {
+        try { cts?.Cancel(); } catch { /* best-effort */ }
+        ServerCompositionHandles.WaitForStop(
+            (budget, ct) => System.Threading.Tasks.Task.Delay(budget, ct), worker);
     }
 
     /// <summary>
@@ -559,6 +615,8 @@ public static class ServerComposition
         var conn = SqliteConnection.Open(resolvedDbPath);
         // declared here so a failure after it was built disposes it (an unstarted runner's probe, gate and token source)
         Infrastructure.GitSync.IGitSyncScheduler? gitSync = null;
+        System.Threading.CancellationTokenSource? reindexCts = null;
+        System.Threading.Tasks.Task? reindexTask = null;
         try
         {
             MigrationRunner.RunMigrations(conn);
@@ -580,7 +638,7 @@ public static class ServerComposition
             // The memory re-embed's completion starts the archive's rebuild at once (a forced pass); the pass is built
             // below, so the kick is late bound through the box.
             var archivePassBox = new System.Runtime.CompilerServices.StrongBox<Infrastructure.Transcripts.ArchivePass?>();
-            var (reindexProgress, reindexCts) = MaybeStartBackgroundReindex(
+            (var reindexProgress, reindexCts, reindexTask) = MaybeStartBackgroundReindex(
                 decision, resolvedDbPath, cfg.Embedding,
                 onCompleted: () => System.Threading.Volatile.Read(ref archivePassBox.Value)?.Kick(force: true));
             var hybrid = new HybridSearch(vec, fts, store);
@@ -796,10 +854,11 @@ public static class ServerComposition
                     pass: ct => Infrastructure.Usage.UsageRefreshPass.RunAsync(
                         resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, ct));
 
-            return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass, transcriptTasks: transcriptTasks, gitSync: gitSync, gitSyncEmbedderFactory: gitSyncEmbedder, gitSyncSharedEmbedder: gitSyncShared, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex);
+            return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass, transcriptTasks: transcriptTasks, gitSync: gitSync, gitSyncEmbedderFactory: gitSyncEmbedder, gitSyncSharedEmbedder: gitSyncShared, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex, reindexTask: reindexTask);
         }
         catch
         {
+            StopReindex(reindexCts, reindexTask);
             try { gitSync?.Dispose(); } catch { /* best-effort */ }
             try { conn.Dispose(); } catch { /* best-effort */ }
             throw;
@@ -1096,6 +1155,8 @@ public static class ServerComposition
         Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null)
     {
         var conn = SqliteConnection.Open(resolvedDbPath);
+        System.Threading.CancellationTokenSource? reindexCts = null;
+        System.Threading.Tasks.Task? reindexTask = null;
         try
         {
             MigrationRunner.RunMigrations(conn);
@@ -1123,7 +1184,7 @@ public static class ServerComposition
             // The memory re-embed's completion starts the archive's rebuild at once (a forced pass); the pass is built
             // below, so the kick is late bound through the box.
             var archivePassBox = new System.Runtime.CompilerServices.StrongBox<Infrastructure.Transcripts.ArchivePass?>();
-            var (reindexProgress, reindexCts) = MaybeStartBackgroundReindex(
+            (var reindexProgress, reindexCts, reindexTask) = MaybeStartBackgroundReindex(
                 decision, resolvedDbPath, cfg.Embedding,
                 onCompleted: () => System.Threading.Volatile.Read(ref archivePassBox.Value)?.Kick(force: true));
 
@@ -1331,10 +1392,11 @@ public static class ServerComposition
                 pass: ct => Infrastructure.Usage.UsageRefreshPass.RunAsync(
                     resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, ct));
 
-            return new ServerCompositionHandles(conn, registry, routingStore, storageMode, periodicSync, reindexProgress, reindexCts, skillAutoImportEnabled: autoImportEnabled, archivePass: archivePass, transcriptTasks: transcriptTasks, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex);
+            return new ServerCompositionHandles(conn, registry, routingStore, storageMode, periodicSync, reindexProgress, reindexCts, skillAutoImportEnabled: autoImportEnabled, archivePass: archivePass, transcriptTasks: transcriptTasks, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex, reindexTask: reindexTask);
         }
         catch
         {
+            StopReindex(reindexCts, reindexTask);
             try { conn.Dispose(); } catch { /* best-effort */ }
             throw;
         }

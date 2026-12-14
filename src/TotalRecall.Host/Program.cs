@@ -271,15 +271,15 @@ internal static class Program
         }
 
         // Step 4: run the MCP server. Dispose handles on shutdown.
+        var exitCode = 1;
         try
         {
             var server = new McpServer(Console.In, Console.Out, handles.Registry);
-            return await server.RunAsync().ConfigureAwait(false);
+            exitCode = await server.RunAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"total-recall: server terminated with error: {ex.Message}");
-            return 1;
         }
         finally
         {
@@ -288,7 +288,11 @@ internal static class Program
             handles.UsageRefresh?.Dispose();
             updateCheck?.Dispose();
             handles.Dispose();
+            // Does not return when background work outlived the wait above (#226).
+            ShutdownExit.IfBackgroundWorkStillRunning(handles, exitCode);
         }
+
+        return exitCode;
     }
 
     private static async Task<int> RunUiAsync(string[] args)
