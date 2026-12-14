@@ -81,7 +81,8 @@ public sealed class TaskList
     private static bool IsJoiner(Rune rune) => rune.Value is 0x200C or 0x200D;
 
     /// <summary>
-    /// Control and format characters removed (the two joiners kept), whitespace runs made one space, ends trimmed.
+    /// Control and format characters removed (the two joiners kept), whitespace runs made one space, spaces and
+    /// joiners trimmed from the ends.
     /// </summary>
     private static string Clean(string subject)
     {
@@ -101,11 +102,11 @@ public sealed class TaskList
             text.Append(rune.ToString());
         }
 
-        if (text.ToString().EnumerateRunes().All(r => IsJoiner(r) || Rune.IsWhiteSpace(r)))
-            throw new ArgumentException("a subject is empty");
-        if (text.Length > MaxSubjectLength)
+        var cleaned = text.ToString().Trim(' ', '\u200c', '\u200d');
+        if (cleaned.Length == 0) throw new ArgumentException("a subject is empty");
+        if (cleaned.Length > MaxSubjectLength)
             throw new ArgumentException($"a subject is over {MaxSubjectLength} characters");
-        return text.ToString();
+        return cleaned;
     }
 
     private string Write()

@@ -83,6 +83,14 @@ public sealed class TaskHandlersTests
         await Assert.ThrowsAsync<ArgumentException>(() => Create(new { subjects = new[] { "\u200c \u200d" } }));
     }
 
+    [Fact]
+    public async Task Subject_HasNoJoinerOrSpaceAtEitherEnd()
+    {
+        var result = await Create(new { subjects = new[] { "\u200d  fix it \u200c" } });
+
+        Assert.Equal(new[] { "1 pending fix it" }, Rows(result));
+    }
+
     public static IEnumerable<object[]> RefusedCreates() => new[]
     {
         new object[] { new { } },
