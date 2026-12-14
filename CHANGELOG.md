@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- **The panel shows tasks when Claude Code has no task tool.** Three MCP tools, `task_create`, `task_update` and `task_list`, keep a task list for the session in the server's memory, and Claude Code is told to use them for work of several steps when it has no task tool of its own ([the panel's tasks](docs/panel.md#tasks)).
+
 ### Fixed
 
 - **The bundled SQLite is no longer a version with a known memory-corruption flaw** (CVE-2025-6965). Releases up to 4.10.0 carried SQLite 3.49.1; `Microsoft.Data.Sqlite` 10.0.16 brings 3.54.0. total-recall runs only its own SQL, so the flaw was not reachable through any input we know of.

@@ -124,6 +124,8 @@ public sealed class ServerCompositionTests
             "status", "import_host", "compact_now", "migrate_to_remote",
             // Insights (1)
             "insights",
+            // Tasks (3): the panel's list (#229)
+            "task_create", "task_update", "task_list",
         };
 
         Assert.Equal(expected.Length, registry.Count);

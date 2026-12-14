@@ -335,6 +335,12 @@ public static class ServerComposition
         // ---- Insights (1) — self-bootstraps a short-lived local SQLite store ----
         registry.Register(new InsightsHandler());
 
+        // ---- Tasks (3): one in-memory list per server process, shown by the Claude Code panel (#229) ----
+        var tasks = new TaskList();
+        registry.Register(new TaskCreateHandler(tasks));
+        registry.Register(new TaskUpdateHandler(tasks));
+        registry.Register(new TaskListHandler(tasks));
+
         return registry;
     }
 

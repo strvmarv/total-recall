@@ -32,11 +32,22 @@ It was tested on macOS. Windows and Linux have not been tried.
 | KNOWLEDGE | Collections and chunks |
 | TOKENS USED | Input and output tokens today, over 7 days and over 30 days, across all harnesses total-recall imports from, as of the last import. Input includes cache writes and reads |
 | SYNC | Only on a machine joined to [git sync](configuration.md): when the last sync succeeded, and `Sync now` |
-| TASKS | The session's task list, with `Clear` (which empties the panel's view only) |
+| TASKS | The session's [task list](#tasks), with `Clear` (which empties the panel's view only) |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the memory, pin, knowledge and token sections are absent; in `cortex` mode the knowledge section is.
 
 The first time the sidebar opens it shows a short card instead, until you press `Got it`.
+
+## Tasks
+
+The panel shows the tasks of Claude Code's own task tools (`TaskCreate`, `TaskUpdate`, `TodoWrite`). Some sessions have none of those, so total-recall offers [`task_create`, `task_update` and `task_list`](tools.md), and a short instruction at session start tells the model to use them for work of several steps when it has no task tool of its own.
+
+The panel only mirrors calls; you can ask the model to add or update a task. total-recall's own list lives in the server's memory, holds at most 50 tasks and is shared with subagents:
+
+- `/clear`, `/resume` and `Clear` empty the panel's view, not the server's list. The list comes back with the next `task_update` or `task_list`, or with the next `task_create` while a task in it is unfinished.
+- When every task is completed, the next `task_create` starts a new list.
+- An answer from total-recall's tools replaces everything in `TASKS`, tasks of Claude Code's own tools included. Use one set or the other in a session.
+- The list is gone when the server stops.
 
 ## The line bar
 
