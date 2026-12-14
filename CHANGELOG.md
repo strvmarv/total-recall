@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The server no longer crashes on exit while the embedding model is busy.** If its input closed while a background re-index or the transcript archive was loading or running the model, `total-recall serve` died with a segmentation fault (exit 139). It now cancels that work and waits for it, at most 10 seconds, before it exits; if the work has not stopped by then, the process ends without unloading the native libraries, and the work resumes at the next start. `total-recall ui` does the same. A cancelled re-index keeps the entries it had already embedded.
 - **Git sync works in the released binaries.** In the NativeAOT builds, text built with F# format strings failed with `... is missing native code`: `sync now` with something to send was refused at the commit, `sync status` crashed, and an invalid `git_sync` value made the configuration unreadable. The tests run on the JIT and did not see it. CI now publishes an AOT binary and drives git sync with it (`scripts/aot-sync-smoke.sh`).
 - **A large session context reaches Claude Code whole.** A `session_start` or `session_refresh` result too large for Claude Code's default limit, which many long pinned directives are enough to produce, was saved to a file with an error message put in its place. The two tools now declare the largest limit Claude Code allows (500,000 characters).
 

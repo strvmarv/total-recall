@@ -30,7 +30,7 @@ public sealed class ServerCompositionReindexTests
     [Fact]
     public void MaybeStartBackgroundReindex_Compatible_ReturnsNulls()
     {
-        var (progress, cts) = ServerComposition.MaybeStartBackgroundReindex(
+        var (progress, cts, _) = ServerComposition.MaybeStartBackgroundReindex(
             EmbedderCompatibility.Compatible,
             resolvedDbPath: ":memory:",
             embCfg: DefaultEmbeddingConfig(),
@@ -44,7 +44,7 @@ public sealed class ServerCompositionReindexTests
     [Fact]
     public void MaybeStartBackgroundReindex_Warned_ReturnsNulls()
     {
-        var (progress, cts) = ServerComposition.MaybeStartBackgroundReindex(
+        var (progress, cts, _) = ServerComposition.MaybeStartBackgroundReindex(
             EmbedderCompatibility.Warned,
             resolvedDbPath: ":memory:",
             embCfg: DefaultEmbeddingConfig(),
@@ -65,7 +65,7 @@ public sealed class ServerCompositionReindexTests
         {
             SeedPopulatedUnstamped(dbPath);
 
-            var (progress, cts) = ServerComposition.MaybeStartBackgroundReindex(
+            var (progress, cts, _) = ServerComposition.MaybeStartBackgroundReindex(
                 EmbedderCompatibility.ReindexInBackground,
                 resolvedDbPath: dbPath,
                 embCfg: DefaultEmbeddingConfig(),
@@ -115,7 +115,7 @@ public sealed class ServerCompositionReindexTests
             SeedPopulatedUnstamped(dbPath, warmMemories: 40);
 
             var sw = Stopwatch.StartNew();
-            var (progress, cts) = ServerComposition.MaybeStartBackgroundReindex(
+            var (progress, cts, _) = ServerComposition.MaybeStartBackgroundReindex(
                 EmbedderCompatibility.ReindexInBackground,
                 resolvedDbPath: dbPath,
                 embCfg: DefaultEmbeddingConfig(),
@@ -165,7 +165,7 @@ public sealed class ServerCompositionReindexTests
         {
             SeedPopulatedUnstamped(dbPath, warmMemories: 40);
 
-            var (progress, cts) = ServerComposition.MaybeStartBackgroundReindex(
+            var (progress, cts, _) = ServerComposition.MaybeStartBackgroundReindex(
                 EmbedderCompatibility.ReindexInBackground,
                 resolvedDbPath: dbPath,
                 embCfg: DefaultEmbeddingConfig(),

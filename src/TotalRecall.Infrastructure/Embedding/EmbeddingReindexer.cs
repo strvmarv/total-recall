@@ -80,9 +80,11 @@ public sealed class EmbeddingReindexer
     /// restarting. If the stored target model differs from the current embedder's
     /// model the cursor is treated as stale and reset to the start.
     ///
-    /// Cancellation contract: <paramref name="ct"/> is checked at the top of every
-    /// batch. A requested cancellation surfaces as <see cref="OperationCanceledException"/>
-    /// AFTER the in-progress batch's commit, so the persisted cursor always points at
+    /// Cancellation contract: <paramref name="ct"/> is checked before every batch and
+    /// before every embed, so a cancel takes effect after the embed in progress (process
+    /// shutdown waits for that only for a bounded time). The rows already embedded are
+    /// committed with the cursor, then the cancellation surfaces as
+    /// <see cref="OperationCanceledException"/>, so the persisted cursor always points at
     /// fully-committed data and the next invocation resumes cleanly. (The coordinator
     /// treats cancellation as "resume later".)
     ///
@@ -144,11 +146,14 @@ public sealed class EmbeddingReindexer
                 if (batch.Count == 0) break;
 
                 // Embed OFF the write lock — the slow part runs without holding sqlite.
-                var embedded = new (long rowid, string id, ReadOnlyMemory<float> vector)[batch.Count];
-                for (int i = 0; i < batch.Count; i++)
-                    embedded[i] = (batch[i].rowid, batch[i].id, embedder.Embed(batch[i].content));
+                var embedded = new List<(long rowid, string id, ReadOnlyMemory<float> vector)>(batch.Count);
+                for (int i = 0; i < batch.Count && !ct.IsCancellationRequested; i++)
+                    embedded.Add((batch[i].rowid, batch[i].id, embedder.Embed(batch[i].content)));
 
-                long lastRowid = batch[batch.Count - 1].rowid;
+                // Cancelled before the first embed: the check at the top of the loop throws.
+                if (embedded.Count == 0) continue;
+
+                long lastRowid = embedded[embedded.Count - 1].rowid;
 
                 // Short write txn: rewrite this batch's vectors AND advance the cursor
                 // atomically, so a committed cursor always reflects committed data.

@@ -25,6 +25,12 @@ public interface IGitSyncScheduler : IDisposable
 {
     /// <summary>Starts the loop, or returns null (off, already started, or not startable). Never throws.</summary>
     GitSyncSchedulerRun? Start();
+
+    /// <summary>
+    /// The started loop, complete when none was started. It can be inside the embedder, so shutdown waits for it
+    /// after <see cref="IDisposable.Dispose"/> has cancelled it.
+    /// </summary>
+    Task Completion { get; }
 }
 
 /// <summary>The running loop. <see cref="Dispose"/> cancels it and waits for it at most <see cref="GitSyncScheduler.ShutdownWait"/>.</summary>
@@ -114,6 +120,8 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         _delay = delay ?? ((t, c) => Task.Delay(t, c));
         _errors = errors;
     }
+
+    public Task Completion => Volatile.Read(ref _run)?.Completion ?? Task.CompletedTask;
 
     // resolved at each write
     private TextWriter Errors => _errors ?? Console.Error;

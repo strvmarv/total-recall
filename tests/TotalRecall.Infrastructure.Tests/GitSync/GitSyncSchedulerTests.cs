@@ -172,6 +172,24 @@ public sealed class GitSyncSchedulerTests
         Assert.Equal("[total-recall] git sync: skipped: s" + Environment.NewLine, errors.ToString());
     }
 
+    // Shutdown waits on this after Dispose (#226): a tick still running can be inside the embedder.
+    [Fact]
+    public async Task Completion_IsTheStartedLoop_AndCompleteWhenNoneWasStarted()
+    {
+        var runner = new FakeRunner();
+        var clock = new StepClock(T0) { ParkAfter = 0 };
+        var scheduler = Scheduler(runner, clock, new StringWriter());
+        Assert.True(scheduler.Completion.IsCompleted);
+
+        using var run = scheduler.Start();
+        await clock.Parked.Task.WaitAsync(Guard);
+        Assert.Same(run!.Completion, scheduler.Completion);
+        Assert.False(scheduler.Completion.IsCompleted);
+
+        scheduler.Dispose();
+        await scheduler.Completion.WaitAsync(Guard);
+    }
+
     [Fact]
     public async Task DisposingTheScheduler_WithoutTheRun_EndsTheLoop_AndDisposesTheRunner()
     {
