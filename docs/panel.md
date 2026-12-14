@@ -46,6 +46,7 @@ The panel only mirrors calls; you can ask the model to add or update a task. tot
 
 - `/clear`, `/resume` and `Clear` empty the panel's view, not the server's list. The list comes back with the next `task_update` or `task_list`, or with the next `task_create` while a task in it is unfinished.
 - When every task is completed, the next `task_create` starts a new list.
+- An answer from total-recall's tools replaces everything in `TASKS`, tasks of Claude Code's own tools included. Use one set or the other in a session.
 - The list is gone when the server stops.
 
 ## The line bar

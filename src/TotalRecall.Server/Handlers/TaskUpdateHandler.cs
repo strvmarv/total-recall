@@ -25,18 +25,24 @@ public sealed class TaskUpdateHandler : IToolHandler
 
     public string Name => "task_update";
     public string Description =>
-        "Change the status or subject of a task made with task_create; answers the whole list.";
+        "Change the status or subject of a task made with task_create; answers the whole list. " +
+        "Use it only when you have no task tool of your own.";
     public JsonElement InputSchema => _inputSchema;
 
     public Task<ToolCallResult> ExecuteAsync(JsonElement? arguments, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        string? Text(string name) =>
-            arguments is { ValueKind: JsonValueKind.Object } args
-            && args.TryGetProperty(name, out var value)
-            && value.ValueKind == JsonValueKind.String
+        // Absent or null is "not given"; anything else that is not text refuses the whole call.
+        string? Text(string name)
+        {
+            if (arguments is not { ValueKind: JsonValueKind.Object } args
+                || !args.TryGetProperty(name, out var value)
+                || value.ValueKind == JsonValueKind.Null)
+                return null;
+            return value.ValueKind == JsonValueKind.String
                 ? value.GetString()
-                : null;
+                : throw new ArgumentException($"{name} must be text");
+        }
 
         return Task.FromResult(TaskAnswer.Of(_tasks.Update(Text("id"), Text("status"), Text("subject"))));
     }

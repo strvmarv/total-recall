@@ -24,7 +24,7 @@ public sealed class TaskCreateHandler : IToolHandler
 
     public string Name => "task_create";
     public string Description =>
-        "Add tasks to this session's task list, which the person follows in total-recall's panel; answers the whole list. " +
+        "Add tasks to this session's task list (shown in total-recall's panel in Claude Code); answers the whole list. " +
         "Use it only when you have no task tool of your own. A subagent updates tasks it was given and does not create them.";
     public JsonElement InputSchema => _inputSchema;
 

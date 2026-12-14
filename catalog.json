@@ -1090,7 +1090,7 @@
     },
     {
       "name": "task_create",
-      "description": "Add tasks to this session\u0027s task list, which the person follows in total-recall\u0027s panel; answers the whole list. Use it only when you have no task tool of your own. A subagent updates tasks it was given and does not create them.",
+      "description": "Add tasks to this session\u0027s task list (shown in total-recall\u0027s panel in Claude Code); answers the whole list. Use it only when you have no task tool of your own. A subagent updates tasks it was given and does not create them.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1111,7 +1111,7 @@
     },
     {
       "name": "task_update",
-      "description": "Change the status or subject of a task made with task_create; answers the whole list.",
+      "description": "Change the status or subject of a task made with task_create; answers the whole list. Use it only when you have no task tool of your own.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1139,7 +1139,7 @@
     },
     {
       "name": "task_list",
-      "description": "The tasks made with task_create in this session, with their status.",
+      "description": "The tasks made with task_create in this session, with their status. Use it only when you have no task tool of your own.",
       "inputSchema": {
         "type": "object",
         "properties": {}

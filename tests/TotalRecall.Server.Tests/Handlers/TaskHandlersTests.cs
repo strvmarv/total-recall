@@ -62,6 +62,27 @@ public sealed class TaskHandlersTests
         Assert.Equal(new[] { "1 pending a b c" }, Rows(result));
     }
 
+    [Fact]
+    public async Task Update_TreatsNullAsAbsent()
+    {
+        await Create(new { subjects = new[] { "one" } });
+
+        var result = await Update(new { id = "1", status = "completed", subject = (string?)null });
+
+        Assert.Equal(new[] { "1 completed one" }, Rows(result));
+    }
+
+    [Fact]
+    public async Task Subject_KeepsTheJoinersThatSpellingAndEmojiNeed()
+    {
+        const string subject = "\u0645\u06cc\u200c\u0631\u0648\u0645 \U0001F469\u200D\U0001F4BB";
+
+        var result = await Create(new { subjects = new[] { subject } });
+
+        Assert.Equal(new[] { "1 pending " + subject }, Rows(result));
+        await Assert.ThrowsAsync<ArgumentException>(() => Create(new { subjects = new[] { "\u200c \u200d" } }));
+    }
+
     public static IEnumerable<object[]> RefusedCreates() => new[]
     {
         new object[] { new { } },
@@ -93,6 +114,9 @@ public sealed class TaskHandlersTests
         new object[] { new { id = "1", status = "done" } },
         new object[] { new { id = "1", subject = " " } },
         new object[] { new { id = "1", status = "completed", subject = new string('x', 201) } },
+        new object[] { new { id = "1", status = 5, subject = "renamed" } },
+        new object[] { new { id = "1", status = "completed", subject = new[] { "x" } } },
+        new object[] { new { id = 1, status = "completed" } },
     };
 
     [Theory]

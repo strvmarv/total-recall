@@ -77,7 +77,12 @@ public sealed class TaskList
         lock (_gate) return Write();
     }
 
-    /// <summary>Control and format characters removed, whitespace runs made one space, ends trimmed.</summary>
+    // Zero-width non-joiner and joiner: format characters that Persian spelling and joined emoji need.
+    private static bool IsJoiner(Rune rune) => rune.Value is 0x200C or 0x200D;
+
+    /// <summary>
+    /// Control and format characters removed (the two joiners kept), whitespace runs made one space, ends trimmed.
+    /// </summary>
     private static string Clean(string subject)
     {
         var text = new StringBuilder(subject.Length);
@@ -89,13 +94,15 @@ public sealed class TaskList
                 isGapDue = text.Length > 0;
                 continue;
             }
-            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format) continue;
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format && !IsJoiner(rune))
+                continue;
             if (isGapDue) text.Append(' ');
             isGapDue = false;
             text.Append(rune.ToString());
         }
 
-        if (text.Length == 0) throw new ArgumentException("a subject is empty");
+        if (text.ToString().EnumerateRunes().All(r => IsJoiner(r) || Rune.IsWhiteSpace(r)))
+            throw new ArgumentException("a subject is empty");
         if (text.Length > MaxSubjectLength)
             throw new ArgumentException($"a subject is over {MaxSubjectLength} characters");
         return text.ToString();

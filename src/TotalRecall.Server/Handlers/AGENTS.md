@@ -1,12 +1,12 @@
 # Handlers — Agent Guide
 
-This directory contains **one file per MCP tool handler** (54 total). Each handler is a `sealed class` implementing `IToolHandler`.
+This directory contains **one file per MCP tool handler** (57 total). Each handler is a `sealed class` implementing `IToolHandler`.
 
 ---
 
 ## catalog.json — pre-engine tools/list
 
-The shim's `bin/start.js` serves a static `catalog.json` (repo root) as the `tools/list` response before the engine is ready (or between restarts). This file captures the **local/sqlite tool surface** (42 core + mode-dependent tools). To regenerate it after adding or removing handlers:
+The shim's `bin/start.js` serves a static `catalog.json` (repo root) as the `tools/list` response before the engine is ready (or between restarts). This file captures the **local/sqlite tool surface** (45 core + mode-dependent tools). To regenerate it after adding or removing handlers:
 
 ```bash
 dotnet run --project src/TotalRecall.Host -- dump-catalog > catalog.json
@@ -144,6 +144,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 | Config | 2 | get, set |
 | Misc | 4 | status, import_host, compact_now, migrate_to_remote |
 | Insights | 1 | insights |
+| Tasks | 3 | create, update, list (one shared in-memory `TaskList`; `TaskAnswer.cs` is their helper) |
 
 `memory_feedback` is registered **conditionally** — only when a `RetrievalEventLog` is wired, which both production paths (sqlite + cortex) do, but Postgres mode does not. It is assistant-only and intentionally absent from the web UI `ToolAllowlist`. It takes the `retrievalId` returned by `memory_search` (`{ retrievalId, results }`) / `kb_search` (top-level `retrievalId`) plus `used` (default `true`) and calls `RetrievalEventLog.UpdateOutcome()`.
 
@@ -158,7 +159,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 
 `status` (Misc) returns `storage` (the storage mode string the server runs in, for example `sqlite`, `git`, `sqlite (git failed)`) and `sync` (the git sync block, `SyncStatusDto`, read by `GitSyncStatusReader`): `sync` is non-null only when the mode is exactly `git` and is `null` in every other mode, including the git fallback (#166).
 
-**Reconciliation:** `BuildRegistry` sum = 19 + 8 + 4 + 5 + 2 + 4 + 1 = **43** (Memory includes the conditional `memory_feedback`). Post-BuildRegistry = 1 (usage_status) + 2 (cache) + 5 (skill files; `skill_delete` is cortex-only but the file exists). Directory file count = **54** handler files (43 + 1 + 2 + 5 skill files + 3 transcript files), plus the helper files. Registered tools: 42 core + 8 sqlite-only + 3 transcript = **53** in SQLite mode; **54** in Cortex mode (adds `skill_delete`).
+**Reconciliation:** `BuildRegistry` sum = 19 + 8 + 4 + 5 + 2 + 4 + 1 + 3 = **46** (Memory includes the conditional `memory_feedback`). Post-BuildRegistry = 1 (usage_status) + 2 (cache) + 5 (skill files; `skill_delete` is cortex-only but the file exists). Directory file count = **57** handler files (46 + 1 + 2 + 5 skill files + 3 transcript files), plus the helper files. Registered tools: 45 core + 8 sqlite-only + 3 transcript = **56** in SQLite mode; **57** in Cortex mode (adds `skill_delete`).
 
 **Pinned tier notes:**
 

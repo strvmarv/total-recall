@@ -16,7 +16,8 @@ public sealed class TaskListHandler : IToolHandler
     public TaskListHandler(TaskList tasks) => _tasks = tasks ?? throw new ArgumentNullException(nameof(tasks));
 
     public string Name => "task_list";
-    public string Description => "The tasks made with task_create in this session, with their status.";
+    public string Description => "The tasks made with task_create in this session, with their status. " +
+        "Use it only when you have no task tool of your own.";
     public JsonElement InputSchema => _inputSchema;
 
     public Task<ToolCallResult> ExecuteAsync(JsonElement? arguments, CancellationToken ct)
