@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- **The bundled SQLite is no longer a version with a known memory-corruption flaw** (CVE-2025-6965). Releases up to 4.10.0 carried SQLite 3.49.1; `Microsoft.Data.Sqlite` 10.0.16 brings 3.54.0. total-recall runs only its own SQL, so the flaw was not reachable through any input we know of.
+
 ## 4.10.0 - 2026-12-13
 
 The Claude Code panel, and a fix for git sync in the released binaries.

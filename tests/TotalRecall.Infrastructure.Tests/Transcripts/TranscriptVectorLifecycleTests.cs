@@ -23,6 +23,7 @@ namespace TotalRecall.Infrastructure.Tests.Transcripts;
 /// meets no old vector; and a forget of everything on 10,000 vectors completes. Real archives, real ingest, the real
 /// worker with <see cref="ScriptedEmbedder"/>; no model.
 /// </summary>
+[Collection("timed-alone")]
 public sealed class TranscriptVectorLifecycleTests : IDisposable
 {
     private static readonly DateTimeOffset T0 = new(2026, 11, 21, 12, 0, 0, TimeSpan.Zero);
