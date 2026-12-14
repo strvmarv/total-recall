@@ -6,14 +6,15 @@
 // drawn by draw.tsx.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
-// before letting a prompt through. A failure logs its name to the debug log and nothing else.
+// before letting a prompt through. A failure logs its name to the debug log and nothing else. The
+// model is asked only the fixed prompts of the Compact and Review buttons, when one is pressed.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, movesMemories, paneWanted, parseChoice, parseStatus, sessionServer, sidebarModel, tasksAfter } from './logic.js'
+import { barText, canDock, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
 import type { PanelChoice, PanelEngine, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -44,6 +45,13 @@ let isRefreshing = false
 let isOwed = false
 // Memories were moved, or Compact was pressed: read at the end of a turn of the main loop.
 let isReadDue = false
+// Review was pressed: a read is forced at the end of a turn of the main loop.
+let isReviewDue = false
+// A read asked for however recent the last answer is. A run already in flight may have read too
+// early, so it does not spend this: another run follows it.
+let isForcedDue = false
+// A `sync now` of the panel's is out.
+let isSyncing = false
 // The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
@@ -59,29 +67,39 @@ let isOpening = false
 // `isCardSeen` once it has been drawn in the dock.
 let isCardUp = false
 let isCardSeen = false
-// Redraws the ages the sidebar shows and reads an old status again. A reload stops it, and the next
-// drawing of the docked pane starts one.
+// One timer while the choice is not off, pane or no pane: it watches for a stalled sync, and keeps a
+// docked sidebar's ages and status fresh. A reload stops it, and the session start it raises starts one.
 let minute: Timer | null = null
+// Its ticks, which measure how long a sync has stayed overdue: time asleep brings none.
+let ticks = 0
+// The watch on an overdue sync, as trackStall keeps it; `isTried` once its confirming read is asked for.
+let stall: { lastSuccess: number; since: number; wait: number; isStalled: boolean; isTried?: boolean } | null = null
 
 function logError($: EngineInterface, error: unknown) {
   $.ui.log(`total-recall panel: ${(error as Error)?.name ?? 'Error'}`, { to: 'debug' })
 }
 
-// Runs this plugin's provisioned engine, found by hooks/engine-path.js, and no other, about the
-// project of `dir`. Both runs are by argument vector, so a path with spaces stays whole. Rejects
-// when either cannot run or finish.
-async function runStatus($: EngineInterface, dir: string, flags: readonly string[]) {
+// This plugin's provisioned engine, found by hooks/engine-path.js, and no other. It is run by
+// argument vector, so a path with spaces stays whole. Rejects when the lookup cannot run or finish.
+async function findEngine($: EngineInterface) {
   // From the plugin's directory: a bare `node` must not be found in the project's.
   const found = await $.process.run(['node', `${$.plugin.root}/hooks/engine-path.js`], {
     cwd: $.plugin.root,
   })
-  if (found.exitCode !== 0) return { state: 'failed' as const, stdout: '' }
+  if (found.exitCode !== 0) return { state: 'failed' as const, path: '' }
 
   const path = found.stdout.trim()
-  if (path === '') return { state: 'missing' as const, stdout: '' }
+
+  return path === '' ? { state: 'missing' as const, path } : { state: 'ready' as const, path }
+}
+
+// The engine's status of the project of `dir`. Rejects when a run cannot start or finish.
+async function runStatus($: EngineInterface, dir: string, flags: readonly string[]) {
+  const found = await findEngine($)
+  if (found.state !== 'ready') return { state: found.state, stdout: '' }
 
   // Not from the plugin's directory: the engine resolves a relative TOTAL_RECALL_HOME against it.
-  const ran = await $.process.run([path, 'panel', 'status', ...flags, '--project-dir', dir], {
+  const ran = await $.process.run([found.path, 'panel', 'status', ...flags, '--project-dir', dir], {
     timeoutMs: 10000,
   })
 
@@ -136,7 +154,8 @@ async function dropWarnings($: EngineInterface) {
 // Callers do not await it, so it never rejects. `isEnding` is the run asked for at a session's end.
 // It asks however recent the last answer is. That call is cut short after 1.5 s, so a failure says
 // nothing about the engine: the earlier answer stays and the next prompt asks. `isTurnEnd` is a main
-// loop's, where a read owed for moved memories is made, however recent the last answer is.
+// loop's, where a read owed for moved memories is made, however recent the last answer is. A forced
+// read is made by the next run to start, whoever asks for it.
 async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) {
   // Taken before the first await: two prompts at once start one process.
   if (!isInteractive || isRefreshing) return
@@ -144,12 +163,14 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
   // Spent only by a run that starts: one already in flight may have read before the move.
   const isAfterMove = isTurnEnd && isReadDue
   if (isAfterMove) isReadDue = false
+  const isForced = isForcedDue
+  isForcedDue = false
 
   try {
     // The project's root, which a shell `cd` does not move. Read before the run: an answer that lands
     // after a move is not about the new directory.
     const dir = await $.session.root()
-    if (!isEnding && !isOwed && !isAfterMove) {
+    if (!isEnding && !isOwed && !isAfterMove && !isForced) {
       const last = await lastAnswer($, dir)
       const attempt = last && { at: last.at, isOk: last.state === 'ready' }
       if (!isDue(attempt, await $.clock.now())) return
@@ -162,7 +183,11 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
       return
     }
 
-    const answer = { ...found, dir, at: await $.clock.now() }
+    const at = await $.clock.now()
+    // A read with no status says nothing of sync.
+    if (found.status !== null) stall = trackStall(stall, found.status.sync, at, ticks)
+
+    const answer = { ...found, dir, at }
     latest = answer
     isOwed = false
     await update($, engine, () => answer)
@@ -171,7 +196,15 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
     logError($, error)
   } finally {
     isRefreshing = false
+    // Asked for while this run was out.
+    if (isForcedDue) void refresh($)
   }
+}
+
+// Reads the status now, or as soon as the run in flight has ended.
+function forceRead($: EngineInterface) {
+  isForcedDue = true
+  void refresh($)
 }
 
 // The state copy is unset until a choice is made here, and again after /clear or /resume.
@@ -187,6 +220,8 @@ async function chosen($: EngineInterface): Promise<PanelChoice> {
 async function choose($: EngineInterface, word: PanelChoice) {
   await $.store.set('choice', word)
   await update($, choice, () => word)
+  if (word === 'off') stopMinute()
+  else startMinute($)
 }
 
 async function ourPane($: EngineInterface) {
@@ -223,21 +258,26 @@ async function leaveSidebar($: EngineInterface, word: 'line' | 'off') {
   await closePane($)
 }
 
-// A long turn or an idle stretch brings no prompt, so a sidebar that shows reads an old status again
-// by itself. A pane only waiting for width reads nothing.
+// A long turn or an idle stretch brings no prompt, so the timer asks by itself: once to confirm a
+// stall, and for a sidebar that shows, whenever its status is old. Else it reads and redraws nothing.
 async function tickMinute($: EngineInterface) {
-  try {
-    const pane = await ourPane($)
-    if (pane) {
-      $.ui.invalidate('ui.render')
-      if (pane.isPlaced !== true) return
-      const last = (await read($, engine)) ?? latest
-      if (last && isStale(last.at, await $.clock.now())) void refresh($)
+  ticks += 1
 
-      return
+  try {
+    // Off may have been picked in another session.
+    if ((await chosen($)) === 'off') return stopMinute()
+
+    // One read for each count, whatever comes of it.
+    if (stall && !stall.isStalled && !stall.isTried && ticks - stall.since >= stall.wait) {
+      stall = { ...stall, isTried: true }
+      forceRead($)
     }
-    minute?.cancel()
-    minute = null
+
+    // A pane only waiting for width reads nothing.
+    if ((await ourPane($))?.isPlaced !== true) return
+    $.ui.invalidate('ui.render')
+    const last = (await read($, engine)) ?? latest
+    if (last && isStale(last.at, await $.clock.now())) void refresh($)
   } catch (error) {
     logError($, error)
   }
@@ -246,6 +286,20 @@ async function tickMinute($: EngineInterface) {
 // At most one. It writes no state, so a drawing may start it.
 function startMinute($: EngineInterface) {
   minute ??= $.clock.every(60000, () => void tickMinute($))
+}
+
+function stopMinute() {
+  minute?.cancel()
+  minute = null
+}
+
+// Callers do not await it, so it never rejects.
+async function startUnlessOff($: EngineInterface) {
+  try {
+    if ((await chosen($)) !== 'off') startMinute($)
+  } catch (error) {
+    logError($, error)
+  }
 }
 
 // Read before an open, so that the first drawing of the first pane ever is the card. A card still
@@ -285,6 +339,48 @@ function submitCompact($: EngineInterface) {
     .catch(error => logError($, error))
 }
 
+// A turn of its own, as Compact's, after which the status is read.
+function submitReview($: EngineInterface) {
+  isReviewDue = true
+  void $.prompt
+    .submit({ text: reviewPrompt($.plugin.root) })
+    // As Compact's: the turn that was under way has ended, and may have spent the read.
+    .then(() => {
+      isReviewDue = true
+    })
+    .catch(error => logError($, error))
+}
+
+// One `sync now`, ended by the engine or cut off after ten minutes. It outlives the press, so a timer
+// starts it; nothing awaits it, so it never rejects. Its output only picks the toast's words.
+async function submitSync($: EngineInterface) {
+  // Taken before the first await: two presses start one run.
+  if (isSyncing) return
+  isSyncing = true
+
+  let result = null
+  try {
+    $.ui.toast('total-recall: syncing…')
+    $.ui.invalidate('ui.render')
+    const found = await findEngine($)
+    if (found.state === 'ready') {
+      result = await $.process.run([found.path, 'sync', 'now'], { timeoutMs: 600000 })
+    }
+  } catch (error) {
+    logError($, error)
+  } finally {
+    isSyncing = false
+  }
+
+  try {
+    $.ui.toast(syncEndText(result))
+    forceRead($)
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 // Opens the pane, on the person's behalf where the caller is their command or press. A failure is
 // not tried again at this width.
 async function openPane($: EngineInterface) {
@@ -300,8 +396,7 @@ async function openPane($: EngineInterface) {
 
   // Another plugin's `ui.open` hook may answer in the engine's place, saying placed or not: with no
   // pane listed, every drawing would ask again.
-  if (await ourPane($)) startMinute($)
-  else failedAt = columns
+  if (!(await ourPane($))) failedAt = columns
 
   // A Hide or a command may have landed while the open was pending.
   if ((await chosen($)) !== 'sidebar') await closePane($)
@@ -399,18 +494,27 @@ export const register: Register = on => {
     // write would draw it again. After a reload nothing may be written at all.
     if (isInteractive) $.ui.invalidate('ui.render')
     void refresh($)
+    if (isInteractive) void startUnlessOff($)
 
     return next(e)
   })
 
   on('prompt.submit', ($, e, next) => {
     void refresh($)
+    // Another session's `off`, taken back, leaves a docked sidebar with no drawing of the band to
+    // start the timer again.
+    if (isInteractive && minute === null) void startUnlessOff($)
 
     return next(e)
   })
 
   on('turn.complete', ($, e, next) => {
-    void refresh($, false, e.agentId === undefined)
+    const isMain = e.agentId === undefined
+    if (isMain && isReviewDue) {
+      isReviewDue = false
+      isForcedDue = true
+    }
+    void refresh($, false, isMain)
 
     return next(e)
   })
@@ -495,7 +599,8 @@ export const register: Register = on => {
       // terminal, is drawn the bar and decides nothing.
       const isTerminal = e.surface === 'terminal'
       const isShowing = isTerminal && (await isDocked($))
-      if (isShowing) startMinute($)
+      // An `off` of another session's may have stopped the timer, and since been taken back.
+      if (view !== 'off') startMinute($)
       if (isTerminal) {
         // With the pane beside it a drawing may report the transcript's width, so none is taken then.
         if (!isShowing && e.viewport) {
@@ -515,6 +620,8 @@ export const register: Register = on => {
         server: await lastServer($),
         counts: await read($, counts),
         tasks: await read($, tasks),
+        now: await $.clock.now(),
+        isStalled: stall?.isStalled === true,
       })
       const { Box, Button, Text } = $.ui.resolve(e)
 
@@ -558,8 +665,6 @@ export const register: Register = on => {
 
         return <Box />
       }
-      if (isTerminal) startMinute($)
-
       const known = await lastAnswer($, await $.session.root())
       const told = await lastServer($)
       const toLine = () => leaveSidebar($, 'line').catch(error => logError($, error))
@@ -594,6 +699,8 @@ export const register: Register = on => {
         now: await $.clock.now(),
         counts: await read($, counts),
         tasks: await read($, tasks),
+        isStalled: stall?.isStalled === true,
+        isSyncing,
       })
 
       return drawSidebar({ Box, Button, Text }, model, {
@@ -601,6 +708,8 @@ export const register: Register = on => {
         hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
         compact: () => submitCompact($),
         clear: () => update($, tasks, () => []).catch(error => logError($, error)),
+        sync: () => $.clock.after(0, () => void submitSync($)),
+        review: () => submitReview($),
       })
     } catch (error) {
       logError($, error)
