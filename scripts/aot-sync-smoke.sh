@@ -203,8 +203,7 @@ says "refused: not-joined: "
 
 echo "--- init on a, join on b"
 # Below the minimum, so the warning for a number is built on every command. "warn" keeps the MCP
-# server from starting a background re-index of the seeded vectors: it is still loading the model
-# when a short session closes stdin, and the process then crashes on the way out.
+# server from starting a background re-index of the seeded vectors in these short sessions.
 quiet='[embedding]
 on_model_change = "warn"
 [git_sync]
@@ -222,6 +221,11 @@ run 0 a sync status
 says "last sync: "
 says "(just now)"
 says "conflicts: 0"
+# The Claude Code panel runs this on every machine; here it reads counts, pins and the sync state.
+run 0 a panel status --json
+says '"storage":"git"'
+says '"pins":{"count":1,'
+says '"sync":{'
 run 0 b sync join "$REMOTE"
 run 0 b sync now
 says "pulled: "
