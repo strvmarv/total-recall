@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Claude Code's model now gets total-recall's startup instructions whole.** The hook sent about 20,000 characters, of which Claude Code passed on a preview of about 2 KB, so most of the capture, retrieval and pin rules never reached the model. It now sends the rules only; the command reference loads with `/total-recall:commands`.
+- **The `SessionStart` hook no longer takes about 6 seconds with macOS's own `bash`** while preparing those instructions.
 - **The bundled SQLite is no longer a version with a known memory-corruption flaw** (CVE-2025-6965). Releases up to 4.10.0 carried SQLite 3.49.1; `Microsoft.Data.Sqlite` 10.0.16 brings 3.54.0. total-recall runs only its own SQL, so the flaw was not reachable through any input we know of.
 
 ## 4.10.0 - 2026-12-13

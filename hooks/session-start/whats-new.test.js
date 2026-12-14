@@ -561,3 +561,52 @@ describe('run.sh with the notice step (process level)', { skip: skipProcess }, (
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// What of SKILL.md reaches the model (#231). Claude Code passes a hook's context on whole only up
+// to 10,000 characters (measured on 2.1.346), so run.sh sends it the text before "## Commands".
+// ---------------------------------------------------------------------------------------------
+
+const POINTER = 'The command reference is in the /total-recall:commands skill. Load it before you act on a request to '
+  + 'forget, pin, ingest, configure or run any other total-recall command, however the user words it.';
+const HEADED_SKILL = '# Stub\n\nrules\n\n## Commands\n\n### forget\nask first\n';
+
+const contextOf = (out) => {
+  const parsed = JSON.parse(out.stdout);
+  return parsed.hookSpecificOutput?.additionalContext ?? parsed.additional_context ?? parsed.additionalContext;
+};
+
+const writeSkill = (tree, text) => fs.writeFileSync(path.join(tree.root, 'skills', 'commands', 'SKILL.md'), text);
+
+describe('run.sh instructions length (process level)', { skip: skipProcess }, () => {
+  test('Claude Code gets the real skill file up to "## Commands" and a pointer, within 10,000 characters', async () => {
+    await withTree({ withEngine: false }, async (tree) => {
+      const skill = fs.readFileSync(path.join(repoRoot, 'skills', 'commands', 'SKILL.md'), 'utf8');
+      writeSkill(tree, skill);
+      const at = skill.indexOf('\n## Commands\n');
+      assert.ok(at > 0, 'the skill file has a "## Commands" heading');
+
+      const out = await runHook(tree, { env: claudeEnv(tree) });
+
+      assert.equal(out.code, 0);
+      const context = contextOf(out);
+      assert.equal(context, `${skill.slice(0, at)}\n${POINTER}`);
+      assert.ok(context.length <= 10_000, `${context.length} characters`);
+    });
+  });
+
+  for (const [host, env] of [
+    // Cursor may set CLAUDE_PLUGIN_ROOT too; CURSOR_PLUGIN_ROOT decides.
+    ['Cursor', (tree) => claudeEnv(tree, { CURSOR_PLUGIN_ROOT: tree.root })],
+    ['Copilot CLI', (tree) => claudeEnv(tree, { COPILOT_CLI: '1' })],
+    ['a hand-wired host', (tree) => baseEnv(tree)],
+  ]) {
+    test(`${host} gets the whole skill file, as before`, async () => {
+      await withTree({ withEngine: false }, async (tree) => {
+        writeSkill(tree, HEADED_SKILL);
+        const out = await runHook(tree, { env: env(tree) });
+        assert.equal(contextOf(out), HEADED_SKILL.trimEnd());
+      });
+    });
+  }
+});

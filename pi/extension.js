@@ -88,7 +88,7 @@ export function mcpServerConfig({ rootDir, execPath = process.execPath }) {
   };
 }
 
-/** SKILL.md without its YAML frontmatter, as the Claude Code SessionStart hook's text minus the header. */
+/** SKILL.md without its YAML frontmatter. */
 function stripFrontmatter(text) {
   return text.startsWith('---') ? text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '') : text;
 }
