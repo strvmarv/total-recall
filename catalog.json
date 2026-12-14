@@ -1089,6 +1089,63 @@
       }
     },
     {
+      "name": "task_create",
+      "description": "Add tasks to this session\u0027s task list, which the person follows in total-recall\u0027s panel; answers the whole list. Use it only when you have no task tool of your own. A subagent updates tasks it was given and does not create them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subjects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "One short line per task"
+          }
+        },
+        "required": [
+          "subjects"
+        ]
+      }
+    },
+    {
+      "name": "task_update",
+      "description": "Change the status or subject of a task made with task_create; answers the whole list.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The task\u0027s id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "in_progress",
+              "completed"
+            ]
+          },
+          "subject": {
+            "type": "string",
+            "description": "A new one-line subject"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "task_list",
+      "description": "The tasks made with task_create in this session, with their status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
       "name": "usage_status",
       "description": "Get token usage across hosts (claude-code, copilot-cli, ...). Use for visibility reports (last 7 days, group by host/project/day/model) and for current quota state (last 5h window for claude-code).",
       "inputSchema": {
