@@ -8,6 +8,7 @@
   "homepage": "https://github.com/strvmarv/total-recall",
   "repository": "https://github.com/strvmarv/total-recall",
   "license": "MIT",
+  "types": "./types/index.d.ts",
   "keywords": [
     "memory",
     "knowledge-base",

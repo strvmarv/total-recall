@@ -51,12 +51,13 @@ function fixture(t) {
 
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
+// The copy changes neither file: the repository itself names the mod.
 function assertCopy(dest) {
-  assert.deepEqual(json(path.join(dest, 'hooks/hooks.json')), { ...HOOKS, modules: ['./panel/register.tsx'] });
-  assert.deepEqual(json(path.join(dest, '.claude-plugin/plugin.json')), { ...MANIFEST, types: './types/index.d.ts' });
+  assert.deepEqual(json(path.join(dest, 'hooks/hooks.json')), HOOKS);
+  assert.deepEqual(json(path.join(dest, '.claude-plugin/plugin.json')), MANIFEST);
 }
 
-test('the copy holds the listed files and both entries', (t) => {
+test('the copy holds the listed files unchanged', (t) => {
   const { root, dest } = fixture(t);
   makeModCopy(dest, { root });
   assertCopy(dest);

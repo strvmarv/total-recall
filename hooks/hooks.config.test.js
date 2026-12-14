@@ -33,6 +33,20 @@ test('hooks.json registers no SessionEnd hook and hooks/session-end is gone', ()
     'hooks/session-end/ must not exist');
 });
 
+test('hooks.json loads the panel mod and plugin.json types it, both from files the package ships', () => {
+  const root = path.join(__dirname, '..');
+  const read = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
+  const { modules } = loadHooksConfig();
+  const { types } = read('.claude-plugin/plugin.json');
+  assert.deepEqual(modules, ['./panel/register.tsx']);
+  assert.equal(types, './types/index.d.ts');
+  const { files } = read('package.json');
+  for (const rel of [...modules.map((m) => path.posix.join('hooks', m)), path.posix.normalize(types)]) {
+    assert.equal(fs.existsSync(path.join(root, rel)), true, `${rel} exists`);
+    assert.equal(files.some((entry) => entry.endsWith('/') && rel.startsWith(entry)), true, `${rel} is shipped`);
+  }
+});
+
 test('hooks.json registers the live-marker wrapper second in SessionStart and UserPromptSubmit', () => {
   const config = loadHooksConfig();
   const original = {

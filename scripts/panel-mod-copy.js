@@ -1,12 +1,12 @@
-// scripts/panel-mod-copy.js — a copy of the plugin with the panel mod switched on. ESM, zero deps.
+// scripts/panel-mod-copy.js — a loadable copy of the plugin as the npm package ships it. ESM, zero deps.
 //
 //   node scripts/panel-mod-copy.js <dest>
 //
-// The shipped hooks/hooks.json and .claude-plugin/plugin.json do not load the mod yet, so tests and
-// live checks (`claude plugin validate|test <dest>`, `claude --plugin-dir <dest>`) use a copy that
-// does. The copy holds what the npm package would, with two differences: models/ is a link to the
-// root's (it is large and only read), and binaries/ starts empty, so an engine published into the
-// copy never reaches the root.
+// For the panel mod's tests and live checks (`claude plugin test <dest>`, `claude --plugin-dir
+// <dest>`), which must not collect the repository's other test files or publish an engine into it.
+// The copy holds what the npm package would, with two differences: models/ is a link to the root's
+// (it is large and only read), and binaries/ starts empty, so an engine published into the copy
+// never reaches the root.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,11 +32,6 @@ function isInside(dir, target) {
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
-function addEntry(file, entry) {
-  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
-  fs.writeFileSync(file, `${JSON.stringify({ ...json, ...entry }, null, 2)}\n`);
-}
-
 export function makeModCopy(dest, { root = REPO_ROOT } = {}) {
   if (isInside(realPath(root), realPath(dest))) throw new Error(`dest is inside the plugin root: ${dest}`);
   fs.mkdirSync(dest, { recursive: true });
@@ -52,9 +47,6 @@ export function makeModCopy(dest, { root = REPO_ROOT } = {}) {
     else if (rel === 'models') fs.symlinkSync(path.resolve(from), to, 'junction');
     else fs.cpSync(from, to, { recursive: true, filter: (source) => path.basename(source) !== 'node_modules' });
   }
-
-  addEntry(path.join(dest, 'hooks', 'hooks.json'), { modules: ['./panel/register.tsx'] });
-  addEntry(path.join(dest, '.claude-plugin', 'plugin.json'), { types: './types/index.d.ts' });
 }
 
 function isMainModule() {

@@ -1,9 +1,8 @@
 // hooks/panel/register.tsx — the panel mod: a docked sidebar where the terminal has room, one line
 // above the prompt where it has not, and /total-recall-panel.
 //
-// Not loaded for users yet: hooks/hooks.json does not name it, and scripts/panel-mod-copy.js makes
-// a copy that does. Only this file touches the mod API; the rules are in logic.js and the sidebar is
-// drawn by draw.tsx.
+// hooks/hooks.json names it in `modules`. Only this file touches the mod API; the rules are in
+// logic.js and the sidebar is drawn by draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
