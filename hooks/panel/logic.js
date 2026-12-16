@@ -667,3 +667,29 @@ export function issuesOf(text, repo) {
 
 /** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */
 export const isIssuesOn = (options) => options?.issues !== false;
+
+/** The open issues are read at most this often, and a read that failed waits as long as one that worked. */
+export const ISSUES_EVERY = 10 * 60 * 1000;
+
+/** Whether the issues are due: never read, read ISSUES_EVERY ago or more, or stamped ahead of the clock. */
+export const isIssuesDue = (lastAt, now) => !Number.isFinite(lastAt) || lastAt > now || now - lastAt >= ISSUES_EVERY;
+
+/**
+ * Whether an environment variable switches network traffic off: non-empty after trimming and neither
+ * `0` nor `false`, in any case. The engine's own `TOTAL_RECALL_NO_UPDATE_CHECK` reads the same way.
+ */
+export const countsAsOn = (value) => {
+  if (typeof value !== 'string') return false;
+  const text = value.trim().toLowerCase();
+
+  return text !== '' && text !== '0' && text !== 'false';
+};
+
+/** True when any of the given variables' values switches network traffic off. */
+export const isTrafficOff = (values) => values.some(countsAsOn);
+
+/**
+ * The statuses an unauthenticated search answers for a repository it cannot see (404 and 422), or
+ * limits (403 and 429): only these send the read to `gh`, which may be logged in with access.
+ */
+export const needsGh = (status) => status === 403 || status === 404 || status === 422 || status === 429;

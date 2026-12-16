@@ -6,6 +6,7 @@ import {
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount, countedText,
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
   repoOf, issuesPath, issuesOf, cutToWidth, ISSUE_WIDTH, isIssuesOn,
+  ISSUES_EVERY, isIssuesDue, countsAsOn, isTrafficOff, needsGh,
 } from './logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -1229,5 +1230,42 @@ test('sidebarModel leaves the issues out when there are none, and never shows th
 test('sidebarModel shows the issues whatever the engine says, since they do not come from it', () => {
   for (const engine of ['missing', 'failed', 'pending']) {
     assert.deepEqual(keys({ ...MODEL, engine, issues: ISSUE_ROWS }), ['session', 'issues'], engine);
+  }
+});
+
+test('isIssuesDue reads at once the first time, then every ten minutes whatever came of the last read', () => {
+  const now = 100 * ISSUES_EVERY;
+  assert.equal(ISSUES_EVERY, 10 * 60 * 1000);
+  for (const last of [null, undefined, Number.NaN, 'x']) assert.equal(isIssuesDue(last, now), true, String(last));
+  assert.equal(isIssuesDue(now, now), false);
+  assert.equal(isIssuesDue(now - ISSUES_EVERY + 1, now), false);
+  assert.equal(isIssuesDue(now - ISSUES_EVERY, now), true);
+  assert.equal(isIssuesDue(now - 3 * ISSUES_EVERY, now), true);
+  // A time ahead of the clock is no reason to wait.
+  assert.equal(isIssuesDue(now + 1, now), true);
+});
+
+test('countsAsOn takes a variable that is non-empty after trimming and neither 0 nor false, in any case', () => {
+  for (const value of ['1', 'true', 'TRUE', 'yes', ' 1 ', 'on', 'anything', '00', 'falsey']) {
+    assert.equal(countsAsOn(value), true, JSON.stringify(value));
+  }
+  for (const value of [undefined, null, '', '   ', '0', ' 0 ', 'false', 'False', 'FALSE', ' false\n', 0, false, true, 1]) {
+    assert.equal(countsAsOn(value), false, JSON.stringify(value));
+  }
+});
+
+test('isTrafficOff is true when any of the switches counts as on', () => {
+  assert.equal(isTrafficOff([undefined, undefined]), false);
+  assert.equal(isTrafficOff(['0', 'false']), false);
+  assert.equal(isTrafficOff(['1', undefined]), true);
+  assert.equal(isTrafficOff([undefined, 'true']), true);
+  assert.equal(isTrafficOff(['', '1']), true);
+  assert.equal(isTrafficOff([]), false);
+});
+
+test('needsGh asks for gh only after the answers an unauthenticated read gets for a repository it cannot see', () => {
+  for (const status of [403, 404, 422, 429]) assert.equal(needsGh(status), true, String(status));
+  for (const status of [200, 201, 301, 304, 400, 401, 500, 502, 503, undefined, null, '404']) {
+    assert.equal(needsGh(status), false, String(status));
   }
 });

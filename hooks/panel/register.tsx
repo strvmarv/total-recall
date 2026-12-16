@@ -13,8 +13,8 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, isTaskTool, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
-import type { PanelChoice, PanelEngine, PanelIssues, PanelServer, PanelTask } from '../../types'
+import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isStale, isTaskTool, isTrafficOff, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
@@ -35,6 +35,11 @@ const NO_DOCK = 'The sidebar needs the fullscreen layout and at least 110 column
 // The sidebar's pane, and the columns it asks for.
 const PANE = 'total-recall'
 const PANE_COLUMNS = 34
+// The issues are asked of GitHub without a login: a name and a time limit, nothing else.
+const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'application/vnd.github+json' }
+const ISSUES_TIMEOUT_MS = 5000
+const GIT_TIMEOUT_MS = 5000
+const GH_TIMEOUT_MS = 10000
 // What the Compact button asks of the model: fixed, with nothing from memory in it.
 const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:commands compact.'
 
@@ -56,6 +61,12 @@ let isReviewDue = false
 let isForcedDue = false
 // A `sync now` of the panel's is out.
 let isSyncing = false
+// The `issues` setting, as the module was loaded with it.
+let isIssuesEnabled = true
+// The issues are being read: another trigger waits for the next.
+let isReadingIssues = false
+// The last read of the issues, kept here as well: /clear and /resume empty `$.state`.
+let latestIssues: PanelIssues | null = null
 // The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
@@ -136,11 +147,84 @@ async function lastAnswer($: EngineInterface, dir: string) {
   return last?.dir === dir ? last : null
 }
 
-// The issues read for `dir`, or null: another directory's repository is never shown.
-async function lastIssues($: EngineInterface, dir: string) {
-  const last = (await read($, issues)) as PanelIssues | null
+// The last read of the issues of `dir`, or null: another directory's repository is never shown. The
+// state copy redraws the sidebar; `latestIssues` stands in once it is emptied.
+async function storedIssues($: EngineInterface, dir: string) {
+  const last = ((await read($, issues)) ?? latestIssues) as PanelIssues | null
 
-  return last?.dir === dir ? last.issues : null
+  return last?.dir === dir ? last : null
+}
+
+async function lastIssues($: EngineInterface, dir: string) {
+  return (await storedIssues($, dir))?.issues ?? null
+}
+
+// What switches network traffic off in the environment, as the engine reads it. Each name is spelled
+// out, because the module's variables are read off its source.
+async function isTrafficSwitchedOff($: EngineInterface) {
+  return isTrafficOff([
+    await $.env.get('TOTAL_RECALL_NO_UPDATE_CHECK'),
+    await $.env.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'),
+  ])
+}
+
+// The open issues of the repository of `dir`, or null when there are none to show: no GitHub origin,
+// none open, a repository neither the search nor `gh` can read, or an answer that is not one. Rejects
+// when a run or the request cannot be made. Git and `gh` are run by argument vector from the
+// plugin's directory, so one in the project's own is never found; the origin is read, never logged.
+async function readIssues($: EngineInterface, dir: string): Promise<PanelIssue[] | null> {
+  const remote = await $.process.run(['git', '-C', dir, 'remote', 'get-url', 'origin'], {
+    cwd: $.plugin.root,
+    timeoutMs: GIT_TIMEOUT_MS,
+  })
+  if (remote.exitCode !== 0) return null
+  const repo = repoOf(remote.stdout)
+  const path = repo === null ? null : issuesPath(repo)
+  if (repo === null || path === null) return null
+
+  const answer = await $.http.fetch(`https://api.github.com/${path}`, {
+    headers: GITHUB_HEADERS,
+    timeoutMs: ISSUES_TIMEOUT_MS,
+  })
+  if (answer.ok) return issuesOf(answer.text, repo)
+  // A repository the search cannot see, or limits: `gh` may be logged in with access to it.
+  if (!needsGh(answer.status)) return null
+  const viaGh = await $.process.run(['gh', 'api', path], { cwd: $.plugin.root, timeoutMs: GH_TIMEOUT_MS })
+
+  return viaGh.exitCode === 0 ? issuesOf(viaGh.stdout, repo) : null
+}
+
+// Reads the issues when they are due: the setting is on, nothing in the environment switches traffic
+// off, and the sidebar is the choice and docked. What costs a store read or a question to the surface
+// comes last, so that a prompt between two reads asks neither. Whatever comes of a read, the next waits
+// as long. Callers do not await it, so it never rejects, and a read already out is not started twice.
+async function refreshIssues($: EngineInterface) {
+  if (!isInteractive || !isIssuesEnabled || isReadingIssues) return
+  // Taken before the first await: two triggers start one read.
+  isReadingIssues = true
+
+  try {
+    // Taken before the read, so that a move to another directory while it runs is not mistaken for this one.
+    const dir = await $.session.root()
+    if (!isIssuesDue((await storedIssues($, dir))?.at, await $.clock.now())) return
+    if (await isTrafficSwitchedOff($)) return
+    if ((await chosen($)) !== 'sidebar' || !(await isDocked($))) return
+
+    let list: PanelIssue[] | null = null
+    try {
+      list = await readIssues($, dir)
+    } catch (error) {
+      logError($, error)
+    }
+    const read: PanelIssues = { dir, issues: list, at: await $.clock.now() }
+    latestIssues = read
+    await update($, issues, () => read)
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  } finally {
+    isReadingIssues = false
+  }
 }
 
 async function lastServer($: EngineInterface) {
@@ -300,6 +384,7 @@ async function tickMinute($: EngineInterface) {
     // A pane only waiting for width reads nothing.
     if ((await ourPane($))?.isPlaced !== true) return
     $.ui.invalidate('ui.render')
+    void refreshIssues($)
     const last = (await read($, engine)) ?? latest
     if (last && isStale(last.at, await $.clock.now())) void refresh($)
   } catch (error) {
@@ -425,6 +510,7 @@ async function openPane($: EngineInterface) {
   // A Hide or a command may have landed while the open was pending.
   if ((await chosen($)) !== 'sidebar') await closePane($)
   $.ui.invalidate('ui.render')
+  void refreshIssues($)
 }
 
 // Opens the pane unasked where the last drawing left room for it. Callers do not await it, so it
@@ -499,7 +585,9 @@ async function answerCommand($: EngineInterface, args: string, hasWidth: boolean
   }
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  isIssuesEnabled = isIssuesOn(options)
+
   on('session.start', async ($, e, next) => {
     await dropWarnings($)
     isInteractive = e.isInteractive
@@ -524,6 +612,7 @@ export const register: Register = on => {
     // write would draw it again. After a reload nothing may be written at all.
     if (isInteractive) $.ui.invalidate('ui.render')
     void refresh($)
+    void refreshIssues($)
     if (isInteractive) void startUnlessOff($)
 
     return next(e)
@@ -531,6 +620,7 @@ export const register: Register = on => {
 
   on('prompt.submit', ($, e, next) => {
     void refresh($)
+    void refreshIssues($)
     // Another session's `off`, taken back, leaves a docked sidebar with no drawing of the band to
     // start the timer again.
     if (isInteractive && minute === null) void startUnlessOff($)
@@ -545,6 +635,7 @@ export const register: Register = on => {
       isForcedDue = true
     }
     void refresh($, false, isMain)
+    void refreshIssues($)
 
     return next(e)
   })
