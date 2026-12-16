@@ -1,0 +1,116 @@
+# A shorter Infrastructure test run on macOS (design)
+
+Issue: #213 (an investigation record; this spec turns it into a change).
+
+## Intent and why
+
+`TotalRecall.Infrastructure.Tests` takes 13 to 23 minutes on the owner's macOS arm64 machine (10 cores); every other
+test project takes under a minute. The owner wants the wait and the CPU load gone, with **wall time first**: the full
+run is the step before every pull request (`sh verify` in `.github/develop.md`, and by hand), and it also disturbs
+parallel sessions on the same machine.
+
+The investigation in #213 found where the time goes:
+
+- The `GitSync` tests are 81 to 92% of summed test time and are process-heavy. `GitSyncApplierConvergenceTests` alone
+  starts 6,070 git processes for 80 tests (76 per test), and most of its wall time is kernel time.
+- Starting a process from .NET costs 7.3 ms (`/usr/bin/true`), 9.5 ms (the CommandLineTools `git`) or 15.8 ms (Apple's
+  `/usr/bin/git` stub, which forwards to the real git). That one class ran 22% faster with the CommandLineTools
+  directory first on `PATH` (141 s and 166 s against 199 s and 195 s).
+- Not known: how the 76 processes per test split between building the test's repositories (setup) and the code under
+  test. `PullRig` builds its remote with about ten plumbing calls (`init`, `hash-object`, `update-index`, `write-tree`,
+  `rev-parse`, `commit-tree`, `update-ref`) and a `clone`; the recorder in `PullRig` sees only the client's calls, not
+  these.
+- A second cause, SQLite memory statistics, roughly halves the summed time of the tests outside `GitSync` but showed no
+  wall-time gain, and the change coincided with a failing speed test that is not yet explained (below).
+
+CI is not the target: the CI test job runs on `ubuntu-latest`, where process starts are cheap.
+
+## Goals
+
+1. A full run of the Infrastructure test project on an idle macOS arm64 machine is clearly shorter (the bar is under
+   Acceptance).
+2. Fewer git processes started per run, as the means; the process count is reported, the wall time is the bar.
+3. The measurement that decides how far to go is part of the work and its result is in the pull request.
+
+## Non-goals
+
+- Changing the shipped engine or any production code (`src/`). Reducing how many git calls the sync code makes is a
+  separate ticket if the measurement points there (approach C below).
+- Turning SQLite memory statistics off in the test assembly (approach D below), unless the speed-test failure in
+  Open points is explained inside this work; it is not required.
+- CI time on Linux, and the other test projects.
+- `TranscriptReadSpeedTests.Reads_On100000Chunks_AnswerUnderOneSecond` (3 s alone, usually 236 to 246 s inside the full
+  run): reported if it becomes the tail of the wall time, not fixed here.
+
+## Anti-goals (a failure even if the number improves)
+
+- A test removed, skipped, narrowed or weakened; an assertion dropped; a timeout or wait shortened to save time.
+- A git test that no longer runs the real `git` (a mock or in-process stand-in replacing it).
+- A change that works only on a machine with nothing else running, or that makes a test flaky in the full run.
+- A macOS-only path that breaks, slows or changes the tests on Linux or Windows.
+- A test that touches the developer's real git configuration, home directory or `PATH` outside the process.
+
+## Constraints
+
+- Test code only (`tests/TotalRecall.Infrastructure.Tests`), plus a note in `CONTRIBUTING.md` if one is useful.
+- Every test still gets its own repositories, database and temporary directories: tests run in parallel, so nothing
+  mutable is shared between them. A template that is copied per test is allowed; a repository that tests share is not.
+- The set of tests is unchanged: `dotnet test --list-tests` names the same tests before and after.
+- The tests that exercise git discovery (`GitExecutable`, `GitProcessTests`) and the hostile-configuration tests keep
+  passing unchanged.
+- The standing repository rules apply (no AI attribution, no destructive git).
+
+## Approaches considered
+
+- **A. Cheaper test setup (test code).** Build the test remotes with fewer processes: batch plumbing calls
+  (`update-index --index-info`, `hash-object --stdin-paths`), or build a template repository once and copy it per
+  test. Real git stays everywhere. Gain is bounded by the share of setup in the process count, which is unmeasured.
+- **B. The real git first on macOS (test code).** Apple's `/usr/bin/git` is a stub; the CommandLineTools git is 6 ms
+  cheaper per spawn. A step that runs once at test-assembly start puts the CommandLineTools `git` directory first on
+  the test process's `PATH` when it exists, and does nothing otherwise. Cheap, and a no-op on the CI platform.
+- **C. Fewer git calls in the production sync code.** Helps users too, but is a behaviour-sensitive change in a feature
+  with many guards, and does not belong in a test-speed ticket.
+- **D. SQLite memory statistics off in the test assembly.** Halves summed non-GitSync time, no wall-time gain shown,
+  possibly linked to a failing speed test.
+
+**Chosen (by the owner): A and B, with the measurement first.** C is out of scope; D stays out unless its open point
+is explained.
+
+## Decisions
+
+Owner's: the choice above, and wall time first.
+
+My calls (the builder may revise them with a reason; the owner can change them at sign-off):
+
+- **Measurement first.** Before changing anything, count git processes per test, split into setup (the test's own
+  repository building) and the rest (calls made by the code under test), for the GitSync tests, with the unmodified
+  code. How to count is the builder's choice (for example git's own trace output, or a wrapper that logs each
+  start). The counting tool is not committed unless it is small and plainly reusable. The counts and the split go into
+  the pull request.
+- **A is applied where the split says it pays.** A is worth doing for setup helpers whose processes are at least 20%
+  of the GitSync tests' total. Below that, A is skipped, the pull request says so, and the bar below decides whether
+  the ticket is met.
+- **B is applied regardless** (it is cheap), at test-assembly start, and only on macOS when the CommandLineTools git
+  exists. It must be visible when it is active (one line in the test output or a documented check), so a run's timing
+  can be interpreted.
+- **The bar.** The median wall time of at least 3 full runs of
+  `dotnet test tests/TotalRecall.Infrastructure.Tests` after the change is at least 25% below the median of at least 3
+  full runs before it, on the same idle macOS arm64 machine in one session, runs alternating before and after so
+  drift hits both. The run records the load average and which git was used. "Idle" means nothing else is running that
+  uses significant CPU. 25% is my estimate of what B alone cannot reach but B with A should.
+- **The speed test.** `TranscriptSyncSpeedTests.Guess_AcrossBothHosts_5000FilesEach_Under1Second` must pass in the
+  after runs; a failure there is reported with the run's load average, not hidden.
+
+## Open points (left to the builder, to report)
+
+- Whether the 25% bar is reachable by A and B; if not, the pull request says what the measurement showed and what
+  would be needed (likely C), and the owner decides. The work does not quietly lower the bar.
+- The unexplained failure of `Guess_AcrossBothHosts_5000FilesEach_Under1Second` in the two statistics-off runs; only
+  relevant if D is revived.
+- Whether other test classes outside `GitSync` build their own repositories the same expensive way (the same helpers
+  may be used there); fix them if they share the helper, report them if not.
+
+## What the builder decides
+
+How to count processes, which helpers to change and how (batching or template), where the B step lives, the exact
+wording of the one-line "active git" report, and the note in `CONTRIBUTING.md`.
