@@ -564,6 +564,17 @@ const ISSUES_SHOWN = 5;
 // A search answer carries every issue's whole body, so this is generous for five items.
 const MAX_ANSWER = 1024 * 1024;
 
+/**
+ * The two lists the sidebar reads from the search endpoint, and what differs between them: the search
+ * term, the page a link goes to and whether a search item belongs (a pull request is an issue that
+ * carries `pull_request`). Everything else about reading and drawing them is the same code.
+ */
+const KINDS = {
+  issue: { term: 'is:issue', item: 'issues', list: 'issues', isOne: (one) => !Object.hasOwn(one, 'pull_request') },
+  pull: { term: 'is:pr', item: 'pull', list: 'pulls', isOne: (one) => Object.hasOwn(one, 'pull_request') },
+};
+const kindOf = (kind) => (typeof kind === 'string' && Object.hasOwn(KINDS, kind) ? KINDS[kind] : null);
+
 const SLUG_PART = /^[A-Za-z0-9_.-]+$/;
 const isSlugPart = (part) => SLUG_PART.test(part) && part !== '.' && part !== '..';
 
@@ -590,15 +601,16 @@ export function repoOf(url) {
 }
 
 /**
- * The search request for a repository's open issues, newest activity first. `is:issue` keeps pull
- * requests out of the answer and `per_page` is all the section shows. Null unless `repo` is a plain
- * `owner/repo`.
+ * The search request for a repository's open issues (or, for kind `pull`, open pull requests), newest
+ * activity first. `is:issue` keeps pull requests out of the answer, `is:pr` keeps issues out, and
+ * `per_page` is all the section shows. Null unless `repo` is a plain `owner/repo` and the kind is known.
  */
-export function issuesPath(repo) {
+export function issuesPath(repo, kind = 'issue') {
   const parts = typeof repo === 'string' ? repo.split('/') : [];
-  if (parts.length !== 2 || !parts.every(isSlugPart)) return null;
+  const which = kindOf(kind);
+  if (parts.length !== 2 || !parts.every(isSlugPart) || which === null) return null;
 
-  return `search/issues?q=repo:${repo}+is:issue+is:open&sort=updated&order=desc&per_page=${ISSUES_SHOWN}`;
+  return `search/issues?q=repo:${repo}+${which.term}+is:open&sort=updated&order=desc&per_page=${ISSUES_SHOWN}`;
 }
 
 // East Asian wide and fullwidth forms, and emoji, take two columns; a combining mark takes none.
@@ -646,13 +658,17 @@ const plainTitle = (title) => title
   .trim();
 
 /**
- * The rows of the ISSUES section from the text of a search answer: at most five, in the answer's
- * order, each `{number, label, href}`. A pull request, and an entry without an integer number and a
- * string title, is dropped. The link is built here from the repository and the number, never taken
- * from the answer. Null when nothing readable is left, so an unreadable answer is not an empty list.
+ * The rows of the ISSUES section (or, for kind `pull`, the PRS section) from the text of a search
+ * answer: at most five, in the answer's order, each `{number, label, href}`. An item of the other
+ * kind (a pull request for issues, an issue for pull requests), and an entry without an integer number
+ * and a string title, is dropped. A draft pull request (`draft` exactly true) is labelled
+ * `#<n> draft: <title>`, and the marker comes before the cut, so a long title never takes it. The link
+ * is built here from the repository and the number, never taken from the answer. Null when nothing
+ * readable is left, so an unreadable answer is not an empty list.
  */
-export function issuesOf(text, repo) {
-  if (typeof text !== 'string' || text.length > MAX_ANSWER || issuesPath(repo) === null) return null;
+export function issuesOf(text, repo, kind = 'issue') {
+  const which = kindOf(kind);
+  if (typeof text !== 'string' || text.length > MAX_ANSWER || which === null || issuesPath(repo, kind) === null) return null;
   let items;
   try {
     items = JSON.parse(text)?.items;
@@ -664,14 +680,15 @@ export function issuesOf(text, repo) {
   const issues = [];
   for (const one of items) {
     if (issues.length === ISSUES_SHOWN) break;
-    if (!isObject(one) || Object.hasOwn(one, 'pull_request')) continue;
+    if (!isObject(one) || !which.isOne(one)) continue;
     const { number, title } = one;
     if (!Number.isSafeInteger(number) || number < 1 || typeof title !== 'string') continue;
     const plain = plainTitle(title);
+    const head = kind === 'pull' && one.draft === true ? `#${number} draft:` : `#${number}`;
     issues.push({
       number,
-      label: cutToWidth(plain === '' ? `#${number}` : `#${number} ${plain}`, ISSUE_WIDTH),
-      href: `https://github.com/${repo}/issues/${number}`,
+      label: cutToWidth(plain === '' ? head : `${head} ${plain}`, ISSUE_WIDTH),
+      href: `https://github.com/${repo}/${which.item}/${number}`,
     });
   }
 
@@ -679,13 +696,15 @@ export function issuesOf(text, repo) {
 }
 
 /**
- * What a search answer says is left out of a list of `shown` issues: `{count, href}`, the number of
- * open issues beyond them and the address of the repository's issues page, built here from the
- * repository like each issue's. Null when nothing is left out, or when the answer, the repository
- * or `shown` is not what it must be: an unknown count is never shown, and never as zero.
+ * What a search answer says is left out of a list of `shown` issues (or pull requests, for kind
+ * `pull`): `{count, href}`, the number of open ones beyond them and the address of the repository's
+ * issues (or pulls) page, built here from the repository like each row's. Null when nothing is left
+ * out, or when the answer, the repository, the kind or `shown` is not what it must be: an unknown
+ * count is never shown, and never as zero.
  */
-export function issuesMoreOf(text, repo, shown) {
-  if (typeof text !== 'string' || text.length > MAX_ANSWER || issuesPath(repo) === null) return null;
+export function issuesMoreOf(text, repo, shown, kind = 'issue') {
+  const which = kindOf(kind);
+  if (typeof text !== 'string' || text.length > MAX_ANSWER || which === null || issuesPath(repo, kind) === null) return null;
   if (!Number.isSafeInteger(shown) || shown < 0) return null;
   let total;
   try {
@@ -695,7 +714,7 @@ export function issuesMoreOf(text, repo, shown) {
   }
   if (!Number.isSafeInteger(total) || total <= shown) return null;
 
-  return { count: total - shown, href: `https://github.com/${repo}/issues` };
+  return { count: total - shown, href: `https://github.com/${repo}/${which.list}` };
 }
 
 /** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */

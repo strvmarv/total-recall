@@ -1335,3 +1335,69 @@ test('sidebarModel ends the issues with a link to the rest, drawn only under a l
   }
   assert.doesNotMatch(JSON.stringify(sidebarModel({ ...MODEL, issues: ISSUE_ROWS, issuesMore: more })), /undefined|NaN/);
 });
+
+// ---- The kind of a list: issues, or pull requests (the PRS section) ----
+
+const PULL_REPO = 'strvmarv/total-recall';
+const pull = (number, title, extra = {}) => item(number, title, { pull_request: { url: 'x' }, ...extra });
+
+test('issuesPath asks for open pull requests with is:pr, and keeps issues as they were by default', () => {
+  assert.equal(issuesPath(PULL_REPO, 'pull'), 'search/issues?q=repo:strvmarv/total-recall+is:pr+is:open&sort=updated&order=desc&per_page=5');
+  assert.equal(issuesPath(PULL_REPO, 'issue'), issuesPath(PULL_REPO));
+  assert.ok(!issuesPath(PULL_REPO, 'pull').includes('is:issue'));
+  for (const kind of ['', 'pr', 'PULL', 'issues', null, 5, {}]) assert.equal(issuesPath(PULL_REPO, kind), null, String(kind));
+  assert.equal(issuesPath('a/b?x=1', 'pull'), null);
+});
+
+test('issuesOf for pull requests keeps only items that carry pull_request, and links to /pull/<n>', () => {
+  const got = issuesOf(answer([item(1, 'An issue'), pull(2, 'A pull request'), pull(3, 'Another', { pull_request: null })]), PULL_REPO, 'pull');
+  assert.deepEqual(got, [
+    { number: 2, label: '#2 A pull request', href: 'https://github.com/strvmarv/total-recall/pull/2' },
+    { number: 3, label: '#3 Another', href: 'https://github.com/strvmarv/total-recall/pull/3' },
+  ]);
+  // No pull request in the answer is not an empty list.
+  assert.equal(issuesOf(answer([item(1, 'An issue')]), PULL_REPO, 'pull'), null);
+  // And issues still drop pull requests.
+  assert.deepEqual(issuesOf(answer([item(1, 'An issue'), pull(2, 'A pull request')]), PULL_REPO).map((one) => one.number), [1]);
+  assert.deepEqual(issuesOf(answer([item(1, 'An issue'), pull(2, 'A pull request')]), PULL_REPO, 'issue').map((one) => one.number), [1]);
+  // The same cap of 5 and the answer's order.
+  const many = [1, 2, 3, 4, 5, 6, 7].map((n) => pull(n, `PR ${n}`));
+  assert.deepEqual(issuesOf(answer(many), PULL_REPO, 'pull').map((one) => one.number), [1, 2, 3, 4, 5]);
+});
+
+test('a draft pull request is labelled `draft: ` before the title, only when draft is true', () => {
+  const label = (extra) => issuesOf(answer([pull(23, 'Add the thing', extra)]), PULL_REPO, 'pull')[0].label;
+  assert.equal(label({ draft: true }), '#23 draft: Add the thing');
+  for (const draft of [false, 'true', 1, null, undefined, {}]) assert.equal(label({ draft }), '#23 Add the thing', String(draft));
+  // An issue is never a draft, whatever the answer says.
+  assert.equal(issuesOf(answer([item(23, 'Add the thing', { draft: true })]), PULL_REPO)[0].label, '#23 Add the thing');
+});
+
+test('the draft marker survives the cut of a long, a wide or an emoji title', () => {
+  const label = (title) => issuesOf(answer([pull(23, title, { draft: true })]), PULL_REPO, 'pull')[0].label;
+  for (const title of ['x'.repeat(200), '日本語のとても長い題名'.repeat(6), '🚀'.repeat(40)]) {
+    const text = label(title);
+    assert.ok(text.startsWith('#23 draft: '), text);
+    assert.ok(text.endsWith('…'), text);
+    assert.ok([...text].reduce((sum, ch) => sum + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\u{1f300}-\u{1faff}]/u.test(ch) ? 2 : 1), 0) <= ISSUE_WIDTH, text);
+  }
+  // A short draft is not cut.
+  assert.equal(label('Short'), '#23 draft: Short');
+  // A title that is empty after cleaning still names the draft.
+  assert.equal(label('\u202e\u200b'), '#23 draft:');
+});
+
+test('issuesMoreOf for pull requests links to the repository\'s pulls page', () => {
+  assert.deepEqual(issuesMoreOf(moreAnswer(10), PULL_REPO, 5, 'pull'), { count: 5, href: 'https://github.com/strvmarv/total-recall/pulls' });
+  assert.deepEqual(issuesMoreOf(moreAnswer(10), PULL_REPO, 5, 'issue'), { count: 5, href: MORE_HREF });
+  assert.deepEqual(issuesMoreOf(moreAnswer(10), PULL_REPO, 5), { count: 5, href: MORE_HREF });
+  assert.equal(issuesMoreOf(moreAnswer(5), PULL_REPO, 5, 'pull'), null);
+  assert.equal(issuesMoreOf(moreAnswer(10), PULL_REPO, 5, 'pr'), null);
+});
+
+test('issuesOf and issuesMoreOf say nothing for a kind they do not know', () => {
+  for (const kind of ['', 'pr', 'PULL', 'issues', null, 5]) {
+    assert.equal(issuesOf(answer([pull(1, 'x')]), PULL_REPO, kind), null, String(kind));
+    assert.equal(issuesMoreOf(moreAnswer(10), PULL_REPO, 5, kind), null, String(kind));
+  }
+});
