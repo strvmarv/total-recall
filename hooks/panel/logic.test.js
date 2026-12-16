@@ -1182,7 +1182,10 @@ test('issuesOf cuts a label to the issue width, a long, a wide or an emoji title
   assert.equal(label(7, '❌⚡✨⭐'.repeat(8)), `#7 ${'❌⚡✨⭐'.repeat(3)}❌⚡…`);
   assert.equal(label(7, '🧩'.repeat(20)), `#7 ${'🧩'.repeat(14)}…`);
   // A flag is two regional indicators and two columns; a variation selector takes none.
-  assert.equal(label(7, '🇯🇵'.repeat(20)), `#7 ${'🇯🇵'.repeat(14)}…`.replace(/…$/, '…'));
+  assert.equal(label(7, '🇯🇵'.repeat(20)), `#7 ${'🇯🇵'.repeat(14)}…`);
+  // The coloured circles and squares sit in a block of their own.
+  assert.equal(label(7, '🟢'.repeat(40)), `#7 ${'🟢'.repeat(14)}…`);
+  assert.equal(label(7, '🟥🟰'.repeat(20)), `#7 ${'🟥🟰'.repeat(7)}…`);
   assert.equal(label(1, 'fits'), '#1 fits');
 });
 
