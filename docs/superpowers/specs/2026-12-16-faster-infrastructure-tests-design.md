@@ -86,8 +86,11 @@ My calls (the builder may revise them with a reason; the owner can change them a
 
 - **Measurement first.** Before changing anything, count git processes per test, in three buckets: setup (the test's
   own repository building), assertions and reads (the test inspecting a repository it built), and the code under test
-  (calls the sync code makes). The two places processes start are `GitTestEnvironment.TryRunGit` (the first two
-  buckets, told apart by the caller) and `GitProcess` (the third). Use the GitSync tests, with the unmodified code.
+  (calls the sync code makes). "A git process" means one started by the test process, through
+  `GitTestEnvironment.TryRunGit` (the first two buckets) or `GitProcess` (the third); git's own child processes
+  (`upload-pack` on a clone, for example) are reported separately if traced. A helper that mixes setup and assertions
+  is attributed by call site, or counted whole as setup, and the pull request says which. Use the GitSync tests, with
+  the unmodified code.
   How to count is the builder's choice (for example git's own trace output, or a wrapper that logs each start). The
   counting tool is not committed unless it is small and plainly reusable. The counts and the split go into the pull
   request. All thresholds below are shares of the process count, not of wall time.
@@ -100,19 +103,25 @@ My calls (the builder may revise them with a reason; the owner can change them a
   the real git that stub forwards to (as `xcrun --find git` reports, so a machine whose `xcode-select` points at
   Xcode is handled) is made the first `git` found, by putting a directory that holds only that `git` first on this
   process's `PATH`; the whole tools directory is not added, so other tools are not shadowed for the child processes.
-  A different first `git` (Homebrew, a version manager) is left alone, and nothing changes on Linux or Windows. Which
+  The step changes `PATH` only after `xcrun` exits 0 with an existing file and that git answers `--version` and
+  `--exec-path` from its place in the new directory (a copied or linked git may not find its helpers); otherwise it
+  does nothing. A different first `git` (Homebrew, a version manager) is left alone, and nothing changes on Linux or
+  Windows. The decision (stub first, any other git, Linux, Windows, a failed lookup) has a small test with injected
+  `PATH`, operating system and `xcrun` result, because only one of those cases can be seen on a given machine. Which
   git is active must be visible without raising the log level (for example a test that writes the path to the test
   output, or a documented check), so a run's timing can be interpreted; the pull request lists it for every run.
 - **The bar.** The median wall time of at least 3 full runs of
   `dotnet test tests/TotalRecall.Infrastructure.Tests` after the change is at least 25% below the median of at least 3
   full runs before it, on the same idle macOS arm64 machine in one session, runs alternating before and after so
-  drift hits both. If the slowest run after is not below the fastest run before (the spreads overlap), add runs, up to
+  drift hits both. Build both variants first and time `dotnet test --no-build`, so a rebuild is not counted. The
+  one-minute load average is allowed to fall below 1.0 before each run starts (the wait is recorded). If the slowest run after is not below the fastest run before (the spreads overlap), add runs, up to
   5 on each side; after 5 on each side the medians decide, and the report says what likely causes the run-to-run
   spread. The report gives every run's wall time, the load average and which git was used. "Idle" means a load average
   under 1.0 at the start of each run and nothing else started during it. 25% is my estimate of what B alone cannot
   reach but B with A should.
-- **If the bar is missed.** A and B still go into the pull request when the median gain is positive and no test is
-  weakened. The pull request says plainly that the bar was not met, what the measurement showed and what would be
+- **If the bar is missed.** What was applied (B, and A where the split called for it) still goes into the pull request
+  when the median gain is positive and no test is weakened; if A was skipped but setup is above 5% of the process
+  count, A is applied anyway and the pull request reports its effect. The pull request says plainly that the bar was not met, what the measurement showed and what would be
   needed (likely C), and the owner decides whether to merge. The work never lowers the bar on its own.
 - **Slow timing tests.** #216 (closed) already loosened the limits of such tests. One that still fails in an after run
   is listed with that run's load average, not hidden and not loosened here; it gets its own ticket.
