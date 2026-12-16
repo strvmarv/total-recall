@@ -21,7 +21,10 @@ The investigation in #213 found where the time goes:
   `rev-parse`, `commit-tree`, `update-ref`) and a `clone`; the recorder in `PullRig` sees only the client's calls, not
   these.
 - A second cause, SQLite memory statistics, roughly halves the summed time of the tests outside `GitSync` but showed no
-  wall-time gain, and the change coincided with a failing speed test that is not yet explained (below).
+  wall-time gain. The change coincided with a failing speed test, `Guess_AcrossBothHosts_5000FilesEach_Under1Second`;
+  since then #216 (closed) loosened the limits of such timing tests and that test is now
+  `..._WithinTheBackstop`, so the failure no longer argues against the change, but the missing wall-time gain still
+  does.
 
 CI is not the target: the CI test job runs on `ubuntu-latest`, where process starts are cheap.
 
@@ -36,8 +39,8 @@ CI is not the target: the CI test job runs on `ubuntu-latest`, where process sta
 
 - Changing the shipped engine or any production code (`src/`). Reducing how many git calls the sync code makes is a
   separate ticket if the measurement points there (approach C below).
-- Turning SQLite memory statistics off in the test assembly (approach D below), unless the speed-test failure in
-  Open points is explained inside this work; it is not required.
+- Turning SQLite memory statistics off in the test assembly (approach D below): it showed no wall-time gain, so it is
+  its own ticket if it is ever wanted.
 - CI time on Linux, and the other test projects.
 - `TranscriptReadSpeedTests.Reads_On100000Chunks_AnswerUnderOneSecond` (3 s alone, usually 236 to 246 s inside the full
   run): reported if it becomes the tail of the wall time, not fixed here.
@@ -70,11 +73,10 @@ CI is not the target: the CI test job runs on `ubuntu-latest`, where process sta
   the test process's `PATH` when it exists, and does nothing otherwise. Cheap, and a no-op on the CI platform.
 - **C. Fewer git calls in the production sync code.** Helps users too, but is a behaviour-sensitive change in a feature
   with many guards, and does not belong in a test-speed ticket.
-- **D. SQLite memory statistics off in the test assembly.** Halves summed non-GitSync time, no wall-time gain shown,
-  possibly linked to a failing speed test.
+- **D. SQLite memory statistics off in the test assembly.** Halves summed non-GitSync time, but no wall-time gain was
+  shown.
 
-**Chosen (by the owner): A and B, with the measurement first.** C is out of scope; D stays out unless its open point
-is explained.
+**Chosen (by the owner): A and B, with the measurement first.** C and D are out of scope.
 
 ## Decisions
 
@@ -87,26 +89,30 @@ My calls (the builder may revise them with a reason; the owner can change them a
   code. How to count is the builder's choice (for example git's own trace output, or a wrapper that logs each
   start). The counting tool is not committed unless it is small and plainly reusable. The counts and the split go into
   the pull request.
-- **A is applied where the split says it pays.** A is worth doing for setup helpers whose processes are at least 20%
-  of the GitSync tests' total. Below that, A is skipped, the pull request says so, and the bar below decides whether
-  the ticket is met.
-- **B is applied regardless** (it is cheap), at test-assembly start, and only on macOS when the CommandLineTools git
-  exists. It must be visible when it is active (one line in the test output or a documented check), so a run's timing
-  can be interpreted.
+- **A is applied where the split says it pays.** The setup processes are summed over all setup helpers. If the sum is
+  at least 20% of the GitSync tests' total, A is applied to the helpers in descending order of their share, until the
+  setup that remains is under 5% of the total. Below 20% in sum, A is skipped, the pull request says so, and the bar
+  below decides whether the ticket is met.
+- **B is applied only for Apple's stub.** At test-assembly start, on macOS only, when the first `git` on the test
+  process's `PATH` is `/usr/bin/git` and the CommandLineTools `git` exists, the CommandLineTools directory is put
+  first on that process's `PATH`. A different first `git` (Homebrew, a version manager) is left alone, and nothing
+  changes on Linux or Windows. It must be visible when it is active (one line in the test output or a documented
+  check), so a run's timing can be interpreted.
 - **The bar.** The median wall time of at least 3 full runs of
   `dotnet test tests/TotalRecall.Infrastructure.Tests` after the change is at least 25% below the median of at least 3
   full runs before it, on the same idle macOS arm64 machine in one session, runs alternating before and after so
-  drift hits both. The run records the load average and which git was used. "Idle" means nothing else is running that
-  uses significant CPU. 25% is my estimate of what B alone cannot reach but B with A should.
-- **The speed test.** `TranscriptSyncSpeedTests.Guess_AcrossBothHosts_5000FilesEach_Under1Second` must pass in the
-  after runs; a failure there is reported with the run's load average, not hidden.
+  drift hits both. If the slowest run after is not below the fastest run before (the spreads overlap), add runs, up to
+  5 on each side, before judging. The report gives every run's wall time, the load average and which git was used.
+  "Idle" means nothing else is running that uses significant CPU. 25% is my estimate of what B alone cannot reach but
+  B with A should.
+- **If the bar is missed.** A and B still go into the pull request when the median gain is positive and no test is
+  weakened. The pull request says plainly that the bar was not met, what the measurement showed and what would be
+  needed (likely C), and the owner decides whether to merge. The work never lowers the bar on its own.
+- **Slow timing tests.** A timing test that fails in an after run is reported with the run's load average, not hidden
+  and not loosened here (#216 owns that).
 
 ## Open points (left to the builder, to report)
 
-- Whether the 25% bar is reachable by A and B; if not, the pull request says what the measurement showed and what
-  would be needed (likely C), and the owner decides. The work does not quietly lower the bar.
-- The unexplained failure of `Guess_AcrossBothHosts_5000FilesEach_Under1Second` in the two statistics-off runs; only
-  relevant if D is revived.
 - Whether other test classes outside `GitSync` build their own repositories the same expensive way (the same helpers
   may be used there); fix them if they share the helper, report them if not.
 
