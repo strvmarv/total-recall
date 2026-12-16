@@ -68,9 +68,9 @@ CI is not the target: the CI test job runs on `ubuntu-latest`, where process sta
 - **A. Cheaper test setup (test code).** Build the test remotes with fewer processes: batch plumbing calls
   (`update-index --index-info`, `hash-object --stdin-paths`), or build a template repository once and copy it per
   test. Real git stays everywhere. Gain is bounded by the share of setup in the process count, which is unmeasured.
-- **B. The real git first on macOS (test code).** Apple's `/usr/bin/git` is a stub; the CommandLineTools git is 6 ms
-  cheaper per spawn. A step that runs once at test-assembly start puts the CommandLineTools `git` directory first on
-  the test process's `PATH` when it exists, and does nothing otherwise. Cheap, and a no-op on the CI platform.
+- **B. The real git on macOS (test code).** Apple's `/usr/bin/git` is a stub that forwards to a real git; the
+  CommandLineTools git is 6 ms cheaper per spawn. A step that runs once, at test-assembly load, makes the test
+  process find that real git first, and does nothing otherwise. Cheap, and a no-op on the CI platform.
 - **C. Fewer git calls in the production sync code.** Helps users too, but is a behaviour-sensitive change in a feature
   with many guards, and does not belong in a test-speed ticket.
 - **D. SQLite memory statistics off in the test assembly.** Halves summed non-GitSync time, but no wall-time gain was
@@ -84,32 +84,38 @@ Owner's: the choice above, and wall time first.
 
 My calls (the builder may revise them with a reason; the owner can change them at sign-off):
 
-- **Measurement first.** Before changing anything, count git processes per test, split into setup (the test's own
-  repository building) and the rest (calls made by the code under test), for the GitSync tests, with the unmodified
-  code. How to count is the builder's choice (for example git's own trace output, or a wrapper that logs each
-  start). The counting tool is not committed unless it is small and plainly reusable. The counts and the split go into
-  the pull request.
-- **A is applied where the split says it pays.** The setup processes are summed over all setup helpers. If the sum is
-  at least 20% of the GitSync tests' total, A is applied to the helpers in descending order of their share, until the
+- **Measurement first.** Before changing anything, count git processes per test, in three buckets: setup (the test's
+  own repository building), assertions and reads (the test inspecting a repository it built), and the code under test
+  (calls the sync code makes). The two places processes start are `GitTestEnvironment.TryRunGit` (the first two
+  buckets, told apart by the caller) and `GitProcess` (the third). Use the GitSync tests, with the unmodified code.
+  How to count is the builder's choice (for example git's own trace output, or a wrapper that logs each start). The
+  counting tool is not committed unless it is small and plainly reusable. The counts and the split go into the pull
+  request. All thresholds below are shares of the process count, not of wall time.
+- **A is applied where the split says it pays.** The setup processes (the first bucket) are summed over all setup
+  helpers. If the sum is at least 20% of the GitSync tests' total, A is applied to the helpers in descending order of their share, until the
   setup that remains is under 5% of the total. Below 20% in sum, A is skipped, the pull request says so, and the bar
   below decides whether the ticket is met.
-- **B is applied only for Apple's stub.** At test-assembly start, on macOS only, when the first `git` on the test
-  process's `PATH` is `/usr/bin/git` and the CommandLineTools `git` exists, the CommandLineTools directory is put
-  first on that process's `PATH`. A different first `git` (Homebrew, a version manager) is left alone, and nothing
-  changes on Linux or Windows. It must be visible when it is active (one line in the test output or a documented
-  check), so a run's timing can be interpreted.
+- **B is applied only for Apple's stub.** At test-assembly load (a module initializer, so it runs before any test's
+  discovery-time `git` probe), on macOS only, when the first `git` on the test process's `PATH` is `/usr/bin/git`,
+  the real git that stub forwards to (as `xcrun --find git` reports, so a machine whose `xcode-select` points at
+  Xcode is handled) is made the first `git` found, by putting a directory that holds only that `git` first on this
+  process's `PATH`; the whole tools directory is not added, so other tools are not shadowed for the child processes.
+  A different first `git` (Homebrew, a version manager) is left alone, and nothing changes on Linux or Windows. Which
+  git is active must be visible without raising the log level (for example a test that writes the path to the test
+  output, or a documented check), so a run's timing can be interpreted; the pull request lists it for every run.
 - **The bar.** The median wall time of at least 3 full runs of
   `dotnet test tests/TotalRecall.Infrastructure.Tests` after the change is at least 25% below the median of at least 3
   full runs before it, on the same idle macOS arm64 machine in one session, runs alternating before and after so
   drift hits both. If the slowest run after is not below the fastest run before (the spreads overlap), add runs, up to
-  5 on each side, before judging. The report gives every run's wall time, the load average and which git was used.
-  "Idle" means nothing else is running that uses significant CPU. 25% is my estimate of what B alone cannot reach but
-  B with A should.
+  5 on each side; after 5 on each side the medians decide, and the report says what likely causes the run-to-run
+  spread. The report gives every run's wall time, the load average and which git was used. "Idle" means a load average
+  under 1.0 at the start of each run and nothing else started during it. 25% is my estimate of what B alone cannot
+  reach but B with A should.
 - **If the bar is missed.** A and B still go into the pull request when the median gain is positive and no test is
   weakened. The pull request says plainly that the bar was not met, what the measurement showed and what would be
   needed (likely C), and the owner decides whether to merge. The work never lowers the bar on its own.
-- **Slow timing tests.** A timing test that fails in an after run is reported with the run's load average, not hidden
-  and not loosened here (#216 owns that).
+- **Slow timing tests.** #216 (closed) already loosened the limits of such tests. One that still fails in an after run
+  is listed with that run's load average, not hidden and not loosened here; it gets its own ticket.
 
 ## Open points (left to the builder, to report)
 
