@@ -36,6 +36,8 @@
 
 ### Task 1: Baseline census of git processes (uncommitted)
 
+**Where:** every census (this task and Task 4) runs in its own worktree `.claude/worktrees/measure-census`, never in the feature worktree and never in `measure-before`, so no instrumented binary can reach a timed run. `git worktree add --detach .claude/worktrees/measure-census $(git merge-base HEAD origin/main)` here; for a later census, after `git apply -R` has left it clean, `git -C .claude/worktrees/measure-census checkout --detach <the commit under test>`. It is removed at the end of Task 6 with `git worktree remove` (never `--force`; it must be clean).
+
 **Files:**
 - Create (temporary, never committed): `tests/TotalRecall.Infrastructure.Tests/GitSync/GitSpawnCensus.cs`
 - Modify (temporary): `tests/TotalRecall.Infrastructure.Tests/GitSync/GitTestSupport.cs` (`GitTestEnvironment.TryRunGit`) and `src/TotalRecall.Infrastructure/GitSync/GitProcess.cs` (`GitProcess.RunAsync`, the one place the code under test starts git). The `src/` edit exists only while the census runs and is reverted in Step 5; it is never committed.
@@ -46,17 +48,17 @@
 
 - [ ] **Step 1: Prepare the worktree**
 
-Run in the worktree: `mkdir -p $SCRATCH/measure && npm ci --ignore-scripts && cp -R /Users/strvmarv/source/total-recall/models/bge-small-en-v1.5 models/ && dotnet build tests/TotalRecall.Infrastructure.Tests -c Release`. Expected: build succeeds (`models/` is git-ignored; if `model.onnx` or `tokenizer.json` is missing there, run `sh scripts/fetch-bge-small.sh` instead).
+Create the `measure-census` worktree as above, then in it run `mkdir -p $SCRATCH/measure && npm ci --ignore-scripts && cp -R /Users/strvmarv/source/total-recall/models/bge-small-en-v1.5 models/ && dotnet build tests/TotalRecall.Infrastructure.Tests -c Release`. Expected: build succeeds (`models/` is git-ignored; if `model.onnx` or `tokenizer.json` is missing there, run `sh scripts/fetch-bge-small.sh` instead).
 
 - [ ] **Step 2: Add the temporary census**
 
-`internal static class GitSpawnCensus` in `GitSpawnCensus.cs`: `static readonly AsyncLocal<string?> Test`; `static void Note(string bucket, string helper, string verb)` adding 1 to a `ConcurrentDictionary<(string test, string bucket, string helper, string verb), int>`; an assembly attribute `CountGitPerTestAttribute : BeforeAfterTestAttribute` (`[assembly: CountGitPerTest]`) whose `Before(MethodInfo)` sets `Test` to `"<declaring type>.<method>"`; and a `ProcessExit` handler (registered in a static constructor) that writes every entry as a CSV row to the path in environment variable `TR_CENSUS_OUT`. xunit constructs the test class before it runs `Before`, so a rig built in a constructor sees `Test == null`: then use `"<outermost *Tests type on the stack>.ctor"`, and add a sanity check to `summarize.py` that no row has an empty `test`.
-Classification, in `TryRunGit` (the one start point of the test helpers): walk the stack outward from the caller. The **helper** is the first frame whose outermost declaring type (strip nested and compiler-generated types such as `<Name>d__3`) is neither `GitTestEnvironment` nor a type ending in `Tests`, written `<Type>.<Method>`; with no such frame it is `direct`. The **bucket** is `setup` when the helper is a build method (`PlumbingRepo` constructor, `Blob`, `Add`, `Remove`, `Commit`, `PushTo`; `BareRemote.Create` and its helpers; the `*Rig` constructors and their `Put*`, `Join`, `Commit`, `Clone` methods), and otherwise decided by the git verb (`args[0]`): `assertion` for `rev-parse`, `ls-tree`, `ls-files`, `cat-file`, `show`, `log`, `diff`, `status`, `write-tree`, `count-objects`, `for-each-ref`, `config`; `setup` for any other verb (`update-ref`, `read-tree`, `fetch`, `commit-tree`, `init`, `clone`, `push`, `add`, `commit`, ...). The pass-through helpers `Git`, `CloneGit`, `CloneRef`, `Head` are decided by verb. Say this rule in the report.
-In `GitProcess.RunAsync`, call `Note("code", "GitProcess", <the command's first argument that does not start with "-c" or "-">)` before the process starts: this covers every rig, with or without a recorder, and `SyncEnvironmentFactory`. Do not count in `RecordingGitProcess`, so nothing is counted twice.
+`internal static class GitSpawnCensus` in `GitSpawnCensus.cs`: `static readonly AsyncLocal<string?> Test`; `static void Note(string bucket, string helper, string verb)` adding 1 to a `ConcurrentDictionary<(string test, string bucket, string helper, string verb), int>`; an assembly attribute `CountGitPerTestAttribute : BeforeAfterTestAttribute` (`[assembly: CountGitPerTest]`) whose `Before(MethodInfo)` sets `Test` to `"<declaring type>.<method>"`; and a `ProcessExit` handler (registered in a static constructor) that writes every entry as a CSV row to the path in environment variable `TR_CENSUS_OUT`. xunit constructs the test class before it runs `Before`, so a rig built in a constructor sees `Test == null`: then use `"<outermost *Tests type on the stack>.ctor"`, or `"fixture:<outermost non-GitTestEnvironment type>"` when no `*Tests` type is on the stack, and add a sanity check to `summarize.py` that no row has an empty `test`.
+Classification, in `TryRunGit` (the one start point of the test helpers): walk the stack outward from the caller. Pass-throughs are the methods `Git`, `CloneGit`, `CloneRef`, `Head`, `RunGit`, `TryRunGit` and `TryRunGitWithInput` (any type). The **helper** is the first frame, walking outward, whose outermost declaring type (strip nested and compiler-generated types such as `<Name>d__3`) is not `GitTestEnvironment` and whose method is not a pass-through, if that frame's type does not end in `Tests`; written `<Type>.<Method>`. When the walk reaches a type ending in `Tests` first (only pass-throughs lie between), or finds no frame, the helper is `direct`. The **bucket** is `setup` when the helper is a build method (the `PlumbingRepo` constructor, `Blob`, `Add`, `Remove`, `Commit`, `PushTo`; `BareRemote.Create` and the other `BareRemote` methods that write; the `*Rig` constructors and their `Put*`, `Join`, `Commit`, `Clone` methods), whatever the verb; for `direct` and any other helper it is decided by the git verb (`args[0]`): `assertion` for `rev-parse`, `ls-tree`, `ls-files`, `cat-file`, `show`, `log`, `diff`, `status`, `write-tree`, `count-objects`, `for-each-ref`, `config`; `setup` for any other verb (`update-ref`, `read-tree`, `fetch`, `commit-tree`, `init`, `clone`, `push`, `add`, `commit`, ...). Say this rule in the report.
+In `GitProcess.RunAsync`, call `Note("code", "GitProcess", <the command's verb: the argv starts with `-c`, `k=v` pairs, so skip each `-c` together with the argument after it>)` before the process starts: this covers every rig, with or without a recorder, and `SyncEnvironmentFactory`. Do not count in `RecordingGitProcess`, so nothing is counted twice.
 
 - [ ] **Step 3: Save the patch and take the census**
 
-Run `git add -N tests/TotalRecall.Infrastructure.Tests/GitSync/GitSpawnCensus.cs` and then `git diff > $SCRATCH/measure/census.patch` (the patch covers the new file and the two edits). Then `TR_CENSUS_OUT=$SCRATCH/measure/census-before.csv dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --filter "FullyQualifiedName~TotalRecall.Infrastructure.Tests.GitSync"` in the background (about 10 minutes or more); wait for it. Expected: all tests pass and the CSV exists.
+The census runs in a Release build, whose JIT may inline the one-line pass-throughs and drop their frames, so run every census with `DOTNET_TieredCompilation=0 DOTNET_JITMinOpts=1` set and say so in the report. Run `git add -N tests/TotalRecall.Infrastructure.Tests/GitSync/GitSpawnCensus.cs` and then `git diff > $SCRATCH/measure/census.patch` (the patch covers the new file and the two edits). Then `DOTNET_TieredCompilation=0 DOTNET_JITMinOpts=1 TR_CENSUS_OUT=$SCRATCH/measure/census-before.csv dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --filter "FullyQualifiedName~TotalRecall.Infrastructure.Tests.GitSync"` in the background (about 10 minutes or more); wait for it. Expected: all tests pass and the CSV exists.
 
 - [ ] **Step 4: Summarize and set the gate**
 
@@ -80,6 +82,10 @@ Run `git add -N tests/TotalRecall.Infrastructure.Tests/GitSync/GitSpawnCensus.cs
   - `internal static string? Decide(bool isMacOs, string? pathVariable, Func<string?> xcrunGit, Func<string, bool> fileExists)`: returns the real git file to link, or `null` to leave `PATH` alone. It first checks `isMacOs`, a non-empty `pathVariable` and `GitExecutable.TryFind(pathVariable, windows: false) == "/usr/bin/git"`, and only then calls `xcrunGit()` (so a Mac with another first git never runs `xcrun`); it returns non-null only when that result is non-null, not `"/usr/bin/git"`, and `fileExists(result)`.
   - `internal static string Status { get; }`: one line naming the git in use, for example `git: /usr/bin/git (left alone: not macOS)` or `git: /var/.../tr-realgit-<guid>/git -> /Library/Developer/CommandLineTools/usr/bin/git`.
   - `[ModuleInitializer] internal static void Apply()`: runs `xcrun --find git` (null on a non-zero exit or any exception), calls `Decide` with the real inputs, links, verifies and sets `PATH`; never throws (a failure sets `Status` and leaves `PATH` alone).
+
+- [ ] **Step 0: Prepare the feature worktree**
+
+In the feature worktree run `npm ci --ignore-scripts && cp -R /Users/strvmarv/source/total-recall/models/bge-small-en-v1.5 models/ && dotnet build tests/TotalRecall.Infrastructure.Tests -c Release` (skip what already exists). Expected: build succeeds.
 
 - [ ] **Step 1: Write the failing decision tests**
 
@@ -112,7 +118,7 @@ git commit -m "test: put the real git ahead of Apple's stub in the Infrastructur
 
 ### Task 3: Cheaper test repositories, `PlumbingRepo` (approach A), only if the gate says so
 
-**Gate:** read `$SCRATCH/measure/gate.txt`. If `setupShare` is under 0.20, skip Tasks 3 and 4, record "A skipped: setup is <share>" in `$SCRATCH/measure/skipped-A.txt`, and go to Task 5. (If Task 5 later misses the bar and `setupShare` is above 0.05, return here and apply A anyway.)
+**Gate:** read `$SCRATCH/measure/gate.txt`. If `setupShare` is under 0.20, skip Tasks 3 and 4, record "A skipped: setup is <share>" in `$SCRATCH/measure/skipped-A.txt`, and go to Task 5. (If Task 5 later misses the bar and `setupShare` is above 0.05, return here and apply A anyway.) If `PlumbingRepo.*` is not among the first three entries of `helpers.txt`, skip Step 1, 2, 4 and 6 of this task: do Step 3 (the counter and the input variant, which Task 4 also needs), commit it with `git commit -m "test: count the git processes a test helper starts (#213)"`, and start Task 4 at Step 2 with the top helper.
 
 **Files:**
 - Modify: `tests/TotalRecall.Infrastructure.Tests/GitSync/GitClientTreeTests.cs` (the `PlumbingRepo` class at its top)
@@ -139,9 +145,9 @@ In `PlumbingRepoBatchTests` (`[GitFact]`): `Commit_OfFiftyFiles_StartsAConstantN
 
 `Blob(byte[])` computes the sha in-process (SHA-1 of `"blob " + length + "\0" + bytes`), keeps the bytes in a pending list and returns the sha. `Add` and `Remove` append to a pending list of index changes. A private `Flush()` runs when anything is pending: one `hash-object -w --stdin-paths` over temp files (one path per line; the output shas must equal the predicted ones, else throw `InvalidOperationException`), then one `update-index -z --add --index-info` whose records are `<mode> <sha>\t<path>\0` (mode `0` and the zero sha for a removal). `Git(...)` calls `Flush()` first and forgets the cached head; `Commit` calls `Flush()`, then `write-tree`, `commit-tree` (the parent from the cached head, else one `rev-parse --verify --quiet HEAD`) and `update-ref`, caching the new head. The public `Blob`-then-`Add` pairing in existing callers must keep working unchanged.
 
-- [ ] **Step 5: Run the new tests, then the classes that use `PlumbingRepo`**
+- [ ] **Step 5: Run the new tests, then the whole GitSync namespace**
 
-`dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --filter "FullyQualifiedName~PlumbingRepoBatchTests|FullyQualifiedName~GitClientTreeTests|FullyQualifiedName~RepoGuardIdentityTests|FullyQualifiedName~PullTreeTests|FullyQualifiedName~GitClientWriteTests|FullyQualifiedName~GitSyncFetcherTests|FullyQualifiedName~GitSyncApplierConvergenceTests|FullyQualifiedName~ReviewServiceCycleTests|FullyQualifiedName~GitSyncCycleDeletionTests"`. Expected: all pass.
+`dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --filter "FullyQualifiedName~PlumbingRepoBatchTests"` first (expected: pass), then once `dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --filter "FullyQualifiedName~TotalRecall.Infrastructure.Tests.GitSync"` in the background (about 10 minutes or more). Expected: all pass.
 
 - [ ] **Step 6: Commit**
 
@@ -164,7 +170,7 @@ git commit -m "test: build the source repositories of the git sync tests with fe
 
 - [ ] **Step 1: Re-measure**
 
-Re-create the census edits against the current tree by hand, following Task 1 Step 2 exactly, except that in `GitTestEnvironment` the `Note` call goes in `TryRunGitWithInput` (the one start point now); save the result as `$SCRATCH/measure/census-after.patch`. Run the GitSync-namespace tests with `TR_CENSUS_OUT=$SCRATCH/measure/census-after-<n>.csv`, summarize into `gate-after-<n>.txt` and `helpers-after-<n>.txt`, then `git apply -R` the patch and confirm `git status --short` is clean. Expected: `setup` fell compared with `census-before.csv`.
+In the `measure-census` worktree (Task 1, Where), check out the commit under test, re-create the census edits by hand following Task 1 Step 2 exactly, except that in `GitTestEnvironment` the `Note` call goes in `TryRunGitWithInput` (the one start point now); save the result as `$SCRATCH/measure/census-after.patch`. Run the GitSync-namespace tests there with the Task 1 environment variables and `TR_CENSUS_OUT=$SCRATCH/measure/census-after-<n>.csv`, summarize into `gate-after-<n>.txt` and `helpers-after-<n>.txt`, then `git apply -R` the patch and confirm `git status --short` is clean. Expected: every test passes (this run is also the full-namespace check of the previous pass) and `setup` fell compared with `census-before.csv`.
 
 - [ ] **Step 2: Decide**
 
@@ -180,7 +186,7 @@ Batch with the techniques of Task 3 or merge its calls (for example `git init` w
 
 - [ ] **Step 5: Run the helper's callers, commit, and loop**
 
-Run the new test and the classes that call the helper (`rg -l "<helper>" tests/TotalRecall.Infrastructure.Tests`, as `--filter` expressions); expected: all pass. Commit with `git commit -m "test: build <helper> with fewer git processes (#213)"` and return to Step 1.
+Run the new test and the classes that call the helper (`rg -l "<helper>" tests/TotalRecall.Infrastructure.Tests`, as `--filter` expressions); expected: all pass. The next pass's Step 1 runs the whole namespace; after the last pass run it once more in the feature worktree. Commit with `git commit -m "test: build <helper> with fewer git processes (#213)"` and return to Step 1.
 
 ---
 
@@ -203,19 +209,23 @@ Run the new test and the classes that call the helper (`rg -l "<helper>" tests/T
 
 - [ ] **Step 3: Take the final after census**
 
-Re-create the census edits as in Task 4 Step 1 on the final tree, run the same GitSync-namespace command with `TR_CENSUS_OUT=$SCRATCH/measure/census-after.csv`, summarize with `summarize.py`, then `git apply -R` the patch and confirm `git status --short` is clean (nothing under `src/`). The bucket totals, the setup share and the per-test averages before and after go in the report.
+Run the census of Task 4 Step 1 once more on the final commit, in the `measure-census` worktree (never in the feature worktree or `measure-before`, whose binaries are timed), with `TR_CENSUS_OUT=$SCRATCH/measure/census-after.csv`; summarize with `summarize.py`, then `git apply -R` the patch and confirm that worktree is clean. The bucket totals, the setup share and the per-test averages before and after go in the report.
 
-- [ ] **Step 4: Write the runner**
+- [ ] **Step 4: Rebuild the timed trees and check them**
+
+In the feature worktree and in `measure-before` run `dotnet build tests/TotalRecall.Infrastructure.Tests -c Release` once more, and check that neither output directory holds the census (`rg -l GitSpawnCensus` over both `bin/Release` trees finds nothing). Expected: no match.
+
+- [ ] **Step 5: Write the runner**
 
 `alternate.sh <runsPerSide>` (zsh): for run 1..N and each of before then after (swap the order every other round), wait until the one-minute load average from `sysctl -n vm.loadavg` is under 1.0 (poll every 30 s, give up after 30 minutes with a message and a non-zero exit so the owner is asked), record the wait and the load, then time `dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --no-build --logger "console;verbosity=normal"` in that variant's worktree with `date +%s` before and after; append one row to `results.csv` with the counts from the `Passed!`/`Failed!` summary line, the names of any failed tests, and the git in use (the text inside `ActiveGit [...]` for after; the first `git` on `PATH` for before).
 
-- [ ] **Step 5: Run 3 per side, then extend if needed**
+- [ ] **Step 6: Run 3 per side, then extend if needed**
 
 Run `alternate.sh 3` in the background and wait for it (about 1.5 to 2.5 hours). If the slowest after is not below the fastest before, run `alternate.sh` for two more rounds (5 per side at most). Expected: `results.csv` has the rows; after-runs pass except possibly a timing test, which is listed with its load average.
 
-- [ ] **Step 6: Judge the bar**
+- [ ] **Step 7: Judge the bar**
 
-Compute the medians per side and the percentage difference. If after is not at least 25% below before: if A was skipped and the gate's `setupShare` is above 0.05, return to Task 3 and apply A (then Task 4), then rerun Steps 2 to 5; otherwise stop adding changes and carry the result to Task 6 unchanged.
+Compute the medians per side and the percentage difference. If after is not at least 25% below before: if A was skipped and the gate's `setupShare` is above 0.05, return to Task 3 and apply A (then Task 4), then rerun Steps 2 to 6; otherwise stop adding changes and carry the result to Task 6 unchanged.
 
 ---
 
@@ -237,11 +247,15 @@ In "Running Tests", after the project-filter example, add one short paragraph: t
 
 `report.md` holds: the process counts per bucket before and after, and the setup per helper (with the classification rule of Task 1 Step 2, and the note that git's own child processes were not traced); the table of every run (variant, wall time, load average, wait, git); both medians and the percentage; whether the spreads overlapped and what that did; what likely caused the run-to-run spread; the timing tests that failed, if any, with their load averages; whether A was applied or skipped and why, which helpers it covered and any recorded in `not-reduced.txt`; the test-list diff result; and, if the 25% was missed, what the measurement showed and what would be needed (likely fewer git calls in the sync code).
 
-- [ ] **Step 3: Check the change is test code and documentation only**
+- [ ] **Step 3: Remove the measuring worktrees**
+
+`git worktree remove .claude/worktrees/measure-census` and `git worktree remove .claude/worktrees/measure-before` (never `--force`; if git refuses, keep the worktree and say so in the report).
+
+- [ ] **Step 4: Check the change is test code and documentation only**
 
 Run `git diff --stat origin/main...HEAD`. Expected: only `tests/TotalRecall.Infrastructure.Tests/**`, `CONTRIBUTING.md` and `docs/superpowers/**`.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add CONTRIBUTING.md
