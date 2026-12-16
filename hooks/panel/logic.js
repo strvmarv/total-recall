@@ -536,3 +536,118 @@ export function cardText(storage) {
     'This panel shows it working.',
   ];
 }
+
+// ---- The open issues of the session's repository (the ISSUES section) ----
+
+/** The columns a label may take: the pane is 34 wide and the other rows stop at 29. */
+export const ISSUE_WIDTH = 32;
+const ISSUES_SHOWN = 5;
+// A search answer carries every issue's whole body, so this is generous for five items.
+const MAX_ANSWER = 1024 * 1024;
+
+const SLUG_PART = /^[A-Za-z0-9_.-]+$/;
+const isSlugPart = (part) => SLUG_PART.test(part) && part !== '.' && part !== '..';
+
+const USER = '[^/@:\\s]+(?::[^/@\\s]*)?@';
+const PATH = '([^/\\s]+)/([^/\\s]+?)(?:\\.git)?/?$';
+const REMOTES = [
+  new RegExp(`^https://(?:${USER})?github\\.com/${PATH}`, 'i'),
+  new RegExp(`^ssh://(?:${USER})?github\\.com/${PATH}`, 'i'),
+  new RegExp(`^[^/@:\\s]+@github\\.com:${PATH}`, 'i'),
+];
+
+/**
+ * `owner/repo` of a github.com remote (https, ssh:// or scp form), or null for any other host, no
+ * remote or text that is not a plain owner and name. The result goes into a request path and an
+ * argument vector, so it holds only letters, digits, `_`, `.` and `-`.
+ */
+export function repoOf(url) {
+  if (typeof url !== 'string') return null;
+  for (const remote of REMOTES) {
+    const found = remote.exec(url.trim());
+    if (found && isSlugPart(found[1]) && isSlugPart(found[2])) return `${found[1]}/${found[2]}`;
+  }
+  return null;
+}
+
+/**
+ * The search request for a repository's open issues, newest activity first. `is:issue` keeps pull
+ * requests out of the answer and `per_page` is all the section shows. Null unless `repo` is a plain
+ * `owner/repo`.
+ */
+export function issuesPath(repo) {
+  const parts = typeof repo === 'string' ? repo.split('/') : [];
+  if (parts.length !== 2 || !parts.every(isSlugPart)) return null;
+
+  return `search/issues?q=repo:${repo}+is:issue+is:open&sort=updated&order=desc&per_page=${ISSUES_SHOWN}`;
+}
+
+// East Asian wide and fullwidth forms, and emoji, take two columns; a combining mark takes none.
+const WIDE = [
+  [0x1100, 0x115f], [0x2e80, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe30, 0xfe6f],
+  [0xff00, 0xff60], [0xffe0, 0xffe6], [0x1f300, 0x1f64f], [0x1f900, 0x1f9ff], [0x20000, 0x3fffd],
+];
+function columnsOf(char) {
+  if (/\p{M}/u.test(char)) return 0;
+  const code = char.codePointAt(0);
+
+  return WIDE.some(([from, to]) => code >= from && code <= to) ? 2 : 1;
+}
+
+/** `text` cut to `width` columns, with `…` ending a cut line. A wide character never half-fits. */
+export function cutToWidth(text, width) {
+  if (width <= 0) return '';
+  const chars = [...text];
+  if (chars.reduce((sum, char) => sum + columnsOf(char), 0) <= width) return text;
+  let kept = '';
+  let used = 0;
+  for (const char of chars) {
+    const columns = columnsOf(char);
+    if (used + columns > width - 1) break;
+    kept += char;
+    used += columns;
+  }
+
+  return `${kept}…`;
+}
+
+// Format characters (direction, zero width, byte order mark) go; control characters, C1 included,
+// and the line and paragraph separators become a space, so a title is one line of plain text.
+const plainTitle = (title) => title
+  .replace(/\p{Cf}/gu, '')
+  .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
+  .replace(/\s+/gu, ' ')
+  .trim();
+
+/**
+ * The rows of the ISSUES section from the text of a search answer: at most five, in the answer's
+ * order, each `{number, label, href}`. A pull request, and an entry without an integer number and a
+ * string title, is dropped. The link is built here from the repository and the number, never taken
+ * from the answer. Null when nothing readable is left, so an unreadable answer is not an empty list.
+ */
+export function issuesOf(text, repo) {
+  if (typeof text !== 'string' || text.length > MAX_ANSWER || issuesPath(repo) === null) return null;
+  let items;
+  try {
+    items = JSON.parse(text)?.items;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(items)) return null;
+
+  const issues = [];
+  for (const one of items) {
+    if (issues.length === ISSUES_SHOWN) break;
+    if (!isObject(one) || Object.hasOwn(one, 'pull_request')) continue;
+    const { number, title } = one;
+    if (!Number.isSafeInteger(number) || number < 1 || typeof title !== 'string') continue;
+    const plain = plainTitle(title);
+    issues.push({
+      number,
+      label: cutToWidth(plain === '' ? `#${number}` : `#${number} ${plain}`, ISSUE_WIDTH),
+      href: `https://github.com/${repo}/issues/${number}`,
+    });
+  }
+
+  return issues.length > 0 ? issues : null;
+}

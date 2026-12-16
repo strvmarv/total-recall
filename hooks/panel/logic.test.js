@@ -5,6 +5,7 @@ import {
   parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount, countedText,
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
+  repoOf, issuesPath, issuesOf, cutToWidth, ISSUE_WIDTH,
 } from './logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -1033,4 +1034,148 @@ test('canScroll is true from the first build seen to take a box that scrolls', (
   for (const version of ['2.1.345', '2.1.326', '2.1.301', '2.0.999', '1.9.400', '', 'dev', null, undefined]) {
     assert.equal(canScroll(version), false, String(version));
   }
+});
+
+test('repoOf reads owner/repo from the forms of a github.com remote, and nothing else', () => {
+  for (const url of [
+    'https://github.com/strvmarv/total-recall',
+    'https://github.com/strvmarv/total-recall.git',
+    'https://github.com/strvmarv/total-recall/',
+    'https://github.com/strvmarv/total-recall.git/\n',
+    'https://user@github.com/strvmarv/total-recall.git',
+    'https://user:token@github.com/strvmarv/total-recall',
+    'HTTPS://GitHub.com/strvmarv/total-recall',
+    'git@github.com:strvmarv/total-recall.git',
+    'git@github.com:strvmarv/total-recall',
+    'ssh://git@github.com/strvmarv/total-recall.git',
+  ]) {
+    assert.equal(repoOf(url), 'strvmarv/total-recall', url);
+  }
+  assert.equal(repoOf('https://github.com/a.b/c_d-e'), 'a.b/c_d-e');
+
+  for (const url of [
+    undefined, null, 42, '', '   ', 'origin',
+    'https://gitlab.com/strvmarv/total-recall',
+    'https://github.com.evil.example/strvmarv/total-recall',
+    'https://evil.example/github.com/strvmarv/total-recall',
+    'git@gitlab.com:strvmarv/total-recall.git',
+    'https://github.com/strvmarv',
+    'https://github.com/strvmarv/total-recall/extra',
+    'https://github.com/../total-recall',
+    'https://github.com/strvmarv/..',
+    'https://github.com/./.',
+    'https://github.com/strv marv/total-recall',
+    'https://github.com/strvmarv/total-recall?x=1',
+    'https://github.com/strvmarv/total-recall#frag',
+    'https://github.com/strvmarv/tot%61l-recall',
+    'https://github.com/strvmarv/total-recall:443',
+    'file:///srv/github.com/strvmarv/total-recall',
+    'http://github.com/strvmarv/total-recall',
+    '../strvmarv/total-recall',
+  ]) {
+    assert.equal(repoOf(url), null, String(url));
+  }
+});
+
+test('issuesPath asks the search endpoint for open issues, not pull requests, 5 at a time', () => {
+  const path = issuesPath('strvmarv/total-recall');
+  assert.equal(path, 'search/issues?q=repo:strvmarv/total-recall+is:issue+is:open&sort=updated&order=desc&per_page=5');
+  assert.ok(path.includes('is:issue'));
+  for (const bad of [null, undefined, '', 'strvmarv', 'a/b/c', '../x', 'a/..', 'a b/c', 'a/b?x=1', 'a/b+is:pr']) {
+    assert.equal(issuesPath(bad), null, String(bad));
+  }
+});
+
+const answer = (items) => JSON.stringify({ total_count: items.length, incomplete_results: false, items });
+const item = (number, title, extra = {}) => ({ number, title, html_url: `https://example.invalid/${number}`, ...extra });
+
+test('issuesOf keeps the answer\'s order, caps at 5, and builds each link itself', () => {
+  const repo = 'strvmarv/total-recall';
+  const six = [1, 2, 3, 4, 5, 6].map((n) => item(n * 10, `Issue ${n}`));
+  const got = issuesOf(answer(six), repo);
+  assert.deepEqual(got.map((one) => one.number), [10, 20, 30, 40, 50]);
+  assert.deepEqual(got[0], { number: 10, label: '#10 Issue 1', href: 'https://github.com/strvmarv/total-recall/issues/10' });
+  // The answer's own address is never used, whatever it says.
+  assert.ok(got.every((one) => one.href === `https://github.com/${repo}/issues/${one.number}`));
+  assert.deepEqual(issuesOf(answer([item(7, 'Only one')]), repo).map((one) => one.label), ['#7 Only one']);
+});
+
+test('issuesOf drops pull requests, and entries that are not an integer number with a string title', () => {
+  const repo = 'strvmarv/total-recall';
+  const got = issuesOf(answer([
+    item(1, 'A pull request', { pull_request: { url: 'x' } }),
+    item(2, 'Keeps'),
+    item('3', 'Number as a string'),
+    item(4.5, 'Fractional'),
+    item(-5, 'Negative'),
+    item(0, 'Zero'),
+    item(6, 42),
+    item(7, null),
+    null,
+    'text',
+    item(8, 'Also keeps'),
+  ]), repo);
+  assert.deepEqual(got.map((one) => one.number), [2, 8]);
+  // A pull_request key counts whatever its value.
+  assert.equal(issuesOf(answer([item(1, 'x', { pull_request: null })]), repo), null);
+});
+
+test('issuesOf answers null for anything it cannot read, never an empty list', () => {
+  const repo = 'strvmarv/total-recall';
+  assert.equal(issuesOf(answer([]), repo), null);
+  assert.equal(issuesOf(answer([item(1, 'pr', { pull_request: {} })]), repo), null);
+  for (const text of [undefined, null, 42, '', 'oops', '[1]', 'null', '{}', '{"items":3}', '{"items":{}}', '{"items":null}', '{"message":"Validation Failed"}']) {
+    assert.equal(issuesOf(text, repo), null, String(text));
+  }
+  assert.equal(issuesOf(answer([item(1, 'x')]), 'not a repo'), null);
+  assert.equal(issuesOf(answer([item(1, 'x')]), null), null);
+  // A search answer carries each issue's whole body, so only an answer over a megabyte is refused.
+  assert.deepEqual(issuesOf(answer([item(1, 'ok', { body: 'x'.repeat(600000) })]), repo).map((one) => one.number), [1]);
+  assert.equal(issuesOf(answer([item(1, 'x', { body: 'x'.repeat(1100000) })]), repo), null);
+});
+
+test('issuesOf makes a title one plain line: no control, direction or format characters', () => {
+  const repo = 'strvmarv/total-recall';
+  const label = (title) => issuesOf(answer([item(1, title)]), repo)[0].label;
+  assert.equal(label('line one\nline two\r\n\tline three'), '#1 line one line two line three');
+  assert.equal(label('\u001b[31mred\u001b[0m'), '#1 [31mred [0m');
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(label('a\u001bb\u0007c\u0085d\u009be')));
+  assert.equal(label('safe\u202Eevil\u202C'), '#1 safeevil');
+  assert.equal(label('a\u200Bb\u200Fc\u2066d\u2069e\uFEFFf'), '#1 abcdef');
+  assert.equal(label('a\u2028b\u2029c'), '#1 a b c');
+  assert.equal(label('  padded   spaces  '), '#1 padded spaces');
+  assert.equal(label('<b>markup</b> & [x](y)'), '#1 <b>markup</b> & [x](y)');
+  // Nothing left of a title is still a usable row.
+  assert.equal(label('\u200B\u202E'), '#1');
+  assert.equal(label('   '), '#1');
+});
+
+test('cutToWidth counts wide characters double and ends a cut line with an ellipsis', () => {
+  assert.equal(cutToWidth('short', 10), 'short');
+  assert.equal(cutToWidth('exactly10!', 10), 'exactly10!');
+  assert.equal(cutToWidth('exactly10!!', 10), 'exactly10…');
+  // Each of these is two columns wide.
+  assert.equal(cutToWidth('日本語のタイトル', 8), '日本語…');
+  assert.equal(cutToWidth('日本語', 6), '日本語');
+  assert.equal(cutToWidth('日本語', 5), '日本…');
+  assert.equal(cutToWidth('ａｂｃ', 4), 'ａ…');
+  // A wide character never half-fits.
+  assert.equal(cutToWidth('ab日', 3), 'ab…');
+  assert.equal(cutToWidth('abcdef', 1), '…');
+  assert.equal(cutToWidth('abc', 0), '');
+  // A combining mark takes no column.
+  assert.equal(cutToWidth('e\u0301e\u0301e\u0301', 3), 'e\u0301e\u0301e\u0301');
+});
+
+test('issuesOf cuts a label to the issue width, a long or a wide title included', () => {
+  const repo = 'strvmarv/total-recall';
+  const width = (text) => [...text].reduce((sum, ch) => sum + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uff00-\uff60]/.test(ch) ? 2 : 1), 0);
+  for (const title of ['x'.repeat(200), '日本語のとても長いタイトルがここに入ります'.repeat(3), 'mixed 日本語 and ascii words that run on and on']) {
+    const [one] = issuesOf(answer([item(12345, title)]), repo);
+    assert.ok(width(one.label) <= ISSUE_WIDTH, `${one.label} is ${width(one.label)} wide`);
+    assert.ok(one.label.startsWith('#12345 '));
+    assert.ok(one.label.endsWith('…'));
+  }
+  assert.ok(ISSUE_WIDTH >= 28 && ISSUE_WIDTH <= 34);
+  assert.equal(issuesOf(answer([item(1, 'fits')]), repo)[0].label, '#1 fits');
 });
