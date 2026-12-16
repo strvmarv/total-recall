@@ -6,7 +6,7 @@
 
 ## Summary
 
-By default, total-recall stores all data **locally on your machine** and sends no memory or usage data to any analytics service or third party. Apart from a periodic version check to `api.github.com`, about once a day (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), the plugin has no network activity except the cases described under "What data leaves your machine" below, including the configurations you can opt in to.
+By default, total-recall stores all data **locally on your machine** and sends no memory or usage data to any analytics service or third party. Apart from a periodic version check to `api.github.com`, about once a day (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), and, on Claude Code only, the panel's list of the open issues of the repository you work in (item 6 below, which names the repository to `api.github.com` and has its own switch), the plugin has no network activity except the cases described under "What data leaves your machine" below, including the configurations you can opt in to.
 
 ---
 
@@ -67,9 +67,17 @@ The request is unauthenticated and carries only the header `User-Agent: total-re
 
 To turn it off, set `updates.check = false` in `config.toml`, or set `TOTAL_RECALL_NO_UPDATE_CHECK=1` in the environment of the server (Cursor does not pass that variable to its plugin server, so use the setting there). `updates.notice = false` turns the notice, and with it the check, off too. See [Configuration](docs/configuration.md).
 
-### 6. Nothing else
+### 6. The panel's issues list (Claude Code only, on by default)
 
-By default there is no telemetry, no crash reporting, no usage analytics, no cloud sync and no account system, and apart from the first-launch download (item 1) and the version check (item 5), the plugin contacts nothing on its own.
+On Claude Code builds with mod support, the [panel](docs/panel.md)'s sidebar lists the open issues of the repository you are working in. While the sidebar is the panel's choice and docked, the panel itself (not the engine) runs `git remote get-url origin` in your project, and, about every 10 minutes (a failed read waits as long), if the remote is on github.com, sends one request to `api.github.com/search/issues`. The request names the repository (`owner/name`) and asks for its five most recently updated open issues. It is unauthenticated and carries only the headers `User-Agent: total-recall-panel` and `Accept`; GitHub sees your IP address as for any request.
+
+If GitHub answers that it cannot show the repository (a private one) or is limiting requests (HTTP 403, 404, 422 or 429), the panel runs `gh api --hostname github.com` for the same search, which uses the GitHub login that `gh` has for github.com: the account that is active, when you have more than one. A `GH_HOST` for another server does not change that. Nothing else is sent: no memory, pin, task or usage data, and no text from a session. The answer is shown to you in the sidebar and never sent to the model; it is kept in the panel's session state in Claude Code, not in total-recall's database.
+
+To turn it off, set the plugin's `issues` option to false (`claude plugin configure total-recall`), or set `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` to a value that is not empty, `0` or `false` in the environment Claude Code runs in. The `updates.check` setting in `config.toml` does not apply to it, because the engine does not make this request. Nothing is read either while the panel is set to `line` or `off`, or while the sidebar cannot dock.
+
+### 7. Nothing else
+
+By default there is no telemetry, no crash reporting, no usage analytics, no cloud sync and no account system, and apart from the first-launch download (item 1), the version check (item 5) and, on Claude Code, the panel's issues list (item 6), the plugin contacts nothing on its own.
 
 ---
 

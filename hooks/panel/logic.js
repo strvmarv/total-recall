@@ -471,11 +471,20 @@ const statusText = (engine, storage) => {
 
 const sectionOf = (key, title, rows, { note = null, button = null } = {}) => ({ key, title, note, rows, button });
 
+// Only a label and the address of an issue on github.com is drawn as a link, whatever the state holds.
+const ISSUE_LINK = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9]\d*$/;
+const issueRowsOf = (issues) => (Array.isArray(issues)
+  ? issues
+    .filter((one) => isObject(one) && typeof one.label === 'string' && typeof one.href === 'string' && ISSUE_LINK.test(one.href))
+    .slice(0, ISSUES_SHOWN)
+    .map(({ label, href }) => ({ link: { label: oneLine(label), href } }))
+  : []);
+
 /**
  * What the sidebar draws: the status line, then the sections that have something to say. The storage
  * `server` names is the session's own, which wins over the configured one; `session` is always there.
  */
-export function sidebarModel({ engine, status, server, at, now, counts, tasks, isStalled, isSyncing }) {
+export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, isStalled, isSyncing }) {
   const known = engine === 'ready' ? status : null;
   const { searches, used, stored } = countsOf(counts);
   const sections = [];
@@ -513,6 +522,10 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
   const sync = syncOf(known?.sync);
   if (sync?.joined) sections.push(syncSection(sync, now, isSyncing));
 
+  // They come from GitHub, not the engine, so the engine's state does not hide them.
+  const issueRows = issueRowsOf(issues);
+  if (issueRows.length > 0) sections.push(sectionOf('issues', 'ISSUES', issueRows));
+
   if (tasks?.length) {
     sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),
       { note: `${doneOf(tasks)} of ${tasks.length}`, button: 'clear' }));
@@ -536,3 +549,161 @@ export function cardText(storage) {
     'This panel shows it working.',
   ];
 }
+
+// ---- The open issues of the session's repository (the ISSUES section) ----
+
+/** The columns a label may take: the pane is 34 wide and the other rows stop at 29. */
+export const ISSUE_WIDTH = 32;
+const ISSUES_SHOWN = 5;
+// A search answer carries every issue's whole body, so this is generous for five items.
+const MAX_ANSWER = 1024 * 1024;
+
+const SLUG_PART = /^[A-Za-z0-9_.-]+$/;
+const isSlugPart = (part) => SLUG_PART.test(part) && part !== '.' && part !== '..';
+
+const USER = '[^/@:\\s]+(?::[^/@\\s]*)?@';
+const PATH = '([^/\\s]+)/([^/\\s]+?)(?:\\.git)?/?$';
+const REMOTES = [
+  new RegExp(`^https://(?:${USER})?github\\.com/${PATH}`, 'i'),
+  new RegExp(`^ssh://(?:${USER})?github\\.com/${PATH}`, 'i'),
+  new RegExp(`^[^/@:\\s]+@github\\.com:${PATH}`, 'i'),
+];
+
+/**
+ * `owner/repo` of a github.com remote (https, ssh:// or scp form), or null for any other host, no
+ * remote or text that is not a plain owner and name. The result goes into a request path and an
+ * argument vector, so it holds only letters, digits, `_`, `.` and `-`.
+ */
+export function repoOf(url) {
+  if (typeof url !== 'string') return null;
+  for (const remote of REMOTES) {
+    const found = remote.exec(url.trim());
+    if (found && isSlugPart(found[1]) && isSlugPart(found[2])) return `${found[1]}/${found[2]}`;
+  }
+  return null;
+}
+
+/**
+ * The search request for a repository's open issues, newest activity first. `is:issue` keeps pull
+ * requests out of the answer and `per_page` is all the section shows. Null unless `repo` is a plain
+ * `owner/repo`.
+ */
+export function issuesPath(repo) {
+  const parts = typeof repo === 'string' ? repo.split('/') : [];
+  if (parts.length !== 2 || !parts.every(isSlugPart)) return null;
+
+  return `search/issues?q=repo:${repo}+is:issue+is:open&sort=updated&order=desc&per_page=${ISSUES_SHOWN}`;
+}
+
+// East Asian wide and fullwidth forms, and emoji, take two columns; a combining mark takes none.
+const WIDE = [
+  [0x1100, 0x115f], [0x2e80, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe30, 0xfe6f],
+  [0xff00, 0xff60], [0xffe0, 0xffe6], [0x1f300, 0x1f64f], [0x1f900, 0x1f9ff], [0x20000, 0x3fffd],
+  // Emoji presented wide: the transport block, the extended-A block and the older ones that sit apart.
+  [0x1f680, 0x1f6ff], [0x1f7e0, 0x1f7eb], [0x1f7f0, 0x1f7f0], [0x2329, 0x232a], [0x1fa70, 0x1faff], [0x1f191, 0x1f19a], [0x1f200, 0x1f2ff],
+  [0x231a, 0x231b], [0x23e9, 0x23ec], [0x25fd, 0x25fe], [0x2614, 0x2615], [0x2648, 0x2653],
+  [0x26aa, 0x26ab], [0x26bd, 0x26be], [0x26c4, 0x26c5], [0x26f2, 0x26f3], [0x270a, 0x270b],
+  [0x2753, 0x2755], [0x2795, 0x2797], [0x2b1b, 0x2b1c],
+  ...[0x1f004, 0x1f0cf, 0x1f18e, 0x23f0, 0x23f3, 0x267f, 0x2693, 0x26a1, 0x26ce, 0x26d4, 0x26ea, 0x26f5,
+    0x26fa, 0x26fd, 0x2705, 0x2728, 0x274c, 0x274e, 0x2757, 0x27b0, 0x27bf, 0x2b50, 0x2b55].map((one) => [one, one]),
+];
+function columnsOf(char) {
+  if (/\p{M}/u.test(char)) return 0;
+  const code = char.codePointAt(0);
+
+  return WIDE.some(([from, to]) => code >= from && code <= to) ? 2 : 1;
+}
+
+/** `text` cut to `width` columns, with `…` ending a cut line. A wide character never half-fits. */
+export function cutToWidth(text, width) {
+  if (width <= 0) return '';
+  const chars = [...text];
+  if (chars.reduce((sum, char) => sum + columnsOf(char), 0) <= width) return text;
+  let kept = '';
+  let used = 0;
+  for (const char of chars) {
+    const columns = columnsOf(char);
+    if (used + columns > width - 1) break;
+    kept += char;
+    used += columns;
+  }
+
+  return `${kept}…`;
+}
+
+// Format characters (direction, zero width, byte order mark) go; control characters, C1 included,
+// and the line and paragraph separators become a space, so a title is one line of plain text.
+const plainTitle = (title) => title
+  .replace(/\p{Cf}/gu, '')
+  .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
+  .replace(/\s+/gu, ' ')
+  .trim();
+
+/**
+ * The rows of the ISSUES section from the text of a search answer: at most five, in the answer's
+ * order, each `{number, label, href}`. A pull request, and an entry without an integer number and a
+ * string title, is dropped. The link is built here from the repository and the number, never taken
+ * from the answer. Null when nothing readable is left, so an unreadable answer is not an empty list.
+ */
+export function issuesOf(text, repo) {
+  if (typeof text !== 'string' || text.length > MAX_ANSWER || issuesPath(repo) === null) return null;
+  let items;
+  try {
+    items = JSON.parse(text)?.items;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(items)) return null;
+
+  const issues = [];
+  for (const one of items) {
+    if (issues.length === ISSUES_SHOWN) break;
+    if (!isObject(one) || Object.hasOwn(one, 'pull_request')) continue;
+    const { number, title } = one;
+    if (!Number.isSafeInteger(number) || number < 1 || typeof title !== 'string') continue;
+    const plain = plainTitle(title);
+    issues.push({
+      number,
+      label: cutToWidth(plain === '' ? `#${number}` : `#${number} ${plain}`, ISSUE_WIDTH),
+      href: `https://github.com/${repo}/issues/${number}`,
+    });
+  }
+
+  return issues.length > 0 ? issues : null;
+}
+
+/** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */
+export const isIssuesOn = (options) => {
+  const value = options?.issues;
+  if (value === false) return false;
+  // `claude plugin configure --values-stdin` takes strings: the words for no turn it off as well.
+  if (typeof value === 'string') return !['false', '0', 'no', 'off'].includes(value.trim().toLowerCase());
+
+  return true;
+};
+
+/** The open issues are read at most this often, and a read that failed waits as long as one that worked. */
+export const ISSUES_EVERY = 10 * 60 * 1000;
+
+/** Whether the issues are due: never read, read ISSUES_EVERY ago or more, or stamped ahead of the clock. */
+export const isIssuesDue = (lastAt, now) => !Number.isFinite(lastAt) || lastAt > now || now - lastAt >= ISSUES_EVERY;
+
+/**
+ * Whether an environment variable switches network traffic off: non-empty after trimming and neither
+ * `0` nor `false`, in any case. The engine's own `TOTAL_RECALL_NO_UPDATE_CHECK` reads the same way.
+ */
+export const countsAsOn = (value) => {
+  if (typeof value !== 'string') return false;
+  const text = value.trim().toLowerCase();
+
+  return text !== '' && text !== '0' && text !== 'false';
+};
+
+/** True when any of the given variables' values switches network traffic off. */
+export const isTrafficOff = (values) => values.some(countsAsOn);
+
+/**
+ * The statuses an unauthenticated search answers for a repository it cannot see (404 and 422), or
+ * limits (403 and 429): only these send the read to `gh`, which may be logged in with access.
+ */
+export const needsGh = (status) => status === 403 || status === 404 || status === 422 || status === 429;

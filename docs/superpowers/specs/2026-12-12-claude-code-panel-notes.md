@@ -161,6 +161,14 @@ Every hook catches its own errors, logs one line with the error's name only, and
 
 The parts and their order are in the parent design. Each merges to `main` with the mod switched off: `hooks/hooks.json` does not list it until the last part, so no install loads a half-built panel. Until then, tests and live checks load the mod from a temporary copy that adds the `modules` entry. User documentation for the panel is written by the last part.
 
+## Deviation: the issues list (#235)
+
+The ISSUES section reads GitHub, which the engine must not do under the rules above, so the mod does it itself. It departs from this document in three ways, none of which touches the engine:
+
+- **A second source of values.** "One read-only source" held for the engine's values; the issues come from the mod's own request to `api.github.com/search/issues` (and `gh api` for a repository the search cannot see), kept in `$.state` under `issues` and keyed by the session's directory, never in the database.
+- **Programs run on the project's behalf.** `git remote get-url origin` and `gh` are the first programs found on PATH that the mod runs beyond `node` (for `hooks/engine-path.js`) and the provisioned engine. They follow the rule `findEngine` already applies: run by argument vector with the plugin's directory as the working directory, so a program in the project's own is never found.
+- **The first routine network request the panel makes.** It is on by default, with its own `issues` option and the two environment switches the version check also honours (`TOTAL_RECALL_NO_UPDATE_CHECK`, and Claude Code's `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`); the config setting `updates.check` is out of the mod's reach. It runs only while the sidebar is the choice and docked, at most every ten minutes, so the "never in the way" and "unknown is not zero" rules hold: no hook waits for it, and a read that gives nothing leaves the section out.
+
 ## Left to the builder
 
 The JSON field names, the module split inside `hooks/panel/`, the exact wording of fixed prompts, toasts and the plain-text summary, number formatting, and timeouts.

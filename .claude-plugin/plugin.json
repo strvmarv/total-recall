@@ -9,6 +9,14 @@
   "repository": "https://github.com/strvmarv/total-recall",
   "license": "MIT",
   "types": "./types/index.d.ts",
+  "userConfig": {
+    "issues": {
+      "type": "boolean",
+      "title": "Show open GitHub issues in the panel",
+      "description": "Lists the open issues of the session's GitHub repository in the panel's sidebar. About every 10 minutes it sends the repository name to api.github.com (no login, no other data), and runs gh for a private repository. Set TOTAL_RECALL_NO_UPDATE_CHECK to turn it off for good.",
+      "default": true
+    }
+  },
   "keywords": [
     "memory",
     "knowledge-base",

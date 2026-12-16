@@ -59,6 +59,8 @@ const NO_PINS = '● total-recall · searches 0 · stored 0'
 // What an engine that knows `panel status` answers, by the argument vector.
 const answers = (argv: readonly string[]) => {
   if (argv[0] === 'node') return ran(`${ENGINE}\n`)
+  // No origin, as in a repository with no remote: the issues have nothing to read.
+  if (argv[0] === 'git' || argv[0] === 'gh') return ran('', 1)
 
   return ran(argv.includes('--json') ? `${STATUS}\n` : `${SUMMARY}\n`)
 }
@@ -134,7 +136,25 @@ function world(
     return { result: `ran ${e.query}`, ...(e.query === 'errored' ? { isError: true } : {}) }
   })
 
-  const engineRuns = () => runs.filter(one => one.argv[0] !== 'node')
+  // The environment the module reads, and the network: nothing is reachable unless a test says so.
+  const env: Record<string, string | undefined> = {}
+  on('env.get', (_: any, e: any) => ({ value: env[e.name] }))
+  const fetches: { url: string; init: any }[] = []
+  let fetchAnswer: null | ((url: string) => any) = null
+  on('http.fetch', async (_: any, e: any) => {
+    fetches.push({ url: e.url, init: e.init })
+    if (fetchAnswer === null) return { deny: 'no network' }
+    const answer = await fetchAnswer(e.url)
+    if (answer instanceof Error) throw answer
+
+    return answer
+  })
+  const answerFetch = (answer: null | ((url: string) => any)) => {
+    fetchAnswer = answer
+  }
+
+  const engineRuns = () => runs.filter(one => !['node', 'git', 'gh'].includes(one.argv[0]!))
+  const issueRuns = () => runs.filter(one => ['git', 'gh'].includes(one.argv[0]!))
 
   const breakStore = () => {
     isStoreBroken = true
@@ -209,7 +229,7 @@ function world(
     return { value: undefined }
   })
 
-  return { submits, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, logs, commands }
+  return { submits, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
 }
 
 // Every `$.state` write; the kit takes one `state.set` hook from a test.
@@ -1318,7 +1338,9 @@ test('no drawing writes state', async ($, on) => {
   await draw($, clock, 100)
 
   expect([opens.length, closes.length]).toEqual([1, 1])
-  expect(writes).toEqual([])
+  // The first read of the issues follows the open, a request later and outside the drawing; it is the
+  // only state written, and no drawing writes any.
+  expect(writes.map(one => one.key)).toEqual(['issues'])
 })
 
 // The kit's stand-in for a promise the test lets go of.
@@ -2883,3 +2905,387 @@ for (const reason of ['clear', 'resume']) {
     expect(await bar($)).toBe(STALLED)
   })
 }
+
+// ---- The issues of the session's repository ----
+
+const ISSUE_LIST = [
+  { number: 12, label: '#12 The panel lists issues', href: 'https://github.com/strvmarv/total-recall/issues/12' },
+  { number: 7, label: '#7 日本語のタイトル', href: 'https://github.com/strvmarv/total-recall/issues/7' },
+]
+const issuesStored = (over: object = {}) => ({ dir: '/work', at: 999_000, issues: ISSUE_LIST, ...over })
+
+test('the pane draws the issues as links, between the other sections and the tasks', async ($, on) => {
+  emptiableState(on, { issues: issuesStored() })
+  const the = await docked($, on, { run: answering(() => FULL) })
+  the.surface.toolAnswer = tools
+  await create($, '1', 'write tests')
+  const pane = await $.ui.mount(PANE)
+
+  const texts = await textsOf(pane)
+  expect(texts.indexOf('KNOWLEDGE')).toBeLessThan(texts.indexOf('ISSUES'))
+  expect(texts.indexOf('ISSUES')).toBeLessThan(texts.indexOf('TASKS'))
+
+  const links = await pane.findAll({ type: 'Link' })
+  expect(links.map((one: any) => one.props.href)).toEqual(ISSUE_LIST.map(one => one.href))
+  // The kit gives a link's text as its address and its label; the label is what the person reads.
+  ISSUE_LIST.forEach((one, at) => expect(links[at]!.text).toContain(one.label))
+  // Each is one line of its own, cut at the pane's width where it is longer.
+  const rows = await pane.findAll({ type: 'Text' })
+  for (const one of ISSUE_LIST) {
+    expect(rows.find((row: any) => row.text.includes(one.label))?.props.wrap).toBe('truncate-end')
+  }
+  // A link is not a button: the buttons are what they were.
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Compact', 'Clear'])
+})
+
+test('the pane draws the issues without an engine', async ($, on) => {
+  emptiableState(on, { issues: issuesStored() })
+  const { clock } = world(on, { run: () => ran('') })
+  await start($)
+  await clock.settle()
+  await draw($, clock, 160)
+  const pane = await $.ui.mount(PANE)
+
+  const texts = await textsOf(pane)
+  expect(texts.slice(0, 5)).toEqual(['engine not installed yet', 'THIS SESSION', 'searches 0   used 0', 'stored 0', 'ISSUES'])
+  expect(texts).toHaveLength(7)
+  expect(await pane.findAll({ type: 'Link' })).toHaveLength(2)
+})
+
+for (const [why, stored] of [
+  ['read for another directory', issuesStored({ dir: '/elsewhere' })],
+  ['null', issuesStored({ issues: null })],
+  ['an empty list', issuesStored({ issues: [] })],
+] as const) {
+  test(`issues ${why} draw no section`, async ($, on) => {
+    emptiableState(on, { issues: stored })
+    await docked($, on, { run: answering(() => FULL) })
+    const pane = await $.ui.mount(PANE)
+
+    expect(await textsOf(pane)).not.toContain('ISSUES')
+    expect(await pane.findAll({ type: 'Link' })).toEqual([])
+  })
+}
+
+// ---- Reading the issues ----
+
+const ORIGIN = 'git@github.com:strvmarv/total-recall.git\n'
+const SEARCH = 'search/issues?q=repo:strvmarv/total-recall+is:issue+is:open&sort=updated&order=desc&per_page=5'
+const SEARCH_URL = `https://api.github.com/${SEARCH}`
+const ANSWER = JSON.stringify({
+  total_count: 3,
+  items: [
+    { number: 12, title: 'The panel lists issues', body: 'long text' },
+    { number: 9, title: 'A pull request', pull_request: { url: 'x' } },
+    { number: 7, title: 'Another' },
+  ],
+})
+const HREFS = [12, 7].map(n => `https://github.com/strvmarv/total-recall/issues/${n}`)
+const reply = (status: number, text = '') => ({ value: { status, ok: status >= 200 && status < 300, headers: {}, text } })
+// Git answers with an origin; anything else is what the engine answers.
+const originAt = (origin: string | ((argv: readonly string[]) => any) = ORIGIN) => (argv: readonly string[]) =>
+  argv[0] === 'git' ? (typeof origin === 'string' ? ran(origin) : origin(argv)) : answers(argv)
+const linksOf = async (ui: any) => (await ui.findAll({ type: 'Link' })).map((one: any) => one.props.href)
+const PLUGIN_ROOT = (the: { runs: { argv: string[]; init?: any }[] }) => the.runs.find(one => one.argv[0] === 'node')!.init.cwd
+const ISSUES_EVERY = 600_000
+
+// The sidebar docked in a repository whose issues the network answers.
+const reading = async ($: any, on: any, answer: any = () => reply(200, ANSWER), over: object = {}) => {
+  const the = world(on, { run: originAt(), ...over })
+  the.answerFetch(answer)
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  await the.clock.settle()
+
+  return the
+}
+
+test('a docked sidebar reads the repository\'s open issues and draws them as links', async ($, on) => {
+  const the = await reading($, on)
+  const pane = await $.ui.mount(PANE)
+
+  expect(await linksOf(pane)).toEqual(HREFS)
+  // One search, unauthenticated, asking for issues only, with a User-Agent and a time limit.
+  expect(the.fetches).toHaveLength(1)
+  expect(the.fetches[0]!.url).toBe(SEARCH_URL)
+  expect(the.fetches[0]!.url).toContain('is:issue')
+  expect(the.fetches[0]!.init.headers).toEqual({ 'User-Agent': 'total-recall-panel', Accept: 'application/vnd.github+json' })
+  expect(the.fetches[0]!.init.timeoutMs).toBe(5000)
+  // Git runs by argument vector, from the plugin's directory, so a project's own program is never found.
+  const [git, ...rest] = the.issueRuns()
+  expect(rest).toEqual([])
+  expect(git!.argv).toEqual(['git', '-C', '/work', 'remote', 'get-url', 'origin'])
+  expect(git!.init.cwd).toBe(PLUGIN_ROOT(the))
+  expect(typeof git!.init.timeoutMs).toBe('number')
+})
+
+test('the issues are read once ten minutes have passed and not before, a prompt or a minute notwithstanding', async ($, on) => {
+  const the = await reading($, on)
+  expect(the.fetches).toHaveLength(1)
+
+  await the.clock.advance(ISSUES_EVERY - 1_000)
+  await prompt($)
+  await complete($)
+  await the.clock.settle()
+  expect(the.fetches).toHaveLength(1)
+
+  await the.clock.advance(1_000)
+  await the.clock.settle()
+  expect(the.fetches).toHaveLength(2)
+  await prompt($)
+  await the.clock.settle()
+  expect(the.fetches).toHaveLength(2)
+})
+
+for (const [how, answer] of [
+  ['an error status', () => reply(500, 'oops')],
+  ['a request that throws', () => new Error('offline')],
+  ['an answer that is not JSON', () => reply(200, 'oops')],
+  ['an answer with no items', () => reply(200, '{"items":null}')],
+  ['a search with no open issue', () => reply(200, '{"total_count":0,"items":[]}')],
+] as const) {
+  test(`${how} leaves the section out, with no toast, and the next read waits ten minutes`, async ($, on) => {
+    let isGood = false
+    const the = await reading($, on, () => (isGood ? reply(200, ANSWER) : answer()))
+    const pane = await $.ui.mount(PANE)
+    expect(await textsOf(pane)).not.toContain('ISSUES')
+    expect(the.fetches).toHaveLength(1)
+    expect(the.toasts).toEqual([])
+    // A failed read is logged by its name only.
+    expect(the.logs.every(one => !/offline|oops/.test(one.text))).toBe(true)
+
+    isGood = true
+    await the.clock.advance(ISSUES_EVERY - 1_000)
+    await prompt($)
+    await the.clock.settle()
+    expect(the.fetches).toHaveLength(1)
+    await the.clock.advance(1_000)
+    await the.clock.settle()
+    expect(the.fetches).toHaveLength(2)
+    expect(await linksOf(pane)).toEqual(HREFS)
+  })
+}
+
+for (const status of [403, 404, 422, 429]) {
+  test(`a ${status} from the search asks gh for the same request, which a repository it can read answers`, async ($, on) => {
+    const the = await reading($, on, () => reply(status), {
+      run: originAt(argv => (argv[0] === 'git' ? ran(ORIGIN) : answers(argv))),
+    })
+    // gh answers through the same stand-in the harness gives git: here, a private repository it can read.
+    expect(the.fetches).toHaveLength(1)
+    const ghRuns = the.runs.filter(one => one.argv[0] === 'gh')
+    // Pinned to github.com, whatever GH_HOST says in the person's environment.
+    expect(ghRuns.map(one => one.argv)).toEqual([['gh', 'api', '--hostname', 'github.com', SEARCH]])
+    expect(ghRuns[0]!.init.cwd).toBe(PLUGIN_ROOT(the))
+    expect(typeof ghRuns[0]!.init.timeoutMs).toBe('number')
+  })
+}
+
+test('gh is asked only for those statuses, and its answer is drawn, a failure of it leaving the section out', async ($, on) => {
+  let ghAnswer = () => ran(ANSWER)
+  const the = await reading($, on, () => reply(422), {
+    run: (argv: readonly string[]) => (argv[0] === 'gh' ? ghAnswer() : originAt()(argv)),
+  })
+  let pane = await $.ui.mount(PANE)
+  expect(await linksOf(pane)).toEqual(HREFS)
+  await pane.unmount()
+
+  // A server error is not a repository it cannot see: gh is not asked.
+  const before = the.runs.filter(one => one.argv[0] === 'gh').length
+  the.answerFetch(() => reply(500))
+  ghAnswer = () => ran('', 1)
+  await the.clock.advance(ISSUES_EVERY)
+  await the.clock.settle()
+  expect(the.runs.filter(one => one.argv[0] === 'gh')).toHaveLength(before)
+  pane = await $.ui.mount(PANE)
+  expect(await textsOf(pane)).not.toContain('ISSUES')
+
+  // gh failing, as with no login, leaves it out too.
+  the.answerFetch(() => reply(404))
+  await the.clock.advance(ISSUES_EVERY)
+  await the.clock.settle()
+  expect(the.runs.filter(one => one.argv[0] === 'gh')).toHaveLength(before + 1)
+  expect(await textsOf(pane)).not.toContain('ISSUES')
+  expect(the.toasts).toEqual([])
+})
+
+for (const [why, origin] of [
+  ['no origin', () => ran('', 2)],
+  ['another host', () => ran('https://gitlab.com/strvmarv/total-recall.git\n')],
+  ['text that is not a remote', () => ran('oops\n')],
+  ['a path that could reshape a request', () => ran('https://github.com/strvmarv/total-recall?x=1\n')],
+] as const) {
+  test(`${why} reads nothing and draws no section`, async ($, on) => {
+    const the = await reading($, on, () => reply(200, ANSWER), { run: originAt(origin) })
+
+    expect(the.fetches).toEqual([])
+    expect(the.runs.filter(one => one.argv[0] === 'gh')).toEqual([])
+    expect(await textsOf(await $.ui.mount(PANE))).not.toContain('ISSUES')
+  })
+}
+
+test('nothing is read until the sidebar is docked, and nothing while it is not the choice', async ($, on) => {
+  // Started, never drawn, so no pane is open: a minute and a prompt read nothing.
+  const first = world(on, { run: originAt() })
+  first.answerFetch(() => reply(200, ANSWER))
+  await start($)
+  await prompt($)
+  await first.clock.advance(120_000)
+  await first.clock.settle()
+  expect(first.issueRuns()).toEqual([])
+  expect(first.fetches).toEqual([])
+})
+
+for (const choice of ['line', 'off']) {
+  test(`the choice ${choice} reads no issues`, async ($, on) => {
+    const the = world(on, { run: originAt(), stored: { choice } })
+    the.answerFetch(() => reply(200, ANSWER))
+    await start($)
+    await the.clock.settle()
+    await draw($, the.clock, 160)
+    await prompt($)
+    await the.clock.advance(ISSUES_EVERY * 2)
+    await complete($)
+    await the.clock.settle()
+
+    expect(the.issueRuns()).toEqual([])
+    expect(the.fetches).toEqual([])
+  })
+}
+
+test('turning the setting off reads no issues and draws no section', { options: { issues: false } }, async ($, on) => {
+  const the = await reading($, on)
+
+  await prompt($)
+  await the.clock.advance(ISSUES_EVERY * 2)
+  await the.clock.settle()
+  expect(the.issueRuns()).toEqual([])
+  expect(the.fetches).toEqual([])
+  expect(await textsOf(await $.ui.mount(PANE))).not.toContain('ISSUES')
+})
+
+test('the setting is on when the plugin is given no options', { options: {} }, async ($, on) => {
+  const the = await reading($, on)
+
+  expect(the.fetches).toHaveLength(1)
+})
+
+for (const [name, value, isOff] of [
+  ['TOTAL_RECALL_NO_UPDATE_CHECK', '1', true],
+  ['TOTAL_RECALL_NO_UPDATE_CHECK', 'true', true],
+  ['TOTAL_RECALL_NO_UPDATE_CHECK', ' yes ', true],
+  ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1', true],
+  ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'TRUE', true],
+  ['TOTAL_RECALL_NO_UPDATE_CHECK', '0', false],
+  ['TOTAL_RECALL_NO_UPDATE_CHECK', 'False', false],
+  ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '', false],
+  ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '  ', false],
+] as const) {
+  test(`${name}=${JSON.stringify(value)} ${isOff ? 'turns the issues off' : 'leaves them on'}`, async ($, on) => {
+    const the = world(on, { run: originAt() })
+    the.answerFetch(() => reply(200, ANSWER))
+    the.env[name] = value
+    await start($)
+    await the.clock.settle()
+    await draw($, the.clock, 160)
+    await the.clock.settle()
+
+    if (isOff) {
+      expect(the.issueRuns()).toEqual([])
+      expect(the.fetches).toEqual([])
+      expect(await textsOf(await $.ui.mount(PANE))).not.toContain('ISSUES')
+    } else {
+      expect(the.fetches).toHaveLength(1)
+    }
+  })
+}
+
+test('a session moved to another repository draws only its own issues, read at once', async ($, on) => {
+  const other = JSON.stringify({ items: [{ number: 3, title: 'Elsewhere' }] })
+  const the = await reading($, on, (url: string) => (url.includes('strvmarv/other') ? reply(200, other) : reply(200, ANSWER)), {
+    run: originAt(argv => ran(argv[2] === '/other' ? 'https://github.com/strvmarv/other.git\n' : ORIGIN)),
+  })
+  let pane = await $.ui.mount(PANE)
+  expect(await linksOf(pane)).toEqual(HREFS)
+  await pane.unmount()
+
+  the.moveTo('/other')
+  // Drawn before the read: the earlier repository's issues are not this one's.
+  pane = await $.ui.mount(PANE)
+  expect(await textsOf(pane)).not.toContain('ISSUES')
+  await prompt($)
+  await the.clock.settle()
+  expect(the.fetches).toHaveLength(2)
+  expect(the.fetches[1]!.url).toContain('repo:strvmarv/other+')
+  expect(await linksOf(pane)).toEqual(['https://github.com/strvmarv/other/issues/3'])
+})
+
+test('two prompts while a read is out start one, and neither waits for it', async ($, on) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const the = world(on, { run: originAt() })
+  the.answerFetch(() => held.then(() => reply(200, ANSWER)))
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  await the.clock.settle()
+  await prompt($)
+  await prompt($)
+  await complete($)
+  expect(the.fetches).toHaveLength(1)
+
+  release()
+  await the.clock.settle()
+  expect(the.fetches).toHaveLength(1)
+  expect(await linksOf(await $.ui.mount(PANE))).toEqual(HREFS)
+})
+
+test('a read that lands after a clear or a resume is kept, and nothing is asked again at once', async ($, on) => {
+  const the = await reading($, on)
+  await end($, 'clear')
+  await the.clock.settle()
+  await start($)
+  await the.clock.settle()
+
+  expect(the.fetches).toHaveLength(1)
+  expect(await linksOf(await $.ui.mount(PANE))).toEqual(HREFS)
+})
+
+test('turning the setting off hides a list that was already read', { options: { issues: false } }, async ($, on) => {
+  emptiableState(on, { issues: issuesStored() })
+  const the = await docked($, on, { run: answering(() => FULL) })
+  const pane = await $.ui.mount(PANE)
+
+  expect(await textsOf(pane)).not.toContain('ISSUES')
+  expect(await pane.findAll({ type: 'Link' })).toEqual([])
+  expect(the.issueRuns()).toEqual([])
+})
+
+test('a move to another repository while a read is out reads the new one when the first ends', async ($, on) => {
+  const other = JSON.stringify({ items: [{ number: 3, title: 'Elsewhere' }] })
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const the = world(on, {
+    run: originAt(argv => ran(argv[2] === '/other' ? 'https://github.com/strvmarv/other.git\n' : ORIGIN)),
+  })
+  the.answerFetch((url: string) => (url.includes('strvmarv/other') ? reply(200, other) : held.then(() => reply(200, ANSWER))))
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  await the.clock.settle()
+  expect(the.fetches).toHaveLength(1)
+
+  the.moveTo('/other')
+  release()
+  // No prompt, turn or minute in between: the end of the read looks at the directory again.
+  await the.clock.settle()
+
+  expect(the.fetches).toHaveLength(2)
+  expect(the.fetches[1]!.url).toContain('repo:strvmarv/other+')
+  expect(await linksOf(await $.ui.mount(PANE))).toEqual(['https://github.com/strvmarv/other/issues/3'])
+})
