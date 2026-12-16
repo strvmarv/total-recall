@@ -3740,3 +3740,32 @@ test('a read that lands after a clear or a resume keeps the pull requests too', 
   expect(pullFetches(the)).toHaveLength(1)
   expect(await linksOf(await $.ui.mount(PANE))).toEqual([...HREFS, ...PULL_HREFS])
 })
+
+test('a move to another repository while a pull request read is out reads the new one when the first ends', async ($, on) => {
+  const other = JSON.stringify({ total_count: 1, items: [{ number: 3, title: 'Elsewhere', pull_request: { url: 'x' } }] })
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const the = world(on, {
+    run: originAt(argv => ran(argv[2] === '/other' ? 'https://github.com/strvmarv/other.git\n' : ORIGIN)),
+  })
+  the.answerFetch(routed(
+    () => reply(200, EMPTY_SEARCH),
+    (url: string) => (url.includes('strvmarv/other') ? reply(200, other) : held.then(() => reply(200, PULLS_ANSWER))),
+  ))
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  await the.clock.settle()
+  expect(pullFetches(the)).toHaveLength(1)
+
+  the.moveTo('/other')
+  release()
+  // No prompt, turn or minute in between: the end of the read looks at the directory again.
+  await the.clock.settle()
+
+  expect(pullFetches(the)).toHaveLength(2)
+  expect(pullFetches(the)[1]!.url).toContain('repo:strvmarv/other+is:pr')
+  expect(await linksOf(await $.ui.mount(PANE))).toEqual(['https://github.com/strvmarv/other/pull/3'])
+})
