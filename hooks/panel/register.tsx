@@ -155,8 +155,9 @@ async function storedIssues($: EngineInterface, dir: string) {
   return last?.dir === dir ? last : null
 }
 
+// A setting turned off hides what an earlier load of the module read: the stored list outlives a reload.
 async function lastIssues($: EngineInterface, dir: string) {
-  return (await storedIssues($, dir))?.issues ?? null
+  return isIssuesEnabled ? ((await storedIssues($, dir))?.issues ?? null) : null
 }
 
 // What switches network traffic off in the environment, as the engine reads it. Each name is spelled
@@ -189,7 +190,11 @@ async function readIssues($: EngineInterface, dir: string): Promise<PanelIssue[]
   if (answer.ok) return issuesOf(answer.text, repo)
   // A repository the search cannot see, or limits: `gh` may be logged in with access to it.
   if (!needsGh(answer.status)) return null
-  const viaGh = await $.process.run(['gh', 'api', path], { cwd: $.plugin.root, timeoutMs: GH_TIMEOUT_MS })
+  // Pinned to github.com, so a GH_HOST for an Enterprise server never answers for this repository's name.
+  const viaGh = await $.process.run(['gh', 'api', '--hostname', 'github.com', path], {
+    cwd: $.plugin.root,
+    timeoutMs: GH_TIMEOUT_MS,
+  })
 
   return viaGh.exitCode === 0 ? issuesOf(viaGh.stdout, repo) : null
 }
@@ -202,6 +207,7 @@ async function refreshIssues($: EngineInterface) {
   if (!isInteractive || !isIssuesEnabled || isReadingIssues) return
   // Taken before the first await: two triggers start one read.
   isReadingIssues = true
+  let readDir: string | null = null
 
   try {
     // Taken before the read, so that a move to another directory while it runs is not mistaken for this one.
@@ -210,6 +216,7 @@ async function refreshIssues($: EngineInterface) {
     if (await isTrafficSwitchedOff($)) return
     if ((await chosen($)) !== 'sidebar' || !(await isDocked($))) return
 
+    readDir = dir
     let list: PanelIssue[] | null = null
     try {
       list = await readIssues($, dir)
@@ -224,6 +231,14 @@ async function refreshIssues($: EngineInterface) {
     logError($, error)
   } finally {
     isReadingIssues = false
+  }
+
+  // A move to another directory while the read was out was dropped at the gate: look again now.
+  if (readDir === null) return
+  try {
+    if ((await $.session.root()) !== readDir) void refreshIssues($)
+  } catch (error) {
+    logError($, error)
   }
 }
 

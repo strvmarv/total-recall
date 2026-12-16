@@ -1168,17 +1168,22 @@ test('cutToWidth counts wide characters double and ends a cut line with an ellip
   assert.equal(cutToWidth('e\u0301e\u0301e\u0301', 3), 'e\u0301e\u0301e\u0301');
 });
 
-test('issuesOf cuts a label to the issue width, a long or a wide title included', () => {
+test('issuesOf cuts a label to the issue width, a long, a wide or an emoji title included', () => {
   const repo = 'strvmarv/total-recall';
-  const width = (text) => [...text].reduce((sum, ch) => sum + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uff00-\uff60]/.test(ch) ? 2 : 1), 0);
-  for (const title of ['x'.repeat(200), '日本語のとても長いタイトルがここに入ります'.repeat(3), 'mixed 日本語 and ascii words that run on and on']) {
-    const [one] = issuesOf(answer([item(12345, title)]), repo);
-    assert.ok(width(one.label) <= ISSUE_WIDTH, `${one.label} is ${width(one.label)} wide`);
-    assert.ok(one.label.startsWith('#12345 '));
-    assert.ok(one.label.endsWith('…'));
-  }
-  assert.ok(ISSUE_WIDTH >= 28 && ISSUE_WIDTH <= 34);
-  assert.equal(issuesOf(answer([item(1, 'fits')]), repo)[0].label, '#1 fits');
+  const label = (number, title) => issuesOf(answer([item(number, title)]), repo)[0].label;
+  assert.equal(ISSUE_WIDTH, 32);
+  // The expected labels are counted by hand, in columns: a wide character is two.
+  assert.equal(label(12345, 'x'.repeat(200)), `#12345 ${'x'.repeat(24)}…`);
+  assert.equal(label(12345, '日本語のとても長いタイトルがここに入ります'.repeat(3)), '#12345 日本語のとても長いタイト…');
+  assert.equal(label(12345, 'mixed 日本語 and ascii words that run on and on'), '#12345 mixed 日本語 and ascii w…');
+  // Emoji are wide too, the ones above the Unicode planes' common blocks and the single ones below them.
+  assert.equal(label(7, '🚀'.repeat(20)), `#7 ${'🚀'.repeat(14)}…`);
+  assert.equal(label(7, '✅'.repeat(20)), `#7 ${'✅'.repeat(14)}…`);
+  assert.equal(label(7, '❌⚡✨⭐'.repeat(8)), `#7 ${'❌⚡✨⭐'.repeat(3)}❌⚡…`);
+  assert.equal(label(7, '🧩'.repeat(20)), `#7 ${'🧩'.repeat(14)}…`);
+  // A flag is two regional indicators and two columns; a variation selector takes none.
+  assert.equal(label(7, '🇯🇵'.repeat(20)), `#7 ${'🇯🇵'.repeat(14)}…`.replace(/…$/, '…'));
+  assert.equal(label(1, 'fits'), '#1 fits');
 });
 
 test('isIssuesOn is on unless the setting is false', () => {
@@ -1186,6 +1191,13 @@ test('isIssuesOn is on unless the setting is false', () => {
     assert.equal(isIssuesOn(options), true, JSON.stringify(options));
   }
   assert.equal(isIssuesOn({ issues: false }), false);
+  // `claude plugin configure --values-stdin` takes strings: the words for no turn it off.
+  for (const value of ['false', 'FALSE', ' false ', '0', 'no', 'off', 'Off']) {
+    assert.equal(isIssuesOn({ issues: value }), false, JSON.stringify(value));
+  }
+  for (const value of ['true', 'TRUE', '1', 'yes', 'on', '', '  ', 'whatever', 1, 0, null]) {
+    assert.equal(isIssuesOn({ issues: value }), true, JSON.stringify(value));
+  }
 });
 
 const ISSUE_ROWS = [

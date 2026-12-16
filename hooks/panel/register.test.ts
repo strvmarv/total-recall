@@ -3075,7 +3075,8 @@ for (const status of [403, 404, 422, 429]) {
     // gh answers through the same stand-in the harness gives git: here, a private repository it can read.
     expect(the.fetches).toHaveLength(1)
     const ghRuns = the.runs.filter(one => one.argv[0] === 'gh')
-    expect(ghRuns.map(one => one.argv)).toEqual([['gh', 'api', SEARCH]])
+    // Pinned to github.com, whatever GH_HOST says in the person's environment.
+    expect(ghRuns.map(one => one.argv)).toEqual([['gh', 'api', '--hostname', 'github.com', SEARCH]])
     expect(ghRuns[0]!.init.cwd).toBe(PLUGIN_ROOT(the))
     expect(typeof ghRuns[0]!.init.timeoutMs).toBe('number')
   })
@@ -3251,4 +3252,40 @@ test('a read that lands after a clear or a resume is kept, and nothing is asked 
 
   expect(the.fetches).toHaveLength(1)
   expect(await linksOf(await $.ui.mount(PANE))).toEqual(HREFS)
+})
+
+test('turning the setting off hides a list that was already read', { options: { issues: false } }, async ($, on) => {
+  emptiableState(on, { issues: issuesStored() })
+  const the = await docked($, on, { run: answering(() => FULL) })
+  const pane = await $.ui.mount(PANE)
+
+  expect(await textsOf(pane)).not.toContain('ISSUES')
+  expect(await pane.findAll({ type: 'Link' })).toEqual([])
+  expect(the.issueRuns()).toEqual([])
+})
+
+test('a move to another repository while a read is out reads the new one when the first ends', async ($, on) => {
+  const other = JSON.stringify({ items: [{ number: 3, title: 'Elsewhere' }] })
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const the = world(on, {
+    run: originAt(argv => ran(argv[2] === '/other' ? 'https://github.com/strvmarv/other.git\n' : ORIGIN)),
+  })
+  the.answerFetch((url: string) => (url.includes('strvmarv/other') ? reply(200, other) : held.then(() => reply(200, ANSWER))))
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  await the.clock.settle()
+  expect(the.fetches).toHaveLength(1)
+
+  the.moveTo('/other')
+  release()
+  // No prompt, turn or minute in between: the end of the read looks at the directory again.
+  await the.clock.settle()
+
+  expect(the.fetches).toHaveLength(2)
+  expect(the.fetches[1]!.url).toContain('repo:strvmarv/other+')
+  expect(await linksOf(await $.ui.mount(PANE))).toEqual(['https://github.com/strvmarv/other/issues/3'])
 })
