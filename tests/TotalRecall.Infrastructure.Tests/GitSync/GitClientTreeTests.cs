@@ -6,11 +6,22 @@ using static TotalRecall.Infrastructure.Tests.GitSync.OutcomeAssert;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
-/// <summary>Builds commits with plumbing commands in a scratch repository and publishes them to a bare remote.</summary>
+/// <summary>
+/// Builds commits with plumbing commands in a scratch repository and publishes them to a bare remote. Blob writes and
+/// index updates are collected and sent to git in two processes (one <c>hash-object</c>, one <c>update-index</c>) when
+/// something needs the repository: <see cref="Git"/>, <see cref="Commit"/> or <see cref="WorkDir"/>. The index stays
+/// the repository's real one, so a test can <c>write-tree</c>, <c>read-tree</c>, <c>update-ref</c> or <c>fetch</c>
+/// between commits.
+/// </summary>
 internal sealed class PlumbingRepo : IDisposable
 {
+    private const string ZeroSha = "0000000000000000000000000000000000000000";
+
     private readonly GitTestEnvironment _env = new();
     private readonly string _dir;
+    private readonly List<(string Sha, byte[] Content)> _pendingBlobs = [];
+    private readonly List<(string Mode, string Sha, string Path)> _pendingIndex = [];
+    private string? _head;
 
     public PlumbingRepo()
     {
@@ -20,41 +31,127 @@ internal sealed class PlumbingRepo : IDisposable
         _env.RunGit(_dir, "init", "-b", "main");
     }
 
-    public string Git(params string[] args) => _env.RunGit(_dir, args);
-
-    /// <summary>The scratch repository's working directory (a valid clone source).</summary>
-    public string WorkDir => _dir;
-
-    /// <summary>The isolated git environment (home, configuration) this repository was built in.</summary>
-    public GitTestEnvironment Env => _env;
-
-    public string Blob(byte[] content)
+    public string Git(params string[] args)
     {
-        var temp = Path.Combine(_env.Root, "blob-" + Guid.NewGuid().ToString("N"));
-        File.WriteAllBytes(temp, content);
-        return Git("hash-object", "-w", temp).Trim();
+        Flush();
+        _head = null;
+        return _env.RunGit(_dir, args);
     }
 
-    public void Add(string mode, string sha, string path) => Git("update-index", "--add", "--cacheinfo", $"{mode},{sha},{path}");
+    /// <summary>The scratch repository's working directory (a valid clone source); anything pending is written first.</summary>
+    public string WorkDir
+    {
+        get
+        {
+            Flush();
+            _head = null; // the caller may move the branch through the path
+            return _dir;
+        }
+    }
+
+    /// <summary>The isolated git environment (home, configuration) this repository was built in. Reading it writes nothing.</summary>
+    public GitTestEnvironment Env => _env;
+
+    /// <summary>The id git gives <paramref name="content"/> as a blob; the object is written when the repository is next used.</summary>
+    public string Blob(byte[] content)
+    {
+        var sha = BlobSha(content);
+        _pendingBlobs.Add((sha, content));
+        return sha;
+    }
+
+    public void Add(string mode, string sha, string path) => _pendingIndex.Add((mode, sha, path));
 
     /// <summary>Commits the current index and returns the commit.</summary>
     public string Commit(string message)
     {
-        var tree = Git("write-tree").Trim();
-        var parent = _env.TryRunGit(_dir, "rev-parse", "--verify", "--quiet", "HEAD");
-        var args = parent.ExitCode == 0
-            ? new[] { "commit-tree", tree, "-p", parent.Output.Trim(), "-m", message }
+        Flush();
+        var tree = _env.RunGit(_dir, "write-tree").Trim();
+        var parent = _head;
+        if (parent is null)
+        {
+            var found = _env.TryRunGit(_dir, "rev-parse", "--verify", "--quiet", "HEAD");
+            if (found.ExitCode == 0)
+                parent = found.Output.Trim();
+        }
+        var args = parent is not null
+            ? new[] { "commit-tree", tree, "-p", parent, "-m", message }
             : ["commit-tree", tree, "-m", message];
-        var commit = Git(args).Trim();
-        Git("update-ref", "refs/heads/main", commit);
+        var commit = _env.RunGit(_dir, args).Trim();
+        _env.RunGit(_dir, "update-ref", "refs/heads/main", commit);
+        _head = commit;
         return commit;
     }
 
-    public void Remove(string path) => Git("update-index", "--force-remove", path);
+    public void Remove(string path) => _pendingIndex.Add(("0", ZeroSha, path));
 
     public void PushTo(string remotePath) => Git("push", remotePath, "main:refs/heads/main");
 
     public void Dispose() => _env.Dispose();
+
+    private static string BlobSha(byte[] content)
+    {
+        var header = Encoding.ASCII.GetBytes($"blob {content.Length}\0");
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA1);
+        hash.AppendData(header);
+        hash.AppendData(content);
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Writes every pending blob (one <c>hash-object</c>) and applies every pending index change in order (one
+    /// <c>update-index</c>). A failure surfaces here, later than the <c>Blob</c> or <c>Add</c> that caused it, so the
+    /// message names what was pending. The pending work is dropped either way: a failure is reported once.
+    /// </summary>
+    private void Flush()
+    {
+        if (_pendingBlobs.Count == 0 && _pendingIndex.Count == 0)
+            return;
+        var blobs = _pendingBlobs.ToArray();
+        var changes = _pendingIndex.ToArray();
+        _pendingBlobs.Clear();
+        _pendingIndex.Clear();
+
+        if (blobs.Length > 0)
+        {
+            var paths = new List<string>(blobs.Length);
+            try
+            {
+                var list = new StringBuilder();
+                foreach (var (_, content) in blobs)
+                {
+                    var temp = Path.Combine(_env.Root, "blob-" + Guid.NewGuid().ToString("N"));
+                    File.WriteAllBytes(temp, content);
+                    paths.Add(temp);
+                    list.Append(temp).Append('\n');
+                }
+                var (code, output, error) = _env.TryRunGitWithInput(_dir, Encoding.UTF8.GetBytes(list.ToString()), "hash-object", "-w", "--stdin-paths");
+                var shas = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                if (code != 0)
+                    throw new InvalidOperationException($"git hash-object exited {code}: {output}{error} (pending blobs: {string.Join(", ", blobs.Select(b => b.Sha))})");
+                for (var i = 0; i < blobs.Length; i++)
+                {
+                    if (i >= shas.Length || shas[i].Trim() != blobs[i].Sha)
+                        throw new InvalidOperationException($"git hashed a pending blob as {(i < shas.Length ? shas[i].Trim() : "nothing")}, not {blobs[i].Sha}");
+                }
+            }
+            finally
+            {
+                foreach (var temp in paths)
+                    File.Delete(temp);
+            }
+        }
+
+        if (changes.Length > 0)
+        {
+            var records = new MemoryStream();
+            foreach (var (mode, sha, path) in changes)
+                records.Write(Encoding.UTF8.GetBytes($"{mode} {sha}\t{path}\0"));
+            var (code, output, error) = _env.TryRunGitWithInput(_dir, records.ToArray(), "update-index", "-z", "--add", "--index-info");
+            if (code != 0)
+                throw new InvalidOperationException($"git update-index exited {code}: {output}{error} (pending index changes: {string.Join(", ", changes.Select(c => $"{c.Mode} {c.Path}"))})");
+        }
+    }
 }
 
 [Collection("git-client")]

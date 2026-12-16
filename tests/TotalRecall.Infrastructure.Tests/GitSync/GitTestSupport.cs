@@ -234,7 +234,19 @@ internal sealed class GitTestEnvironment : IDisposable
         return output;
     }
 
-    public (int ExitCode, string Output, string Error) TryRunGit(string workingDirectory, params string[] args)
+    public (int ExitCode, string Output, string Error) TryRunGit(string workingDirectory, params string[] args) =>
+        TryRunGitWithInput(workingDirectory, [], args);
+
+    private int _spawned;
+
+    /// <summary>The number of git processes this environment started (only <see cref="TryRunGitWithInput"/> starts one).</summary>
+    internal int Spawned => Volatile.Read(ref _spawned);
+
+    /// <summary>
+    /// <see cref="TryRunGit"/> with <paramref name="input"/> written to standard input, which is then closed. The one
+    /// place a test helper starts git, so <see cref="Spawned"/> counts every process.
+    /// </summary>
+    internal (int ExitCode, string Output, string Error) TryRunGitWithInput(string workingDirectory, byte[] input, params string[] args)
     {
         var git = GitExecutable.TryFind() ?? throw new InvalidOperationException("git is not on the PATH");
         var info = new ProcessStartInfo(git)
@@ -255,10 +267,20 @@ internal sealed class GitTestEnvironment : IDisposable
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
         info.Environment["LC_ALL"] = "C";
 
+        Interlocked.Increment(ref _spawned);
         using var process = Process.Start(info)!;
-        process.StandardInput.Close();
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            if (input.Length > 0)
+                process.StandardInput.BaseStream.Write(input, 0, input.Length);
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // git exited before it read all its input: its exit code and messages say why
+        }
         process.WaitForExit();
         return (process.ExitCode, stdout.Result, stderr.Result);
     }
