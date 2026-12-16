@@ -13,7 +13,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
 import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -24,6 +24,8 @@ const tasks = atom({ plugin: 'total-recall', key: 'tasks' } as const, [] as Pane
 const server = atom({ plugin: 'total-recall', key: 'server' } as const, null)
 // The open issues of the session's repository, and the directory they were read for.
 const issues = atom({ plugin: 'total-recall', key: 'issues' } as const, null)
+// Its open pull requests, kept the same way, each under its own clock.
+const pulls = atom({ plugin: 'total-recall', key: 'pulls' } as const, null)
 
 const USAGE = 'Usage: /total-recall-panel sidebar | line | off | status'
 const SHOWN = {
@@ -61,12 +63,14 @@ let isReviewDue = false
 let isForcedDue = false
 // A `sync now` of the panel's is out.
 let isSyncing = false
-// The `issues` setting, as the module was loaded with it.
-let isIssuesEnabled = true
-// The issues are being read: another trigger waits for the next.
-let isReadingIssues = false
-// The last read of the issues, kept here as well: /clear and /resume empty `$.state`.
-let latestIssues: PanelIssues | null = null
+// The two lists read from GitHub: the open issues and the open pull requests. Each has its setting
+// (as the module was loaded with it), a flag that it is being read (another trigger waits for the
+// next), and its last read, kept here as well because /clear and /resume empty `$.state`.
+type ListKind = 'issue' | 'pull'
+const LIST_KINDS: ListKind[] = ['issue', 'pull']
+const isEnabled: Record<ListKind, boolean> = { issue: true, pull: true }
+const isReading: Record<ListKind, boolean> = { issue: false, pull: false }
+const latestList: Record<ListKind, PanelIssues | null> = { issue: null, pull: null }
 // The last answer, kept here as well: /clear and /resume empty `$.state` once `session.end` has
 // run, which may be before or after the answer asked for there arrives.
 let latest: PanelEngine | null = null
@@ -147,17 +151,19 @@ async function lastAnswer($: EngineInterface, dir: string) {
   return last?.dir === dir ? last : null
 }
 
-// The last read of the issues of `dir`, or null: another directory's repository is never shown. The
-// state copy redraws the sidebar; `latestIssues` stands in once it is emptied.
-async function storedIssues($: EngineInterface, dir: string) {
-  const last = ((await read($, issues)) ?? latestIssues) as PanelIssues | null
+// The last read of a list for `dir`, or null: another directory's repository is never shown. The
+// state copy redraws the sidebar; `latestList` stands in once it is emptied.
+async function storedList($: EngineInterface, dir: string, kind: ListKind) {
+  // The state library reads an atom named at the call, so each kind has its own call.
+  const held = kind === 'pull' ? await read($, pulls) : await read($, issues)
+  const last = (held ?? latestList[kind]) as PanelIssues | null
 
   return last?.dir === dir ? last : null
 }
 
 // A setting turned off hides what an earlier load of the module read: the stored list outlives a reload.
-async function lastIssues($: EngineInterface, dir: string) {
-  return isIssuesEnabled ? await storedIssues($, dir) : null
+async function lastList($: EngineInterface, dir: string, kind: ListKind) {
+  return isEnabled[kind] ? await storedList($, dir, kind) : null
 }
 
 // What switches network traffic off in the environment, as the engine reads it. Each name is spelled
@@ -172,32 +178,32 @@ async function isTrafficSwitchedOff($: EngineInterface) {
 type IssuesRead = { issues: PanelIssue[] | null; more: PanelMore | null }
 const NO_ISSUES: IssuesRead = { issues: null, more: null }
 
-// What a search answer lists, and how many open issues it leaves out.
-function listOf(text: string, repo: string): IssuesRead {
-  const listed = issuesOf(text, repo)
+// What a search answer lists, and how many open ones of its kind it leaves out.
+function listOf(text: string, repo: string, kind: ListKind): IssuesRead {
+  const listed = issuesOf(text, repo, kind)
 
-  return { issues: listed, more: listed === null ? null : issuesMoreOf(text, repo, listed.length) }
+  return { issues: listed, more: listed === null ? null : issuesMoreOf(text, repo, listed.length, kind) }
 }
 
-// The open issues of the repository of `dir`, none when there are none to show: no GitHub origin,
-// none open, a repository neither the search nor `gh` can read, or an answer that is not one. Rejects
-// when a run or the request cannot be made. Git and `gh` are run by argument vector from the
-// plugin's directory, so one in the project's own is never found; the origin is read, never logged.
-async function readIssues($: EngineInterface, dir: string): Promise<IssuesRead> {
+// The open issues (or pull requests) of the repository of `dir`, none when there are none to show: no
+// GitHub origin, none open, a repository neither the search nor `gh` can read, or an answer that is not
+// one. Rejects when a run or the request cannot be made. Git and `gh` are run by argument vector from
+// the plugin's directory, so one in the project's own is never found; the origin is read, never logged.
+async function readList($: EngineInterface, dir: string, kind: ListKind): Promise<IssuesRead> {
   const remote = await $.process.run(['git', '-C', dir, 'remote', 'get-url', 'origin'], {
     cwd: $.plugin.root,
     timeoutMs: GIT_TIMEOUT_MS,
   })
   if (remote.exitCode !== 0) return NO_ISSUES
   const repo = repoOf(remote.stdout)
-  const path = repo === null ? null : issuesPath(repo)
+  const path = repo === null ? null : issuesPath(repo, kind)
   if (repo === null || path === null) return NO_ISSUES
 
   const answer = await $.http.fetch(`https://api.github.com/${path}`, {
     headers: GITHUB_HEADERS,
     timeoutMs: ISSUES_TIMEOUT_MS,
   })
-  if (answer.ok) return listOf(answer.text, repo)
+  if (answer.ok) return listOf(answer.text, repo, kind)
   // A repository the search cannot see, or limits: `gh` may be logged in with access to it.
   if (!needsGh(answer.status)) return NO_ISSUES
   // Pinned to github.com, so a GH_HOST for an Enterprise server never answers for this repository's name.
@@ -206,50 +212,57 @@ async function readIssues($: EngineInterface, dir: string): Promise<IssuesRead> 
     timeoutMs: GH_TIMEOUT_MS,
   })
 
-  return viaGh.exitCode === 0 ? listOf(viaGh.stdout, repo) : NO_ISSUES
+  return viaGh.exitCode === 0 ? listOf(viaGh.stdout, repo, kind) : NO_ISSUES
 }
 
-// Reads the issues when they are due: the setting is on, nothing in the environment switches traffic
-// off, and the sidebar is the choice and docked. What costs a store read or a question to the surface
-// comes last, so that a prompt between two reads asks neither. Whatever comes of a read, the next waits
-// as long. Callers do not await it, so it never rejects, and a read already out is not started twice.
-async function refreshIssues($: EngineInterface) {
-  if (!isInteractive || !isIssuesEnabled || isReadingIssues) return
+// Reads a list when it is due: its setting is on, nothing in the environment switches traffic off, and
+// the sidebar is the choice and docked. What costs a store read or a question to the surface comes
+// last, so that a prompt between two reads asks neither. Whatever comes of a read, the next waits as
+// long. Callers do not await it, so it never rejects, and a read already out is not started twice.
+async function refreshList($: EngineInterface, kind: ListKind) {
+  if (!isInteractive || !isEnabled[kind] || isReading[kind]) return
   // Taken before the first await: two triggers start one read.
-  isReadingIssues = true
+  isReading[kind] = true
   let readDir: string | null = null
 
   try {
     // Taken before the read, so that a move to another directory while it runs is not mistaken for this one.
     const dir = await $.session.root()
-    if (!isIssuesDue((await storedIssues($, dir))?.at, await $.clock.now())) return
+    if (!isIssuesDue((await storedList($, dir, kind))?.at, await $.clock.now())) return
     if (await isTrafficSwitchedOff($)) return
     if ((await chosen($)) !== 'sidebar' || !(await isDocked($))) return
 
     readDir = dir
     let found = NO_ISSUES
     try {
-      found = await readIssues($, dir)
+      found = await readList($, dir, kind)
     } catch (error) {
       logError($, error)
     }
     const read: PanelIssues = { dir, issues: found.issues, more: found.more, at: await $.clock.now() }
-    latestIssues = read
-    await update($, issues, () => read)
+    latestList[kind] = read
+    if (kind === 'pull') await update($, pulls, () => read)
+    else await update($, issues, () => read)
     $.ui.invalidate('ui.render')
   } catch (error) {
     logError($, error)
   } finally {
-    isReadingIssues = false
+    isReading[kind] = false
   }
 
   // A move to another directory while the read was out was dropped at the gate: look again now.
   if (readDir === null) return
   try {
-    if ((await $.session.root()) !== readDir) void refreshIssues($)
+    if ((await $.session.root()) !== readDir) void refreshList($, kind)
   } catch (error) {
     logError($, error)
   }
+}
+
+// Both lists are started, neither awaiting the other: a slow or failing read of one never holds back
+// the other, and a refresh never rejects.
+function refreshLists($: EngineInterface) {
+  for (const kind of LIST_KINDS) void refreshList($, kind)
 }
 
 async function lastServer($: EngineInterface) {
@@ -409,7 +422,7 @@ async function tickMinute($: EngineInterface) {
     // A pane only waiting for width reads nothing.
     if ((await ourPane($))?.isPlaced !== true) return
     $.ui.invalidate('ui.render')
-    void refreshIssues($)
+    refreshLists($)
     const last = (await read($, engine)) ?? latest
     if (last && isStale(last.at, await $.clock.now())) void refresh($)
   } catch (error) {
@@ -535,7 +548,7 @@ async function openPane($: EngineInterface) {
   // A Hide or a command may have landed while the open was pending.
   if ((await chosen($)) !== 'sidebar') await closePane($)
   $.ui.invalidate('ui.render')
-  void refreshIssues($)
+  refreshLists($)
 }
 
 // Opens the pane unasked where the last drawing left room for it. Callers do not await it, so it
@@ -611,7 +624,8 @@ async function answerCommand($: EngineInterface, args: string, hasWidth: boolean
 }
 
 export const register: Register = (on, options) => {
-  isIssuesEnabled = isIssuesOn(options)
+  isEnabled.issue = isIssuesOn(options)
+  isEnabled.pull = isPullsOn(options)
 
   on('session.start', async ($, e, next) => {
     await dropWarnings($)
@@ -637,7 +651,7 @@ export const register: Register = (on, options) => {
     // write would draw it again. After a reload nothing may be written at all.
     if (isInteractive) $.ui.invalidate('ui.render')
     void refresh($)
-    void refreshIssues($)
+    refreshLists($)
     if (isInteractive) void startUnlessOff($)
 
     return next(e)
@@ -645,7 +659,7 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', ($, e, next) => {
     void refresh($)
-    void refreshIssues($)
+    refreshLists($)
     // Another session's `off`, taken back, leaves a docked sidebar with no drawing of the band to
     // start the timer again.
     if (isInteractive && minute === null) void startUnlessOff($)
@@ -660,7 +674,7 @@ export const register: Register = (on, options) => {
       isForcedDue = true
     }
     void refresh($, false, isMain)
-    void refreshIssues($)
+    refreshLists($)
 
     return next(e)
   })
@@ -841,7 +855,9 @@ export const register: Register = (on, options) => {
         )
       }
 
-      const shownIssues = await lastIssues($, await $.session.root())
+      const dir = await $.session.root()
+      const shownIssues = await lastList($, dir, 'issue')
+      const shownPulls = await lastList($, dir, 'pull')
       const model = sidebarModel({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
@@ -852,6 +868,8 @@ export const register: Register = (on, options) => {
         tasks: await read($, tasks),
         issues: shownIssues?.issues ?? null,
         issuesMore: shownIssues?.more ?? null,
+        pulls: shownPulls?.issues ?? null,
+        pullsMore: shownPulls?.more ?? null,
         isStalled: stall?.isStalled === true,
         isSyncing,
       })
