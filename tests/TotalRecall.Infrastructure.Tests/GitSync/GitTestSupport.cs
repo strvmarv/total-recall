@@ -360,11 +360,12 @@ internal sealed class BareRemote : IDisposable
         {
             Directory.CreateDirectory(remote.Path);
             remote._env.RunGit(remote.Path, "init", "--bare", "-b", "main");
-            // the identity rides on the clone as -c values (git writes them into the new repository's config); the
-            // clone's HEAD is already refs/heads/main for an empty remote and for one with commits (BareRemoteTests)
+            // the identity rides on the clone as -c values (git writes them into the new repository's config)
             remote._env.RunGit(remote._env.Root, "clone",
                 "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
                 remote.Path, remote._scratch);
+            // git before 2.31 leaves an empty remote's clone on the default branch name, so say main
+            remote._env.RunGit(remote._scratch, "checkout", "-B", "main");
             for (var i = 0; i < commits; i++)
             {
                 var files = i == 0 ? filesInFirstCommit : 1;

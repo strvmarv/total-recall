@@ -4,8 +4,8 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 
 public sealed class BareRemoteTests
 {
-    // init, clone (the identity rides on it as -c values), add, commit, push: five processes for one commit
-    private const int MostProcessesForOneCommit = 5;
+    // init, clone (the identity rides on it as -c values), checkout, add, commit, push: six processes for one commit
+    private const int MostProcessesForOneCommit = 6;
 
     [GitFact]
     public void Create_WithCommits_HasTheHistoryTheCallersRelyOn_AndStartsFewProcesses()
@@ -42,10 +42,10 @@ public sealed class BareRemoteTests
     }
 
     [GitFact]
-    public void Create_WithNoCommits_StartsAtMostInitAndClone()
+    public void Create_WithNoCommits_StartsAtMostInitCloneAndCheckout()
     {
         using var remote = BareRemote.Create(commits: 0);
-        Assert.True(remote.Spawned <= 2, $"Create(commits: 0) started {remote.Spawned} git processes, at most 2 expected");
+        Assert.True(remote.Spawned <= 3, $"Create(commits: 0) started {remote.Spawned} git processes, at most 3 expected");
     }
 
     private static void AssertScratchIdentity(BareRemote remote)
