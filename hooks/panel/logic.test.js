@@ -5,7 +5,7 @@ import {
   parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount, countedText,
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
-  repoOf, issuesPath, issuesOf, issuesMoreOf, cutToWidth, ISSUE_WIDTH, isIssuesOn,
+  repoOf, issuesPath, issuesOf, issuesMoreOf, cutToWidth, ISSUE_WIDTH, isIssuesOn, isPullsOn,
   ISSUES_EVERY, isIssuesDue, countsAsOn, isTrafficOff, needsGh,
 } from './logic.js';
 
@@ -1334,4 +1334,154 @@ test('sidebarModel ends the issues with a link to the rest, drawn only under a l
     assert.deepEqual(section({ ...MODEL, issues: ISSUE_ROWS, issuesMore }, 'issues').rows.length, 2, JSON.stringify(issuesMore));
   }
   assert.doesNotMatch(JSON.stringify(sidebarModel({ ...MODEL, issues: ISSUE_ROWS, issuesMore: more })), /undefined|NaN/);
+});
+
+// ---- The kind of a list: issues, or pull requests (the PRS section) ----
+
+const PULL_REPO = 'strvmarv/total-recall';
+const pull = (number, title, extra = {}) => item(number, title, { pull_request: { url: 'x' }, ...extra });
+
+test('issuesPath asks for open pull requests with is:pr, and keeps issues as they were by default', () => {
+  assert.equal(issuesPath(PULL_REPO, 'pull'), 'search/issues?q=repo:strvmarv/total-recall+is:pr+is:open&sort=updated&order=desc&per_page=5');
+  assert.equal(issuesPath(PULL_REPO, 'issue'), issuesPath(PULL_REPO));
+  assert.ok(!issuesPath(PULL_REPO, 'pull').includes('is:issue'));
+  for (const kind of ['', 'pr', 'PULL', 'issues', null, 5, {}]) assert.equal(issuesPath(PULL_REPO, kind), null, String(kind));
+  assert.equal(issuesPath('a/b?x=1', 'pull'), null);
+});
+
+test('issuesOf for pull requests keeps only items that carry pull_request, and links to /pull/<n>', () => {
+  const got = issuesOf(answer([item(1, 'An issue'), pull(2, 'A pull request'), pull(3, 'Another', { pull_request: null })]), PULL_REPO, 'pull');
+  assert.deepEqual(got, [
+    { number: 2, label: '#2 A pull request', href: 'https://github.com/strvmarv/total-recall/pull/2' },
+    { number: 3, label: '#3 Another', href: 'https://github.com/strvmarv/total-recall/pull/3' },
+  ]);
+  // No pull request in the answer is not an empty list.
+  assert.equal(issuesOf(answer([item(1, 'An issue')]), PULL_REPO, 'pull'), null);
+  // And issues still drop pull requests.
+  assert.deepEqual(issuesOf(answer([item(1, 'An issue'), pull(2, 'A pull request')]), PULL_REPO).map((one) => one.number), [1]);
+  assert.deepEqual(issuesOf(answer([item(1, 'An issue'), pull(2, 'A pull request')]), PULL_REPO, 'issue').map((one) => one.number), [1]);
+  // The same cap of 5 and the answer's order.
+  const many = [1, 2, 3, 4, 5, 6, 7].map((n) => pull(n, `PR ${n}`));
+  assert.deepEqual(issuesOf(answer(many), PULL_REPO, 'pull').map((one) => one.number), [1, 2, 3, 4, 5]);
+});
+
+test('a draft pull request is labelled `draft: ` before the title, only when draft is true', () => {
+  const label = (extra) => issuesOf(answer([pull(23, 'Add the thing', extra)]), PULL_REPO, 'pull')[0].label;
+  assert.equal(label({ draft: true }), '#23 draft: Add the thing');
+  for (const draft of [false, 'true', 1, null, undefined, {}]) assert.equal(label({ draft }), '#23 Add the thing', String(draft));
+  // An issue is never a draft, whatever the answer says.
+  assert.equal(issuesOf(answer([item(23, 'Add the thing', { draft: true })]), PULL_REPO)[0].label, '#23 Add the thing');
+});
+
+test('the draft marker survives the cut of a long, a wide or an emoji title', () => {
+  const label = (title) => issuesOf(answer([pull(23, title, { draft: true })]), PULL_REPO, 'pull')[0].label;
+  for (const title of ['x'.repeat(200), '日本語のとても長い題名'.repeat(6), '🚀'.repeat(40)]) {
+    const text = label(title);
+    assert.ok(text.startsWith('#23 draft: '), text);
+    assert.ok(text.endsWith('…'), text);
+    assert.ok([...text].reduce((sum, ch) => sum + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\u{1f300}-\u{1faff}]/u.test(ch) ? 2 : 1), 0) <= ISSUE_WIDTH, text);
+  }
+  // A short draft is not cut.
+  assert.equal(label('Short'), '#23 draft: Short');
+  // A title that is empty after cleaning still names the draft.
+  assert.equal(label('\u202e\u200b'), '#23 draft:');
+});
+
+test('issuesMoreOf for pull requests links to the repository\'s pulls page', () => {
+  assert.deepEqual(issuesMoreOf(moreAnswer(10), PULL_REPO, 5, 'pull'), { count: 5, href: 'https://github.com/strvmarv/total-recall/pulls' });
+  assert.deepEqual(issuesMoreOf(moreAnswer(10), PULL_REPO, 5, 'issue'), { count: 5, href: MORE_HREF });
+  assert.deepEqual(issuesMoreOf(moreAnswer(10), PULL_REPO, 5), { count: 5, href: MORE_HREF });
+  assert.equal(issuesMoreOf(moreAnswer(5), PULL_REPO, 5, 'pull'), null);
+  assert.equal(issuesMoreOf(moreAnswer(10), PULL_REPO, 5, 'pr'), null);
+});
+
+test('issuesOf and issuesMoreOf say nothing for a kind they do not know', () => {
+  for (const kind of ['', 'pr', 'PULL', 'issues', null, 5]) {
+    assert.equal(issuesOf(answer([pull(1, 'x')]), PULL_REPO, kind), null, String(kind));
+    assert.equal(issuesMoreOf(moreAnswer(10), PULL_REPO, 5, kind), null, String(kind));
+  }
+});
+
+// ---- The PRS section ----
+
+test('isPullsOn is on unless the pullRequests setting says no, and does not read the issues setting', () => {
+  for (const options of [undefined, null, {}, { pullRequests: true }, { issues: false }, { pullRequests: undefined }]) {
+    assert.equal(isPullsOn(options), true, JSON.stringify(options));
+  }
+  assert.equal(isPullsOn({ pullRequests: false }), false);
+  for (const value of ['false', 'FALSE', ' false ', '0', 'no', 'off', 'Off']) {
+    assert.equal(isPullsOn({ pullRequests: value }), false, JSON.stringify(value));
+  }
+  for (const value of ['true', '1', 'yes', 'on', '', '  ', 'whatever', 1, 0, null]) {
+    assert.equal(isPullsOn({ pullRequests: value }), true, JSON.stringify(value));
+  }
+  // The two settings are independent.
+  assert.equal(isIssuesOn({ pullRequests: false }), true);
+  assert.equal(isIssuesOn({ issues: false, pullRequests: true }), false);
+  assert.equal(isPullsOn({ issues: false, pullRequests: true }), true);
+});
+
+const PULL_ROWS = [
+  { number: 23, label: '#23 draft: Add the thing', href: 'https://github.com/strvmarv/total-recall/pull/23' },
+  { number: 9, label: '#9 Another', href: 'https://github.com/strvmarv/total-recall/pull/9' },
+];
+const PULLS_MORE = { count: 3, href: 'https://github.com/strvmarv/total-recall/pulls' };
+
+test('sidebarModel shows the pull requests as link rows after the issues and before the tasks', () => {
+  const tasks = [task('1', 'a')];
+  const status = { ...STATUS, tokens: TOKENS, sync: SYNC };
+
+  assert.deepEqual(section({ ...MODEL, pulls: PULL_ROWS }, 'pulls'), {
+    key: 'pulls',
+    title: 'PRS',
+    note: null,
+    rows: [
+      { link: { label: '#23 draft: Add the thing', href: PULL_ROWS[0].href } },
+      { link: { label: '#9 Another', href: PULL_ROWS[1].href } },
+    ],
+    button: null,
+  });
+  const all = { ...MODEL, status, tasks, issues: ISSUE_ROWS, pulls: PULL_ROWS };
+  assert.deepEqual(keys(all).slice(-4), ['sync', 'issues', 'pulls', 'tasks']);
+  // Without issues it follows whichever section came before; always directly before the tasks.
+  assert.deepEqual(keys({ ...all, issues: null }).slice(-3), ['sync', 'pulls', 'tasks']);
+  assert.deepEqual(keys({ ...all, status: STATUS }).slice(-3), ['issues', 'pulls', 'tasks']);
+  assert.deepEqual(keys({ ...all, tasks: [] }).slice(-2), ['issues', 'pulls']);
+  // Absent, never empty, when there is nothing to list.
+  for (const pulls of [undefined, null, [], 'x', {}, 5]) assert.equal(section({ ...MODEL, pulls }, 'pulls'), undefined, JSON.stringify(pulls));
+  // The engine's state does not hide them, as with issues.
+  for (const engine of ['starting', 'missing', 'failed']) assert.deepEqual(keys({ ...MODEL, engine, pulls: PULL_ROWS }), ['session', 'pulls'], engine);
+});
+
+test('the PRS section ends with the link to the rest, built from the pulls page only', () => {
+  assert.deepEqual(section({ ...MODEL, pulls: PULL_ROWS, pullsMore: PULLS_MORE }, 'pulls').rows.at(-1),
+    { link: { label: '+3 more on GitHub', href: PULLS_MORE.href } });
+  assert.equal(section({ ...MODEL, pulls: PULL_ROWS, pullsMore: PULLS_MORE }, 'pulls').rows.length, 3);
+  for (const pullsMore of [undefined, null, {}, { count: 0, href: PULLS_MORE.href }, { count: -1, href: PULLS_MORE.href },
+    { count: 1.5, href: PULLS_MORE.href }, { count: '3', href: PULLS_MORE.href }, { count: 3 },
+    { count: 3, href: 'https://example.com/strvmarv/total-recall/pulls' },
+    { count: 3, href: 'https://github.com/strvmarv/total-recall/pulls?x=1' },
+    // The issues page is not the pulls page, and the other way round.
+    { count: 3, href: 'https://github.com/strvmarv/total-recall/issues' }]) {
+    assert.equal(section({ ...MODEL, pulls: PULL_ROWS, pullsMore }, 'pulls').rows.length, 2, JSON.stringify(pullsMore));
+  }
+  assert.equal(section({ ...MODEL, issues: ISSUE_ROWS, issuesMore: PULLS_MORE }, 'issues').rows.length, 2);
+  assert.doesNotMatch(JSON.stringify(sidebarModel({ ...MODEL, pulls: PULL_ROWS, pullsMore: PULLS_MORE })), /undefined|NaN/);
+});
+
+test('a list of the wrong kind in state draws nothing in either section', () => {
+  // Pull rows in the issues slot and issue rows in the pulls slot: no row passes its own pattern.
+  assert.equal(section({ ...MODEL, issues: PULL_ROWS }, 'issues'), undefined);
+  assert.equal(section({ ...MODEL, pulls: ISSUE_ROWS }, 'pulls'), undefined);
+  // Only the rows that match are kept, in a mixed list.
+  assert.deepEqual(section({ ...MODEL, pulls: [...ISSUE_ROWS, ...PULL_ROWS] }, 'pulls').rows.map((row) => row.link.href), PULL_ROWS.map((row) => row.href));
+  assert.deepEqual(section({ ...MODEL, issues: [...PULL_ROWS, ...ISSUE_ROWS] }, 'issues').rows.map((row) => row.link.href), ISSUE_ROWS.map((row) => row.href));
+  // Other shapes of address do not pass either.
+  for (const href of ['https://github.com/a/b/pull/0', 'https://github.com/a/b/pull/01', 'https://github.com/a/b/pull/1/files',
+    'https://github.com/a/b/pulls/1', 'http://github.com/a/b/pull/1', 'https://github.com/a/b/pull/1?x=1', 'javascript:alert(1)']) {
+    assert.equal(section({ ...MODEL, pulls: [{ number: 1, label: '#1 x', href }] }, 'pulls'), undefined, href);
+  }
+  // At most five rows are drawn, as for issues.
+  const seven = Array.from({ length: 7 }, (_, n) => ({ number: n + 1, label: `#${n + 1} x`, href: `https://github.com/a/b/pull/${n + 1}` }));
+  assert.equal(section({ ...MODEL, pulls: seven }, 'pulls').rows.length, 5);
 });

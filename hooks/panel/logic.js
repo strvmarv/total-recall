@@ -471,17 +471,24 @@ const statusText = (engine, storage) => {
 
 const sectionOf = (key, title, rows, { note = null, button = null } = {}) => ({ key, title, note, rows, button });
 
-// Only a label and the address of an issue on github.com is drawn as a link, whatever the state holds.
-const ISSUE_LINK = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9]\d*$/;
-// The link to the rest of the issues: a count of one or more, and a repository's issues page.
-const MORE_LINK = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues$/;
-const moreRowOf = (more) => (isObject(more) && Number.isSafeInteger(more.count) && more.count >= 1
-  && typeof more.href === 'string' && MORE_LINK.test(more.href)
+// Only a label and the address of an issue (or pull request) on github.com is drawn as a link, whatever
+// the state holds, and a list draws only the addresses of its own kind.
+const ROW_LINK = {
+  issue: /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9]\d*$/,
+  pull: /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/,
+};
+// The link to the rest of the list: a count of one or more, and the repository's issues or pulls page.
+const MORE_LINK = {
+  issue: /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues$/,
+  pull: /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pulls$/,
+};
+const moreRowOf = (more, kind = 'issue') => (isObject(more) && Number.isSafeInteger(more.count) && more.count >= 1
+  && typeof more.href === 'string' && MORE_LINK[kind].test(more.href)
   ? [{ link: { label: `+${more.count} more on GitHub`, href: more.href } }]
   : []);
-const issueRowsOf = (issues) => (Array.isArray(issues)
+const issueRowsOf = (issues, kind = 'issue') => (Array.isArray(issues)
   ? issues
-    .filter((one) => isObject(one) && typeof one.label === 'string' && typeof one.href === 'string' && ISSUE_LINK.test(one.href))
+    .filter((one) => isObject(one) && typeof one.label === 'string' && typeof one.href === 'string' && ROW_LINK[kind].test(one.href))
     .slice(0, ISSUES_SHOWN)
     .map(({ label, href }) => ({ link: { label: oneLine(label), href } }))
   : []);
@@ -490,7 +497,7 @@ const issueRowsOf = (issues) => (Array.isArray(issues)
  * What the sidebar draws: the status line, then the sections that have something to say. The storage
  * `server` names is the session's own, which wins over the configured one; `session` is always there.
  */
-export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, isStalled, isSyncing }) {
+export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, pulls, pullsMore, isStalled, isSyncing }) {
   const known = engine === 'ready' ? status : null;
   const { searches, used, stored } = countsOf(counts);
   const sections = [];
@@ -531,6 +538,8 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
   // They come from GitHub, not the engine, so the engine's state does not hide them.
   const issueRows = issueRowsOf(issues);
   if (issueRows.length > 0) sections.push(sectionOf('issues', 'ISSUES', [...issueRows, ...moreRowOf(issuesMore)]));
+  const pullRows = issueRowsOf(pulls, 'pull');
+  if (pullRows.length > 0) sections.push(sectionOf('pulls', 'PRS', [...pullRows, ...moreRowOf(pullsMore, 'pull')]));
 
   if (tasks?.length) {
     sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),
@@ -564,6 +573,17 @@ const ISSUES_SHOWN = 5;
 // A search answer carries every issue's whole body, so this is generous for five items.
 const MAX_ANSWER = 1024 * 1024;
 
+/**
+ * The two lists the sidebar reads from the search endpoint, and what differs between them: the search
+ * term, the page a link goes to and whether a search item belongs (a pull request is an issue that
+ * carries `pull_request`). Everything else about reading and drawing them is the same code.
+ */
+const KINDS = {
+  issue: { term: 'is:issue', item: 'issues', list: 'issues', isOne: (one) => !Object.hasOwn(one, 'pull_request') },
+  pull: { term: 'is:pr', item: 'pull', list: 'pulls', isOne: (one) => Object.hasOwn(one, 'pull_request') },
+};
+const kindOf = (kind) => (typeof kind === 'string' && Object.hasOwn(KINDS, kind) ? KINDS[kind] : null);
+
 const SLUG_PART = /^[A-Za-z0-9_.-]+$/;
 const isSlugPart = (part) => SLUG_PART.test(part) && part !== '.' && part !== '..';
 
@@ -590,15 +610,16 @@ export function repoOf(url) {
 }
 
 /**
- * The search request for a repository's open issues, newest activity first. `is:issue` keeps pull
- * requests out of the answer and `per_page` is all the section shows. Null unless `repo` is a plain
- * `owner/repo`.
+ * The search request for a repository's open issues (or, for kind `pull`, open pull requests), newest
+ * activity first. `is:issue` keeps pull requests out of the answer, `is:pr` keeps issues out, and
+ * `per_page` is all the section shows. Null unless `repo` is a plain `owner/repo` and the kind is known.
  */
-export function issuesPath(repo) {
+export function issuesPath(repo, kind = 'issue') {
   const parts = typeof repo === 'string' ? repo.split('/') : [];
-  if (parts.length !== 2 || !parts.every(isSlugPart)) return null;
+  const which = kindOf(kind);
+  if (parts.length !== 2 || !parts.every(isSlugPart) || which === null) return null;
 
-  return `search/issues?q=repo:${repo}+is:issue+is:open&sort=updated&order=desc&per_page=${ISSUES_SHOWN}`;
+  return `search/issues?q=repo:${repo}+${which.term}+is:open&sort=updated&order=desc&per_page=${ISSUES_SHOWN}`;
 }
 
 // East Asian wide and fullwidth forms, and emoji, take two columns; a combining mark takes none.
@@ -646,13 +667,17 @@ const plainTitle = (title) => title
   .trim();
 
 /**
- * The rows of the ISSUES section from the text of a search answer: at most five, in the answer's
- * order, each `{number, label, href}`. A pull request, and an entry without an integer number and a
- * string title, is dropped. The link is built here from the repository and the number, never taken
- * from the answer. Null when nothing readable is left, so an unreadable answer is not an empty list.
+ * The rows of the ISSUES section (or, for kind `pull`, the PRS section) from the text of a search
+ * answer: at most five, in the answer's order, each `{number, label, href}`. An item of the other
+ * kind (a pull request for issues, an issue for pull requests), and an entry without an integer number
+ * and a string title, is dropped. A draft pull request (`draft` exactly true) is labelled
+ * `#<n> draft: <title>`, and the marker comes before the cut, so a long title never takes it. The link
+ * is built here from the repository and the number, never taken from the answer. Null when nothing
+ * readable is left, so an unreadable answer is not an empty list.
  */
-export function issuesOf(text, repo) {
-  if (typeof text !== 'string' || text.length > MAX_ANSWER || issuesPath(repo) === null) return null;
+export function issuesOf(text, repo, kind = 'issue') {
+  const which = kindOf(kind);
+  if (typeof text !== 'string' || text.length > MAX_ANSWER || which === null || issuesPath(repo, kind) === null) return null;
   let items;
   try {
     items = JSON.parse(text)?.items;
@@ -664,14 +689,15 @@ export function issuesOf(text, repo) {
   const issues = [];
   for (const one of items) {
     if (issues.length === ISSUES_SHOWN) break;
-    if (!isObject(one) || Object.hasOwn(one, 'pull_request')) continue;
+    if (!isObject(one) || !which.isOne(one)) continue;
     const { number, title } = one;
     if (!Number.isSafeInteger(number) || number < 1 || typeof title !== 'string') continue;
     const plain = plainTitle(title);
+    const head = kind === 'pull' && one.draft === true ? `#${number} draft:` : `#${number}`;
     issues.push({
       number,
-      label: cutToWidth(plain === '' ? `#${number}` : `#${number} ${plain}`, ISSUE_WIDTH),
-      href: `https://github.com/${repo}/issues/${number}`,
+      label: cutToWidth(plain === '' ? head : `${head} ${plain}`, ISSUE_WIDTH),
+      href: `https://github.com/${repo}/${which.item}/${number}`,
     });
   }
 
@@ -679,13 +705,15 @@ export function issuesOf(text, repo) {
 }
 
 /**
- * What a search answer says is left out of a list of `shown` issues: `{count, href}`, the number of
- * open issues beyond them and the address of the repository's issues page, built here from the
- * repository like each issue's. Null when nothing is left out, or when the answer, the repository
- * or `shown` is not what it must be: an unknown count is never shown, and never as zero.
+ * What a search answer says is left out of a list of `shown` issues (or pull requests, for kind
+ * `pull`): `{count, href}`, the number of open ones beyond them and the address of the repository's
+ * issues (or pulls) page, built here from the repository like each row's. Null when nothing is left
+ * out, or when the answer, the repository, the kind or `shown` is not what it must be: an unknown
+ * count is never shown, and never as zero.
  */
-export function issuesMoreOf(text, repo, shown) {
-  if (typeof text !== 'string' || text.length > MAX_ANSWER || issuesPath(repo) === null) return null;
+export function issuesMoreOf(text, repo, shown, kind = 'issue') {
+  const which = kindOf(kind);
+  if (typeof text !== 'string' || text.length > MAX_ANSWER || which === null || issuesPath(repo, kind) === null) return null;
   if (!Number.isSafeInteger(shown) || shown < 0) return null;
   let total;
   try {
@@ -695,18 +723,24 @@ export function issuesMoreOf(text, repo, shown) {
   }
   if (!Number.isSafeInteger(total) || total <= shown) return null;
 
-  return { count: total - shown, href: `https://github.com/${repo}/issues` };
+  return { count: total - shown, href: `https://github.com/${repo}/${which.list}` };
 }
 
-/** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */
-export const isIssuesOn = (options) => {
-  const value = options?.issues;
+// A setting is on unless it says no. `claude plugin configure --values-stdin` takes strings: the words
+// for no turn it off as well.
+const isSettingOn = (options, key) => {
+  const value = options?.[key];
   if (value === false) return false;
-  // `claude plugin configure --values-stdin` takes strings: the words for no turn it off as well.
   if (typeof value === 'string') return !['false', '0', 'no', 'off'].includes(value.trim().toLowerCase());
 
   return true;
 };
+
+/** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */
+export const isIssuesOn = (options) => isSettingOn(options, 'issues');
+
+/** Whether the person's `pullRequests` setting allows the PRS section; on unless it says false. */
+export const isPullsOn = (options) => isSettingOn(options, 'pullRequests');
 
 /** The open issues are read at most this often, and a read that failed waits as long as one that worked. */
 export const ISSUES_EVERY = 10 * 60 * 1000;
