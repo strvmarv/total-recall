@@ -117,4 +117,72 @@ public sealed class PlumbingRepoBatchTests
         Assert.Equal(first, repo.Git("rev-parse", second + "^").Trim());
         Assert.Equal(["one.txt", "two.txt"], repo.Git("ls-tree", "-r", "--name-only", second).Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
+
+    private static (string A, string B) TwoCommits(PlumbingRepo repo)
+    {
+        repo.Add("100644", repo.Blob(Encoding.UTF8.GetBytes("a")), "a.txt");
+        var a = repo.Commit("A");
+        repo.Add("100644", repo.Blob(Encoding.UTF8.GetBytes("b")), "b.txt");
+        var b = repo.Commit("B");
+        return (a, b);
+    }
+
+    [GitFact]
+    public void ARefMovedThroughGit_MakesTheNextCommitUseTheRealHead()
+    {
+        using var repo = new PlumbingRepo();
+        var (a, b) = TwoCommits(repo);
+        Assert.NotEqual(a, b);
+
+        repo.Git("update-ref", "refs/heads/main", a);
+        repo.Git("read-tree", a);
+        repo.Add("100644", repo.Blob(Encoding.UTF8.GetBytes("c")), "c.txt");
+        var c = repo.Commit("C");
+
+        Assert.Equal(a, repo.Git("rev-parse", c + "^").Trim());
+        Assert.Equal(["a.txt", "c.txt"], repo.Git("ls-tree", "-r", "--name-only", c).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [GitFact]
+    public void ARefMovedThroughTheWorkDirGetter_MakesTheNextCommitUseTheRealHead()
+    {
+        using var repo = new PlumbingRepo();
+        var (a, b) = TwoCommits(repo);
+        Assert.NotEqual(a, b);
+
+        repo.Env.RunGit(repo.WorkDir, "update-ref", "refs/heads/main", a);
+        repo.Env.RunGit(repo.WorkDir, "read-tree", a);
+        repo.Add("100644", repo.Blob(Encoding.UTF8.GetBytes("c")), "c.txt");
+        var c = repo.Commit("C");
+
+        Assert.Equal(a, repo.Env.RunGit(repo.WorkDir, "rev-parse", c + "^").Trim());
+        Assert.Equal(["a.txt", "c.txt"], repo.Env.RunGit(repo.WorkDir, "ls-tree", "-r", "--name-only", c).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [GitFact]
+    public void PendingIndexChanges_AreAppliedInTheOrderTheyWereMade()
+    {
+        using var repo = new PlumbingRepo();
+        var first = repo.Blob(Encoding.UTF8.GetBytes("first"));
+        var second = repo.Blob(Encoding.UTF8.GetBytes("second"));
+
+        repo.Add("100644", first, "p.txt");
+        repo.Remove("p.txt");
+        repo.Add("100644", second, "p.txt");
+        repo.Remove("never.txt"); // never added: no error, and no entry
+        var commit = repo.Commit("ordered");
+
+        Assert.Equal([$"100644 blob {second}\tp.txt"], repo.Git("ls-tree", "-r", commit).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+
+        // a removal after a commit, then an add of the same path again
+        repo.Remove("p.txt");
+        var removed = repo.Commit("removed");
+        Assert.Empty(repo.Git("ls-tree", "-r", removed).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+
+        var third = repo.Blob(Encoding.UTF8.GetBytes("third"));
+        repo.Add("100644", third, "p.txt");
+        var again = repo.Commit("again");
+        Assert.Equal([$"100644 blob {third}\tp.txt"], repo.Git("ls-tree", "-r", again).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal(removed, repo.Git("rev-parse", again + "^").Trim());
+    }
 }
