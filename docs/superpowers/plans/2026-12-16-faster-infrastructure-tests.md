@@ -18,7 +18,7 @@
 - Every test keeps its own repositories, database and temporary directories; nothing mutable is shared between tests. Every git test still runs the real `git`.
 - No test is removed, skipped, narrowed or weakened; no assertion, wait or timeout is removed or shortened. The only new tests are the ones this plan adds.
 - `GitExecutable`, `GitProcessTests` and the hostile-configuration tests pass unchanged.
-- B applies only on macOS, only when the first `git` on `PATH` is `/usr/bin/git`, only after `xcrun --find git` exits 0 with an existing file that is not `/usr/bin/git`, and only after that git answers `--version` and `--exec-path` from its place in the new directory; otherwise it changes nothing. It adds a directory holding only a `git` symlink, never the whole tools directory.
+- B applies only on macOS, only when the first `git` on `PATH` is `/usr/bin/git`, only after `xcrun --find git` exits 0 with an existing file that is not `/usr/bin/git`, and only after that git, started from its place in the new directory, answers `--version` and names an existing, non-empty `--exec-path`; otherwise it changes nothing. Apple's git finds its helpers at `../libexec/git-core` relative to the binary as started, so a lone symlink fails (probed on this Mac); the new prefix is `<tmp>/usr/bin/git` (a symlink to the real git, the only entry in `bin`) with `<tmp>/usr/libexec`, `<tmp>/usr/share` and, if present, `<tmp>/usr/etc` linked to the real prefix's directories, and only `<tmp>/usr/bin` goes on `PATH`; never the whole tools directory.
 - Thresholds are shares of the git process count (started by the test process through `GitTestEnvironment.TryRunGit` or `GitProcess`), not of wall time. A is applied when setup is at least 20% of the GitSync tests' total, until the remaining setup is under 5%.
 - The bar: median wall time of at least 3 alternating `dotnet test --no-build` runs per side, after at least 25% below before; the spreads overlapping (slowest after not below fastest before) adds runs up to 5 per side and then the medians decide. Idle means one-minute load average under 1.0 at the start of each run.
 - No AI attribution and no `Co-Authored-By` trailer in any commit; commit author is the configured `strvmarv`. Never force-push, never `git stash`, never delete user data.
@@ -27,7 +27,7 @@
 ## Review Focus
 
 - A Mac whose first `git` is Homebrew's, or with no `xcrun`, or Linux/Windows: `PATH` is untouched and the tests run as before (Task 2 pins each).
-- The symlinked git cannot find its helpers (`--exec-path` differs or is missing): `PATH` is untouched (Task 2).
+- The linked git cannot find its helpers (`--exec-path` is not an existing non-empty directory), or cannot `init`/`clone`: `PATH` is untouched (Task 2).
 - A test that blobs a file, never commits, then reads it with `Git("cat-file", sha)`: the blob exists (Task 3 flushes before any `Git` call).
 - A test that moves the source repository with `update-ref`, `fetch`, `read-tree` or `write-tree` between batched commits: the next `Commit` sees the real ref and index (Task 3).
 - A 1 MiB + 1 byte blob, a symlink entry (`120000`), a gitlink (`160000` with a sha that is no object) and an executable (`100755`) staged together: the committed tree is byte-identical to the unbatched result (Task 3).
@@ -48,7 +48,7 @@
 
 - [ ] **Step 1: Prepare the worktree**
 
-Create the `measure-census` worktree as above, then in it run `mkdir -p $SCRATCH/measure && npm ci --ignore-scripts && cp -R /Users/strvmarv/source/total-recall/models/bge-small-en-v1.5 models/ && dotnet build tests/TotalRecall.Infrastructure.Tests -c Release`. Expected: build succeeds (`models/` is git-ignored; if `model.onnx` or `tokenizer.json` is missing there, run `sh scripts/fetch-bge-small.sh` instead).
+Create the `measure-census` worktree as above, then in it run `mkdir -p $SCRATCH/measure && npm ci --ignore-scripts && { [ -f models/bge-small-en-v1.5/model.onnx ] || cp -R /Users/strvmarv/source/total-recall/models/bge-small-en-v1.5 models/; } && dotnet build tests/TotalRecall.Infrastructure.Tests -c Release`. Expected: build succeeds (`models/` is git-ignored; if `model.onnx` or `tokenizer.json` is missing there, run `sh scripts/fetch-bge-small.sh` instead).
 
 - [ ] **Step 2: Add the temporary census**
 
@@ -85,7 +85,7 @@ The census runs in a Release build, whose JIT may inline the one-line pass-throu
 
 - [ ] **Step 0: Prepare the feature worktree**
 
-In the feature worktree run `npm ci --ignore-scripts && cp -R /Users/strvmarv/source/total-recall/models/bge-small-en-v1.5 models/ && dotnet build tests/TotalRecall.Infrastructure.Tests -c Release` (skip what already exists). Expected: build succeeds.
+In the feature worktree run `npm ci --ignore-scripts && { [ -f models/bge-small-en-v1.5/model.onnx ] || cp -R /Users/strvmarv/source/total-recall/models/bge-small-en-v1.5 models/; } && dotnet build tests/TotalRecall.Infrastructure.Tests -c Release`. Expected: build succeeds.
 
 - [ ] **Step 1: Write the failing decision tests**
 
@@ -97,11 +97,11 @@ Run `dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --filter "Ful
 
 - [ ] **Step 3: Implement `Decide`, then the module initializer**
 
-`Decide` as specified above. `Apply`: `OperatingSystem.IsMacOS()`, `Environment.GetEnvironmentVariable("PATH")`, then `Decide` with an `xcrunGit` that runs `xcrun --find git` (`Process.Start`, 3 s limit, null on a non-zero exit or any exception); when `Decide` returns a path, create `Path.Combine(Path.GetTempPath(), "tr-realgit-" + Guid.NewGuid().ToString("N"))`, `File.CreateSymbolicLink(<dir>/git, realGit)`, run `<dir>/git --version` (exit 0) and compare `<dir>/git --exec-path` with `<realGit> --exec-path` (equal, non-empty, directory exists); on any mismatch delete the directory and leave `PATH` alone; otherwise set `PATH` to `<dir>` + `:` + the old value and register `AppDomain.CurrentDomain.ProcessExit` to delete the directory. Set `Status` on every path.
+`Decide` as specified above. `Apply`: `OperatingSystem.IsMacOS()`, `Environment.GetEnvironmentVariable("PATH")`, then `Decide` with an `xcrunGit` that runs `xcrun --find git` (`Process.Start`, 3 s limit, null on a non-zero exit or any exception); when `Decide` returns a path, create the prefix `<tmp>` = `Path.Combine(Path.GetTempPath(), "tr-realgit-" + Guid.NewGuid().ToString("N"))`, `File.CreateSymbolicLink(<tmp>/usr/bin/git, realGit)`, and link `<tmp>/usr/libexec`, `<tmp>/usr/share` and `<tmp>/usr/etc` (each only if it exists) to the same-named directories under `Path.GetDirectoryName(Path.GetDirectoryName(realGit))`; run `<tmp>/usr/bin/git --version` (exit 0) and `--exec-path` (an existing directory with at least one entry); on any failure delete `<tmp>` and leave `PATH` alone; otherwise set `PATH` to `<tmp>/usr/bin` + `:` + the old value and register `AppDomain.CurrentDomain.ProcessExit` to delete `<tmp>` (deleting a symlink removes the link, never its target: use `Directory.Delete` on the links, not recursive on them). Set `Status` on every path.
 
 - [ ] **Step 4: Add the visible report and the integration test**
 
-In `RealGitPathTests`: a test method `ActiveGit_ReportsWhichGitIsFirst` with a custom `FactAttribute` subclass `ActiveGitFactAttribute` whose constructor sets `DisplayName` to `"ActiveGit [" + RealGitPath.Status + "]"` and `Skip` as `GitFactAttribute` does (the display name carries a per-run directory name, so that one line always differs in a `--list-tests` diff), writing `RealGitPath.Status` and `GitExecutable.TryFind()` to `ITestOutputHelper` and asserting only that `GitExecutable.TryFind()` is not null when git is installed (skipped otherwise with the `GitFact` reason). A second test `OnAMacWithTheStub_TheFirstGitIsTheRealOne`, whose attribute constructor sets `Skip` unless `RealGitPath.Status` contains `->`: assert `GitExecutable.TryFind()` starts with the temp directory and that `<found> --version` equals `<real> --version`.
+In `RealGitPathTests`: a test method `ActiveGit_ReportsWhichGitIsFirst` with a custom `FactAttribute` subclass `ActiveGitFactAttribute` whose constructor sets `DisplayName` to `"ActiveGit [" + RealGitPath.Status + "]"` and `Skip` as `GitFactAttribute` does (the display name carries a per-run directory name, so that one line always differs in a `--list-tests` diff), writing `RealGitPath.Status` and `GitExecutable.TryFind()` to `ITestOutputHelper` and asserting only that `GitExecutable.TryFind()` is not null when git is installed (skipped otherwise with the `GitFact` reason). A second test `OnAMacWithTheStub_TheFirstGitIsTheRealOne`, whose attribute constructor sets `Skip` unless `RealGitPath.Status` contains `->`: assert `GitExecutable.TryFind()` starts with the temp prefix, that `<found> --version` equals `<real> --version`, and that `git init`, a commit and a `git clone` of a one-file repository made with `<found>` in a temp directory (with `GitTestEnvironment` for the configuration) succeed.
 
 - [ ] **Step 5: Run the tests and the discovery tests**
 
@@ -118,7 +118,7 @@ git commit -m "test: put the real git ahead of Apple's stub in the Infrastructur
 
 ### Task 3: Cheaper test repositories, `PlumbingRepo` (approach A), only if the gate says so
 
-**Gate:** read `$SCRATCH/measure/gate.txt`. If `setupShare` is under 0.20, skip Tasks 3 and 4, record "A skipped: setup is <share>" in `$SCRATCH/measure/skipped-A.txt`, and go to Task 5. (If Task 5 later misses the bar and `setupShare` is above 0.05, return here and apply A anyway.) If `PlumbingRepo` (its methods in `helpers.txt` summed) is not among the first three types by setup count, skip Step 1, 2, 4 and 6 of this task: do Step 3 (the counter and the input variant, which Task 4 also needs), commit it with `git commit -m "test: count the git processes a test helper starts (#213)"`, and start Task 4 at Step 2 with the top helper.
+**Gate:** read `$SCRATCH/measure/gate.txt`. If `setupShare` is under 0.20, skip Tasks 3 and 4, record "A skipped: setup is <share>" in `$SCRATCH/measure/skipped-A.txt`, and go to Task 5. (If Task 5 later misses the bar and `setupShare` is above 0.05, return here and apply A anyway.) If `PlumbingRepo` (its methods in `helpers.txt` summed) is not among the first three types by setup count, skip Step 1, 2, 4 and 6 of this task: do Step 3 (the counter and the input variant, which Task 4 also needs), commit it with `git commit -m "test: count the git processes a test helper starts (#213)"`, and start Task 4 at Step 2 with the top helper of `helpers.txt` (the first pass reads `helpers.txt`; later passes read `helpers-after-<n>.txt`).
 
 **Files:**
 - Modify: `tests/TotalRecall.Infrastructure.Tests/GitSync/GitClientTreeTests.cs` (the `PlumbingRepo` class at its top)
@@ -127,7 +127,7 @@ git commit -m "test: put the real git ahead of Apple's stub in the Infrastructur
 
 **Interfaces:**
 - Consumes: `GitTestEnvironment.RunGit` and `TryRunGit` (unchanged signatures).
-- Produces: in `GitTestEnvironment`, `internal (int ExitCode, string Output, string Error) TryRunGitWithInput(string workingDirectory, byte[] input, params string[] args)` (the same environment as `TryRunGit`, input written to standard input), and `internal int Spawned { get; }` (the number of git processes `RunGit`, `TryRunGit` and `TryRunGitWithInput` started, via `Interlocked`). In `PlumbingRepo`, the public API is unchanged (`Git`, `WorkDir`, `Env`, `Blob`, `Add`, `Commit`, `Remove`, `PushTo`, `Dispose`) and behaves as before; only the process count changes.
+- Produces: in `GitTestEnvironment`, `internal (int ExitCode, string Output, string Error) TryRunGitWithInput(string workingDirectory, byte[] input, params string[] args)` (the same environment as `TryRunGit`, input written to standard input), and `internal int Spawned { get; }` (the number of git processes the environment started, incremented with `Interlocked` only in `TryRunGitWithInput`, which `RunGit` and `TryRunGit` reach). In `PlumbingRepo`, the public API is unchanged (`Git`, `WorkDir`, `Env`, `Blob`, `Add`, `Commit`, `Remove`, `PushTo`, `Dispose`) and behaves as before; only the process count changes.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -213,7 +213,7 @@ Run the census of Task 4 Step 1 once more on the final commit (the `Note` call i
 
 - [ ] **Step 4: Rebuild the timed trees and check them**
 
-In the feature worktree and in `measure-before` run `dotnet build tests/TotalRecall.Infrastructure.Tests -c Release` once more, and check that neither output directory holds the census (`rg -l GitSpawnCensus` over both `bin/Release` trees finds nothing). Expected: no match.
+In the feature worktree and in `measure-before` run `dotnet build tests/TotalRecall.Infrastructure.Tests -c Release` once more, and check that neither output directory holds the census (`grep -rl GitSpawnCensus` over both `bin/Release` trees finds nothing, and `grep -rl CensusHook` finds nothing in either `TotalRecall.Infrastructure.dll`; a plain `rg` skips binary files). Expected: no match.
 
 - [ ] **Step 5: Write the runner**
 
