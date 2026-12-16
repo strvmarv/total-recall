@@ -5,7 +5,7 @@ import {
   parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount, countedText,
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
-  repoOf, issuesPath, issuesOf, cutToWidth, ISSUE_WIDTH,
+  repoOf, issuesPath, issuesOf, cutToWidth, ISSUE_WIDTH, isIssuesOn,
 } from './logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -1178,4 +1178,11 @@ test('issuesOf cuts a label to the issue width, a long or a wide title included'
   }
   assert.ok(ISSUE_WIDTH >= 28 && ISSUE_WIDTH <= 34);
   assert.equal(issuesOf(answer([item(1, 'fits')]), repo)[0].label, '#1 fits');
+});
+
+test('isIssuesOn is on unless the setting is false', () => {
+  for (const options of [undefined, null, {}, { issues: true }, { other: false }, { issues: undefined }]) {
+    assert.equal(isIssuesOn(options), true, JSON.stringify(options));
+  }
+  assert.equal(isIssuesOn({ issues: false }), false);
 });

@@ -651,3 +651,6 @@ export function issuesOf(text, repo) {
 
   return issues.length > 0 ? issues : null;
 }
+
+/** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */
+export const isIssuesOn = (options) => options?.issues !== false;
