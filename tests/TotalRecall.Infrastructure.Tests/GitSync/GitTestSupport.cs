@@ -340,6 +340,12 @@ internal sealed class BareRemote : IDisposable
 
     public string Url => new Uri(Path).AbsoluteUri;
 
+    /// <summary>The number of git processes this remote's environment has started so far.</summary>
+    internal int Spawned => _env.Spawned;
+
+    /// <summary>Runs git in the scratch clone the remote was seeded through.</summary>
+    internal string ScratchGit(params string[] args) => _env.RunGit(_scratch, args);
+
     public string Head() => _env.RunGit(Path, "rev-parse", "main").Trim();
 
     /// <summary>
@@ -354,8 +360,11 @@ internal sealed class BareRemote : IDisposable
         {
             Directory.CreateDirectory(remote.Path);
             remote._env.RunGit(remote.Path, "init", "--bare", "-b", "main");
-            remote._env.RunGit(remote._env.Root, "clone", remote.Path, remote._scratch);
-            remote.Identify();
+            // the identity rides on the clone as -c values (git writes them into the new repository's config); the
+            // clone's HEAD is already refs/heads/main for an empty remote and for one with commits (BareRemoteTests)
+            remote._env.RunGit(remote._env.Root, "clone",
+                "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                remote.Path, remote._scratch);
             for (var i = 0; i < commits; i++)
             {
                 var files = i == 0 ? filesInFirstCommit : 1;
@@ -404,14 +413,6 @@ internal sealed class BareRemote : IDisposable
         GitTestEnvironment.ForceDelete(Path);
         Directory.CreateDirectory(Path);
         _env.RunGit(Path, "init", "--bare", "-b", "main");
-    }
-
-    private void Identify()
-    {
-        _env.RunGit(_scratch, "config", "user.name", "Test");
-        _env.RunGit(_scratch, "config", "user.email", "test@example.com");
-        _env.RunGit(_scratch, "config", "commit.gpgsign", "false");
-        _env.RunGit(_scratch, "checkout", "-B", "main");
     }
 
     /// <summary>Adds one commit (a file, written with exactly the given content) and returns the new head; an unchanged file still gives a commit.</summary>
