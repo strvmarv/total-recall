@@ -1186,3 +1186,48 @@ test('isIssuesOn is on unless the setting is false', () => {
   }
   assert.equal(isIssuesOn({ issues: false }), false);
 });
+
+const ISSUE_ROWS = [
+  { number: 12, label: '#12 The panel lists issues', href: 'https://github.com/strvmarv/total-recall/issues/12' },
+  { number: 7, label: '#7 Another', href: 'https://github.com/strvmarv/total-recall/issues/7' },
+];
+
+test('sidebarModel shows the issues as link rows between sync and tasks', () => {
+  const tasks = [task('1', 'a')];
+  const status = { ...STATUS, tokens: TOKENS, sync: SYNC };
+
+  assert.deepEqual(section({ ...MODEL, issues: ISSUE_ROWS }, 'issues'), {
+    key: 'issues',
+    title: 'ISSUES',
+    note: null,
+    rows: [
+      { link: { label: '#12 The panel lists issues', href: 'https://github.com/strvmarv/total-recall/issues/12' } },
+      { link: { label: '#7 Another', href: 'https://github.com/strvmarv/total-recall/issues/7' } },
+    ],
+    button: null,
+  });
+  assert.deepEqual(keys({ ...MODEL, issues: ISSUE_ROWS, status, tasks }),
+    ['session', 'memory', 'pins', 'knowledge', 'tokens', 'sync', 'issues', 'tasks']);
+  // Directly before tasks when there is no sync.
+  assert.deepEqual(keys({ ...MODEL, issues: ISSUE_ROWS, tasks }),
+    ['session', 'memory', 'pins', 'knowledge', 'issues', 'tasks']);
+});
+
+test('sidebarModel leaves the issues out when there are none, and never shows them as zero', () => {
+  const without = ['session', 'memory', 'pins', 'knowledge'];
+  for (const issues of [undefined, null, [], 'text', 3, {}]) {
+    assert.deepEqual(keys({ ...MODEL, issues }), without, JSON.stringify(issues));
+  }
+  // A row that is not a label and a GitHub address is dropped, and an empty remainder leaves the section out.
+  assert.deepEqual(keys({ ...MODEL, issues: [null, 'x', { label: 3, href: 'https://github.com/a/b/issues/1' },
+    { label: 'ok', href: 'javascript:alert(1)' }, { label: 'ok', href: 'http://github.com/a/b/issues/1' }] }), without);
+  assert.deepEqual(section({ ...MODEL, issues: [{ label: 'ok', href: 'https://github.com/a/b/issues/1' }, null, 7] }, 'issues').rows,
+    [{ link: { label: 'ok', href: 'https://github.com/a/b/issues/1' } }]);
+  assert.doesNotMatch(JSON.stringify(sidebarModel({ ...MODEL, issues: ISSUE_ROWS })), /undefined|NaN/);
+});
+
+test('sidebarModel shows the issues whatever the engine says, since they do not come from it', () => {
+  for (const engine of ['missing', 'failed', 'pending']) {
+    assert.deepEqual(keys({ ...MODEL, engine, issues: ISSUE_ROWS }), ['session', 'issues'], engine);
+  }
+});

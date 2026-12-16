@@ -14,7 +14,7 @@ import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
 import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isStale, isTaskTool, movesMemories, paneWanted, parseChoice, parseStatus, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
-import type { PanelChoice, PanelEngine, PanelServer, PanelTask } from '../../types'
+import type { PanelChoice, PanelEngine, PanelIssues, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
@@ -22,6 +22,8 @@ const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
 const choice = atom({ plugin: 'total-recall', key: 'choice' } as const, null)
 const tasks = atom({ plugin: 'total-recall', key: 'tasks' } as const, [] as PanelTask[])
 const server = atom({ plugin: 'total-recall', key: 'server' } as const, null)
+// The open issues of the session's repository, and the directory they were read for.
+const issues = atom({ plugin: 'total-recall', key: 'issues' } as const, null)
 
 const USAGE = 'Usage: /total-recall-panel sidebar | line | off | status'
 const SHOWN = {
@@ -132,6 +134,13 @@ async function lastAnswer($: EngineInterface, dir: string) {
   const last = (await read($, engine)) ?? latest
 
   return last?.dir === dir ? last : null
+}
+
+// The issues read for `dir`, or null: another directory's repository is never shown.
+async function lastIssues($: EngineInterface, dir: string) {
+  const last = (await read($, issues)) as PanelIssues | null
+
+  return last?.dir === dir ? last.issues : null
 }
 
 async function lastServer($: EngineInterface) {
@@ -681,7 +690,7 @@ export const register: Register = on => {
     if (!isInteractive) return next(e)
 
     try {
-      const { Box, Button, Text } = $.ui.resolve(e)
+      const { Box, Button, Link, Text } = $.ui.resolve(e)
       const isTerminal = e.surface === 'terminal'
       // Above the terminal's prompt the bar belongs, not the sidebar: the pane is closed, the choice
       // kept. Another surface may seat it where it likes.
@@ -724,11 +733,12 @@ export const register: Register = on => {
         now: await $.clock.now(),
         counts: await read($, counts),
         tasks: await read($, tasks),
+        issues: await lastIssues($, await $.session.root()),
         isStalled: stall?.isStalled === true,
         isSyncing,
       })
 
-      return drawSidebar({ Box, Button, Text }, model, {
+      return drawSidebar({ Box, Button, Link, Text }, model, {
         bar: toLine,
         hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
         compact: () => submitCompact($),

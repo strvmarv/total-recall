@@ -2,7 +2,8 @@
 // elements and what each button does from register.tsx, and touches no mod API.
 import type { Elements } from 'claude-code'
 
-type Table = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
+type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
+type Table = CardTable & Pick<Elements['terminal'], 'Link'>
 type Press = () => unknown
 
 export type SidebarModel = {
@@ -11,8 +12,8 @@ export type SidebarModel = {
     key: string
     title: string
     note: string | null
-    // A button among the rows is drawn in its place.
-    rows: (string | { button: 'review' })[]
+    // A button or a link among the rows is drawn in its place.
+    rows: (string | { button: 'review' } | { link: { label: string; href: string } })[]
     button: 'compact' | 'clear' | 'sync' | null
   }[]
 }
@@ -22,7 +23,7 @@ const LABELS = { compact: 'Compact', clear: 'Clear', sync: 'Sync now', review: '
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
 // says the build takes a box that scrolls.
 export function drawSidebar(
-  { Box, Button, Text }: Table,
+  { Box, Button, Link, Text }: Table,
   { statusLine, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
@@ -51,9 +52,19 @@ export function drawSidebar(
               <Text bold>{title}</Text>
               {note !== null && <Text>{note}</Text>}
             </Box>
-            {rows.map(row =>
-              typeof row === 'string' ? <Text wrap="truncate-end">{row}</Text> : buttonRow(row.button),
-            )}
+            {rows.map(row => {
+              if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
+              // The label is already cut to the pane; the Text keeps a link to one line.
+              if ('link' in row) {
+                return (
+                  <Text wrap="truncate-end">
+                    <Link href={row.link.href}>{row.link.label}</Link>
+                  </Text>
+                )
+              }
+
+              return buttonRow(row.button)
+            })}
             {button !== null && buttonRow(button)}
           </Box>
         ))}
@@ -64,7 +75,7 @@ export function drawSidebar(
 
 // The pane's whole content the first time it docks.
 export function drawCard(
-  { Box, Button, Text }: Table,
+  { Box, Button, Text }: CardTable,
   [title, ...paragraphs]: string[],
   press: { gotIt: Press; bar: Press },
 ) {

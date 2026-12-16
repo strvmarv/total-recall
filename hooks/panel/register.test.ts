@@ -2883,3 +2883,64 @@ for (const reason of ['clear', 'resume']) {
     expect(await bar($)).toBe(STALLED)
   })
 }
+
+// ---- The issues of the session's repository ----
+
+const ISSUE_LIST = [
+  { number: 12, label: '#12 The panel lists issues', href: 'https://github.com/strvmarv/total-recall/issues/12' },
+  { number: 7, label: '#7 日本語のタイトル', href: 'https://github.com/strvmarv/total-recall/issues/7' },
+]
+const issuesStored = (over: object = {}) => ({ dir: '/work', isOk: true, at: 999_000, issues: ISSUE_LIST, ...over })
+
+test('the pane draws the issues as links, between the other sections and the tasks', async ($, on) => {
+  emptiableState(on, { issues: issuesStored() })
+  const the = await docked($, on, { run: answering(() => FULL) })
+  the.surface.toolAnswer = tools
+  await create($, '1', 'write tests')
+  const pane = await $.ui.mount(PANE)
+
+  const texts = await textsOf(pane)
+  expect(texts.indexOf('KNOWLEDGE')).toBeLessThan(texts.indexOf('ISSUES'))
+  expect(texts.indexOf('ISSUES')).toBeLessThan(texts.indexOf('TASKS'))
+
+  const links = await pane.findAll({ type: 'Link' })
+  expect(links.map((one: any) => one.props.href)).toEqual(ISSUE_LIST.map(one => one.href))
+  // The kit gives a link's text as its address and its label; the label is what the person reads.
+  ISSUE_LIST.forEach((one, at) => expect(links[at]!.text).toContain(one.label))
+  // Each is one line of its own, cut at the pane's width where it is longer.
+  const rows = await pane.findAll({ type: 'Text' })
+  for (const one of ISSUE_LIST) {
+    expect(rows.find((row: any) => row.text.includes(one.label))?.props.wrap).toBe('truncate-end')
+  }
+  // A link is not a button: the buttons are what they were.
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Compact', 'Clear'])
+})
+
+test('the pane draws the issues without an engine', async ($, on) => {
+  emptiableState(on, { issues: issuesStored() })
+  const { clock } = world(on, { run: () => ran('') })
+  await start($)
+  await clock.settle()
+  await draw($, clock, 160)
+  const pane = await $.ui.mount(PANE)
+
+  const texts = await textsOf(pane)
+  expect(texts.slice(0, 5)).toEqual(['engine not installed yet', 'THIS SESSION', 'searches 0   used 0', 'stored 0', 'ISSUES'])
+  expect(texts).toHaveLength(7)
+  expect(await pane.findAll({ type: 'Link' })).toHaveLength(2)
+})
+
+for (const [why, stored] of [
+  ['read for another directory', issuesStored({ dir: '/elsewhere' })],
+  ['null', issuesStored({ issues: null })],
+  ['an empty list', issuesStored({ issues: [] })],
+] as const) {
+  test(`issues ${why} draw no section`, async ($, on) => {
+    emptiableState(on, { issues: stored })
+    await docked($, on, { run: answering(() => FULL) })
+    const pane = await $.ui.mount(PANE)
+
+    expect(await textsOf(pane)).not.toContain('ISSUES')
+    expect(await pane.findAll({ type: 'Link' })).toEqual([])
+  })
+}

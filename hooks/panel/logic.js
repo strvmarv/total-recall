@@ -471,11 +471,20 @@ const statusText = (engine, storage) => {
 
 const sectionOf = (key, title, rows, { note = null, button = null } = {}) => ({ key, title, note, rows, button });
 
+// Only a label and the address of an issue on github.com is drawn as a link, whatever the state holds.
+const ISSUE_LINK = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9]\d*$/;
+const issueRowsOf = (issues) => (Array.isArray(issues)
+  ? issues
+    .filter((one) => isObject(one) && typeof one.label === 'string' && typeof one.href === 'string' && ISSUE_LINK.test(one.href))
+    .slice(0, ISSUES_SHOWN)
+    .map(({ label, href }) => ({ link: { label: oneLine(label), href } }))
+  : []);
+
 /**
  * What the sidebar draws: the status line, then the sections that have something to say. The storage
  * `server` names is the session's own, which wins over the configured one; `session` is always there.
  */
-export function sidebarModel({ engine, status, server, at, now, counts, tasks, isStalled, isSyncing }) {
+export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, isStalled, isSyncing }) {
   const known = engine === 'ready' ? status : null;
   const { searches, used, stored } = countsOf(counts);
   const sections = [];
@@ -512,6 +521,10 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
 
   const sync = syncOf(known?.sync);
   if (sync?.joined) sections.push(syncSection(sync, now, isSyncing));
+
+  // They come from GitHub, not the engine, so the engine's state does not hide them.
+  const issueRows = issueRowsOf(issues);
+  if (issueRows.length > 0) sections.push(sectionOf('issues', 'ISSUES', issueRows));
 
   if (tasks?.length) {
     sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),

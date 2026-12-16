@@ -59,6 +59,16 @@ export type PanelServer = {
   isSelfTestFailed: boolean
 }
 
+/** One row of the ISSUES section. The mod builds the address itself; it is never taken from GitHub's answer. */
+export type PanelIssue = { number: number; label: string; href: string }
+
+/**
+ * The last read of the open issues of the repository of `dir`, and when it ended (milliseconds).
+ * `issues` is null for a read that gave nothing: no GitHub remote, no open issues, a failure or an
+ * answer that could not be read. `isOk` is false for a failure, which is asked again later.
+ */
+export type PanelIssues = { dir: string; issues: PanelIssue[] | null; at: number; isOk: boolean }
+
 export type PanelChoice = 'sidebar' | 'line' | 'off'
 
 export type PanelTask = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' }
@@ -71,6 +81,7 @@ declare module 'claude-code' {
       choice: PanelChoice | null
       tasks: PanelTask[]
       server: PanelServer | null
+      issues: PanelIssues | null
     }
   }
 }
