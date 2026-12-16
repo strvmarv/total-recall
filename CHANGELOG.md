@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **The panel lists the open issues of the repository the session is in.** On Claude Code, the sidebar gets an ISSUES section between SYNC and TASKS: the five most recently updated open issues of the session's github.com repository, each a link that opens its page on a click. The panel reads them itself about every 10 minutes while the sidebar is docked (an unauthenticated GitHub search, then `gh` for a private repository), and the section is absent when there is nothing to show. It is on by default, with an `issues` plugin option to turn it off, and `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` also stop it; `updates.check` does not apply. [PRIVACY.md](PRIVACY.md) item 6 says what is sent.
+
 ## 4.11.0 - 2026-12-13
 
 The panel shows tasks without Claude Code's task tools, the startup instructions reach the model whole, and the bundled SQLite is fixed.

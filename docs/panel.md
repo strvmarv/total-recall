@@ -18,7 +18,7 @@ It was tested on macOS. Windows and Linux have not been tried.
 /total-recall-panel off
 ```
 
-`/total-recall-panel sidebar` or `/total-recall-panel line` brings it back. Off means off: the panel runs nothing until you turn it on again. The choice is remembered across sessions; the default is `sidebar`. `/total-recall-panel status` prints the engine's summary to you (the model does not see it). The command does nothing in a non-interactive session, such as `claude -p`, and the panel is not shown there.
+`/total-recall-panel sidebar` or `/total-recall-panel line` brings it back. Off means off: the panel runs nothing until you turn it on again. The one thing in it that goes to the network, the [issues list](#issues), also has a setting of its own. The choice is remembered across sessions; the default is `sidebar`. `/total-recall-panel status` prints the engine's summary to you (the model does not see it). The command does nothing in a non-interactive session, such as `claude -p`, and the panel is not shown there.
 
 ## The sidebar
 
@@ -32,6 +32,7 @@ It was tested on macOS. Windows and Linux have not been tried.
 | KNOWLEDGE | Collections and chunks |
 | TOKENS USED | Input and output tokens today, over 7 days and over 30 days, across all harnesses total-recall imports from, as of the last import. Input includes cache writes and reads |
 | SYNC | Only on a machine joined to [git sync](configuration.md): when the last sync succeeded, and `Sync now` |
+| ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page (see [Issues](#issues)) |
 | TASKS | The session's [task list](#tasks), with `Clear` (which empties the panel's view only) |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the memory, pin, knowledge and token sections are absent; in `cortex` mode the knowledge section is.
@@ -48,6 +49,14 @@ The panel only mirrors calls; you can ask the model to add or update a task. tot
 - When every task is completed, the next `task_create` starts a new list.
 - An answer from total-recall's tools replaces everything in `TASKS`, tasks of Claude Code's own tools included. Use one set or the other in a session.
 - The list is gone when the server stops.
+
+## Issues
+
+In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open issues (pull requests are not listed) between SYNC and TASKS. Each line is a link: click it and that issue's page opens. In Claude Code's fullscreen layout a plain click opens a link (observed on 2.1.350 on macOS); a terminal or build without hyperlink support still shows the titles. A title is shown as one plain line, cut to the pane's width.
+
+The panel reads the issues about every 10 minutes, and only while the sidebar is your choice and on screen: the line bar and `off` read nothing. A repository that GitHub does not show without a login, a private one, is read through `gh`, when it is installed and logged in with access to it (with two `gh` accounts, the active one is used). In every other case that gives nothing, such as no GitHub `origin`, no open issues or a failed request, the section is absent and the rest of the panel is unchanged. A failed read is not retried sooner than 10 minutes later. The titles are shown to you and never sent to the model.
+
+To turn it off, set the plugin's `issues` option to false (`claude plugin configure total-recall`, or the plugin's options in Claude Code's settings), or set `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` to a value that is not empty, `0` or `false`. The `updates.check` setting does not apply, because the engine does not make this request. What is sent, and to whom: [PRIVACY.md](../PRIVACY.md).
 
 ## The line bar
 
@@ -80,6 +89,8 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 ## What it runs
 
 The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
+
+The [issues list](#issues) is read by the panel itself and not by the engine, so the statement above does not cover it: the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 
 ## Known limits
 
