@@ -473,6 +473,12 @@ const sectionOf = (key, title, rows, { note = null, button = null } = {}) => ({ 
 
 // Only a label and the address of an issue on github.com is drawn as a link, whatever the state holds.
 const ISSUE_LINK = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9]\d*$/;
+// The link to the rest of the issues: a count of one or more, and a repository's issues page.
+const MORE_LINK = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues$/;
+const moreRowOf = (more) => (isObject(more) && Number.isSafeInteger(more.count) && more.count >= 1
+  && typeof more.href === 'string' && MORE_LINK.test(more.href)
+  ? [{ link: { label: `+${more.count} more on GitHub`, href: more.href } }]
+  : []);
 const issueRowsOf = (issues) => (Array.isArray(issues)
   ? issues
     .filter((one) => isObject(one) && typeof one.label === 'string' && typeof one.href === 'string' && ISSUE_LINK.test(one.href))
@@ -484,7 +490,7 @@ const issueRowsOf = (issues) => (Array.isArray(issues)
  * What the sidebar draws: the status line, then the sections that have something to say. The storage
  * `server` names is the session's own, which wins over the configured one; `session` is always there.
  */
-export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, isStalled, isSyncing }) {
+export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, isStalled, isSyncing }) {
   const known = engine === 'ready' ? status : null;
   const { searches, used, stored } = countsOf(counts);
   const sections = [];
@@ -524,7 +530,7 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
 
   // They come from GitHub, not the engine, so the engine's state does not hide them.
   const issueRows = issueRowsOf(issues);
-  if (issueRows.length > 0) sections.push(sectionOf('issues', 'ISSUES', issueRows));
+  if (issueRows.length > 0) sections.push(sectionOf('issues', 'ISSUES', [...issueRows, ...moreRowOf(issuesMore)]));
 
   if (tasks?.length) {
     sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),
@@ -670,6 +676,26 @@ export function issuesOf(text, repo) {
   }
 
   return issues.length > 0 ? issues : null;
+}
+
+/**
+ * What a search answer says is left out of a list of `shown` issues: `{count, href}`, the number of
+ * open issues beyond them and the address of the repository's issues page, built here from the
+ * repository like each issue's. Null when nothing is left out, or when the answer, the repository
+ * or `shown` is not what it must be: an unknown count is never shown, and never as zero.
+ */
+export function issuesMoreOf(text, repo, shown) {
+  if (typeof text !== 'string' || text.length > MAX_ANSWER || issuesPath(repo) === null) return null;
+  if (!Number.isSafeInteger(shown) || shown < 0) return null;
+  let total;
+  try {
+    total = JSON.parse(text)?.total_count;
+  } catch {
+    return null;
+  }
+  if (!Number.isSafeInteger(total) || total <= shown) return null;
+
+  return { count: total - shown, href: `https://github.com/${repo}/issues` };
 }
 
 /** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */

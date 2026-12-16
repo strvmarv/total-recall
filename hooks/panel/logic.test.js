@@ -5,7 +5,7 @@ import {
   parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount, countedText,
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
-  repoOf, issuesPath, issuesOf, cutToWidth, ISSUE_WIDTH, isIssuesOn,
+  repoOf, issuesPath, issuesOf, issuesMoreOf, cutToWidth, ISSUE_WIDTH, isIssuesOn,
   ISSUES_EVERY, isIssuesDue, countsAsOn, isTrafficOff, needsGh,
 } from './logic.js';
 
@@ -1283,4 +1283,55 @@ test('needsGh asks for gh only after the answers an unauthenticated read gets fo
   for (const status of [200, 201, 301, 304, 400, 401, 500, 502, 503, undefined, null, '404']) {
     assert.equal(needsGh(status), false, String(status));
   }
+});
+
+const MORE_HREF = 'https://github.com/strvmarv/total-recall/issues';
+const moreAnswer = (total, items = [item(1, 'a'), item(2, 'b')]) => JSON.stringify({ total_count: total, incomplete_results: false, items });
+
+test('issuesMoreOf counts the open issues the list leaves out and links to the repository\'s issues page', () => {
+  const repo = 'strvmarv/total-recall';
+  assert.deepEqual(issuesMoreOf(moreAnswer(10), repo, 5), { count: 5, href: MORE_HREF });
+  assert.deepEqual(issuesMoreOf(moreAnswer(6), repo, 5), { count: 1, href: MORE_HREF });
+  assert.deepEqual(issuesMoreOf(moreAnswer(Number.MAX_SAFE_INTEGER), repo, 5), { count: Number.MAX_SAFE_INTEGER - 5, href: MORE_HREF });
+  // Nothing is left out when the list holds them all, or the total says fewer than are shown.
+  for (const total of [5, 4, 0]) assert.equal(issuesMoreOf(moreAnswer(total), repo, 5), null, String(total));
+});
+
+test('issuesMoreOf says nothing for a total that is not a whole count, or an answer that cannot be read', () => {
+  const repo = 'strvmarv/total-recall';
+  for (const total of [undefined, null, '10', 10.5, -3, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, {}, [], true]) {
+    assert.equal(issuesMoreOf(moreAnswer(total), repo, 5), null, String(total));
+  }
+  for (const text of ['', 'nope', '[]', 'null', '{"items":[]}', 'x'.repeat(2 * 1024 * 1024), 7, null, undefined]) {
+    assert.equal(issuesMoreOf(text, repo, 5), null, String(text).slice(0, 20));
+  }
+  // The address is built from a repository name that passes the same check as the search's.
+  for (const bad of ['', 'x', 'a/b/c', '../x', 'a b/c', 'a/b?x=1', null, undefined, 3]) {
+    assert.equal(issuesMoreOf(moreAnswer(10), bad, 5), null, String(bad));
+  }
+  // A shown count that is not a whole number leaves nothing to compare with.
+  for (const shown of [undefined, -1, 1.5, '5', NaN]) assert.equal(issuesMoreOf(moreAnswer(10), repo, shown), null, String(shown));
+});
+
+test('sidebarModel ends the issues with a link to the rest, drawn only under a list and only for a real address and count', () => {
+  const more = { count: 5, href: MORE_HREF };
+  assert.deepEqual(section({ ...MODEL, issues: ISSUE_ROWS, issuesMore: more }, 'issues').rows, [
+    { link: { label: '#12 The panel lists issues', href: 'https://github.com/strvmarv/total-recall/issues/12' } },
+    { link: { label: '#7 Another', href: 'https://github.com/strvmarv/total-recall/issues/7' } },
+    { link: { label: '+5 more on GitHub', href: MORE_HREF } },
+  ]);
+  // No list, no footer; the section is not made by the footer alone.
+  assert.deepEqual(keys({ ...MODEL, issues: null, issuesMore: more }), ['session', 'memory', 'pins', 'knowledge']);
+  assert.deepEqual(keys({ ...MODEL, issues: [], issuesMore: more }), ['session', 'memory', 'pins', 'knowledge']);
+  // Values from state that the mod did not write this version, or that are not what they claim, draw no footer.
+  const bad = [undefined, null, 'x', 5, [], {}, { count: 5 }, { href: MORE_HREF },
+    { count: 0, href: MORE_HREF }, { count: -2, href: MORE_HREF }, { count: 1.5, href: MORE_HREF }, { count: '5', href: MORE_HREF },
+    { count: Number.MAX_SAFE_INTEGER + 1, href: MORE_HREF }, { count: NaN, href: MORE_HREF },
+    { count: 5, href: 'https://github.com/strvmarv/total-recall/issues/5' }, { count: 5, href: 'https://github.com/strvmarv/total-recall' },
+    { count: 5, href: 'http://github.com/strvmarv/total-recall/issues' }, { count: 5, href: 'https://example.com/a/b/issues' },
+    { count: 5, href: 'javascript:alert(1)' }, { count: 5, href: MORE_HREF + '?x=1' }, { count: 5, href: MORE_HREF + '/' }];
+  for (const issuesMore of bad) {
+    assert.deepEqual(section({ ...MODEL, issues: ISSUE_ROWS, issuesMore }, 'issues').rows.length, 2, JSON.stringify(issuesMore));
+  }
+  assert.doesNotMatch(JSON.stringify(sidebarModel({ ...MODEL, issues: ISSUE_ROWS, issuesMore: more })), /undefined|NaN/);
 });

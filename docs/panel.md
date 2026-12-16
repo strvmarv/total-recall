@@ -32,7 +32,7 @@ It was tested on macOS. Windows and Linux have not been tried.
 | KNOWLEDGE | Collections and chunks |
 | TOKENS USED | Input and output tokens today, over 7 days and over 30 days, across all harnesses total-recall imports from, as of the last import. Input includes cache writes and reads |
 | SYNC | Only on a machine joined to [git sync](configuration.md): when the last sync succeeded, and `Sync now` |
-| ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page (see [Issues](#issues)) |
+| ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
 | TASKS | The session's [task list](#tasks), with `Clear` (which empties the panel's view only) |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the memory, pin, knowledge and token sections are absent; in `cortex` mode the knowledge section is.
@@ -52,7 +52,7 @@ The panel only mirrors calls; you can ask the model to add or update a task. tot
 
 ## Issues
 
-In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open issues (pull requests are not listed) between SYNC and TASKS. Each line is a link: click it and that issue's page opens. In Claude Code's fullscreen layout a plain click opens a link (observed on 2.1.350 on macOS); per Claude Code's API, a terminal without hyperlink support draws the title and then the address dimmed (read from the API, not observed here). A title is shown as one plain line, cut to the pane's width.
+In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open issues (pull requests are not listed) between SYNC and TASKS. Each line is a link: click it and that issue's page opens. In Claude Code's fullscreen layout a plain click opens a link (observed on 2.1.350 on macOS); per Claude Code's API, a terminal without hyperlink support draws the title and then the address dimmed (read from the API, not observed here). A title is shown as one plain line, cut to the pane's width. When the repository has more open issues than the five listed, the last line is `+<n> more on GitHub`, a link to the repository's issues page; it uses the total GitHub reports in the same answer, so it costs no further request, and it is absent when the list holds every open issue or the total is not known.
 
 The panel reads the issues about every 10 minutes, and only while the sidebar is your choice and docked (a docked sidebar hidden behind another plugin's tab counts): the line bar and `off` read nothing. A repository that GitHub does not show without a login, a private one, is read through `gh api --hostname github.com`, when it is installed and logged in with access to it (with two `gh` accounts, the active one is used). In every other case that gives nothing, such as no GitHub `origin`, no open issues or a failed request, the section is absent and the rest of the panel is unchanged. A failed read is not retried sooner than 10 minutes later. After a move to another directory the new repository is read as soon as a read in progress ends. Turning the option off hides the section at once. The titles are shown to you and never sent to the model.
 

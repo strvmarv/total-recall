@@ -2972,8 +2972,10 @@ for (const [why, stored] of [
 const ORIGIN = 'git@github.com:strvmarv/total-recall.git\n'
 const SEARCH = 'search/issues?q=repo:strvmarv/total-recall+is:issue+is:open&sort=updated&order=desc&per_page=5'
 const SEARCH_URL = `https://api.github.com/${SEARCH}`
+// GitHub's total counts issues only, as the search asks, so it matches the two the panel lists: the
+// pull request among the items is one the search would never return, kept to see it dropped.
 const ANSWER = JSON.stringify({
-  total_count: 3,
+  total_count: 2,
   items: [
     { number: 12, title: 'The panel lists issues', body: 'long text' },
     { number: 9, title: 'A pull request', pull_request: { url: 'x' } },
@@ -3288,4 +3290,65 @@ test('a move to another repository while a read is out reads the new one when th
   expect(the.fetches).toHaveLength(2)
   expect(the.fetches[1]!.url).toContain('repo:strvmarv/other+')
   expect(await linksOf(await $.ui.mount(PANE))).toEqual(['https://github.com/strvmarv/other/issues/3'])
+})
+
+// ---- The rest of the issues ----
+
+const MORE_HREF = 'https://github.com/strvmarv/total-recall/issues'
+const MANY = JSON.stringify({
+  total_count: 10,
+  items: [12, 11, 10, 9, 8].map(number => ({ number, title: `Issue ${number}` })),
+})
+const ISSUE_HREFS = [12, 11, 10, 9, 8].map(n => `https://github.com/strvmarv/total-recall/issues/${n}`)
+const linkTextsOf = async (ui: any) => (await ui.findAll({ type: 'Link' })).map((one: any) => ({ href: one.props.href, text: one.text }))
+
+test('more open issues than the five listed end the section with a link to the rest', async ($, on) => {
+  await reading($, on, () => reply(200, MANY))
+  const pane = await $.ui.mount(PANE)
+
+  expect(await linksOf(pane)).toEqual([...ISSUE_HREFS, MORE_HREF])
+  const last = (await linkTextsOf(pane)).at(-1)
+  expect(last.text).toContain('+5 more on GitHub')
+})
+
+test('a list that holds every open issue draws no link to the rest', async ($, on) => {
+  await reading($, on, () => reply(200, ANSWER))
+  const pane = await $.ui.mount(PANE)
+
+  expect(await linksOf(pane)).toEqual(HREFS)
+})
+
+test('a private repository read through gh gets the link to the rest as well', async ($, on) => {
+  await reading($, on, () => reply(404, 'Not Found'), {
+    run: (argv: readonly string[]) => (argv[0] === 'gh' ? ran(MANY) : originAt()(argv)),
+  })
+  const pane = await $.ui.mount(PANE)
+
+  expect(await linksOf(pane)).toEqual([...ISSUE_HREFS, MORE_HREF])
+})
+
+test('a list stored by an earlier version, with no count, draws no link to the rest', async ($, on) => {
+  emptiableState(on, { issues: issuesStored() })
+  await docked($, on, { run: answering(() => FULL) })
+  const pane = await $.ui.mount(PANE)
+
+  expect(await linksOf(pane)).toEqual(ISSUE_LIST.map(one => one.href))
+})
+
+test('a stored link to the rest is drawn for its directory only, and only when it is an issues page', async ($, on) => {
+  emptiableState(on, { issues: issuesStored({ more: { count: 4, href: MORE_HREF } }) })
+  await docked($, on, { run: answering(() => FULL) })
+  expect(await linksOf(await $.ui.mount(PANE))).toEqual([...ISSUE_LIST.map(one => one.href), MORE_HREF])
+})
+
+test('a stored link to the rest that is not an issues page on GitHub is not drawn', async ($, on) => {
+  emptiableState(on, { issues: issuesStored({ more: { count: 4, href: 'javascript:alert(1)' } }) })
+  await docked($, on, { run: answering(() => FULL) })
+  expect(await linksOf(await $.ui.mount(PANE))).toEqual(ISSUE_LIST.map(one => one.href))
+})
+
+test('a link to the rest read for another directory is never drawn for this one', async ($, on) => {
+  emptiableState(on, { issues: issuesStored({ dir: '/other', more: { count: 4, href: MORE_HREF } }) })
+  await docked($, on, { run: answering(() => FULL) })
+  expect(await linksOf(await $.ui.mount(PANE))).toEqual([])
 })
