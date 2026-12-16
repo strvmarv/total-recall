@@ -169,6 +169,14 @@ The ISSUES section reads GitHub, which the engine must not do under the rules ab
 - **Programs run on the project's behalf.** `git remote get-url origin` and `gh` are the first programs found on PATH that the mod runs beyond `node` (for `hooks/engine-path.js`) and the provisioned engine. They follow the rule `findEngine` already applies: run by argument vector with the plugin's directory as the working directory, so a program in the project's own is never found.
 - **The first routine network request the panel makes.** It is on by default, with its own `issues` option and the two environment switches the version check also honours (`TOTAL_RECALL_NO_UPDATE_CHECK`, and Claude Code's `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`); the config setting `updates.check` is out of the mod's reach. It runs only while the sidebar is the choice and docked, at most every ten minutes, so the "never in the way" and "unknown is not zero" rules hold: no hook waits for it, and a read that gives nothing leaves the section out.
 
+## Deviation: the pull requests list (#238)
+
+The PRS section is the issues list's deviation again, for a second list, and adds nothing new in kind:
+
+- **One pipeline, two kinds.** The same code reads both lists, parameterized by kind (`issue` or `pull`: the search term, the item filter, the address of a link and of the closing link, and the draft marker); each kind has its own value in `$.state` (`issues`, `pulls`), its own module copy, its own in-flight flag, its own ten-minute clock and its own `userConfig` option (`issues`, `pullRequests`). A list draws only the addresses of its own kind, so a value of the wrong kind in state draws nothing.
+- **A second request.** Each list makes its own search and its own `git remote get-url origin`, so a read of one never waits for the other: the two are started without either awaiting the other, each with its own time limit. The two environment switches turn both off, and the config setting `updates.check` is still out of the mod's reach.
+- **What it does not read.** A search answer carries no CI status and no review decision; asking for them would take a request per pull request, so they are not shown.
+
 ## Left to the builder
 
 The JSON field names, the module split inside `hooks/panel/`, the exact wording of fixed prompts, toasts and the plain-text summary, number formatting, and timeouts.
