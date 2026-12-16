@@ -13,8 +13,8 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { drawCard, drawSidebar } from './draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isStale, isTaskTool, isTrafficOff, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
-import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelServer, PanelTask } from '../../types'
+import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
@@ -157,7 +157,7 @@ async function storedIssues($: EngineInterface, dir: string) {
 
 // A setting turned off hides what an earlier load of the module read: the stored list outlives a reload.
 async function lastIssues($: EngineInterface, dir: string) {
-  return isIssuesEnabled ? ((await storedIssues($, dir))?.issues ?? null) : null
+  return isIssuesEnabled ? await storedIssues($, dir) : null
 }
 
 // What switches network traffic off in the environment, as the engine reads it. Each name is spelled
@@ -169,34 +169,44 @@ async function isTrafficSwitchedOff($: EngineInterface) {
   ])
 }
 
-// The open issues of the repository of `dir`, or null when there are none to show: no GitHub origin,
+type IssuesRead = { issues: PanelIssue[] | null; more: PanelMore | null }
+const NO_ISSUES: IssuesRead = { issues: null, more: null }
+
+// What a search answer lists, and how many open issues it leaves out.
+function listOf(text: string, repo: string): IssuesRead {
+  const listed = issuesOf(text, repo)
+
+  return { issues: listed, more: listed === null ? null : issuesMoreOf(text, repo, listed.length) }
+}
+
+// The open issues of the repository of `dir`, none when there are none to show: no GitHub origin,
 // none open, a repository neither the search nor `gh` can read, or an answer that is not one. Rejects
 // when a run or the request cannot be made. Git and `gh` are run by argument vector from the
 // plugin's directory, so one in the project's own is never found; the origin is read, never logged.
-async function readIssues($: EngineInterface, dir: string): Promise<PanelIssue[] | null> {
+async function readIssues($: EngineInterface, dir: string): Promise<IssuesRead> {
   const remote = await $.process.run(['git', '-C', dir, 'remote', 'get-url', 'origin'], {
     cwd: $.plugin.root,
     timeoutMs: GIT_TIMEOUT_MS,
   })
-  if (remote.exitCode !== 0) return null
+  if (remote.exitCode !== 0) return NO_ISSUES
   const repo = repoOf(remote.stdout)
   const path = repo === null ? null : issuesPath(repo)
-  if (repo === null || path === null) return null
+  if (repo === null || path === null) return NO_ISSUES
 
   const answer = await $.http.fetch(`https://api.github.com/${path}`, {
     headers: GITHUB_HEADERS,
     timeoutMs: ISSUES_TIMEOUT_MS,
   })
-  if (answer.ok) return issuesOf(answer.text, repo)
+  if (answer.ok) return listOf(answer.text, repo)
   // A repository the search cannot see, or limits: `gh` may be logged in with access to it.
-  if (!needsGh(answer.status)) return null
+  if (!needsGh(answer.status)) return NO_ISSUES
   // Pinned to github.com, so a GH_HOST for an Enterprise server never answers for this repository's name.
   const viaGh = await $.process.run(['gh', 'api', '--hostname', 'github.com', path], {
     cwd: $.plugin.root,
     timeoutMs: GH_TIMEOUT_MS,
   })
 
-  return viaGh.exitCode === 0 ? issuesOf(viaGh.stdout, repo) : null
+  return viaGh.exitCode === 0 ? listOf(viaGh.stdout, repo) : NO_ISSUES
 }
 
 // Reads the issues when they are due: the setting is on, nothing in the environment switches traffic
@@ -217,13 +227,13 @@ async function refreshIssues($: EngineInterface) {
     if ((await chosen($)) !== 'sidebar' || !(await isDocked($))) return
 
     readDir = dir
-    let list: PanelIssue[] | null = null
+    let found = NO_ISSUES
     try {
-      list = await readIssues($, dir)
+      found = await readIssues($, dir)
     } catch (error) {
       logError($, error)
     }
-    const read: PanelIssues = { dir, issues: list, at: await $.clock.now() }
+    const read: PanelIssues = { dir, issues: found.issues, more: found.more, at: await $.clock.now() }
     latestIssues = read
     await update($, issues, () => read)
     $.ui.invalidate('ui.render')
@@ -831,6 +841,7 @@ export const register: Register = (on, options) => {
         )
       }
 
+      const shownIssues = await lastIssues($, await $.session.root())
       const model = sidebarModel({
         engine: known?.state ?? 'pending',
         status: known?.status ?? null,
@@ -839,7 +850,8 @@ export const register: Register = (on, options) => {
         now: await $.clock.now(),
         counts: await read($, counts),
         tasks: await read($, tasks),
-        issues: await lastIssues($, await $.session.root()),
+        issues: shownIssues?.issues ?? null,
+        issuesMore: shownIssues?.more ?? null,
         isStalled: stall?.isStalled === true,
         isSyncing,
       })
