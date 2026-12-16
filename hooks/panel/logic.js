@@ -471,17 +471,24 @@ const statusText = (engine, storage) => {
 
 const sectionOf = (key, title, rows, { note = null, button = null } = {}) => ({ key, title, note, rows, button });
 
-// Only a label and the address of an issue on github.com is drawn as a link, whatever the state holds.
-const ISSUE_LINK = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9]\d*$/;
-// The link to the rest of the issues: a count of one or more, and a repository's issues page.
-const MORE_LINK = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues$/;
-const moreRowOf = (more) => (isObject(more) && Number.isSafeInteger(more.count) && more.count >= 1
-  && typeof more.href === 'string' && MORE_LINK.test(more.href)
+// Only a label and the address of an issue (or pull request) on github.com is drawn as a link, whatever
+// the state holds, and a list draws only the addresses of its own kind.
+const ROW_LINK = {
+  issue: /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9]\d*$/,
+  pull: /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/,
+};
+// The link to the rest of the list: a count of one or more, and the repository's issues or pulls page.
+const MORE_LINK = {
+  issue: /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues$/,
+  pull: /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pulls$/,
+};
+const moreRowOf = (more, kind = 'issue') => (isObject(more) && Number.isSafeInteger(more.count) && more.count >= 1
+  && typeof more.href === 'string' && MORE_LINK[kind].test(more.href)
   ? [{ link: { label: `+${more.count} more on GitHub`, href: more.href } }]
   : []);
-const issueRowsOf = (issues) => (Array.isArray(issues)
+const issueRowsOf = (issues, kind = 'issue') => (Array.isArray(issues)
   ? issues
-    .filter((one) => isObject(one) && typeof one.label === 'string' && typeof one.href === 'string' && ISSUE_LINK.test(one.href))
+    .filter((one) => isObject(one) && typeof one.label === 'string' && typeof one.href === 'string' && ROW_LINK[kind].test(one.href))
     .slice(0, ISSUES_SHOWN)
     .map(({ label, href }) => ({ link: { label: oneLine(label), href } }))
   : []);
@@ -490,7 +497,7 @@ const issueRowsOf = (issues) => (Array.isArray(issues)
  * What the sidebar draws: the status line, then the sections that have something to say. The storage
  * `server` names is the session's own, which wins over the configured one; `session` is always there.
  */
-export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, isStalled, isSyncing }) {
+export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, pulls, pullsMore, isStalled, isSyncing }) {
   const known = engine === 'ready' ? status : null;
   const { searches, used, stored } = countsOf(counts);
   const sections = [];
@@ -531,6 +538,8 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
   // They come from GitHub, not the engine, so the engine's state does not hide them.
   const issueRows = issueRowsOf(issues);
   if (issueRows.length > 0) sections.push(sectionOf('issues', 'ISSUES', [...issueRows, ...moreRowOf(issuesMore)]));
+  const pullRows = issueRowsOf(pulls, 'pull');
+  if (pullRows.length > 0) sections.push(sectionOf('pulls', 'PRS', [...pullRows, ...moreRowOf(pullsMore, 'pull')]));
 
   if (tasks?.length) {
     sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),
@@ -717,15 +726,21 @@ export function issuesMoreOf(text, repo, shown, kind = 'issue') {
   return { count: total - shown, href: `https://github.com/${repo}/${which.list}` };
 }
 
-/** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */
-export const isIssuesOn = (options) => {
-  const value = options?.issues;
+// A setting is on unless it says no. `claude plugin configure --values-stdin` takes strings: the words
+// for no turn it off as well.
+const isSettingOn = (options, key) => {
+  const value = options?.[key];
   if (value === false) return false;
-  // `claude plugin configure --values-stdin` takes strings: the words for no turn it off as well.
   if (typeof value === 'string') return !['false', '0', 'no', 'off'].includes(value.trim().toLowerCase());
 
   return true;
 };
+
+/** Whether the person's `issues` setting allows the ISSUES section; on unless it says false. */
+export const isIssuesOn = (options) => isSettingOn(options, 'issues');
+
+/** Whether the person's `pullRequests` setting allows the PRS section; on unless it says false. */
+export const isPullsOn = (options) => isSettingOn(options, 'pullRequests');
 
 /** The open issues are read at most this often, and a read that failed waits as long as one that worked. */
 export const ISSUES_EVERY = 10 * 60 * 1000;

@@ -59,19 +59,20 @@ export type PanelServer = {
   isSelfTestFailed: boolean
 }
 
-/** One row of the ISSUES section. The mod builds the address itself; it is never taken from GitHub's answer. */
+/** One row of the ISSUES or PRS section. The mod builds the address itself; it is never taken from GitHub's answer. */
 export type PanelIssue = { number: number; label: string; href: string }
 
 /**
- * The last read of the open issues of the repository of `dir`, and when it ended (milliseconds).
- * `issues` is null for a read that gave nothing: no GitHub remote, no open issues, a failure or an
- * answer that could not be read. `more` is the rest of the open issues beyond those listed, when GitHub
+ * The last read of the open issues (or, in the `pulls` value, the open pull requests: the same shape,
+ * read the same way, under its own clock) of the repository of `dir`, and when it ended (milliseconds).
+ * `issues` is null for a read that gave nothing: no GitHub remote, none open, a failure or an
+ * answer that could not be read. `more` is the rest of the open ones beyond those listed, when GitHub
  * says there are some; a list stored by an earlier version of the mod has none. The next read is
  * `ISSUES_EVERY` after `at`, whatever came of this one.
  */
 export type PanelIssues = { dir: string; issues: PanelIssue[] | null; more?: PanelMore | null; at: number }
 
-/** The open issues beyond the listed ones: how many, and the address of the repository's issues page, built by the mod. */
+/** The open issues (or pull requests) beyond the listed ones: how many, and the address of the repository's issues (or pulls) page, built by the mod. */
 export type PanelMore = { count: number; href: string }
 
 export type PanelChoice = 'sidebar' | 'line' | 'off'
@@ -87,6 +88,7 @@ declare module 'claude-code' {
       tasks: PanelTask[]
       server: PanelServer | null
       issues: PanelIssues | null
+      pulls: PanelIssues | null
     }
   }
 }
