@@ -177,6 +177,15 @@ The PRS section is the issues list's deviation again, for a second list, and add
 - **A second request.** Each list makes its own search and its own `git remote get-url origin`, so a read of one never waits for the other: the two are started without either awaiting the other, each with its own time limit. The two environment switches turn both off, and the config setting `updates.check` is still out of the mod's reach.
 - **What it does not read.** A search answer carries no CI status and no review decision; asking for them would take a request per pull request, so they are not shown.
 
+## Deviation: the sidebar trimmed (#241)
+
+The approved design drew a section for the pins, the knowledge base, token usage and git sync, and a button inside the section it belonged to. The person who runs the panel asked for a shorter sidebar, so:
+
+- **Four sections go.** PINS, KNOWLEDGE, TOKENS USED and SYNC are not drawn. The pins count is the note of the MEMORY heading (a MEMORY section is drawn for either the counts or the pins count), and the git sync state is a clause of the status line, by a fixed ladder: a run of the panel's (`syncing…`), else a failed last try, else no success yet, else the age of the last success. While the last try has failed the age is not shown; NEEDS ATTENTION already says how many days from a day on. The engine's `panel status` still reports knowledge and tokens; the panel stops keeping them, so a status stored earlier that holds them is accepted and ignored.
+- **One bar for the buttons.** `Bar`, `Compact`, `Hide`, `Review` and `Sync` are drawn in the top bar, in the alphabetical order of their labels, those that apply only (`Bar` and `Hide` always), as a wrapping row with a one-column gap and a box for each button that does not shrink; `Clear` stays under TASKS, next to the list it empties. `Sync now` is `Sync`. A button leaves the bar and returns as its condition changes, so the others change position.
+- **The sync section went with the bar, not before it.** The change was built in cycles; the sync clause came first and the SYNC section left only with the bar that took its button, so the Sync button was never without a place between two commits.
+- **Unchanged.** The one-line bar, the first-time card, NEEDS ATTENTION and what each button does.
+
 ## Left to the builder
 
 The JSON field names, the module split inside `hooks/panel/`, the exact wording of fixed prompts, toasts and the plain-text summary, number formatting, and timeouts.

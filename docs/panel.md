@@ -1,6 +1,6 @@
 # The panel (Claude Code)
 
-The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory and the knowledge base, what the pinned directives cost, token usage, git sync, the session's tasks, and anything that needs your attention.
+The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory and how many pinned directives apply, how the git sync is doing, the session's tasks, and anything that needs your attention.
 
 No other harness has it.
 
@@ -24,19 +24,16 @@ It was tested on macOS. Windows and Linux have not been tried.
 
 | Section | What it shows |
 |---|---|
-| Status line | `● ready`, the storage in use and when it was last read; or `engine not installed yet`, or `status unavailable` |
+| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS |
+| Status line | `● ready`, the storage in use and when it was last read; on a machine joined to [git sync](configuration.md) also how the sync is doing, as `synced 12m` (the time since the last success), `not synced yet`, `last try failed` or `syncing…`; or `engine not installed yet`, or `status unavailable` |
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
-| MEMORY | Hot, warm and cold memory counts, with `Compact` when hot is not empty |
-| PINS | How many pinned directives apply to this project and about how many tokens each injection costs |
-| KNOWLEDGE | Collections and chunks |
-| TOKENS USED | Input and output tokens today, over 7 days and over 30 days, across all harnesses total-recall imports from, as of the last import. Input includes cache writes and reads |
-| SYNC | Only on a machine joined to [git sync](configuration.md): when the last sync succeeded, and `Sync now` |
+| MEMORY | Hot, warm and cold memory counts, and at the right of the heading how many pinned directives apply to this project (`3 pins`) |
 | ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
 | PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, a draft marked `draft:`, and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
 | TASKS | The session's [task list](#tasks), with `Clear` (which empties the panel's view only) |
 
-A value that cannot be read is left out, never shown as 0. In `postgres` mode the memory, pin, knowledge and token sections are absent; in `cortex` mode the knowledge section is.
+A value that cannot be read is left out, never shown as 0. In `postgres` mode the MEMORY section is absent.
 
 The first time the sidebar opens it shows a short card instead, until you press `Got it`.
 
@@ -53,7 +50,7 @@ The panel only mirrors calls; you can ask the model to add or update a task. tot
 
 ## Issues
 
-In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open issues (pull requests are in [their own section](#pull-requests)) after SYNC. Each line is a link: click it and that issue's page opens. In Claude Code's fullscreen layout a plain click opens a link (observed on 2.1.350 on macOS); per Claude Code's API, a terminal without hyperlink support draws the title and then the address dimmed (read from the API, not observed here). A title is shown as one plain line, cut to the pane's width. When the repository has more open issues than the five listed, the last line is `+<n> more on GitHub`, a link to the repository's issues page; it uses the total GitHub reports in the same answer, so it costs no further request, and it is absent when the list holds every open issue or the total is not known.
+In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open issues (pull requests are in [their own section](#pull-requests)) after MEMORY. Each line is a link: click it and that issue's page opens. In Claude Code's fullscreen layout a plain click opens a link (observed on 2.1.350 on macOS); per Claude Code's API, a terminal without hyperlink support draws the title and then the address dimmed (read from the API, not observed here). A title is shown as one plain line, cut to the pane's width. When the repository has more open issues than the five listed, the last line is `+<n> more on GitHub`, a link to the repository's issues page; it uses the total GitHub reports in the same answer, so it costs no further request, and it is absent when the list holds every open issue or the total is not known.
 
 The panel reads the issues about every 10 minutes, and only while the sidebar is your choice and docked (a docked sidebar hidden behind another plugin's tab counts): the line bar and `off` read nothing. A repository that GitHub does not show without a login, a private one, is read through `gh api --hostname github.com`, when it is installed and logged in with access to it (with two `gh` accounts, the active one is used). In every other case that gives nothing, such as no GitHub `origin`, no open issues or a failed request, the section is absent and the rest of the panel is unchanged. A failed read is not retried sooner than 10 minutes later. After a move to another directory the new repository is read as soon as a read in progress ends. Turning the option off hides the section at once. The titles are shown to you and never sent to the model.
 
@@ -61,7 +58,7 @@ To turn it off, set the plugin's `issues` option to false (`claude plugin config
 
 ## Pull requests
 
-In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open pull requests in a PRS section after ISSUES (after SYNC when there are no issues, and always before TASKS). A draft says so: `#23 draft: Add the thing`, the word placed before the title so that a long title never cuts it off. Each line is a link to that pull request's page, drawn as one plain line cut to the pane's width, as in [Issues](#issues). When there are more open pull requests than the five listed, the last line is `+<n> more on GitHub`, a link to the repository's pull requests page; it uses the total GitHub reports in the same answer, so it costs no further request, and it is absent when the list holds every open pull request or the total is not known. Closed and merged pull requests are not listed, and neither are CI results, review decisions or reviewers: the search answer does not carry them.
+In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open pull requests in a PRS section after ISSUES (after MEMORY when there are no issues, and always before TASKS). A draft says so: `#23 draft: Add the thing`, the word placed before the title so that a long title never cuts it off. Each line is a link to that pull request's page, drawn as one plain line cut to the pane's width, as in [Issues](#issues). When there are more open pull requests than the five listed, the last line is `+<n> more on GitHub`, a link to the repository's pull requests page; it uses the total GitHub reports in the same answer, so it costs no further request, and it is absent when the list holds every open pull request or the total is not known. Closed and merged pull requests are not listed, and neither are CI results, review decisions or reviewers: the search answer does not carry them.
 
 The panel reads the pull requests the same way as the issues and on a clock of its own: about every 10 minutes, with a request of its own, only while the sidebar is your choice and docked, through `gh api --hostname github.com` for a private repository, and with the section absent whenever there is nothing to show. A slow or failing read of the issues never holds back the pull requests, and the other way round. A repository with no open pull requests shows no PRS section, not an empty one.
 
@@ -84,7 +81,7 @@ When something needs attention, `! 2 need attention` takes the place of the pin 
 | `retrieval quality dropped` | Retrieval misses or latency rose after a settings change (the [`[regression]` settings](configuration.md)) |
 | `startup self-test failed` | The bundled retrieval smoke test did not pass |
 | `sync stopped on this machine` | Run `sync join` to resume |
-| `<n> sync items to review` | `Review` asks the assistant to list them; it answers none without your say-so |
+| `<n> sync items to review` | The `Review` button asks the assistant to list them; it answers none without your say-so |
 | `<n> memories held back` | Entries not synced, usually because they look like they hold a secret. `total-recall sync status` lists them. There is no button on purpose |
 | `sync failing for <n> days`, `sync has never succeeded`, `no sync for <n> days` | Run `total-recall sync status` for the error |
 | `<version> is available` | A newer release exists. Update it in `/plugin`; `/total-recall:commands update` gives the steps. There is no button |
@@ -93,7 +90,7 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync now` runs one sync in the background and says how it ended. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown.
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown.
 
 ## What it runs
 
