@@ -10,17 +10,20 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-16-faster-infrastructure-tests-design.md` (read-only: never edit it). Issue #213.
 
+**Amendment (re-approval, 2026-12-17).** Tasks 1 to 6 are done and stand unchanged (measured: process counts fell 10.6%, the full run's wall time did not change). The owner then chose approach E of the spec: the sync tests that start git become opt-in on a local run (skipped with a stated reason unless `TR_GITSYNC_TESTS` or `CI` holds a true value). Tasks 7 to 9 build it, wire it into CI and the `/develop` verify, document it and measure the default local run. Global Constraints and Review Focus below are amended for it.
+
 **Scratch directory** (outside the repo; holds the census patch, scripts and results): `SCRATCH=/var/folders/20/7_5xcqrj4ls_1fb3_m7w6byr0000gn/T/develop-4WyMnH`, with `$SCRATCH/measure/` for this plan's files. Create `$SCRATCH/measure/` in Task 1.
 
 ## Global Constraints
 
-- Test code only: changes live under `tests/TotalRecall.Infrastructure.Tests/` plus one note in `CONTRIBUTING.md`. `git diff --stat origin/main...HEAD` must list nothing under `src/` (the census of Tasks 1 and 4 edits `src/` temporarily and is always reverted, never committed).
+- Test code, notes and wiring only: changes live under `tests/TotalRecall.Infrastructure.Tests/`, plus notes in `CONTRIBUTING.md`, `docs/building.md` and `AGENTS.md`, one environment line on the test step of `.github/workflows/dotnet-ci.yml`, the `dotnet test` block of the verify command in `.github/develop.md`, and `skills/develop/scripts/profile.test.js` (it pins that text). `git diff --stat origin/main...HEAD` must list nothing under `src/` (the census of Tasks 1 and 4 edits `src/` temporarily and is always reverted, never committed).
 - Every test keeps its own repositories, database and temporary directories; nothing mutable is shared between tests. Every git test still runs the real `git`.
-- No test is removed, skipped, narrowed or weakened; no assertion, wait or timeout is removed or shortened. The only new tests are the ones this plan adds.
-- `GitExecutable`, `GitProcessTests` and the hostile-configuration tests pass unchanged.
+- No test is removed, narrowed or weakened; no assertion, wait or timeout is removed or shortened. The only new tests are the ones this plan adds. No test is skipped because of the opt-in in CI or with it on; the opt-in skip (Task 7) is a real xUnit skip carrying a stated reason, never a filter, and a test that skips by design for its platform still does.
+- The opt-in (Task 7): the attributes of the tests that start git (`[GitFact]`, `[GitTheory]`, `[GitShFact]`, `[NonRootShFact(RequiresGit = true)]`) skip the test unless `TR_GITSYNC_TESTS` or `CI` holds a true value (not empty after trimming, not `0` or `false` in any case); the switch is checked before anything probes git; tests of git discovery and selection (`GitExecutable`, `GitProcessTests`, `RealGitPathTests` with `ActiveGit`) and the tests that do not start git stay ungated; with the opt-in off, the run starts under 5% of the git processes of the opt-in-on full run, counting every git start.
+- `GitExecutable`, `GitProcessTests` and the hostile-configuration tests pass unchanged and stay outside the opt-in.
 - B applies only on macOS, only when the first `git` on `PATH` is `/usr/bin/git`, only after `xcrun --find git` exits 0 with an existing file that is not `/usr/bin/git`, and only after that git, started from its place in the new directory, answers `--version` and names an existing, non-empty `--exec-path`; otherwise it changes nothing. Apple's git finds its helpers at `../libexec/git-core` relative to the binary as started, so a lone symlink fails (probed on this Mac); the new prefix is `<tmp>/usr/bin/git` (a symlink to the real git, the only entry in `bin`) with `<tmp>/usr/libexec`, `<tmp>/usr/share` and, if present, `<tmp>/usr/etc` linked to the real prefix's directories, and only `<tmp>/usr/bin` goes on `PATH`; never the whole tools directory.
 - Thresholds are shares of the git process count (started by the test process through `GitTestEnvironment.TryRunGit` or `GitProcess`), not of wall time. A is applied when setup is at least 20% of the GitSync tests' total, until the remaining setup is under 5%.
-- The bar: median wall time of at least 3 alternating `dotnet test --no-build` runs per side, after at least 25% below before; the spreads overlapping (slowest after not below fastest before) adds runs up to 5 per side and then the medians decide. Idle means one-minute load average under 1.0 at the start of each run.
+- The bar: median wall time of at least 3 alternating `dotnet test --no-build` runs per side with the opt-in off (`env -u CI` and `TR_GITSYNC_TESTS` unset), after at least 25% below before; the spreads overlapping (slowest after not below fastest before) adds runs up to 5 per side and then the medians decide. Idle means one-minute load average under 1.0 at the start of each run.
 - No AI attribution and no `Co-Authored-By` trailer in any commit; commit author is the configured `strvmarv`. Never force-push, never `git stash`, never delete user data.
 - Shell is zsh on macOS (the PowerShell note in `AGENTS.md` does not apply).
 
@@ -31,6 +34,10 @@
 - A test that blobs a file, never commits, then reads it with `Git("cat-file", sha)`: the blob exists (Task 3 flushes before any `Git` call).
 - A test that moves the source repository with `update-ref`, `fetch`, `read-tree` or `write-tree` between batched commits: the next `Commit` sees the real ref and index (Task 3).
 - A 1 MiB + 1 byte blob, a symlink entry (`120000`), a gitlink (`160000` with a sha that is no object) and an executable (`100755`) staged together: the committed tree is byte-identical to the unbatched result (Task 3).
+- `CI=false` or `TR_GITSYNC_TESTS=0` is set but off: the gated tests skip; `CI=true` with `TR_GITSYNC_TESTS=0` runs them (either true value turns them on); whitespace-only and mixed-case values follow the same rule (Task 7 pins each).
+- With the opt-in off, no git process is started to decide a skip (the switch is checked before `git --version` is probed), and `ActiveGit`, `GitProcessTests` and `RealGitPathTests` still run (Task 7).
+- A test that starts git through a plain `[Fact]`/`[Theory]`, or a raw `Process.Start` of git, that the gate misses: the process census of the opt-in-off run (every git start, by a PATH shim) must stay under 5% of the opt-in-on run, and the offender is gated (Task 7).
+- A contributor or agent following an old command (`AGENTS.md`, `docs/building.md`, the PR checklist) silently skips the sync tests: every place that names `dotnet test` says how to switch them on, and CI and the verify command set the variable (Task 8).
 
 ---
 
@@ -265,3 +272,70 @@ Run `git diff --stat origin/main...HEAD`. Expected: only `tests/TotalRecall.Infr
 git add CONTRIBUTING.md
 git commit -m "docs: say which git the Infrastructure tests use and how to see it (#213)"
 ```
+
+---
+
+### Task 7: The opt-in gate for the sync tests that start git (approach E)
+
+**Files:**
+- Create: `tests/TotalRecall.Infrastructure.Tests/GitSync/GitSyncOptIn.cs`, `tests/TotalRecall.Infrastructure.Tests/GitSync/GitSyncOptInTests.cs`
+- Modify: `tests/TotalRecall.Infrastructure.Tests/GitSync/GitTestSupport.cs` (`GitFactAttribute`, `GitShFactAttribute`, `NonRootShFactAttribute` when `RequiresGit`), `tests/TotalRecall.Infrastructure.Tests/GitSync/PullTestSupport.cs` (`GitTheoryAttribute`), and each test class the Step 5 count shows starting git through a plain `[Fact]`/`[Theory]` or a raw `Process.Start` (its attribute becomes the gating one, nothing else in the test changes).
+- Create (outside the repo): `$SCRATCH/measure/gitshim/git`, `$SCRATCH/measure/shim-count.sh`, `$SCRATCH/measure/optin-on.count`, `$SCRATCH/measure/optin-off.count`
+
+**Interfaces:**
+- Produces: `internal static class GitSyncOptIn` with `const string Variable = "TR_GITSYNC_TESTS"`, `const string Reason = "Git sync tests are opt-in on a local run: set TR_GITSYNC_TESTS=1 (they always run when CI is set)."`, `static bool IsTrue(string? value)` (not empty after trimming and not `0` or `false`, any case), `static bool Enabled(string? optIn, string? ci)` (either is true), `static bool Enabled()` (reads the two environment variables), and `static string? Gate(Func<string?> platformReason)` which returns `Reason` without calling `platformReason` when `Enabled()` is false, else `platformReason()`.
+- Consumes: the existing `GitFactAttribute.ComputeReason()` (the platform reason: git missing, no `sh`).
+
+- [ ] **Step 1: Write the failing tests** in `GitSyncOptInTests.cs`: a theory for `IsTrue` (`null`, `""`, `" "`, `"0"`, `"false"`, `"FALSE"`, `" False "` are false; `"1"`, `"true"`, `"True"`, `"yes"`, `"off"`, `"no"` are true); a theory for `Enabled(optIn, ci)` (both null false; `("1", null)` true; `(null, "true")` true; `("0", "false")` false; `("0", "true")` true; `("false", "1")` true); a test that `Gate` with `enabled` false returns `Reason` and never calls a probe that throws (use `Gate` through an overload `Gate(bool enabled, Func<string?> platformReason)` that `Gate(Func)` delegates to); a test that with it true `Gate` returns the probe's result (`null` and `"no sh"`); and a test that `new GitFactAttribute().Skip` equals `GitSyncOptIn.Enabled() ? <the platform reason, null where git exists> : GitSyncOptIn.Reason` so it holds in both modes. These tests start no git and are not gated.
+
+- [ ] **Step 2: Run them to see them fail** (`dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --filter "FullyQualifiedName~GitSyncOptInTests"`). Expected: compile error, `GitSyncOptIn` missing.
+
+- [ ] **Step 3: Implement `GitSyncOptIn`** as above (pure, no I/O except reading the two variables in `Enabled()`).
+
+- [ ] **Step 4: Gate the attributes.** In each of the four attributes the skip is `GitSyncOptIn.Gate(() => <the existing platform reason>)`, so with the opt-in off `ComputeReason()` (which runs `git --version` today for `GitShFact`, `GitTheory` and `NonRootShFact(RequiresGit)`) is never reached; a `NonRootShFact` without `RequiresGit` is not a git test and is not gated. Run `GitSyncOptInTests`, `GitProcessTests` and `RealGitPathTests` once with `TR_GITSYNC_TESTS=1` and once with `env -u CI -u TR_GITSYNC_TESTS`. Expected: all pass in both; `ActiveGit` runs in both.
+
+- [ ] **Step 5: Count every git start, opt-in on and off.** Write `$SCRATCH/measure/gitshim/git`, an executable `sh` script that appends one line to `$GITSHIM_LOG` and then `exec "$GITSHIM_REAL" "$@"` (so the real git is not counted twice), and `shim-count.sh <on|off>` that runs `PATH=$SCRATCH/measure/gitshim:$PATH GITSHIM_REAL=$(xcrun --find git) GITSHIM_LOG=<file> dotnet test tests/TotalRecall.Infrastructure.Tests -c Release --no-build` in the feature worktree, with `TR_GITSYNC_TESTS=1` for `on` and `env -u CI -u TR_GITSYNC_TESTS` for `off`, and writes the line count to `optin-<mode>.count` (the shim is first on `PATH`, so the macOS step of Task 2 does nothing in these two runs; both runs are counted the same way). The orchestrating session runs both (the `on` run is about 15 to 25 minutes). Expected: every test passes; `off` is under 5% of `on`. If it is not, find the offenders by running the `off` mode per top-level folder (`--filter "FullyQualifiedName~TotalRecall.Infrastructure.Tests.GitSync"`, `...Panel`, `...Transcripts`, then per class), switch the offending plain `[Fact]`/`[Theory]` (or a raw `Process.Start` test) to `[GitFact]`/`[GitTheory]`, and count again; keep one small discovery smoke test ungated. Record in `$SCRATCH/measure/optin-offenders.txt` each class changed and why; if it still does not get under 5%, stop and report the count and what starts the processes.
+
+- [ ] **Step 6: Run the gated classes with the opt-in on and off, and commit.** `TR_GITSYNC_TESTS=1` over every class Step 5 changed and over `PanelSyncReaderTests` (expected: pass, none skipped for the opt-in); then the same filter with the opt-in off (expected: those tests are listed as Skipped with `Reason`, the rest pass). Commit `git add` of the files changed with `git commit -m "test: make the git sync tests that start git opt-in on a local run (#213)"`.
+
+---
+
+### Task 8: CI, the `/develop` verify and the notes
+
+**Files:**
+- Modify: `.github/workflows/dotnet-ci.yml` (the `dotnet test` step, line near 68: add `env:` with `TR_GITSYNC_TESTS: "1"`), `.github/develop.md` (the verify block that runs `dotnet test src/TotalRecall.sln --filter "Category!=Integration"` becomes `TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"`, inside the same block: the number of blocks stays 5), `skills/develop/scripts/profile.test.js` (lines near 167 and 204 pin that block's exact text), `CONTRIBUTING.md` (Running Tests, including the paragraph Task 6 added, the quick-start commands near line 24 and 350, and the pull request checklist near line 424), `docs/building.md` (line near 19), `AGENTS.md` (Key Commands, in `sh` form and PowerShell form `$env:TR_GITSYNC_TESTS = "1"`).
+
+**Interfaces:**
+- Consumes: Task 7's variable name `TR_GITSYNC_TESTS`, its rule (true unless empty, `0` or `false`) and its skip reason text.
+
+- [ ] **Step 1: Pin the verify text first.** In `profile.test.js` change the two pinned lines to the new block text; run `node --test skills/develop/scripts/profile.test.js`. Expected: FAIL (the profile still has the old text).
+
+- [ ] **Step 2: Change `.github/develop.md` and the workflow**; rerun the test. Expected: PASS; `npm run test:shim` passes. Check with `grep -n TR_GITSYNC_TESTS .github/workflows/dotnet-ci.yml .github/develop.md`.
+
+- [ ] **Step 3: Find every other place that tells a reader how to run the .NET tests.** `rg -n "dotnet test" --glob '!docs/superpowers/**' --glob '!CHANGELOG.md' --glob '!node_modules/**' --glob '!.superpowers/**'`; for each hit that a contributor or agent would follow to verify a change to git sync code, add one sentence with the switch (the files named above are the known ones; add any other hit, and list in `$SCRATCH/measure/places.txt` each hit and what was decided, including `release.yml` and the scripts that need no change).
+
+- [ ] **Step 4: Write the notes.** Each says: the git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (they always run when `CI` is set and in the `/develop` verify); a change to git sync code must be tested with it on, in `sh` form (`TR_GITSYNC_TESTS=1 dotnet test ...`) and, in `AGENTS.md` and `docs/building.md`, PowerShell form; a test that starts git must carry `[GitFact]`/`[GitTheory]` so it is gated. `ActiveGit` still names the git (keep the Task 6 sentence).
+
+- [ ] **Step 5: Commit** in two commits: `git add .github skills/develop/scripts/profile.test.js && git commit -m "ci: run the git sync tests in CI and in the develop verify with TR_GITSYNC_TESTS (#213)"`, then `git add CONTRIBUTING.md docs/building.md AGENTS.md && git commit -m "docs: say how to switch the git sync tests on locally (#213)"`.
+
+---
+
+### Task 9: Measure the default local run and update the report (the orchestrating session runs the long parts)
+
+**Files:**
+- Create (outside the repo): `$SCRATCH/measure/results-optin-off.csv`, an updated `$SCRATCH/measure/alternate.sh` (a `MODE=off|on` variable), the refreshed `$SCRATCH/measure/report.md`
+- Modify: nothing in the repository.
+
+**Interfaces:**
+- Consumes: Tasks 7 and 8 committed; `$SCRATCH/measure/optin-on.count` and `optin-off.count`; the earlier `results.csv` (the opt-in-free tree's full runs); `report.md`.
+- Produces: the report text for the pull request.
+
+- [ ] **Step 1: Recreate `measure-before`** at the branch base (`git worktree add --detach .../measure-before $(git merge-base HEAD origin/main)`, `npm ci --ignore-scripts`, copy the model, `dotnet build tests/TotalRecall.Infrastructure.Tests -c Release`), and rebuild the feature worktree. Check no census code is in either build (`grep -rl GitSpawnCensus` and `CensusHook` find nothing).
+
+- [ ] **Step 2: Test lists.** `dotnet test ... --no-build --list-tests | sort` in both trees (headers stripped as in Task 5): the after list holds every before test (a random-GUID theory name aside) and only added tests. Then a run of the after tree with the opt-in off and the console logger at normal verbosity: count the Skipped tests and group them by reason (the opt-in `Reason` versus platform reasons); with `TR_GITSYNC_TESTS=1` the same grouping must show no opt-in skip (the final verify run provides it).
+
+- [ ] **Step 3: Time the default local run.** The runner is `alternate.sh <runsPerSide> <maxLoad>` with `MODE=off`, which runs `dotnet test --no-build` in both trees with `env -u CI -u TR_GITSYNC_TESTS`, alternating, under `caffeinate -i`, logging dotnet's own "Total time" next to the wall time (the Mac sleeps during long runs, which makes wall time unusable). The load ceiling the owner chose earlier is 3.5; if the load never falls under it for 30 minutes, ask the owner. Run 3 per side; if the slowest after is not below the fastest before, two more rounds (5 per side at most). Expected: every after test that runs passes; the opt-in-skipped tests are the only difference in the test counts.
+
+- [ ] **Step 4: Update `report.md`.** The headline states the default local run result against the 25% bar, with the table of every run (test time, wall time, load, wait, git) and the median; below it the earlier opt-in-free results as "full run with the opt-in on (before the gate)": the 5-per-side table already recorded; then the shim counts (`optin-on.count`, `optin-off.count`, the share), the skips of the opt-in-on run by reason, the offenders list, and the deferred minors. If the 25% bar is missed, the report says what the measurement showed.
+
+- [ ] **Step 5: Remove `measure-before`** (`git worktree remove`, never `--force`; keep it and say so if git refuses), and check `git diff --stat origin/main...HEAD` lists only tests, the CI workflow, `.github/develop.md`, `profile.test.js`, the notes and `docs/superpowers/**`.
