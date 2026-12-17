@@ -148,7 +148,9 @@ internal sealed class PlumbingRepo : IDisposable
             foreach (var (mode, sha, path) in changes)
                 records.Write(Encoding.UTF8.GetBytes($"{mode} {sha}\t{path}\0"));
             var (code, output, error) = _env.TryRunGitWithInput(_dir, records.ToArray(), "update-index", "-z", "--add", "--index-info");
-            if (code != 0)
+            // --index-info skips a path that fails verification (`.git/config`, `a/../b`) with `Ignoring path` and
+            // exits 0, where the per-entry --cacheinfo died: a skipped entry must not make a test pass vacuously
+            if (code != 0 || error.Contains("Ignoring path", StringComparison.Ordinal))
                 throw new InvalidOperationException($"git update-index exited {code}: {output}{error} (pending index changes: {string.Join(", ", changes.Select(c => $"{c.Mode} {c.Path}"))})");
         }
     }

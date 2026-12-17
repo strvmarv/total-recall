@@ -185,4 +185,21 @@ public sealed class PlumbingRepoBatchTests
         Assert.Equal([$"100644 blob {third}\tp.txt"], repo.Git("ls-tree", "-r", again).Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.Equal(removed, repo.Git("rev-parse", again + "^").Trim());
     }
+
+    [GitFact]
+    public void AnInvalidPath_FailsTheFlush_NamingThePath_NotSilentlyDropped()
+    {
+        // git skips such a path with `Ignoring path` and exits 0 under --index-info; the old per-entry
+        // --cacheinfo died, and a test must not pass because its entry vanished
+        using var repo = new PlumbingRepo();
+        var sha = repo.Blob(Encoding.UTF8.GetBytes("x"));
+        repo.Add("100644", sha, ".git/config");
+
+        var viaGit = Assert.Throws<InvalidOperationException>(() => repo.Git("rev-parse", "--git-dir"));
+        Assert.Contains(".git/config", viaGit.Message);
+
+        repo.Add("100644", sha, "a/../b");
+        var viaCommit = Assert.Throws<InvalidOperationException>(() => repo.Commit("invalid"));
+        Assert.Contains("a/../b", viaCommit.Message);
+    }
 }
