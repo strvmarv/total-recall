@@ -908,6 +908,40 @@ test('sidebarModel draws no sync section unless joined and the engine answers', 
   }
 });
 
+test('sidebarModel puts the sync state on the status line of a joined machine, by a fixed ladder', () => {
+  const text = (sync, more) => sidebarModel(withSync(sync, more)).statusLine.text;
+
+  assert.equal(text(SYNC), '● ready · sqlite · synced 4m');
+  assert.equal(text(syncOf({ lastSuccess: NOW - 3 * DAY })), '● ready · sqlite · synced 3d');
+  assert.equal(text(syncOf({ lastSuccess: NOW + DAY })), '● ready · sqlite · synced 0m');
+  assert.equal(text(syncOf({ lastSuccess: null })), '● ready · sqlite · not synced yet');
+  // A failed last try wins over the age and over "not yet"; a run of the panel's wins over everything.
+  assert.equal(text(syncOf({ lastError: true })), '● ready · sqlite · last try failed');
+  assert.equal(text(syncOf({ lastSuccess: null, lastError: true })), '● ready · sqlite · last try failed');
+  assert.equal(text(SYNC, { isSyncing: true }), '● ready · sqlite · syncing…');
+  assert.equal(text(syncOf({ lastError: true }), { isSyncing: true }), '● ready · sqlite · syncing…');
+
+  // No storage name: the clause follows the word ready. The session's own storage wins, as it does alone.
+  assert.equal(text(SYNC, { status: { ...STATUS, storage: null, sync: SYNC } }), '● ready · synced 4m');
+  assert.equal(text(SYNC, { server: { ...SERVER, storage: 'git' } }), '● ready · git · synced 4m');
+  assert.equal(text(SYNC, { server: { ...SERVER, storage: 'sqlite (git failed)' } }),
+    '● ready · sqlite (git failed) · synced 4m');
+});
+
+test('sidebarModel leaves the status line as it was when sync is not joined, unreadable or the engine is not ready', () => {
+  const text = (sync, more) => sidebarModel(withSync(sync, more)).statusLine.text;
+
+  for (const sync of [null, { joined: false }, { joined: true }, undefined]) {
+    assert.equal(text(sync), '● ready · sqlite', JSON.stringify(sync));
+    assert.equal(text(sync, { isSyncing: true }), '● ready · sqlite', JSON.stringify(sync));
+  }
+  assert.equal(sidebarModel(MODEL).statusLine.text, '● ready · sqlite');
+  const words = { missing: 'engine not installed yet', failed: 'status unavailable', pending: 'checking' };
+  for (const [engine, word] of Object.entries(words)) {
+    assert.equal(text(SYNC, { engine, isSyncing: true }), word, engine);
+  }
+});
+
 test('sidebarModel puts the sync rows, with the review button, under attention', () => {
   const sync = syncOf({ review: 2, lastSuccess: NOW - 2 * DAY });
   const attention = section(withSync(sync, { isStalled: true }), 'attention');

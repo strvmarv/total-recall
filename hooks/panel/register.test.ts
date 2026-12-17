@@ -2502,6 +2502,15 @@ test('the sync section and Sync now are drawn for a joined machine', async ($, o
   expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Sync now'])
 })
 
+test('the status line carries the sync state, and may wrap but is never cut', async ($, on) => {
+  const { pane } = await synced($, on)
+
+  expect((await textsOf(pane)).slice(0, 2)).toEqual(['● ready · sqlite · synced 4m', 'checked 0m ago'])
+  const status = (await pane.findAll({ type: 'Text' })).find((one: any) => one.text.startsWith('● ready'))
+  expect(status).toBeDefined()
+  expect(status!.props.wrap).not.toBe('truncate-end')
+})
+
 test('a status with no sync value draws nothing about sync', async ($, on) => {
   const engine = joinedEngine()
   engine.sync = null

@@ -42,7 +42,8 @@ export function drawSidebar(
         <Button key="hide" label="Hide" onPress={press.hide} />
       </Box>
       <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1}>
-        <Text wrap="truncate-end">{statusLine.text}</Text>
+        {/* It wraps: a long storage name must not cut the sync state that follows it. */}
+        <Text wrap="wrap">{statusLine.text}</Text>
         {statusLine.checked !== null && <Text dimColor>{statusLine.checked}</Text>}
       </Box>
       <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>

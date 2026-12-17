@@ -414,8 +414,19 @@ const syncSection = ({ lastSuccess, lastError }, now, isSyncing) => {
   return sectionOf('sync', 'SYNC', rows, { note, button: isSyncing ? null : 'sync' });
 };
 
-const statusText = (engine, storage) => {
-  if (engine === 'ready') return storage === null ? '● ready' : `● ready · ${oneLine(storage)}`;
+// How the git sync is doing, for the status line of a joined machine: a run of the panel's, then a
+// failed last try, then no success yet, else the age of the last success.
+const syncClause = (sync, now, isSyncing) => {
+  if (!sync?.joined) return null;
+  if (isSyncing) return 'syncing…';
+  if (sync.lastError) return 'last try failed';
+  return sync.lastSuccess === null ? 'not synced yet' : `synced ${syncAgeText(sync.lastSuccess, now)}`;
+};
+
+const statusText = (engine, storage, clause) => {
+  if (engine === 'ready') {
+    return ['● ready', storage === null ? null : oneLine(storage), clause].filter((part) => part !== null).join(' · ');
+  }
   if (engine === 'missing') return 'engine not installed yet';
   return engine === 'failed' ? 'status unavailable' : 'checking';
 };
@@ -485,7 +496,7 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
 
   return {
     statusLine: {
-      text: statusText(engine, textOf(server?.storage) ?? textOf(known?.storage)),
+      text: statusText(engine, textOf(server?.storage) ?? textOf(known?.storage), syncClause(sync, now, isSyncing)),
       checked: engine === 'ready' ? agoText(at, now) : null,
     },
     sections,
