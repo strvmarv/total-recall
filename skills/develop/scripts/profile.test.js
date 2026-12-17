@@ -164,7 +164,7 @@ test('.github/develop.md: the repository profile parses, pins the account, sets 
     // --ignore-scripts: the package's postinstall and prepare write outside the worktree (home-directory host configs, .git/config).
     'npm ci --ignore-scripts',
     '[ -f models/bge-small-en-v1.5/model.onnx ] && [ -f models/bge-small-en-v1.5/tokenizer.json ] || sh scripts/fetch-bge-small.sh',
-    'dotnet test src/TotalRecall.sln --filter "Category!=Integration"',
+    'TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"',
     'npm run test:shim',
     // CI's catalog drift guard: build, then diff `dump-catalog` on stdout (no file written outside the worktree).
     [
@@ -201,7 +201,7 @@ test('verify-files: this repo profile writes each block byte-exact to verify-<i>
   assert.equal(fs.readFileSync(parsed.files[0], 'utf8'), 'npm ci --ignore-scripts\n');
   assert.equal(
     fs.readFileSync(parsed.files[2], 'utf8'),
-    'dotnet test src/TotalRecall.sln --filter "Category!=Integration"\n',
+    'TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"\n',
   );
 });
 
