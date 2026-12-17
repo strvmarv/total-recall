@@ -2432,7 +2432,7 @@ test('an open answered as placed without a pane is tried once at that width', as
 
 // An engine of a machine joined to git sync, last synced 4 minutes before the clock's start. The test
 // sets what it answers; while a flag holds, that run is out until its `release` is called.
-const joinedEngine = (over: object = {}) => {
+const joinedEngine = (over: object = {}, extra: object = {}) => {
   const engine = {
     sync: {
       joined: true,
@@ -2452,7 +2452,7 @@ const joinedEngine = (over: object = {}) => {
     run(argv: readonly string[]) {
       if (argv[0] === 'node') return engine.lookup()
       const isSync = argv[1] === 'sync'
-      const answer = isSync ? engine.syncEnd : ran(`${JSON.stringify({ storage: 'sqlite', sync: engine.sync })}\n`)
+      const answer = isSync ? engine.syncEnd : ran(`${JSON.stringify({ storage: 'sqlite', ...extra, sync: engine.sync })}\n`)
       if (!(isSync ? engine.isSyncHeld : engine.isStatusHeld)) return answer
 
       return new Promise(resolve => {
@@ -2464,8 +2464,8 @@ const joinedEngine = (over: object = {}) => {
   return engine
 }
 // The sidebar docked on a joined machine.
-const synced = async ($: any, on: any, over: object = {}) => {
-  const engine = joinedEngine(over)
+const synced = async ($: any, on: any, over: object = {}, extra: object = {}) => {
+  const engine = joinedEngine(over, extra)
   const the = await docked($, on, { run: engine.run })
   const pane = await $.ui.mount(PANE)
   const runsOf = (word: string) => the.engineRuns().filter(one => one.argv[1] === word)
@@ -2635,6 +2635,64 @@ test('Review submits the fixed prompt, and the status is read when its turn ends
   await complete($)
   await the.clock.settle()
   expect(statusRuns()).toHaveLength(2)
+})
+
+// What an engine says besides the sync: memory counts, and what the panel no longer draws.
+const MEMORY_HOT = { memory: { hot: 2, warm: 103, cold: 0 } }
+const NOT_DRAWN = {
+  pins: { count: 3, tokens: 157 },
+  knowledge: { collections: 5, chunks: 10876 },
+  tokens: { today: { in: 1, out: 2 }, week: { in: 3, out: 4 }, month: { in: 5, out: 6 }, countedAt: 7 },
+}
+
+test('the bar holds the buttons that apply, in the order of their labels, each kept to its width', async ($, on) => {
+  const { pane } = await synced($, on, { review: 2 }, MEMORY_HOT)
+
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide', 'Review', 'Sync'])
+  // One row that wraps with a one-column gap, and a box for each button that does not shrink.
+  const boxes = await pane.findAll({ type: 'Box' })
+  const bar = boxes.find((one: any) => one.props.flexWrap === 'wrap' && one.text.includes('Bar') && one.text.includes('Sync'))
+  expect(bar).toBeDefined()
+  expect(bar!.props.columnGap).toBe(1)
+  expect(boxes.filter((one: any) => one.props.flexShrink === 0).map((one: any) => one.text)).toEqual(
+    ['Bar', 'Compact', 'Hide', 'Review', 'Sync'])
+})
+
+test('Compact is left out of the bar while the hot tier is empty', async ($, on) => {
+  const { pane } = await synced($, on, { review: 2 }, { memory: { hot: 0, warm: 1, cold: 0 } })
+
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Review', 'Sync'])
+})
+
+test('Review is left out of the bar while no sync items wait', async ($, on) => {
+  const { pane } = await synced($, on, { review: 0 }, MEMORY_HOT)
+
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide', 'Sync'])
+})
+
+test('a machine whose sync was stopped has neither Sync nor Review in the bar', async ($, on) => {
+  const { pane } = await synced($, on, { joined: false, review: 3 }, MEMORY_HOT)
+
+  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide'])
+})
+
+test('no PINS, KNOWLEDGE, TOKENS USED or SYNC section is drawn, whatever the engine reports', async ($, on) => {
+  const { pane } = await synced($, on, { review: 2 }, { ...MEMORY_HOT, ...NOT_DRAWN })
+
+  expect(await textsOf(pane)).toEqual([
+    '● ready · sqlite · synced 4m',
+    'checked 0m ago',
+    'NEEDS ATTENTION',
+    '1',
+    '! 2 sync items to review',
+    'THIS SESSION',
+    'searches 0   used 0',
+    'stored 0',
+    'MEMORY',
+    '3 pins',
+    '2 hot · 103 warm · 0 cold',
+  ])
+  expect((await textsOf(pane)).join('\n')).not.toMatch(/PINS|KNOWLEDGE|TOKENS|SYNC|each injection|chunks/)
 })
 
 test('a Review pressed during a turn is read again at the end of its own turn', async ($, on) => {
