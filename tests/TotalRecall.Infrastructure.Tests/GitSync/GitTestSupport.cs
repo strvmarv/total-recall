@@ -51,8 +51,8 @@ internal sealed class NonRootShFactAttribute : FactAttribute
         get => false;
         set
         {
-            if (value && Skip is null)
-                Skip = GitFactAttribute.ComputeReason();
+            if (value)
+                Skip = GitSyncOptIn.Gate(() => Skip ?? GitFactAttribute.ComputeReason());
         }
     }
 }
@@ -66,15 +66,15 @@ internal sealed class GitShFactAttribute : FactAttribute
             Skip = "needs a POSIX sh";
         else if (!File.Exists("/bin/sh") && !File.Exists("/usr/bin/sh"))
             Skip = "no sh found";
-        else
-            Skip = GitFactAttribute.ComputeReason();
+        // The opt-in reason wins over the platform reasons above: a local run skips every git test the same way.
+        Skip = GitSyncOptIn.Gate(() => Skip ?? GitFactAttribute.ComputeReason());
     }
 }
 
-/// <summary>A fact that needs a usable <c>git</c> (2.28 or later); skipped with a reason when there is none.</summary>
+/// <summary>A fact that needs a usable <c>git</c> (2.28 or later); skipped with a reason when there is none, and with the opt-in reason unless the git sync tests are opted in.</summary>
 internal sealed class GitFactAttribute : FactAttribute
 {
-    private static readonly Lazy<string?> Reason = new(ComputeReason);
+    private static readonly Lazy<string?> Reason = new(() => GitSyncOptIn.Gate(ComputeReason));
 
     public GitFactAttribute()
     {

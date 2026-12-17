@@ -10,7 +10,7 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 /// <summary>A theory that needs a usable <c>git</c> (2.28 or later); skipped with a reason when there is none.</summary>
 internal sealed class GitTheoryAttribute : TheoryAttribute
 {
-    public GitTheoryAttribute() => Skip = GitFactAttribute.ComputeReason();
+    public GitTheoryAttribute() => Skip = GitSyncOptIn.Gate(GitFactAttribute.ComputeReason);
 }
 
 /// <summary>

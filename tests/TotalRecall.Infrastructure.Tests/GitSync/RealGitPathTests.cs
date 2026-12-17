@@ -20,7 +20,9 @@ internal sealed class ActiveGitFactAttribute : FactAttribute
     public ActiveGitFactAttribute()
     {
         DisplayName = "ActiveGit [" + RealGitPath.Status + "]";
-        Skip = GitFactAttribute.ComputeReason();
+        // Outside the opt-in, and no `git --version` at discovery: only a missing git skips it.
+        if (GitExecutable.TryFind() is null)
+            Skip = "git is not on the PATH";
     }
 }
 
