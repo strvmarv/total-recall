@@ -1540,7 +1540,7 @@ const WARNED = {
 }
 const CLEAN = { storage: 'cortex', regressionAlerts: null, smokeTest: null }
 
-test('the pane draws the status line and the five sections from an engine answer', async ($, on) => {
+test('the pane draws the status line and the sections from an engine answer, with the pins count on MEMORY', async ($, on) => {
   const the = world(on, { run: answering(() => FULL) })
   the.surface.toolAnswer = tools
   await start($)
@@ -1557,12 +1557,8 @@ test('the pane draws the status line and the five sections from an engine answer
     'searches 0   used 0',
     'stored 0',
     'MEMORY',
+    '3 pins',
     '2 hot · 103 warm · 0 cold',
-    'PINS',
-    '3',
-    '~157 tokens each injection',
-    'KNOWLEDGE',
-    '5 collections · 10,876 chunks',
     'TASKS',
     '0 of 1',
     '○ write tests',
@@ -1592,7 +1588,7 @@ test('a build that refuses a box that scrolls is drawn without one', async ($, o
 })
 
 test('a value the engine could not read leaves its section out', async ($, on) => {
-  // The default engine tells of no memory or knowledge.
+  // The default engine tells of no memory counts: the section is there for its pins count alone.
   await docked($, on)
   const pane = await $.ui.mount(PANE)
 
@@ -1602,9 +1598,8 @@ test('a value the engine could not read leaves its section out', async ($, on) =
     'THIS SESSION',
     'searches 0   used 0',
     'stored 0',
-    'PINS',
-    '3',
-    '~157 tokens each injection',
+    'MEMORY',
+    '3 pins',
   ])
   expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
 })
@@ -2922,7 +2917,9 @@ test('the pane draws the issues as links, between the other sections and the tas
   const pane = await $.ui.mount(PANE)
 
   const texts = await textsOf(pane)
-  expect(texts.indexOf('KNOWLEDGE')).toBeLessThan(texts.indexOf('ISSUES'))
+  expect(texts).not.toContain('KNOWLEDGE')
+  expect(texts.indexOf('MEMORY')).toBeGreaterThan(-1)
+  expect(texts.indexOf('MEMORY')).toBeLessThan(texts.indexOf('ISSUES'))
   expect(texts.indexOf('ISSUES')).toBeLessThan(texts.indexOf('TASKS'))
 
   const links = await pane.findAll({ type: 'Link' })

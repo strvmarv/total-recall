@@ -2,9 +2,6 @@
 
 export type PanelCounts = { searches: number; used: number; stored: number }
 
-/** Tokens in and out of one window; null where nothing counted the figure. */
-export type PanelTokens = { in: number | null; out: number | null }
-
 /**
  * Git sync on this machine: stopped (it had joined), or joined. A null time or count is unknown.
  * `lastSuccess` is in milliseconds, and null when sync never succeeded.
@@ -30,19 +27,10 @@ export type PanelEngine = {
     storage: string | null
     pins: { count: number; tokens: number } | null
     memory: { hot: number; warm: number; cold: number } | null
-    knowledge: { collections: number; chunks: number } | null
     /** Whether the stored memory embeddings were made by another embedder than the configured one. */
     reembed: boolean | null
     /** The newer version waiting. */
     update: string | null
-    /** Token usage since local midnight, and over 7 and 30 days. */
-    tokens: {
-      today: PanelTokens
-      week: PanelTokens
-      month: PanelTokens
-      /** When usage was last counted (milliseconds), or null when never. */
-      countedAt: number | null
-    } | null
     /** Null outside git mode and where no repository was joined; absent in a value an earlier version stored. */
     sync: PanelSync | null
   } | null
