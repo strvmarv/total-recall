@@ -28,12 +28,20 @@ The investigation in #213 found where the time goes:
 
 CI is not the target: the CI test job runs on `ubuntu-latest`, where process starts are cheap.
 
+**Amendment (re-approval, 2026-12-17).** A and B were built and measured: they cut the git processes of the GitSync
+tests by 10.6% (setup by 31%) but the full run's wall time did not change measurably (medians 1201 s and 1328 s over 5
+runs per side, overlapping ranges), because 71% of the processes are started by the sync code under test. The owner
+then decided to make the sync tests that start git **opt-in on a local run**, always on in CI, and switchable on by
+hand when git sync code is being changed. That is approach E below; it replaces "no test is skipped" by "no test is
+skipped in CI or with the opt-in on, and a skipped test says why".
+
 ## Goals
 
 1. A full run of the Infrastructure test project on an idle macOS arm64 machine is clearly shorter (the bar is under
    Acceptance).
 2. Fewer git processes started per run, as the means; the process count is reported, the wall time is the bar.
 3. The measurement that decides how far to go is part of the work and its result is in the pull request.
+4. The everyday local run (opt-in off) is clearly shorter, and CI and the `/develop` verify still run every sync test.
 
 ## Non-goals
 
@@ -47,7 +55,9 @@ CI is not the target: the CI test job runs on `ubuntu-latest`, where process sta
 
 ## Anti-goals (a failure even if the number improves)
 
-- A test removed, skipped, narrowed or weakened; an assertion dropped; a timeout or wait shortened to save time.
+- A test removed, narrowed or weakened; an assertion dropped; a timeout or wait shortened to save time.
+- A sync test skipped in CI, in the `/develop` verify, or with the opt-in on; or skipped without a stated reason that
+  names the switch (a hidden filter instead of a visible skip).
 - A git test that no longer runs the real `git` (a mock or in-process stand-in replacing it).
 - A change that works only on a machine with nothing else running, or that makes a test flaky in the full run.
 - A macOS-only path that breaks, slows or changes the tests on Linux or Windows.
@@ -55,10 +65,12 @@ CI is not the target: the CI test job runs on `ubuntu-latest`, where process sta
 
 ## Constraints
 
-- Test code only (`tests/TotalRecall.Infrastructure.Tests`), plus a note in `CONTRIBUTING.md` if one is useful.
+- Test code (`tests/TotalRecall.Infrastructure.Tests`), `CONTRIBUTING.md` and `AGENTS.md` notes, one environment line
+  in the CI workflow's test step, and the verify command of `.github/develop.md`. Nothing under `src/`.
 - Every test still gets its own repositories, database and temporary directories: tests run in parallel, so nothing
   mutable is shared between them. A template that is copied per test is allowed; a repository that tests share is not.
-- The set of tests is unchanged: `dotnet test --list-tests` names the same tests before and after.
+- The set of tests is unchanged: `dotnet test --list-tests` names the same tests before and after. With the opt-in
+  off, the sync tests that start git are reported as skipped (never removed from the list).
 - The tests that exercise git discovery (`GitExecutable`, `GitProcessTests`) and the hostile-configuration tests keep
   passing unchanged.
 - The standing repository rules apply (no AI attribution, no destructive git).
@@ -76,7 +88,16 @@ CI is not the target: the CI test job runs on `ubuntu-latest`, where process sta
 - **D. SQLite memory statistics off in the test assembly.** Halves summed non-GitSync time, but no wall-time gain was
   shown.
 
-**Chosen (by the owner): A and B, with the measurement first.** C and D are out of scope.
+- **E. Opt-in for the sync tests that start git (test code, one CI line, the verify command).** The sync tests that start
+  git are skipped, with a stated reason, on a local run unless `TR_GITSYNC_TESTS` is set; they always run when `CI` is
+  set; the CI workflow and the `/develop` verify set the variable, so a pull request is always verified with them.
+  Cuts the local run most, at the price that a contributor who changes git sync code must remember to switch them on
+  (the notes say so, and CI catches a miss before merge).
+
+**Chosen (by the owner): A and B, with the measurement first.** C and D are out of scope. **E was added by the owner
+after the measurement** (see the amendment above), in this scope: only the tests that start git (the `[GitFact]`,
+`[GitTheory]` and `[GitShFact]` tests of the GitSync folder, and any plain test the census shows starting git), not the
+whole namespace; the switch is an environment variable that also turns on automatically when `CI` is set.
 
 ## Decisions
 
@@ -110,8 +131,21 @@ My calls (the builder may revise them with a reason; the owner can change them a
   `PATH`, operating system and `xcrun` result, because only one of those cases can be seen on a given machine. Which
   git is active must be visible without raising the log level (for example a test that writes the path to the test
   output, or a documented check), so a run's timing can be interpreted; the pull request lists it for every run.
+- **The opt-in (E).** The attributes that mark a test as one that starts git (`[GitFact]`, `[GitTheory]`,
+  `[GitShFact]`) report the test as skipped when neither `TR_GITSYNC_TESTS` nor `CI` holds a true value (set, not
+  empty after trimming, and not `0` or `false` in any case; the same rule for both), with the reason `Git sync tests
+  are opt-in on a local run: set TR_GITSYNC_TESTS=1 (they always run when CI is set).` A real xUnit skip, counted and
+  listed, never a filter. A test that starts git through a plain `[Fact]` or `[Theory]` is moved to the gating
+  attribute: the census of the run with the opt-in off must show that the tests which still run start under 5% of the
+  git processes of the full run. The switch rule is one small function with a table test (both unset, each set,
+  `0`, `false`, empty, mixed case). Tests that do not start git (parsers, planners, state, schema) keep running. The CI
+  workflow's test step sets `TR_GITSYNC_TESTS: "1"` (explicit, besides the automatic `CI`), the verify command of
+  `.github/develop.md` sets it (the profile is read from the default branch, so it takes effect once merged), and
+  `CONTRIBUTING.md` and `AGENTS.md` say how to switch the tests on locally and that a change to git sync code must
+  run them. Which test is gated does not depend on the machine: the skip applies on every operating system.
 - **The bar.** The median wall time of at least 3 full runs of
-  `dotnet test tests/TotalRecall.Infrastructure.Tests` after the change is at least 25% below the median of at least 3
+  `dotnet test tests/TotalRecall.Infrastructure.Tests` after the change (with the opt-in off, the default local run;
+  the full run with it on is measured too and reported, not bar-judged) is at least 25% below the median of at least 3
   full runs before it, on the same idle macOS arm64 machine in one session, runs alternating before and after so
   drift hits both. Build both variants first and time `dotnet test --no-build`, so a rebuild is not counted. The
   one-minute load average is allowed to fall below 1.0 before each run starts (the wait is recorded). If the slowest run after is not below the fastest run before (the spreads overlap), add runs, up to
