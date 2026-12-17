@@ -328,7 +328,7 @@ public sealed class RepoGuardIdentityTests : IDisposable
         Assert.False((await Guard(client: unreadable).EvaluateIdentityAsync()).CanSync); // git cannot run
     }
 
-    [Fact]
+    [GitFact]
     public async Task NoRemote_AndNoClient_IsNotConfigured_WithoutTouchingTheClient()
     {
         var verdict = await new RepoGuard(GuardSettings.For(null), _store.Store, null, Host, new StubProbe(() => 404), () => DateTimeOffset.UtcNow)
@@ -338,7 +338,7 @@ public sealed class RepoGuardIdentityTests : IDisposable
         Assert.Empty(Recorder.Calls);
     }
 
-    [Fact]
+    [GitFact]
     public async Task ARemoteWithNoClient_ReadsTheManifestAsNoClone()
     {
         var guard = new RepoGuard(GuardSettings.For(Remote), _store.Store, null, Host, new StubProbe(() => 404), () => DateTimeOffset.UtcNow);
@@ -346,7 +346,7 @@ public sealed class RepoGuardIdentityTests : IDisposable
         Assert.Equal(ManifestReadKind.NoClone, (await guard.ReadManifestAsync()).Kind);
     }
 
-    [Fact]
+    [GitFact]
     public void TheHostnameIsNotAnInput_TheFingerprintIsTheCoreHashOfTheIdAndThePath()
     {
         Assert.Equal(SyncIdentity.hostFingerprint("m", Host.CanonicalPath!), Host.Fingerprint);

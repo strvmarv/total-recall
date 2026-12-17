@@ -366,7 +366,7 @@ public sealed class GitClientSetupTests(RecordingFixture fixture)
         Assert.True(rig.Client.CloneIsSound());
     }
 
-    [ShFact]
+    [GitShFact]
     public async Task CloneIsSound_IsFalseWhenGitIsALink()
     {
         using var rig = Rig();
@@ -378,7 +378,7 @@ public sealed class GitClientSetupTests(RecordingFixture fixture)
         Assert.False(rig.Client.CloneIsSound());
     }
 
-    [ShFact]
+    [GitShFact]
     public async Task RemoveStaleLocks_DoesNotFollowLinks()
     {
         using var rig = Rig();
@@ -518,7 +518,7 @@ public sealed class GitClientSetupTests(RecordingFixture fixture)
         Assert.Equal(["a.txt"], rig.Git("ls-tree", "--name-only", "HEAD").Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
 
-    [ShFact]
+    [GitShFact]
     public async Task ADatabaseDirectoryWithAPathListSeparator_FailsClosed_ExceptForTheVersionCheck()
     {
         var root = Path.Combine(Path.GetTempPath(), "tr-colon-" + Guid.NewGuid().ToString("N"), "d" + Path.PathSeparator + "b");

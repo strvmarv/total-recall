@@ -357,7 +357,7 @@ public sealed class GitSyncApplierRepushTests : IDisposable
         return rig;
     }
 
-    [Theory]
+    [GitTheory]
     [InlineData("delete")]
     [InlineData("remote-hold")]
     [InlineData("guard-hold")]
@@ -387,7 +387,7 @@ public sealed class GitSyncApplierRepushTests : IDisposable
         Assert.Equal(kind is "delete" or "forgotten" ? SyncMerge.RowState.Forgotten : SyncMerge.RowState.Active, row.State);
     }
 
-    [Fact]
+    [GitFact]
     public void AnEditThatBeatsADeletion_KeepsTheMarker()
     {
         using var rig = MarkedRig();
@@ -420,7 +420,7 @@ public sealed class GitSyncApplierRepushTests : IDisposable
         }
     }
 
-    [Theory]
+    [GitTheory]
     [MemberData(nameof(MarkerScenarios))]
     public void MarkerWrite_FaultAtEveryStep_RollsBackTheMarkerWithTheRest(string scenario)
     {
