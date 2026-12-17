@@ -26,6 +26,19 @@ internal sealed class ActiveGitFactAttribute : FactAttribute
     }
 }
 
+/// <summary>
+/// Always skipped, never gated and starts no git: the default console output prints the name of a skipped test but not
+/// of a passing one, so this is how a reader of an ordinary run sees which git was active.
+/// </summary>
+internal sealed class GitInUseFactAttribute : FactAttribute
+{
+    public GitInUseFactAttribute()
+    {
+        DisplayName = "git in use [" + RealGitPath.Status + "]";
+        Skip = "names the git in use; skipped on purpose so that its name is printed at the default log level";
+    }
+}
+
 /// <summary>Runs only when the module initializer put the real git first.</summary>
 internal sealed class RealGitActiveFactAttribute : FactAttribute
 {
@@ -124,6 +137,20 @@ public sealed class RealGitPathTests(ITestOutputHelper output)
             if (Directory.Exists(sentinel))
                 Directory.Delete(sentinel, true);
         }
+    }
+
+    [Fact]
+    public void GitInUse_IsAlwaysSkipped_AndNamesTheGit()
+    {
+        var attribute = new GitInUseFactAttribute();
+        Assert.False(string.IsNullOrEmpty(attribute.Skip));
+        Assert.Contains(RealGitPath.Status, attribute.DisplayName, StringComparison.Ordinal);
+    }
+
+    [GitInUseFact]
+    public void GitInUse()
+    {
+        // Never runs: it is skipped so that its name, which carries the git in use, is printed at the default log level.
     }
 
     [ActiveGitFact]

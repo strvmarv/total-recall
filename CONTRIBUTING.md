@@ -367,7 +367,7 @@ Run a specific test by filter:
 dotnet test src/TotalRecall.sln --filter "FullyQualifiedName~AutoMigrationGuard"
 ```
 
-With `TR_GITSYNC_TESTS=1` (or `CI`) set, the Infrastructure test project is process-heavy: the git sync tests start many `git` processes. On macOS its tests use the real git behind Apple's `/usr/bin/git` stub when that stub is the first `git` on `PATH` (the test project puts a temporary prefix with the real git first on the test process's own `PATH`; nothing outside the test run is changed). To see which git a run used, run `dotnet test tests/TotalRecall.Infrastructure.Tests --filter "FullyQualifiedName~ActiveGit" --logger "console;verbosity=normal"`; the `ActiveGit` test's name in the output carries it.
+With `TR_GITSYNC_TESTS=1` (or `CI`) set, the Infrastructure test project is process-heavy: the git sync tests start many `git` processes. On macOS its tests use the real git behind Apple's `/usr/bin/git` stub when that stub is the first `git` on `PATH` (the test project puts a temporary prefix with the real git first on the test process's own `PATH`; nothing outside the test run is changed). To see which git a run used, run `dotnet test tests/TotalRecall.Infrastructure.Tests --filter "FullyQualifiedName~ActiveGit" --logger "console;verbosity=normal"`; the `ActiveGit` test's name in the output carries it. Every run, at the default log level, also prints the git in use in the name of the skipped `git in use [...]` test.
 
 For F# tests (Expecto), the project's test runner is invoked the same way — `dotnet test` works uniformly across xUnit (C#) and Expecto (F#) projects.
 
