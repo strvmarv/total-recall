@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The panel's sidebar is a third shorter, and its buttons are in one place.** On Claude Code, the PINS, KNOWLEDGE, TOKENS USED and SYNC sections are gone: the pins count is now on the MEMORY heading (`3 pins`), and the status line at the top says how the git sync is doing on a joined machine (`● ready · git · synced 12m`, or `not synced yet`, `last try failed`, `syncing…`) and wraps instead of cutting it. Every button except `Clear` (which stays under TASKS) is in a bar at the top, in alphabetical order, showing only those that apply: `Bar`, `Compact`, `Hide`, `Review`, `Sync`. `Sync now` is renamed `Sync` and does the same. A full sidebar that took 49 lines now takes about 34. The engine's `total-recall panel status` is unchanged, and the one-line bar is too.
+- **The panel's sidebar is a third shorter, and its buttons are in one place.** On Claude Code, the PINS, KNOWLEDGE, TOKENS USED and SYNC sections are gone: the pins count is now on the MEMORY heading (`3 pins`), and the status line at the top says how the git sync is doing on a joined machine (`● ready · git · synced 12m`, or `not synced yet`, `last try failed`, `syncing…`) and wraps instead of cutting it. Every button except `Clear` (which stays under TASKS) is in a bar at the top, in alphabetical order, showing only those that apply: `Bar`, `Compact`, `Hide`, `Review`, `Sync`. `Sync now` is renamed `Sync` and does the same. A full sidebar that took 49 lines now takes about 33. The engine's `total-recall panel status` is unchanged, and the one-line bar is too.
 
 ### Added
 
