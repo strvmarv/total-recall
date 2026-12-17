@@ -26,7 +26,7 @@ dotnet test src/TotalRecall.sln --no-build --configuration Release
 
 The git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (see [Running Tests](#running-tests)).
 
-Expected: build succeeds with **0 warnings, 0 errors**; tests show **944 passing** with `TR_GITSYNC_TESTS=1` (without it the git sync tests show as skipped) across:
+Expected: build succeeds with **0 warnings, 0 errors**; all tests pass (without `TR_GITSYNC_TESTS=1` the git sync tests that start git show as skipped) across:
 
 - `TotalRecall.Core.Tests` (F#, Expecto): tokenizer, decay, ranking, parsers — ~59 tests
 - `TotalRecall.Cli.Tests` (xUnit): CLI commands — ~150 tests
@@ -352,7 +352,7 @@ Run all tests once:
 dotnet test src/TotalRecall.sln --no-build --configuration Release
 ```
 
-The git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (they always run when `CI` is set and in the `/develop` verify). A change to git sync code must be tested with it on, for example `TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --no-build --configuration Release`. A test that starts git must carry `[GitFact]`, `[GitTheory]` or `[GitShFact]` so that it is gated.
+The git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (they always run when `CI` is set and in the `/develop` verify). A change to git sync code must be tested with it on, for example `TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --no-build --configuration Release`. A test that starts git must carry `[GitFact]`, `[GitTheory]`, `[GitShFact]` or `[NonRootShFact(RequiresGit = true)]` so that it is gated.
 
 Run a specific test project:
 
