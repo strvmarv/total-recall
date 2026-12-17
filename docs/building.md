@@ -21,6 +21,8 @@ dotnet publish src/TotalRecall.Host/TotalRecall.Host.csproj -c Release -r win-x6
 # (swap win-x64 for your RID: linux-x64, linux-arm64, osx-arm64)
 ```
 
+The git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (they always run when `CI` is set, and in the `/develop` verify). A change to git sync code must be tested with it on: `TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"` in `sh`, or `$env:TR_GITSYNC_TESTS = "1"` before the same command in PowerShell.
+
 The publish output lands in `src/TotalRecall.Host/bin/Release/net10.0/<rid>/publish/` with the binary plus all sibling native libs (`libonnxruntime.*`, `libe_sqlite3.*`, `runtimes/vec0.*`) ready to run.
 
 Supported RIDs: `linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`. Intel Mac (`osx-x64`) is not shipped.

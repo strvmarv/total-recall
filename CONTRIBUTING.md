@@ -24,6 +24,8 @@ dotnet build src/TotalRecall.sln --configuration Release
 dotnet test src/TotalRecall.sln --no-build --configuration Release
 ```
 
+The git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (see [Running Tests](#running-tests)).
+
 Expected: build succeeds with **0 warnings, 0 errors**; tests show **944 passing** across:
 
 - `TotalRecall.Core.Tests` (F#, Expecto): tokenizer, decay, ranking, parsers — ~59 tests
@@ -350,6 +352,8 @@ Run all tests once:
 dotnet test src/TotalRecall.sln --no-build --configuration Release
 ```
 
+The git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (they always run when `CI` is set and in the `/develop` verify). A change to git sync code must be tested with it on, for example `TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --no-build --configuration Release`. A test that starts git must carry `[GitFact]`, `[GitTheory]` or `[GitShFact]` so that it is gated.
+
 Run a specific test project:
 
 ```bash
@@ -421,7 +425,7 @@ A PR that changes retrieval logic, scoring, or compaction thresholds must includ
 Before opening a pull request:
 
 1. **Build clean** — `dotnet build src/TotalRecall.sln --configuration Release` exits 0 with **0 warnings** (CS1998 in test files OK only if pre-existing).
-2. **Tests pass** — `dotnet test src/TotalRecall.sln --no-build` exits 0 with all tests green. Current baseline: 944 passing.
+2. **Tests pass** — `dotnet test src/TotalRecall.sln --no-build` (with `TR_GITSYNC_TESTS=1` if you touched git sync code) exits 0 with all tests green. Current baseline: 944 passing.
 3. **AOT publish smoke test** (if you touched anything in the publish path) — `dotnet publish src/TotalRecall.Host/TotalRecall.Host.csproj -c Release -r linux-x64 -p:PublishAot=true` produces a binary that runs `status` against a scratch DB without errors.
 4. **Benchmark does not regress** — run `/total-recall:commands eval --compare baseline` and include the output in your PR description if you changed retrieval, scoring, or compaction logic.
 5. **New behavior is tested** — new importers, parsers, and content types all require corresponding test files in the matching `tests/TotalRecall.*.Tests/` project.
