@@ -6,30 +6,35 @@ type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link'>
 type Press = () => unknown
 
+type BarButton = 'bar' | 'compact' | 'hide' | 'review' | 'sync'
+
 export type SidebarModel = {
   statusLine: { text: string; checked: string | null }
+  // The top bar's buttons, in the order they are drawn.
+  buttons: BarButton[]
   sections: {
     key: string
     title: string
     note: string | null
-    // A button or a link among the rows is drawn in its place.
-    rows: (string | { button: 'review' } | { link: { label: string; href: string } })[]
-    button: 'compact' | 'clear' | 'sync' | null
+    // A link among the rows is drawn in its place.
+    rows: (string | { link: { label: string; href: string } })[]
+    // Only the tasks' Clear: it empties the list it sits under.
+    button: 'clear' | null
   }[]
 }
 
-const LABELS = { compact: 'Compact', clear: 'Clear', sync: 'Sync now', review: 'Review' }
+const LABELS = { bar: 'Bar', compact: 'Compact', hide: 'Hide', review: 'Review', sync: 'Sync', clear: 'Clear' }
 
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
 // says the build takes a box that scrolls.
 export function drawSidebar(
   { Box, Button, Link, Text }: Table,
-  { statusLine, sections }: SidebarModel,
+  { statusLine, buttons, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
 ) {
   // A box of its own keeps a button to its label's width.
-  const buttonRow = (key: keyof typeof LABELS) => (
+  const buttonRow = (key: 'clear') => (
     <Box flexDirection="row">
       <Button key={key} label={LABELS[key]} onPress={press[key]} />
     </Box>
@@ -37,9 +42,13 @@ export function drawSidebar(
 
   return (
     <Box flexDirection="column">
-      <Box flexDirection="row" columnGap={2}>
-        <Button key="bar" label="Bar" onPress={press.bar} />
-        <Button key="hide" label="Hide" onPress={press.hide} />
+      {/* A button keeps its width, so the row wraps rather than cutting or squeezing a label. */}
+      <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+        {buttons.map(key => (
+          <Box key={key} flexShrink={0}>
+            <Button key={key} label={LABELS[key]} onPress={press[key]} />
+          </Box>
+        ))}
       </Box>
       <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1}>
         {/* It wraps: a long storage name must not cut the sync state that follows it. */}
@@ -56,15 +65,11 @@ export function drawSidebar(
             {rows.map(row => {
               if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
               // The label is already cut to the pane; the Text keeps a link to one line.
-              if ('link' in row) {
-                return (
-                  <Text wrap="truncate-end">
-                    <Link href={row.link.href}>{row.link.label}</Link>
-                  </Text>
-                )
-              }
-
-              return buttonRow(row.button)
+              return (
+                <Text wrap="truncate-end">
+                  <Link href={row.link.href}>{row.link.label}</Link>
+                </Text>
+              )
             })}
             {button !== null && buttonRow(button)}
           </Box>

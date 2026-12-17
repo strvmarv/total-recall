@@ -565,6 +565,7 @@ test('sidebarModel builds the status line and the sections', () => {
 
   assert.deepEqual(sidebarModel({ ...MODEL, tasks }), {
     statusLine: { text: '● ready · sqlite', checked: 'checked 1m ago' },
+    buttons: ['bar', 'hide'],
     sections: [
       {
         key: 'session', title: 'THIS SESSION', note: null,
@@ -622,10 +623,10 @@ test('sidebarModel leaves out what it cannot read', () => {
   assert.deepEqual(section({ ...MODEL, counts: undefined }, 'session').rows, ['searches 0   used 0', 'stored 0']);
 });
 
-test('sidebarModel offers Compact with hot memories, and words each count', () => {
+test('sidebarModel words each memory count, and leaves Compact to the bar', () => {
   const memory = (hot) => section({ ...MODEL, status: { ...STATUS, memory: { hot, warm: 2, cold: 3 } } }, 'memory');
   assert.deepEqual(memory(4).rows, ['4 hot · 2 warm · 3 cold']);
-  assert.equal(memory(4).button, 'compact');
+  assert.equal(memory(4).button, null);
   assert.equal(memory(0).button, null);
 
   const pins = (count) => section({ ...MODEL, status: { ...STATUS, pins: { count, tokens: 5 } } }, 'memory').note;
@@ -791,7 +792,6 @@ test('trackStall counts the ticks and not the time: a machine that slept is not 
   assert.equal(trackStall(first, overdue, NOW + 9 * HOUR, 4).isStalled, false);
 });
 
-const REVIEW = { button: 'review' };
 const STOPPED = ['! sync stopped on this machine', '  run sync join to resume'];
 const syncRows = (sync, more) => attentionOf({
   engine: 'ready', status: { ...CALM, sync }, server: SERVER, now: NOW, ...more,
@@ -802,8 +802,8 @@ test('attentionOf gives a row for each sync condition', () => {
   assert.deepEqual(syncRows(null), []);
   assert.deepEqual(syncRows(syncOf({ review: null, blocked: null })), []);
 
-  assert.deepEqual(syncRows(syncOf({ review: 1 })), [['! 1 sync item to review', REVIEW]]);
-  assert.deepEqual(syncRows(syncOf({ review: 3 })), [['! 3 sync items to review', REVIEW]]);
+  assert.deepEqual(syncRows(syncOf({ review: 1 })), [['! 1 sync item to review']]);
+  assert.deepEqual(syncRows(syncOf({ review: 3 })), [['! 3 sync items to review']]);
   assert.deepEqual(syncRows(syncOf({ blocked: 1 })), [['! 1 memory held back']]);
   assert.deepEqual(syncRows(syncOf({ blocked: 2 })), [['! 2 memories held back']]);
 
@@ -840,7 +840,7 @@ test('attentionOf puts the sync rows after the fault rows and before the update'
   const sync = syncOf({ review: 2, blocked: 1, lastError: true, lastSuccess: NOW - 2 * DAY });
   assert.deepEqual(syncRows(sync, { status: { ...BROKEN, sync }, server: BROKEN_SERVER }), [
     FALLBACK, STALE, DROPPED, SELF_TEST,
-    ['! 2 sync items to review', REVIEW], ['! 1 memory held back'], ['! sync failing for 2 days'],
+    ['! 2 sync items to review'], ['! 1 memory held back'], ['! sync failing for 2 days'],
     UPDATE,
   ]);
 });
@@ -852,7 +852,7 @@ test('attentionOf takes sync rows only from a ready engine, and needs no time fo
   }
   // A caller that gives no time gets no row that counts days.
   const sync = syncOf({ review: 1, lastError: true, lastSuccess: NOW - 2 * DAY });
-  assert.deepEqual(syncRows(sync, { now: undefined }), [['! 1 sync item to review', REVIEW]]);
+  assert.deepEqual(syncRows(sync, { now: undefined }), [['! 1 sync item to review']]);
   assert.deepEqual(syncRows(syncOf({ lastSuccess: NOW - 2 * DAY }), { now: undefined, isStalled: true }), []);
 });
 
@@ -871,32 +871,19 @@ test('barText counts each sync row once', () => {
 });
 
 const withSync = (sync, more) => ({ ...MODEL, now: NOW, at: NOW, status: { ...STATUS, sync }, ...more });
-const syncSection = (sync, more) => section(withSync(sync, more), 'sync');
 
-test('sidebarModel shows the sync section between memory and tasks', () => {
+test('sidebarModel draws no sync section: the status line and the bar carry what it did', () => {
   const tasks = [task('1', 'a')];
   const status = { ...STATUS, tokens: TOKENS, sync: SYNC };
 
-  assert.deepEqual(syncSection(SYNC), {
-    key: 'sync', title: 'SYNC', note: '● synced 4m', rows: [], button: 'sync',
-  });
-  assert.deepEqual(keys(withSync(SYNC, { status, tasks })),
-    ['session', 'memory', 'sync', 'tasks']);
-
-  const drawn = (more, rest) => {
-    const { note, rows, button } = syncSection(syncOf(more), rest);
-    return [note, rows, button];
-  };
-  assert.deepEqual(drawn({ lastError: true }), ['○ synced 4m', ['last try failed'], 'sync']);
-  assert.deepEqual(drawn({ lastSuccess: null }), ['○ not synced yet', [], 'sync']);
-  assert.deepEqual(drawn({ lastSuccess: null, lastError: true }), ['○ not synced yet', ['last try failed'], 'sync']);
-  assert.deepEqual(drawn({ lastSuccess: NOW + DAY }), ['● synced 0m', [], 'sync']);
-  assert.deepEqual(drawn({}, { isSyncing: true }), ['● synced 4m', ['syncing…'], null]);
-  assert.deepEqual(drawn({ lastError: true }, { isSyncing: true }),
-    ['○ synced 4m', ['last try failed', 'syncing…'], null]);
+  assert.equal(section(withSync(SYNC), 'sync'), undefined);
+  assert.deepEqual(keys(withSync(SYNC, { status, tasks })), ['session', 'memory', 'tasks']);
+  assert.deepEqual(keys(withSync(SYNC, { isSyncing: true })), ['session', 'memory']);
+  assert.doesNotMatch(JSON.stringify(sidebarModel(withSync(syncOf({ lastError: true }), { isSyncing: true }))),
+    /SYNC|Sync now|not synced yet|● synced/);
 });
 
-test('sidebarModel draws no sync section unless joined and the engine answers', () => {
+test('sidebarModel draws no sync section whatever the sync state, and none of the engine\'s when it is not ready', () => {
   const without = ['session', 'memory'];
   assert.deepEqual(keys(withSync(null)), without);
   // A status kept by the mod as it was before has no sync at all.
@@ -906,6 +893,48 @@ test('sidebarModel draws no sync section unless joined and the engine answers', 
   for (const engine of ['missing', 'failed', 'pending']) {
     assert.deepEqual(keys(withSync(SYNC, { engine, isSyncing: true })), ['session'], engine);
   }
+});
+
+test('sidebarModel lists the bar\'s buttons: those that apply, in the alphabetical order of their labels', () => {
+  const buttons = (model) => sidebarModel(model).buttons;
+  const hot = (count) => ({ ...MODEL, status: { ...STATUS, memory: { hot: count, warm: 2, cold: 3 } } });
+  const all = withSync(syncOf({ review: 2 }), {
+    status: { ...STATUS, memory: { hot: 1, warm: 0, cold: 0 }, sync: syncOf({ review: 2 }) },
+  });
+
+  // Bar and Hide are always there; the others only when they would do something.
+  assert.deepEqual(buttons(MODEL), ['bar', 'hide']);
+  assert.deepEqual(buttons(hot(4)), ['bar', 'compact', 'hide']);
+  assert.deepEqual(buttons(hot(0)), ['bar', 'hide']);
+  assert.deepEqual(buttons(withSync(SYNC)), ['bar', 'hide', 'sync']);
+  assert.deepEqual(buttons(withSync(syncOf({ review: 2 }))), ['bar', 'hide', 'review', 'sync']);
+  for (const review of [0, null]) assert.deepEqual(buttons(withSync(syncOf({ review }))), ['bar', 'hide', 'sync']);
+  // A run of the panel's is out: no second one can start.
+  assert.deepEqual(buttons(withSync(SYNC, { isSyncing: true })), ['bar', 'hide']);
+  assert.deepEqual(buttons(all), ['bar', 'compact', 'hide', 'review', 'sync']);
+  assert.deepEqual(buttons({ ...all, isSyncing: true }), ['bar', 'compact', 'hide', 'review']);
+  // Not joined, stopped or unreadable: no Sync and no Review.
+  for (const sync of [null, undefined, { joined: false }, { joined: true }]) {
+    assert.deepEqual(buttons(withSync(sync)), ['bar', 'hide'], JSON.stringify(sync));
+  }
+  // The engine not answering takes what came from it.
+  for (const engine of ['missing', 'failed', 'pending']) {
+    assert.deepEqual(buttons({ ...all, engine }), ['bar', 'hide'], engine);
+  }
+});
+
+test('sidebarModel draws a button in no section or row but the tasks\' Clear', () => {
+  const sync = syncOf({ review: 2 });
+  const tasks = [task('1', 'a')];
+  const model = sidebarModel(withSync(sync, {
+    status: { ...STATUS, memory: { hot: 1, warm: 0, cold: 0 }, sync },
+    tasks,
+  }));
+
+  assert.deepEqual(model.sections.map((one) => one.button).filter((button) => button !== null), ['clear']);
+  assert.equal(model.sections.find((one) => one.key === 'tasks').button, 'clear');
+  const rows = model.sections.flatMap((one) => one.rows);
+  assert.ok(rows.every((row) => typeof row === 'string' || 'link' in row), JSON.stringify(rows));
 });
 
 test('sidebarModel puts the sync state on the status line of a joined machine, by a fixed ladder', () => {
@@ -942,11 +971,11 @@ test('sidebarModel leaves the status line as it was when sync is not joined, unr
   }
 });
 
-test('sidebarModel puts the sync rows, with the review button, under attention', () => {
+test('sidebarModel puts the sync rows, as plain text, under attention', () => {
   const sync = syncOf({ review: 2, lastSuccess: NOW - 2 * DAY });
   const attention = section(withSync(sync, { isStalled: true }), 'attention');
   assert.deepEqual([attention.note, attention.rows],
-    ['2', ['! 2 sync items to review', REVIEW, '! no sync for 2 days']]);
+    ['2', ['! 2 sync items to review', '! no sync for 2 days']]);
 });
 
 const FAILED_SYNC = 'total-recall: sync failed; ask for sync status to see why';
@@ -1165,7 +1194,7 @@ const ISSUE_ROWS = [
   { number: 7, label: '#7 Another', href: 'https://github.com/strvmarv/total-recall/issues/7' },
 ];
 
-test('sidebarModel shows the issues as link rows between sync and tasks', () => {
+test('sidebarModel shows the issues as link rows between memory and tasks', () => {
   const tasks = [task('1', 'a')];
   const status = { ...STATUS, tokens: TOKENS, sync: SYNC };
 
@@ -1180,8 +1209,8 @@ test('sidebarModel shows the issues as link rows between sync and tasks', () => 
     button: null,
   });
   assert.deepEqual(keys({ ...MODEL, issues: ISSUE_ROWS, status, tasks }),
-    ['session', 'memory', 'sync', 'issues', 'tasks']);
-  // Directly before tasks when there is no sync.
+    ['session', 'memory', 'issues', 'tasks']);
+  // Directly before tasks, whatever the status holds.
   assert.deepEqual(keys({ ...MODEL, issues: ISSUE_ROWS, tasks }),
     ['session', 'memory', 'issues', 'tasks']);
 });
@@ -1399,9 +1428,9 @@ test('sidebarModel shows the pull requests as link rows after the issues and bef
     button: null,
   });
   const all = { ...MODEL, status, tasks, issues: ISSUE_ROWS, pulls: PULL_ROWS };
-  assert.deepEqual(keys(all).slice(-4), ['sync', 'issues', 'pulls', 'tasks']);
+  assert.deepEqual(keys(all).slice(-4), ['memory', 'issues', 'pulls', 'tasks']);
   // Without issues it follows whichever section came before; always directly before the tasks.
-  assert.deepEqual(keys({ ...all, issues: null }).slice(-3), ['sync', 'pulls', 'tasks']);
+  assert.deepEqual(keys({ ...all, issues: null }).slice(-3), ['memory', 'pulls', 'tasks']);
   assert.deepEqual(keys({ ...all, status: STATUS }).slice(-3), ['issues', 'pulls', 'tasks']);
   assert.deepEqual(keys({ ...all, tasks: [] }).slice(-2), ['issues', 'pulls']);
   // Absent, never empty, when there is nothing to list.
