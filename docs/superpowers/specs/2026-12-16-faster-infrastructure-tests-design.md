@@ -34,7 +34,7 @@ tests by 10.6% (setup by 31%) but the full run's wall time did not change measur
 runs per side, overlapping ranges), because 71% of the processes are started by the sync code under test. The owner
 then decided to make the sync tests that start git **opt-in on a local run**, always on in CI, and switchable on by
 hand when git sync code is being changed. That is approach E below; it replaces "no test is skipped" by "no test is
-skipped in CI or with the opt-in on, and a skipped test says why". The `/develop` profile is read from the default
+skipped because of the opt-in in CI or with the opt-in on, and a skipped test says why". The `/develop` profile is read from the default
 branch, so this change's own pre-merge verify still skips the sync tests: the builder runs them by hand with the switch
 on, and CI is the guard before merge.
 
@@ -59,7 +59,7 @@ on, and CI is the guard before merge.
 ## Anti-goals (a failure even if the number improves)
 
 - A test removed, narrowed or weakened; an assertion dropped; a timeout or wait shortened to save time.
-- A sync test skipped *because of the opt-in* in CI, in the `/develop` verify, or with the opt-in on; or skipped without
+- A sync test skipped *because of the opt-in* in CI, in the `/develop` verify once this change is merged, or with the opt-in on; or skipped without
   a stated reason that names the switch (a hidden filter instead of a visible skip). (A test that skips by design for
   its platform, such as one that needs `sh`, `flock` or the Apple stub, still does, on Linux CI too.)
 - A git test that no longer runs the real `git` (a mock or in-process stand-in replacing it).
@@ -154,7 +154,9 @@ My calls (the builder may revise them with a reason; the owner can change them a
   **The bound** is measured, not assumed: counting every git process started during the run, by any route (a
   `PATH`-shim that logs each start, or git's own `GIT_TRACE2`; the test helpers, `GitProcess`, discovery probes, raw
   `Process.Start` in a test and git started by the code under test all count), the run with the opt-in off starts
-  fewer than 5% of the git processes of the full run with it on (the denominator). The pull request shows both counts.
+  fewer than 5% of the git processes of the full run with it on (the denominator). The pull request shows both counts. If the opt-in-off run is at or above 5%, the builder first gates the offending
+  tests, keeping one small discovery smoke test ungated; if it still is, the pull request reports the count and what
+  starts the processes, and the owner decides.
   The CI workflow's test step sets `TR_GITSYNC_TESTS: "1"` (explicit, besides the automatic `CI`), and the verify
   command of `.github/develop.md` sets it inside its existing `dotnet test` block (`TR_GITSYNC_TESTS=1 dotnet test ...`,
   so the number of blocks stays 5) together with the test that pins that text (`skills/develop/scripts/profile.test.js`);
