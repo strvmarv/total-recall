@@ -6,6 +6,13 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 
 public sealed class PublicRepoProbeTests
 {
+    // The probe's own limit is 5 s. On a busy runner a loopback answer can arrive later than that, which made a
+    // test that does not test the limit fail (#219). Those tests build their probe here with a wider limit; a
+    // request that is truly lost still fails them, only later. The tests of the limit itself pass their own.
+    private static readonly TimeSpan LoopbackLimit = TimeSpan.FromSeconds(30);
+
+    private static PublicRepoProbe LoopbackProbe(Uri baseAddress) => new(baseAddress, null, LoopbackLimit);
+
     private static async Task Respond(HttpListenerContext context, int status, string? location = null)
     {
         context.Response.StatusCode = status;
@@ -18,7 +25,7 @@ public sealed class PublicRepoProbeTests
     public async Task TheRequest_HasTheRightPathAndHeaders_AndNoCredentials()
     {
         using var server = new LoopbackServer(c => Respond(c, 200));
-        using var probe = new PublicRepoProbe(server.BaseAddress);
+        using var probe = LoopbackProbe(server.BaseAddress);
 
         var status = await probe.GetStatusAsync("o", "r", CancellationToken.None);
 
@@ -36,7 +43,7 @@ public sealed class PublicRepoProbeTests
     public async Task A404_IsReturnedAs404()
     {
         using var server = new LoopbackServer(c => Respond(c, 404));
-        using var probe = new PublicRepoProbe(server.BaseAddress);
+        using var probe = LoopbackProbe(server.BaseAddress);
 
         Assert.Equal(404, await probe.GetStatusAsync("o", "r", CancellationToken.None));
     }
@@ -46,7 +53,7 @@ public sealed class PublicRepoProbeTests
     {
         using var server = new LoopbackServer(c =>
             c.Request.Url!.AbsolutePath == "/repos/o/r" ? Respond(c, 301, "/repositories/1") : Respond(c, 200));
-        using var probe = new PublicRepoProbe(server.BaseAddress);
+        using var probe = LoopbackProbe(server.BaseAddress);
 
         Assert.Equal(200, await probe.GetStatusAsync("o", "r", CancellationToken.None));
         Assert.Equal(2, server.Seen.Count);
@@ -61,7 +68,7 @@ public sealed class PublicRepoProbeTests
             var hop = path.StartsWith("/hop", StringComparison.Ordinal) ? int.Parse(path[4..]) : 0;
             return Respond(c, 301, $"/hop{hop + 1}");
         });
-        using var probe = new PublicRepoProbe(server.BaseAddress);
+        using var probe = LoopbackProbe(server.BaseAddress);
 
         Assert.Equal(301, await probe.GetStatusAsync("o", "r", CancellationToken.None));
         Assert.Equal(4, server.Seen.Count); // the request and exactly 3 redirects followed
@@ -79,7 +86,7 @@ public sealed class PublicRepoProbeTests
             }
             return Respond(c, 200);
         });
-        using var probe = new PublicRepoProbe(server.BaseAddress);
+        using var probe = LoopbackProbe(server.BaseAddress);
 
         Assert.Equal(200, await probe.GetStatusAsync("o", "r", CancellationToken.None));
         Assert.All(server.Seen, seen => Assert.Null(seen.Headers["Cookie"]));
@@ -89,7 +96,7 @@ public sealed class PublicRepoProbeTests
     public async Task ABaseAddressWithoutATrailingSlash_KeepsItsPath()
     {
         using var server = new LoopbackServer(c => Respond(c, 200));
-        using var probe = new PublicRepoProbe(new Uri(server.BaseAddress, "api"));
+        using var probe = LoopbackProbe(new Uri(server.BaseAddress, "api"));
 
         await probe.GetStatusAsync("o", "r", CancellationToken.None);
 
