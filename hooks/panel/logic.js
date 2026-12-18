@@ -439,9 +439,13 @@ export function reviewPrompt(root) {
 }
 
 // One row for each token window: its label, then the figures in and out, in at most the pane's 34 columns.
+// With `isSpaced` the first row carries a blank line above it, which sets the tokens off from the counts
+// above them without a heading of their own.
 const figureText = (figure) => (figure === null ? '—' : formatCount(figure));
-const tokenRows = (tokens) => TOKEN_WINDOWS.map(([name, label]) =>
-  `${label.padEnd(8)}${figureText(tokens[name].in)} in · ${figureText(tokens[name].out)} out`);
+const tokenRows = (tokens, isSpaced) => TOKEN_WINDOWS.map(([name, label], index) => {
+  const text = `${label.padEnd(8)}${figureText(tokens[name].in)} in · ${figureText(tokens[name].out)} out`;
+  return isSpaced && index === 0 ? { text, gapAbove: true } : text;
+});
 
 // How the git sync is doing, for the status line of a joined machine: a run of the panel's, then a
 // failed last try, then no success yet, else the age of the last success.
@@ -508,7 +512,7 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
   if (memory || pins || tokens) {
     sections.push(sectionOf('memory', 'MEMORY',
       [...(memory ? [`${memory.hot} hot · ${memory.warm} warm · ${memory.cold} cold`] : []),
-        ...(tokens ? tokenRows(tokens) : [])],
+        ...(tokens ? tokenRows(tokens, Boolean(memory)) : [])],
       { note: pins ? counted(pins.count, 'pin') : null }));
   }
 
