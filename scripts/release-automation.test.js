@@ -877,3 +877,44 @@ test('mutation: the concurrency group moved back to the workflow level, or dropp
   const noFinish = RELEASE_TAG.slice(0, RELEASE_TAG.lastIndexOf('    concurrency:\n')) + RELEASE_TAG.slice(RELEASE_TAG.lastIndexOf('    concurrency:\n') + '    concurrency:\n      group: release-tag\n      cancel-in-progress: false\n'.length);
   assert.ok(checkRtJobs(noFinish).some((p) => /finish job has no concurrency/.test(p)));
 });
+
+// ---- the documents describe the automated release and the pull request title rule ----
+
+/** The text of a file of the repository, by path from the root. */
+function readRepo(path) {
+  return fs.readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), 'utf8');
+}
+
+/** The problems of the contributor documents: the old seven-file and `release:` commit wording, a missing mention. */
+function checkDocs(agents, contributing, deliver) {
+  const problems = [];
+  for (const [name, text] of [['AGENTS.md', agents], ['CONTRIBUTING.md', contributing]]) {
+    if (/Seven-file|seven files|seven version files|all seven/.test(text)) problems.push(`${name} still counts seven version files`);
+    if (/`release: v0\.x\.y; …`/.test(text)) problems.push(`${name} still shows the old \`release:\` commit style`);
+    if (!/eight files/.test(text)) problems.push(`${name} does not say the version is in eight files`);
+  }
+  for (const word of ['scripts/check-pr-title.js', 'scripts/release-tag-message.js', 'release-please.yml', 'release-tag.yml', 'pr-title.yml']) {
+    if (!agents.includes(word)) problems.push(`AGENTS.md does not name ${word}`);
+  }
+  if (!/autorelease: tagged/.test(agents)) problems.push('AGENTS.md does not give the manual fallback its relabel step');
+  if (!/conventional/i.test(contributing) || !/PR title/i.test(contributing)) problems.push('CONTRIBUTING.md has no rule on the pull request title');
+  if (/\*\*Title:\*\* the issue's title as pinned by `bodyHash`/.test(deliver)) problems.push('deliver.md: a PR title is still the issue title with no type');
+  if (!/`docs: <issue title>`/.test(deliver)) problems.push('deliver.md does not say the Parent track spec PR is `docs: <issue title>`');
+  if (!/`<type>: <issue title>`/.test(deliver)) problems.push('deliver.md does not say the PR title is `<type>: <issue title>`');
+  return problems;
+}
+
+test('the documents describe the eight files, the pipeline and the pull request title rule', () => {
+  assert.deepEqual(checkDocs(readRepo('AGENTS.md'), readRepo('CONTRIBUTING.md'), readRepo('skills/develop/deliver.md')), []);
+});
+
+test('mutation: the old wording, a missing script name or an untyped title is caught', () => {
+  const agents = readRepo('AGENTS.md');
+  const contributing = readRepo('CONTRIBUTING.md');
+  const deliver = readRepo('skills/develop/deliver.md');
+  assert.ok(checkDocs(agents + '\nSeven-file version sync\n', contributing, deliver).some((p) => /seven/.test(p)));
+  assert.ok(checkDocs(agents, contributing + '\nCommit with `release: v0.x.y; …`\n', deliver).some((p) => /old `release:`/.test(p)));
+  assert.ok(checkDocs(agents.replaceAll('release-tag.yml', 'x'), contributing, deliver).some((p) => /release-tag\.yml/.test(p)));
+  assert.ok(checkDocs(agents, contributing, deliver.replaceAll('`docs: <issue title>`', 'the title')).some((p) => /Parent track/.test(p)));
+  assert.ok(checkDocs(agents, contributing, deliver.replaceAll('`<type>: <issue title>`', 'the title')).some((p) => /deliver\.md/.test(p)));
+});

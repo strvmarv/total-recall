@@ -6,6 +6,8 @@ The plugin ships a `develop` skill (`/develop`) that takes a change from an idea
 - **Deliver** is hands-off: from that issue it writes a plan (for a larger change), builds with review at every step, verifies, and opens a PR that closes the issue. It then stops. It never merges, rebases or force-pushes, and it works in its own git worktree, so your checkout is untouched.
 - Run it again while that pull request is open and it makes one [follow-up pass](#following-up-on-an-open-pull-request) over the review comments and failing checks.
 
+**The pull request title.** This repository requires a [conventional title](../CONTRIBUTING.md#pr-requirements), `<type>: <issue title>`, because the squash merge uses it as the commit message and release-please reads it to decide the next release. Deliver takes the type from the issue's labels: `bug` gives `fix`, `enhancement` gives `feat`, `documentation` gives `docs`, `dependencies` gives `chore`, and `chore` when no label matches (the first of those labels in that order if there are several). The type decides whether merging releases anything, and a label is only a guess, so the final report asks you to check the type before you merge and change the title if it is wrong. A [parent ticket](#larger-work-parent-tickets-and-sub-tickets)'s spec pull request is always `docs: <issue title>`, since it ships nothing and must not open a release.
+
 `/develop 123` (or an issue URL) delivers an existing issue, or follows up on its open pull request, `/develop <description>` starts a Define, and `/develop initialize` writes the repository profile with you and runs its verify commands before it opens a pull request for it. On Claude Code the command may be namespaced by the plugin name (for example `/total-recall:develop`); this is unverified.
 
 A fork is refused (`origin` must not be a fork), and a host with no way to ask you a question cannot run Define.
@@ -102,7 +104,7 @@ A change that is not small or not independent does not fit one pull request. Whe
 A parent holds the goal, the decisions every part must follow and an ordered breakdown into parts, in its own spec. It is never built. It is delivered as a docs-only pull request that puts the spec on the base branch and says `Refs #<n>`, never `Closes`, so merging it closes nothing. Each part becomes a **sub-ticket**: an ordinary `/develop` ticket, linked to the parent as a GitHub sub-issue, that goes through Define and Deliver on its own and is reviewed against the parent spec.
 
 1. Define the parent: pick "Define it as a parent", review the spec and its breakdown, and sign off. The preview lists the parts that will become sub-issues. The pin carries `track=parent`.
-2. `/develop <parent>` opens the spec pull request. You merge it.
+2. `/develop <parent>` opens the spec pull request, titled `docs: <issue title>`. You merge it.
 3. `/develop <parent>` again records `spec-merged` and creates one sub-issue per part, in order. Running it twice creates none twice.
 4. `/develop <sub-issue>` defines that part against the merged parent spec (it asks first if a part it depends on is not done), then delivers it as usual. Its pull request says `Closes #<n>` and `Part of #<parent>`.
 5. `/develop <parent>` shows status. When every part is closed it asks whether to close the parent, and closes it only on a yes.

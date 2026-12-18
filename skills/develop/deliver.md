@@ -289,7 +289,9 @@ docs-only pull request; the repository's CI runs on that PR. A start (`start`) a
 2. **PR.** Invoke `superpowers:finishing-a-development-branch` with `<base>` supplied and "push and
    open a PR" selected (O9), through the pinned commands as in Finish and close-out step 4 (look for an
    **Existing PR** first; no AI attribution).
-   - **Title:** the issue's title as pinned by `bodyHash`.
+   - **Title:** `docs: <issue title>`, always `docs`: the spec ships nothing, and a `feat` or `fix` here
+     would open a release. The issue's title is the one pinned by `bodyHash`; the repository's pull
+     request titles are conventional commits (`AGENTS.md`).
    - **Body:** `Refs #<n>`, always `Refs`, whatever the base (a `Tracks #<original>` line in the ticket
      is `Refs #<original>` too, never `Closes`: merging the spec closes nothing); a one-paragraph
      summary; the acceptance criteria, unchecked (the parts meet them); the spec link at
@@ -340,7 +342,15 @@ The plan and small tracks; the parent track has its own steps ([Parent track](#p
    (`git push`) and the PR (`pr-create`, `pr-edit`), from files, and its own `gh pr create` and
    `git push` are not used. First look for an existing PR (**Existing PR**, below); none: write the
    title and body to files in `<dir>` and create it; one: edit it.
-   - **Title:** the issue's title as pinned by `bodyHash` (the snapshot's title file).
+   - **Title:** `<type>: <issue title>`, the issue's title as pinned by `bodyHash` (the snapshot's
+     title file) behind a conventional-commit type, because the repository squash-merges with the
+     title as the commit message and a release is made from it. The type comes from the issue's
+     labels (`labels` of the issue read in Common steps): `bug` gives `fix`, `enhancement` gives
+     `feat`, `documentation` gives `docs`, `dependencies` gives `chore`; the first of these that
+     the issue has, in this order, and `chore` when none matches. The title stays one line and is
+     written to its file without a trailing newline. The report tells the person which type was
+     chosen and asks them to check it before merging, because the type decides whether the merge
+     releases anything.
    - **Body:** `Closes #<n>`, for a sub-ticket (the pin carries `parent`) a line `Part of #<parent>`
      straight after it, a summary, the acceptance criteria with their results, the spec link at
      `approvedSha` (plan track; `https://github.com/<owner>/<repo>/blob/<approvedSha>/<spec>`), the
