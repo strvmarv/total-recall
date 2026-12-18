@@ -16,8 +16,8 @@ export type SidebarModel = {
     key: string
     title: string
     note: string | null
-    // A link among the rows is drawn in its place.
-    rows: (string | { link: { label: string; href: string } })[]
+    // A link among the rows is drawn in its place, and a row with `gapAbove` has a blank line above it.
+    rows: (string | { link: { label: string; href: string } } | { text: string; gapAbove: true })[]
     // Only the tasks' Clear: it empties the list it sits under.
     button: 'clear' | null
   }[]
@@ -64,6 +64,14 @@ export function drawSidebar(
             </Box>
             {rows.map(row => {
               if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
+              // The blank line is a margin on a box of its own, as in the first-time card.
+              if ('text' in row) {
+                return (
+                  <Box marginTop={1}>
+                    <Text wrap="truncate-end">{row.text}</Text>
+                  </Box>
+                )
+              }
               // The label is already cut to the pane; the Text keeps a link to one line.
               return (
                 <Text wrap="truncate-end">

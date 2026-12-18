@@ -2718,6 +2718,15 @@ test('the tokens used are three rows under the memory counts, each kept to the p
   // A TOKENS USED heading and a counted age are not drawn, and no row is wider than the pane.
   expect(texts.join('\n')).not.toMatch(/TOKENS USED|counted/)
   for (const text of texts.slice(texts.indexOf('MEMORY'))) expect(text.length).toBeLessThanOrEqual(34)
+
+  // A blank line sits between the counts and the tokens: a margin on a box that holds the first token row
+  // alone, and on none of the other rows.
+  const boxes = await pane.findAll({ type: 'Box' })
+  const spaced = (text: string) => boxes.filter((one: any) => one.props.marginTop === 1 && one.text === text)
+  expect(spaced('today   1.2M in · 38k out')).toHaveLength(1)
+  expect(spaced('7 days  6.4M in · 210k out')).toHaveLength(0)
+  expect(spaced('30 days 24M in · 902k out')).toHaveLength(0)
+  expect(spaced('2 hot · 103 warm · 0 cold')).toHaveLength(0)
 })
 
 test('a Review pressed during a turn is read again at the end of its own turn', async ($, on) => {

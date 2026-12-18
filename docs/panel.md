@@ -37,7 +37,7 @@ A value that cannot be read is left out, never shown as 0. In `postgres` mode th
 
 ### Tokens used
 
-Under the memory counts, three rows:
+Under the memory counts, set off by one blank line and with no heading of their own, three rows:
 
 ```
 today   1.2M in · 38k out
