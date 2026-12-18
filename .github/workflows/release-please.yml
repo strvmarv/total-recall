@@ -17,7 +17,8 @@ name: Release PR
 # Both jobs run in the `release-pr` environment and use RELEASE_PLEASE_TOKEN, an admin's token: with
 # the built-in token the pull request would start no checks and a push to main would be refused.
 # The token reaches steps only as GH_TOKEN or `token:`, and scripts/check-release-token.js checks it
-# first. The typed version and the action's output reach shell steps through env, never an
+# first. The release-please action is pinned to a commit (it holds the admin token); the other
+# actions follow the repository convention of a major tag. The typed version and the action's output reach shell steps through env, never an
 # interpolated expression. scripts/release-automation.test.js pins all of this.
 
 on:
@@ -100,7 +101,7 @@ jobs:
 
       - name: Run release-please
         id: release-please
-        uses: googleapis/release-please-action@v4
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json

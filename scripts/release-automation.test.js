@@ -328,8 +328,10 @@ function checkRpForce(text) {
 function checkRpPrepare(text) {
   const problems = checkRpStart(text, 'prepare', { pushes: false });
   const steps = stepsOf(text, 'prepare');
-  const iAction = steps.findIndex((s) => /uses: googleapis\/release-please-action@v4$/m.test(s.text));
-  if (iAction !== 3) problems.push('prepare: the fourth step is not googleapis/release-please-action@v4');
+  const iAction = steps.findIndex((s) => /uses: googleapis\/release-please-action@/m.test(s.text));
+  if (iAction !== 3) problems.push('prepare: the fourth step is not googleapis/release-please-action');
+  // The job holds the admin token, so the action is pinned to a commit, with the tag it was taken from.
+  if (iAction >= 0 && !/^ {8}uses: googleapis\/release-please-action@[0-9a-f]{40} # v4$/m.test(steps[iAction].text)) problems.push('prepare: the action is not pinned as googleapis/release-please-action@<40 lowercase hex> # v4');
   const action = steps[iAction]?.text ?? '';
   const id = (/^ {8}id: (.+)$/m.exec(action) ?? [])[1]?.trim();
   if (!id) problems.push('prepare: the release-please step has no id');
@@ -415,6 +417,16 @@ test('release-please.yml: the whole workflow passes', () => {
 test('release-please.yml: the version the message script checks agrees with the helpers the tests import', () => {
   assert.equal(isValidVersion('4.14.0'), true);
   assert.ok(compareVersions('4.14.0', '4.13.0') > 0);
+});
+
+test('mutation: the release-please action on a moving tag, or a commit without the # v4 comment, is caught', () => {
+  const sha = '5c625bfb5d1ff62eadeeb3772007f7f66fdcf071';
+  const moving = mutateRp(`release-please-action@${sha} # v4`, 'release-please-action@v4');
+  assert.ok(checkRpPrepare(moving).some((p) => /not pinned/.test(p)));
+  const bare = mutateRp(`release-please-action@${sha} # v4`, `release-please-action@${sha}`);
+  assert.ok(checkRpPrepare(bare).some((p) => /not pinned/.test(p)));
+  const upper = mutateRp(`release-please-action@${sha} # v4`, `release-please-action@${sha.toUpperCase()} # v4`);
+  assert.ok(checkRpPrepare(upper).some((p) => /not pinned/.test(p)));
 });
 
 test('mutation: --admin on the merge is caught', () => {
