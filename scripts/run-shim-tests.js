@@ -32,6 +32,7 @@ export const SHIM_TEST_TARGETS = [
   'scripts/sync-version.test.js',
   'scripts/release-workflow.test.js',
   'scripts/release-notes.test.js',
+  'scripts/check-pr-title.test.js',
   'scripts/host-docs.test.js',
   'scripts/host-config.test.js',
   'scripts/update-check-offline.test.js',
