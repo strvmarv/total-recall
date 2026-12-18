@@ -31,6 +31,7 @@ export const SHIM_TEST_TARGETS = [
   'scripts/fetch-binary.test.js',
   'scripts/sync-version.test.js',
   'scripts/release-workflow.test.js',
+  'scripts/release-automation.test.js',
   'scripts/release-notes.test.js',
   'scripts/check-pr-title.test.js',
   'scripts/release-tag-message.test.js',
