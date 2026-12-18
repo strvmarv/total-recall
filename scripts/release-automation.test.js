@@ -952,7 +952,17 @@ function checkDocs(agents, contributing, deliver, developDoc, exists = (path) =>
   for (const word of ['scripts/check-pr-title.js', 'scripts/release-tag-message.js', 'release-please.yml', 'release-tag.yml', 'pr-title.yml']) {
     if (!agents.includes(word)) problems.push(`AGENTS.md does not name ${word}`);
   }
-  if (!/forced release still needs at least one Added, Changed or Fixed entry/.test(agents) || !/close the release pull request before it merges/.test(agents)) problems.push('AGENTS.md does not warn that a forced release needs an Added, Changed or Fixed entry, or how to recover');
+  if (!/forced release still needs at least one Added, Changed or Fixed entry/.test(agents)) problems.push('AGENTS.md does not warn that a forced release needs an Added, Changed or Fixed entry, or how to recover');
+  if (/close the release pull request before it merges/.test(agents)) problems.push('AGENTS.md still advises closing the release pull request before it merges, which a push to main undoes');
+  if (!/a closed one is recreated on the next push to `main`[^\n]*`Release-As:` commit stays in history[^\n]*durable fix[^\n]*`feat`, `fix`, `perf` or `refactor` commit[^\n]*edit the `CHANGELOG\.md` section in the release pull request/.test(agents)) problems.push('AGENTS.md does not say a closed release pull request is recreated and what the durable fix is');
+  if (!/A breaking change is released even when its type is hidden[^\n]*the annotated tag carries only the title line and the summary/.test(agents)) problems.push('AGENTS.md does not say a breaking change under a hidden type is released with a tag of title and summary only');
+  if (!/did not end `cancelled`[^\n]*dispatch again/.test(agents)) problems.push('AGENTS.md does not tell a forced dispatch to be checked for `cancelled` and repeated');
+  if (!agents.includes('scripts/release-guard.js')) problems.push('AGENTS.md does not name scripts/release-guard.js');
+  if (!/`prepare` skips release-please \(with a notice\) while that tag is missing[^\n]*merging a release made by hand before its tag exists is safe/.test(agents)) problems.push('AGENTS.md does not say prepare skips release-please while the manifest version is untagged');
+  if (!/The tag must exist before release pull requests resume[^\n]*the next push to `main`, or a manual run of the `Release PR` workflow with no version, restarts them/.test(agents)) problems.push('AGENTS.md manual fallback does not say the tag must exist before release pull requests resume and what restarts them');
+  if (!/fixing `CHANGELOG\.md` on a later commit does not help, because the job reads it at M[^\n]*The only path is to tag by hand[^\n]*git tag -a v<version> --cleanup=whitespace -F <file> <M>[^\n]*release-notes\.js v<version> --check[^\n]*git push origin v<version>/.test(agents)) problems.push('AGENTS.md does not give the by-hand recovery of a failed tag job');
+  if (!/CI failed on the merge commit M[^\n]*re-run that `\.NET CI` run on M/.test(agents)) problems.push('AGENTS.md does not say what to do when CI fails on the merge commit');
+  if (!/use "Re-run failed jobs", not "Re-run all jobs"[^\n]*a full re-run finds no pending pull request, because the relabel has already happened/.test(agents)) problems.push('AGENTS.md does not say to re-run only the failed jobs of finish');
   if (!/forces a version[^.]*\.[^.]*at least one `feat`, `fix`, `perf` or `refactor`|forces a version[^\n]*at least one `feat`, `fix`, `perf` or `refactor`/.test(contributing)) problems.push('CONTRIBUTING.md does not say how a version is forced and what it needs');
   if (/no other section than Added, Changed and Fixed/.test(agents)) problems.push('AGENTS.md says only Added, Changed and Fixed appear, but a forced version adds a Chores line');
   if (!/newer one wins/.test(agents)) problems.push('AGENTS.md does not say the newer Release-As wins');
@@ -1000,6 +1010,16 @@ test('mutation: the old wording, a missing script name, a missing path or an unt
   assert.ok(run({ contributing: d.contributing + '\nperf releases nothing by itself\n' }).some((p) => /dry run contradicted/.test(p)));
   assert.ok(run({ agents: d.agents + '\nA forced version needs at least one releasable commit.\n' }).some((p) => /forced version/.test(p)));
   assert.ok(run({ agents: d.agents.replace('A forced release still needs at least one Added', 'x') }).some((p) => /Added, Changed or Fixed entry/.test(p)));
+  assert.ok(run({ agents: d.agents + '\nclose the release pull request before it merges.\n' }).some((p) => /still advises closing/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('a closed one is recreated on the next push to `main`', 'x') }).some((p) => /is recreated and what the durable fix is/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('A breaking change is released even when its type is hidden', 'x') }).some((p) => /hidden type/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('did not end `cancelled`', 'x') }).some((p) => /`cancelled`/.test(p)));
+  assert.ok(run({ agents: d.agents.replaceAll('scripts/release-guard.js', 'x') }).some((p) => /release-guard\.js/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('`prepare` skips release-please (with a notice) while that tag is missing', 'x') }).some((p) => /skips release-please/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('The tag must exist before release pull requests resume', 'x') }).some((p) => /before release pull requests resume/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('does not help, because the job reads it at M', 'x') }).some((p) => /failed tag job/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('CI failed on the merge commit M', 'x') }).some((p) => /CI fails on the merge commit/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('use "Re-run failed jobs", not "Re-run all jobs"', 'x') }).some((p) => /failed jobs of finish/.test(p)));
   assert.ok(run({ contributing: d.contributing.replace('A maintainer forces a version', 'x') }).some((p) => /CONTRIBUTING\.md does not say how a version is forced/.test(p)));
   assert.ok(run({ agents: d.agents + '\nno other section than Added, Changed and Fixed appears\n' }).some((p) => /Chores line/.test(p)));
   assert.ok(run({ agents: d.agents.replace('the newer one wins', 'x') }).some((p) => /newer Release-As/.test(p)));

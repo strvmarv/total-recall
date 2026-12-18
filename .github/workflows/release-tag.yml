@@ -19,7 +19,9 @@ name: Release tag
 # finish (environment release): runs after tag, also when tag failed, so a rerun of either workflow
 # can complete the release. It does nothing unless the tag is at M and a `Release` run succeeded for
 # M. It then moves the pull request from `autorelease: pending` to `autorelease: tagged` and starts
-# release-please.yml, so the commits that landed during the pause get their release pull request.
+# release-please.yml, so the commits that landed during the pause get their release pull request. If that last
+# step fails, use "Re-run failed jobs", not "Re-run all jobs": a full re-run finds no pending pull request,
+# because the relabel already happened; any push to main also restarts release pull requests.
 #
 # The pause is on purpose: release.yml has no concurrency control, so a second release must not start
 # while the first is publishing. The release credential (RELEASE_PLEASE_TOKEN, an admin's token)
