@@ -667,22 +667,27 @@ test('sidebarModel puts the tokens used as three rows under the memory counts', 
   const memory = section({ ...MODEL, status: { ...STATUS, tokens: TOKENS } }, 'memory');
   assert.equal(memory.title, 'MEMORY');
   assert.equal(memory.note, '3 pins');
+  // The first token row carries a blank line above it, which separates the tokens from the counts
+  // without a heading of their own.
   assert.deepEqual(memory.rows, [
     '0 hot · 103 warm · 0 cold',
-    'today   1.2M in · 38k out',
+    { text: 'today   1.2M in · 38k out', gapAbove: true },
     '7 days  6.4M in · 210k out',
     '30 days 24M in · 902k out',
   ]);
   // Each row fits the 34-column pane, even with the longest figures.
   const big = { in: 999_999_999_999, out: 999_999_999_999 };
   const widest = section({ ...MODEL, status: { ...STATUS, tokens: { today: big, week: big, month: big, countedAt: 1 } } }, 'memory');
-  for (const row of widest.rows) assert.ok(row.length <= 34, `${row.length} ${row}`);
+  for (const row of widest.rows) {
+    const text = typeof row === 'string' ? row : row.text;
+    assert.ok(text.length <= 34, `${text.length} ${text}`);
+  }
 });
 
 test('sidebarModel shows a figure nothing counted as a dash, and no age row', () => {
   const unknown = { ...TOKENS, today: { in: null, out: 5 }, week: { in: 7, out: null }, countedAt: null };
   assert.deepEqual(section({ ...MODEL, status: { ...STATUS, tokens: unknown } }, 'memory').rows.slice(1), [
-    'today   — in · 5 out',
+    { text: 'today   — in · 5 out', gapAbove: true },
     '7 days  7 in · — out',
     '30 days 24M in · 902k out',
   ]);
@@ -701,6 +706,7 @@ test('sidebarModel keeps the memory section for the tokens alone, as for the pin
   const onlyTokens = { storage: 'sqlite', tokens: TOKENS };
   const memory = section({ ...MODEL, status: onlyTokens }, 'memory');
   assert.equal(memory.note, null);
+  // With no counts above them the rows follow the heading directly: a gap there would only look stray.
   assert.deepEqual(memory.rows, ['today   1.2M in · 38k out', '7 days  6.4M in · 210k out', '30 days 24M in · 902k out']);
   assert.equal(section({ ...MODEL, status: { storage: 'sqlite' } }, 'memory'), undefined);
 });
