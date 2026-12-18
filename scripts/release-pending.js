@@ -41,6 +41,7 @@ export function selectPending(prs) {
   if (!m || !isValidVersion(m[1])) {
     throw new Error(`the pending release pull request #${p.number} has a title that is not "chore: release <version>" with a valid version`);
   }
+  if (!Number.isSafeInteger(p.number) || p.number <= 0) throw new Error('the pending release pull request has no valid number');
   const oid = p.mergeCommit && typeof p.mergeCommit.oid === 'string' ? p.mergeCommit.oid : '';
   if (!OID.test(oid)) throw new Error(`the pending release pull request #${p.number} has no usable merge commit`);
   return { found: true, number: p.number, version: m[1], sha: oid };

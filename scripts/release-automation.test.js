@@ -501,7 +501,7 @@ function jobIf(text, job) {
 const stepIf = (step) => (/^ {8}if: (.*)$/m.exec(step.text) ?? [])[1]?.trim() ?? null;
 
 const RT_PENDING_IF_PARTS = [
-  "github.event_name == 'workflow_dispatch'",
+  "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
   "github.event.workflow_run.conclusion == 'success'",
   "github.event.workflow_run.event == 'push'",
   'github.event.workflow_run.head_repository.full_name == github.repository',
@@ -528,8 +528,7 @@ function checkRtTop(text) {
   else if (perms.map((l) => l.trim()).join('|') !== 'contents: read|pull-requests: read') problems.push('the workflow permissions are not only contents: read and pull-requests: read');
   if (/^ {4}permissions:/m.test(text)) problems.push('a job sets its own permissions');
   if (/:\s*write\b/.test(text)) problems.push('the workflow grants a write permission');
-  const conc = topBlock(text, 'concurrency')?.map((l) => l.trim()).join('|');
-  if (conc !== 'group: release-tag|cancel-in-progress: false') problems.push('concurrency is not group: release-tag with cancel-in-progress: false');
+  if (/^concurrency:/m.test(text)) problems.push('the workflow has a workflow-level concurrency block (it must be on the tag and finish jobs)');
   return problems;
 }
 
@@ -544,12 +543,16 @@ function checkRtJobs(text) {
   if (cond === null) problems.push('the pending job has no if:');
   else {
     for (const part of RT_PENDING_IF_PARTS) if (!cond.includes(part)) problems.push(`the pending if: lacks ${part}`);
-    if (!cond.startsWith("github.event_name == 'workflow_dispatch' || (")) problems.push('the pending if: is not workflow_dispatch or a parenthesised set of guards');
+    if (!cond.startsWith("(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (")) problems.push('the pending if: is not a workflow_dispatch on main or a parenthesised set of guards');
   }
   for (const job of ['tag', 'finish']) {
     const block = jobBlock(text, job);
     if (!block) { problems.push(`there is no ${job} job`); continue; }
     if (!/^ {4}environment: release$/m.test(block)) problems.push(`the ${job} job has no environment: release`);
+    if (!/^ {4}concurrency:\n {6}group: release-tag\n {6}cancel-in-progress: false\n/m.test(block)) problems.push(`the ${job} job has no concurrency of group: release-tag with cancel-in-progress: false`);
+  }
+  for (const job of ['pending']) {
+    if (/^ {4}concurrency:/m.test(jobBlock(text, job) ?? '')) problems.push(`the ${job} job has a concurrency block`);
   }
   const tag = jobBlock(text, 'tag') ?? '';
   if (!/^ {4}needs: pending$/m.test(tag)) problems.push('tag does not have needs: pending');
@@ -778,7 +781,7 @@ test('release-tag.yml: release.yml still fires on a push of v* tags and has the 
 });
 
 test('helpers: jobIf reads a folded condition and a one-line condition', () => {
-  assert.ok(jobIf(RELEASE_TAG, 'pending').startsWith("github.event_name == 'workflow_dispatch' || ("));
+  assert.ok(jobIf(RELEASE_TAG, 'pending').startsWith("(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || ("));
   assert.equal(jobIf(RELEASE_TAG, 'tag'), "needs.pending.outputs.found == 'true'");
   assert.equal(jobIf(RELEASE_TAG, 'no-such-job'), null);
 });
@@ -792,7 +795,8 @@ test('mutation: dropping the repository, branch or conclusion guard, or the disp
   assert.ok(checkRtJobs(mutateRt('      github.event.workflow_run.head_repository.full_name == github.repository &&\n', '')).some((p) => /head_repository/.test(p)));
   assert.ok(checkRtJobs(mutateRt(" && github.event.workflow_run.head_branch == 'main')", ')')).some((p) => /head_branch == 'main'/.test(p)));
   assert.ok(checkRtJobs(mutateRt("github.event.workflow_run.conclusion == 'success' &&\n      ", '')).some((p) => /conclusion/.test(p)));
-  assert.ok(checkRtJobs(mutateRt("github.event_name == 'workflow_dispatch' ||\n      (", '(')).length > 0);
+  assert.ok(checkRtJobs(mutateRt("(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||\n      (", '(')).length > 0);
+  assert.ok(checkRtJobs(mutateRt(" && github.ref == 'refs/heads/main'", '')).some((p) => /github\.ref == 'refs\/heads\/main'/.test(p)));
 });
 
 test('mutation: an environment or a secret on the pending job is caught', () => {
@@ -857,10 +861,19 @@ test('mutation: a changed trigger, permission, concurrency or a skipped token ch
   assert.ok(checkRtTriggers(mutateRt('workflows: [".NET CI", "Release"]', 'workflows: [".NET CI"]')).length > 0);
   assert.ok(checkRtTriggers(mutateRt('  workflow_dispatch:\n', '  workflow_dispatch:\n  push:\n')).length > 0);
   assert.ok(checkRtTop(mutateRt('  pull-requests: read\n', '  pull-requests: write\n')).length > 0);
-  assert.ok(checkRtTop(mutateRt('  cancel-in-progress: false\n', '  cancel-in-progress: true\n')).length > 0);
-  assert.ok(checkRtTop(mutateRt('group: release-tag', 'group: release')).length > 0);
+  assert.ok(checkRtJobs(mutateRt('      cancel-in-progress: false\n', '      cancel-in-progress: true\n', 'finish')).some((p) => /finish job has no concurrency/.test(p)));
+  assert.ok(checkRtJobs(mutateRt('group: release-tag', 'group: release', 'tag')).some((p) => /tag job has no concurrency/.test(p)));
   const noToken = RELEASE_TAG.replace(/      - name: Check the release credential\n(?: {8}.*\n)+\n/, '');
   assert.notEqual(noToken, RELEASE_TAG);
   assert.ok(checkRtTag(noToken).length > 0 || checkRtFinish(noToken).length > 0);
   assert.ok(checkRtJobs(mutateRt('    environment: release\n', '', 'finish')).some((p) => /finish job has no environment/.test(p)));
+});
+
+test('mutation: the concurrency group moved back to the workflow level, or dropped from one job, is caught', () => {
+  const back = mutateRt('permissions:\n  contents: read\n  pull-requests: read\n', 'permissions:\n  contents: read\n  pull-requests: read\n\nconcurrency:\n  group: release-tag\n  cancel-in-progress: false\n');
+  assert.ok(checkRtTop(back).some((p) => /workflow-level concurrency/.test(p)));
+  const noTag = mutateRt('    concurrency:\n      group: release-tag\n      cancel-in-progress: false\n', '', 'tag');
+  assert.ok(checkRtJobs(noTag).some((p) => /tag job has no concurrency/.test(p)));
+  const noFinish = RELEASE_TAG.slice(0, RELEASE_TAG.lastIndexOf('    concurrency:\n')) + RELEASE_TAG.slice(RELEASE_TAG.lastIndexOf('    concurrency:\n') + '    concurrency:\n      group: release-tag\n      cancel-in-progress: false\n'.length);
+  assert.ok(checkRtJobs(noFinish).some((p) => /finish job has no concurrency/.test(p)));
 });

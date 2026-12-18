@@ -80,6 +80,16 @@ test('a missing or malformed merge commit throws with the number', () => {
   }
 });
 
+test('a number that is not a positive safe integer throws without the title', () => {
+  for (const number of [undefined, null, '250', '250\nfound=true', 0, -1, 1.5, 2 ** 60, NaN]) {
+    assert.throws(() => selectPending([pr({ number, title: 'chore: release 4.14.0' })]), (e) => {
+      assert.match(e.message, /valid number/);
+      assert.ok(!e.message.includes('4.14.0'));
+      return true;
+    });
+  }
+});
+
 function tmpFile(content) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-pending-'));
   const file = path.join(dir, 'prs.json');

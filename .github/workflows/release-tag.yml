@@ -37,15 +37,17 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: release-tag
-  cancel-in-progress: false
+# No workflow-level concurrency on purpose: every `.NET CI` completion, pull requests included, starts
+# this workflow, and GitHub keeps one waiting run per group, so a run whose jobs are all skipped could
+# replace a waiting run that has to tag or finish. The lock is on the `tag` and `finish` jobs, which a
+# skipped run never reaches; a waiting job replaced by a later run is harmless, since every run works
+# out its own state.
 
 jobs:
   pending:
     name: Find the release waiting to be tagged
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -85,6 +87,9 @@ jobs:
     if: needs.pending.outputs.found == 'true'
     runs-on: ubuntu-latest
     environment: release
+    concurrency:
+      group: release-tag
+      cancel-in-progress: false
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -189,6 +194,9 @@ jobs:
     if: ${{ !cancelled() && needs.pending.outputs.found == 'true' }}
     runs-on: ubuntu-latest
     environment: release
+    concurrency:
+      group: release-tag
+      cancel-in-progress: false
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
