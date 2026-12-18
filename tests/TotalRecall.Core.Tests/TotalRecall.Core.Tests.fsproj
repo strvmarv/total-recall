@@ -21,6 +21,7 @@
     <Compile Include="SyncDeletionTests.fs" />
     <Compile Include="GitSyncConfigTests.fs" />
     <Compile Include="SyncGitTests.fs" />
+    <Compile Include="SyncGitProgressTests.fs" />
     <Compile Include="SyncTreeTests.fs" />
     <Compile Include="SyncManifestTests.fs" />
     <Compile Include="SyncIdentityTests.fs" />
