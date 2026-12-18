@@ -321,7 +321,8 @@ function checkRpForce(text) {
     if (!/^ {8}run: git push origin HEAD:main$/m.test(p)) problems.push('force: the push is not exactly git push origin HEAD:main');
   }
   if (iNotice >= 0 && !/opens at that version on the next run; check its title/.test(steps[iNotice].text)) problems.push('force: the closing notice does not say the pull request opens at that version on the next run and its title is to be checked');
-  if (iNotice >= 0 && /needs at least one|releasable commit|no pull request may open/.test(steps[iNotice].text)) problems.push('force: the closing notice says a forced version needs a releasable commit, which a dry run contradicted');
+  if (iNotice >= 0 && /releasable commit|no pull request may open/.test(steps[iNotice].text)) problems.push('force: the closing notice says a forced version needs a releasable commit, which a dry run contradicted');
+  if (iNotice >= 0 && !/needs at least one feat, fix, perf or refactor commit[^\n]*stays pending[^\n]*close the pull request before it merges/.test(steps[iNotice].text)) problems.push('force: the closing notice does not warn that a forced release needs a feat, fix, perf or refactor commit and how to recover');
   if (iNotice >= 0 && /[`$]|\s#/.test(steps[iNotice].text.split('\n').filter((l) => /::notice::/.test(l)).join('\n'))) problems.push('force: the closing notice holds a backtick, a dollar sign or a " #", which the shell or YAML would read');
   if (/--force|--force-with-lease|git push[^\n]* -f\b/.test(jobBlock(text, 'force') ?? '')) problems.push('force: a push forces');
   return problems;
@@ -458,6 +459,8 @@ test('mutation: a force push, a merge without the prs_created condition or a ski
   assert.ok(checkRpForce(mutateRp('git push origin HEAD:main', 'git push --force origin HEAD:main')).length > 0);
   assert.ok(checkRpForce(mutateRp('opens at that version on the next run; check its title.', 'needs at least one releasable commit.')).some((p) => /closing notice/.test(p)));
   assert.ok(checkRpForce(mutateRp('which the tag message ignores.', 'which the tag message ignores, so no pull request may open.')).some((p) => /dry run contradicted/.test(p)));
+  assert.ok(checkRpForce(mutateRp('needs at least one feat, fix, perf or refactor commit', 'needs a commit')).some((p) => /how to recover/.test(p)));
+  assert.ok(checkRpForce(mutateRp('close the pull request before it merges', 'wait')).some((p) => /how to recover/.test(p)));
   assert.ok(checkRpForce(mutateRp('as a Chores line', 'as a `### Chores` line')).some((p) => /backtick/.test(p)));
   assert.ok(checkRpPrepare(mutateRp(/ {8}if: steps\.release-please\.outputs\.prs_created == 'true'\n/, '')).some((p) => /prs_created/.test(p)));
   assert.ok(checkRpPrepare(mutateRp("steps.release-please.outputs.prs_created == 'true'", 'steps.release-please.outputs.prs_created')).some((p) => /prs_created/.test(p)));
@@ -915,6 +918,9 @@ function checkDocs(agents, contributing, deliver, developDoc, exists = (path) =>
   for (const word of ['scripts/check-pr-title.js', 'scripts/release-tag-message.js', 'release-please.yml', 'release-tag.yml', 'pr-title.yml']) {
     if (!agents.includes(word)) problems.push(`AGENTS.md does not name ${word}`);
   }
+  if (!/forced release still needs at least one Added, Changed or Fixed entry/.test(agents) || !/close the release pull request before it merges/.test(agents)) problems.push('AGENTS.md does not warn that a forced release needs an Added, Changed or Fixed entry, or how to recover');
+  if (!/forces a version[^.]*\.[^.]*at least one `feat`, `fix`, `perf` or `refactor`|forces a version[^\n]*at least one `feat`, `fix`, `perf` or `refactor`/.test(contributing)) problems.push('CONTRIBUTING.md does not say how a version is forced and what it needs');
+  if (/no other section than Added, Changed and Fixed/.test(agents)) problems.push('AGENTS.md says only Added, Changed and Fixed appear, but a forced version adds a Chores line');
   if (!/newer one wins/.test(agents)) problems.push('AGENTS.md does not say the newer Release-As wins');
   if (!/never edit `package.json` alone/.test(agents)) problems.push('AGENTS.md manual fallback does not say never to edit package.json alone');
   const named = releasePathsOf(agents);
@@ -959,6 +965,9 @@ test('mutation: the old wording, a missing script name, a missing path or an unt
   assert.ok(run({ agents: d.agents + '\nrefactor releases nothing alone\n' }).some((p) => /dry run contradicted/.test(p)));
   assert.ok(run({ contributing: d.contributing + '\nperf releases nothing by itself\n' }).some((p) => /dry run contradicted/.test(p)));
   assert.ok(run({ agents: d.agents + '\nA forced version needs at least one releasable commit.\n' }).some((p) => /forced version/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('A forced release still needs at least one Added', 'x') }).some((p) => /Added, Changed or Fixed entry/.test(p)));
+  assert.ok(run({ contributing: d.contributing.replace('A maintainer forces a version', 'x') }).some((p) => /CONTRIBUTING\.md does not say how a version is forced/.test(p)));
+  assert.ok(run({ agents: d.agents + '\nno other section than Added, Changed and Fixed appears\n' }).some((p) => /Chores line/.test(p)));
   assert.ok(run({ agents: d.agents.replace('the newer one wins', 'x') }).some((p) => /newer Release-As/.test(p)));
   assert.ok(run({ agents: d.agents.replace('never edit `package.json` alone', 'x') }).some((p) => /package\.json alone/.test(p)));
   assert.ok(run({ exists: (path) => path !== 'scripts/release-pending.js' }).some((p) => /release-pending\.js, which does not exist/.test(p)));

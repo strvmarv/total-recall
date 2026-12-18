@@ -78,7 +78,7 @@ jobs:
 
       - name: Check the release pull request
         run: |
-          echo "::notice::Pushed the forced version to main. The release pull request opens at that version on the next run; check its title. The forced commit shows as a Chores line in that release's CHANGELOG section, which the tag message ignores."
+          echo "::notice::Pushed the forced version to main. The release pull request opens at that version on the next run; check its title. The forced commit shows as a Chores line in that release's CHANGELOG section, which the tag message ignores. A forced release needs at least one feat, fix, perf or refactor commit since the last release, because the tag message is built from the Added, Changed and Fixed sections; with only hidden types the release pull request opens but the tag cannot be built and the release stays pending, so close the pull request before it merges or fix its CHANGELOG section."
 
   prepare:
     name: Open or update the release PR
