@@ -141,7 +141,8 @@ worktree left by an earlier Initialize is never reused: suffix the name and tell
 6. **Commit and PR.** Commit only that file on the worktree's branch with a message that
    follows the repository's own conventions. The commit message, the PR title and the PR body carry no
    AI attribution unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one. Push it and open a PR against the default branch, with the title and body written
-   to files and sent from them. The PR is never
+   to files and sent from them. The PR title follows the repository's own convention, as the commit
+   message does. The PR is never
    merged: `/develop` stops after opening it, says where it is, and leaves the merge to the person.
    Until it is merged the profile does not exist for any run, since it is read from the default
    branch only.

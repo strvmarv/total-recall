@@ -78,7 +78,7 @@ jobs:
 
       - name: Check the release pull request
         run: |
-          echo "::notice::Pushed the forced version to main. Check the title of the release pull request when it opens. A forced version needs at least one user-facing commit (feat, fix, perf, refactor, revert) since the last release, otherwise no pull request opens."
+          echo "::notice::Pushed the forced version to main. Check the title of the release pull request when it opens. A forced version needs at least one releasable commit (feat or fix) since the last release, otherwise no pull request may open."
 
   prepare:
     name: Open or update the release PR

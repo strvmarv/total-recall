@@ -321,6 +321,8 @@ function checkRpForce(text) {
     if (!/^ {8}run: git push origin HEAD:main$/m.test(p)) problems.push('force: the push is not exactly git push origin HEAD:main');
   }
   if (iNotice >= 0 && !/title of the release/i.test(steps[iNotice].text)) problems.push('force: the closing notice does not say the title of the release pull request must be checked');
+  if (iNotice >= 0 && !/at least one releasable commit \(feat or fix\)[^\n]*may open/.test(steps[iNotice].text)) problems.push('force: the closing notice does not say what a forced version needs (a feat or fix commit, otherwise no pull request may open)');
+  if (iNotice >= 0 && /perf|refactor|revert/.test(steps[iNotice].text)) problems.push('force: the closing notice claims perf, refactor or revert releases, which is not established');
   if (/--force|--force-with-lease|git push[^\n]* -f\b/.test(jobBlock(text, 'force') ?? '')) problems.push('force: a push forces');
   return problems;
 }
@@ -454,6 +456,8 @@ test('mutation: the secret in a run:, echoed or under another key is caught', ()
 
 test('mutation: a force push, a merge without the prs_created condition or a skipped token check is caught', () => {
   assert.ok(checkRpForce(mutateRp('git push origin HEAD:main', 'git push --force origin HEAD:main')).length > 0);
+  assert.ok(checkRpForce(mutateRp('(feat or fix)', '(feat, fix, perf, refactor, revert)')).length > 0);
+  assert.ok(checkRpForce(mutateRp('may open.', 'opens.')).some((p) => /closing notice/.test(p)));
   assert.ok(checkRpPrepare(mutateRp(/ {8}if: steps\.release-please\.outputs\.prs_created == 'true'\n/, '')).some((p) => /prs_created/.test(p)));
   assert.ok(checkRpPrepare(mutateRp("steps.release-please.outputs.prs_created == 'true'", 'steps.release-please.outputs.prs_created')).some((p) => /prs_created/.test(p)));
   const noToken = RELEASE_PLEASE.replace(/      - name: Check the release credential\n(?: {8}.*\n)+\n?/, '');
@@ -885,36 +889,75 @@ function readRepo(path) {
   return fs.readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), 'utf8');
 }
 
+/** The repository paths in backticks in the rows of AGENTS.md's WHERE TO LOOK table that name the release automation. */
+function releasePathsOf(agents) {
+  const rows = agents.split('\n').filter((l) => /^\| (Automated release|Pull request title rule|Version bump)/.test(l));
+  const paths = new Set();
+  for (const row of rows) {
+    for (const m of row.matchAll(/`((?:scripts|\.github\/workflows)\/[A-Za-z0-9._-]+|release-please-config\.json|\.release-please-manifest\.json)`/g)) paths.add(m[1]);
+    // a bare test file name after "tests" in the same row is relative to scripts/
+    for (const m of row.matchAll(/`([a-z][a-z-]*\.test\.js)`/g)) paths.add(`scripts/${m[1]}`);
+  }
+  return [...paths];
+}
+
 /** The problems of the contributor documents: the old seven-file and `release:` commit wording, a missing mention. */
-function checkDocs(agents, contributing, deliver) {
+function checkDocs(agents, contributing, deliver, developDoc, exists = (path) => fs.existsSync(fileURLToPath(new URL(`../${path}`, import.meta.url)))) {
   const problems = [];
   for (const [name, text] of [['AGENTS.md', agents], ['CONTRIBUTING.md', contributing]]) {
-    if (/Seven-file|seven files|seven version files|all seven/.test(text)) problems.push(`${name} still counts seven version files`);
+    if (/seven[- ]file|seven (version )?files|all seven/i.test(text)) problems.push(`${name} still counts seven version files`);
     if (/`release: v0\.x\.y; …`/.test(text)) problems.push(`${name} still shows the old \`release:\` commit style`);
-    if (!/eight files/.test(text)) problems.push(`${name} does not say the version is in eight files`);
+    if (!/eight files/i.test(text)) problems.push(`${name} does not say the version is in eight files`);
+    if (/(releases|release) nothing (alone|by itself)/i.test(text)) problems.push(`${name} says refactor or perf release nothing alone, which is not established`);
   }
   for (const word of ['scripts/check-pr-title.js', 'scripts/release-tag-message.js', 'release-please.yml', 'release-tag.yml', 'pr-title.yml']) {
     if (!agents.includes(word)) problems.push(`AGENTS.md does not name ${word}`);
   }
+  const named = releasePathsOf(agents);
+  if (named.length < 8) problems.push(`AGENTS.md rows name only ${named.length} release paths`);
+  for (const path of named) if (!exists(path)) problems.push(`AGENTS.md names ${path}, which does not exist`);
   if (!/autorelease: tagged/.test(agents)) problems.push('AGENTS.md does not give the manual fallback its relabel step');
   if (!/conventional/i.test(contributing) || !/PR title/i.test(contributing)) problems.push('CONTRIBUTING.md has no rule on the pull request title');
-  if (/\*\*Title:\*\* the issue's title as pinned by `bodyHash`/.test(deliver)) problems.push('deliver.md: a PR title is still the issue title with no type');
+  if (/\*\*Title:\*\* the issue's title as pinned by `bodyHash`/.test(deliver) && !/when the repository requires conventional/.test(deliver)) problems.push('deliver.md: a PR title is still the issue title with no type');
   if (!/`docs: <issue title>`/.test(deliver)) problems.push('deliver.md does not say the Parent track spec PR is `docs: <issue title>`');
   if (!/`<type>: <issue title>`/.test(deliver)) problems.push('deliver.md does not say the PR title is `<type>: <issue title>`');
+  if (!/when the repository requires/i.test(deliver) || !/otherwise the issue's title/i.test(deliver)) problems.push('deliver.md makes the typed title unconditional');
+  if (!/<type>: <issue title>/.test(developDoc) || !/when the repository requires/i.test(developDoc)) problems.push('docs/develop.md does not say the typed title applies when the repository requires it');
+  if (/This repository requires/.test(developDoc)) problems.push('docs/develop.md words the rule as this repository\'s, in generic skill text');
   return problems;
 }
 
-test('the documents describe the eight files, the pipeline and the pull request title rule', () => {
-  assert.deepEqual(checkDocs(readRepo('AGENTS.md'), readRepo('CONTRIBUTING.md'), readRepo('skills/develop/deliver.md')), []);
+const docsOf = () => ({
+  agents: readRepo('AGENTS.md'),
+  contributing: readRepo('CONTRIBUTING.md'),
+  deliver: readRepo('skills/develop/deliver.md'),
+  develop: readRepo('docs/develop.md'),
 });
 
-test('mutation: the old wording, a missing script name or an untyped title is caught', () => {
-  const agents = readRepo('AGENTS.md');
-  const contributing = readRepo('CONTRIBUTING.md');
-  const deliver = readRepo('skills/develop/deliver.md');
-  assert.ok(checkDocs(agents + '\nSeven-file version sync\n', contributing, deliver).some((p) => /seven/.test(p)));
-  assert.ok(checkDocs(agents, contributing + '\nCommit with `release: v0.x.y; …`\n', deliver).some((p) => /old `release:`/.test(p)));
-  assert.ok(checkDocs(agents.replaceAll('release-tag.yml', 'x'), contributing, deliver).some((p) => /release-tag\.yml/.test(p)));
-  assert.ok(checkDocs(agents, contributing, deliver.replaceAll('`docs: <issue title>`', 'the title')).some((p) => /Parent track/.test(p)));
-  assert.ok(checkDocs(agents, contributing, deliver.replaceAll('`<type>: <issue title>`', 'the title')).some((p) => /deliver\.md/.test(p)));
+test('the documents describe the eight files, the pipeline and the pull request title rule', () => {
+  const d = docsOf();
+  assert.deepEqual(checkDocs(d.agents, d.contributing, d.deliver, d.develop), []);
+});
+
+test('the paths the AGENTS.md release rows name are found, and are many', () => {
+  const named = releasePathsOf(docsOf().agents);
+  for (const path of ['scripts/check-pr-title.js', '.github/workflows/release-tag.yml', 'release-please-config.json', 'scripts/release-automation.test.js']) assert.ok(named.includes(path), path);
+  for (const path of named) assert.ok(fs.existsSync(fileURLToPath(new URL(`../${path}`, import.meta.url))), `${path} does not exist`);
+});
+
+test('mutation: the old wording, a missing script name, a missing path or an untyped or unconditional title is caught', () => {
+  const d = docsOf();
+  const run = (o = {}) => checkDocs(o.agents ?? d.agents, o.contributing ?? d.contributing, o.deliver ?? d.deliver, o.develop ?? d.develop, o.exists);
+  assert.ok(run({ agents: d.agents + '\nSeven-file version sync\n' }).some((p) => /seven/.test(p)));
+  assert.ok(run({ contributing: d.contributing + '\nall SEVEN files\n' }).some((p) => /seven/.test(p)));
+  assert.ok(run({ contributing: d.contributing + '\nCommit with `release: v0.x.y; …`\n' }).some((p) => /old `release:`/.test(p)));
+  assert.ok(run({ agents: d.agents.replaceAll('release-tag.yml', 'x') }).some((p) => /release-tag\.yml/.test(p)));
+  assert.ok(run({ agents: d.agents + '\nrefactor releases nothing alone\n' }).some((p) => /not established/.test(p)));
+  assert.ok(run({ contributing: d.contributing + '\nperf releases nothing by itself\n' }).some((p) => /not established/.test(p)));
+  assert.ok(run({ exists: (path) => path !== 'scripts/release-pending.js' }).some((p) => /release-pending\.js, which does not exist/.test(p)));
+  assert.ok(run({ deliver: d.deliver.replaceAll('`docs: <issue title>`', 'the title') }).some((p) => /Parent track/.test(p)));
+  assert.ok(run({ deliver: d.deliver.replaceAll('`<type>: <issue title>`', 'the title') }).some((p) => /deliver\.md/.test(p)));
+  assert.ok(run({ deliver: d.deliver.replaceAll('when the repository requires', 'for every repository') }).some((p) => /unconditional/.test(p)));
+  assert.ok(run({ develop: d.develop.replaceAll('When the repository requires', 'for every repository') }).some((p) => /docs\/develop\.md/.test(p)));
+  assert.ok(run({ develop: d.develop + '\nThis repository requires a title.\n' }).some((p) => /generic skill text/.test(p)));
 });
