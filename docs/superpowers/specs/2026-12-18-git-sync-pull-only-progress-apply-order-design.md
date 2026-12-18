@@ -52,14 +52,19 @@ calls `pushGate`. The recording is unchanged: a pull-only `Done` deletes `git_sy
 a `Done` with `PushSkipped = "pull-incomplete"` already does today. `L` is written by the applier on a complete pull
 (`GitSyncApplier.Pull.cs:340-355`) and is therefore recorded with no change.
 
-**D2. The runner offers the mode.** *New* public enum `GitSyncRunMode { Full, PullOnly }`, beside `GitSyncRunKind` (which says who
-started a run; the mode says what it does). `GitSyncRunner.RunAsync` and `TryRunAsync` gain trailing optional parameters
-`GitSyncRunMode mode = GitSyncRunMode.Full` and `ApplyPacing? pacing = null`; `IGitSyncRunner.TryRunAsync(kind, ct)` and so the
-scheduler are unchanged (a timer tick is a full cycle). `CycleAsync` calls `setup.Cycle.RunAsync(token, new
-CycleRunOptions(mode == Full, pacing))`; the existing `RunCycle` test seam keeps its shape and keeps working for the callers that
-use it, and a *new* internal seam `RunCycleWith` (token and options) takes precedence when set, so a runner test can see the mode
-and the pacing the runner passes. Nothing else of the runner changes: one gate, one connection, the endings of Shared decision 7. A pull-only run ends
-`done` like any other.
+**D2. The runner offers the mode, and owns the pacing.** *New* public enum `GitSyncRunMode { Full, PullOnly }`, beside
+`GitSyncRunKind` (which says who started a run; the mode says what it does). `GitSyncRunner.RunAsync` gains a trailing optional
+`GitSyncRunMode mode = GitSyncRunMode.Full`. `TryRunAsync(kind, ct)` stays as it is (the `IGitSyncRunner` member the scheduler
+uses; a timer tick is a full cycle) and a *new* overload `TryRunAsync(kind, mode, ct)` is the one that takes a mode, the two-argument
+one calling it with `Full`, so the class still implements the interface. **Pacing is the runner's, not a call's:** the runner has a
+*new* public settable property `Pacing` (`ApplyPacing?`, null by default, thread-safe to set and read), and every cycle it starts,
+whoever started it (a caller, or the timer through `TryRunAsync`), is given one fixed delegate that, at each entry, reads the
+property and awaits what it finds (nothing when null). A holder, Part 3, arms a run that is already in flight by setting `Pacing`
+and releases it by completing the delegate's task or clearing the property; nothing about the run's start changes. `CycleAsync` calls
+`setup.Cycle.RunAsync(token, new CycleRunOptions(mode == Full, thatDelegate))`; the existing `RunCycle` test seam keeps its shape,
+and a *new* internal seam `RunCycleWith` (token and options) takes precedence when set, so a runner test can see the mode and call the
+delegate. Nothing else of the runner changes: one gate, one connection, the endings of Shared decision 7. A pull-only run ends `done`
+like any other.
 
 **D3. `SyncProgress` (*new*, public sealed class, `GitSync/SyncProgress.cs`).** Phases (`SyncPhase`): `Idle`, `Lock`, `Check`,
 `Fetch`, `Apply`. The writer side (the cycle, the fetch's stderr callback, the applier) calls `Begin()`, `Enter(phase)`,
@@ -70,11 +75,13 @@ entries; entering a stage resets them to 0 and counts as progress. The cycle ent
 the lock wait, so a run waiting for another process's lock reads `Lock` for the whole wait), `Check` after the lock is held
 until the fetch begins, `Fetch` around the fetch, `Apply` for the pre-read and the entries, and calls `End()` (`Idle`) when the
 run ends. The cycle takes the object as an optional trailing constructor parameter (`SyncProgress? progress = null`; null does
-nothing and every existing construction is unchanged) and `GitSyncRunner` owns one per cached setup and exposes it as
-`Progress`. The clock and the report action are constructor arguments (the runner passes its clock and `setup.Report`; tests pass
+nothing and every existing construction is unchanged); `GitSyncRunner` creates one object in its constructor (so a reader can poll
+it from before the first setup, and a one-shot runner has one too), passes it to every cycle it builds and exposes it as `Progress`.
+The cycle ends its run with `End()` in a `finally`, so a cancelled or failed run never leaves a stale phase. The clock and the report action are constructor arguments (the runner passes its clock and `setup.Report`; tests pass
 a fake clock). Lines (`[total-recall] sync: ...`, through the report action, never to standard output): while a counted stage runs,
-at most one line per `minInterval` (default 2 s), the first no sooner than one interval after the stage began, plus a closing
-line for a stage that printed any; so a stage that is over in less than two seconds, and a pull with nothing new, print nothing.
+at most one line per `minInterval` (default 2 s), the first no sooner than one interval after the stage began, and no closing line;
+so a stage that is over in less than two seconds, and a pull with nothing new, print nothing, and a stage of n seconds prints at
+most n/2 lines.
 A line names the stage and `done/total` (fetch also the received size). The wording is the builder's; a test pins the prefix and
 the rate.
 
@@ -94,11 +101,13 @@ applier through a *new* internal settable property on `GitSyncApplier` that the 
 (the applier is built per attempt, `GitSyncCycle.Attempt.cs:160`, so the hook cannot be applier state). At the top of each
 iteration of the entry loop (`GitSyncApplier.Pull.cs:143`), after the `stopped` and cancellation checks and before the id's
 work, the applier awaits `Pacing(ct)` when it is not null; null never waits. Every iteration is held, also one that finishes
-without a transaction, so "held" means no entry is touched. A hold that ends by cancellation (the delegate throws
-`OperationCanceledException`, or the token is cancelled afterwards) ends the pass exactly as the existing cancellation check
-does (`everyIdProcessed = false`, the cycle then returns `Cancelled` and records nothing further). The pre-read (D6) and the fetch
-are never held. Any other exception from the delegate is caught, written once to standard error with the `[total-recall]` prefix
-through `ExceptionLogger.LogChain`, and the pass continues unheld: a defect in a hold must never wedge or fail a sync.
+without a transaction, so "held" means no entry is touched. A hold that is cancelled (the delegate throws
+`OperationCanceledException` **and the run's token is cancelled**) ends the pass exactly as the existing cancellation check
+does (`everyIdProcessed = false`; the cycle, which checks only the token, then returns `Cancelled` and records nothing further). An
+`OperationCanceledException` while the run's token is not cancelled is a hold bug like any other exception: it is caught, written
+once per pass to standard error with the `[total-recall]` prefix through `ExceptionLogger.LogChain`, and the pass continues unheld,
+so a defect in a hold can neither wedge a sync nor leave an incomplete pull recorded as done. The pre-read (D6) and the fetch are
+never held.
 
 **D6. Apply order and the pre-read.** In `ApplyAsync`, after the visit set is built (`GitSyncApplier.Pull.cs:85-93`, still
 ordinal and still the set of ids to decide) and before `PrepareAliases`, a counted pre-read walks, in ordinal order, the ids that
@@ -106,27 +115,34 @@ have an accepted record (`view.Accepted`) and are not scan-skipped. For each it 
 existing `blobs` map (the map the alias pass and the delete-guard preview already consult with `TryGetValue` and the loop empties
 with `Remove`, so no blob is read twice) and parses it with `RecordReader.Parse` to classify the id; the parsed record may be kept
 beside the blob, but the loop's decision stays exactly what it is today. The only change a test can see is the order of the
-git reads; the count of reads per blob stays one. Groups, in this order: **pin** (the id has a pin item
-in any state, `pinIds`, whether or not it has an accepted record, or the incoming record is sticky), **hot**, **warm**, **cold**
-(the incoming `Placement.Tier`), and **the rest**: every other id with no accepted record, scan-skipped ids, ids whose blob
-could not be parsed, and ids beyond the bound. The visit list is the groups concatenated, ordinal inside each group. The pre-read keeps
-at most 64 MiB of blob bytes: it stops reading when the bytes held reach the bound (the blob that crosses it is kept), and the
-unread ids join the rest, so they are read in the loop as today. It reads nothing for a pull whose visit set is empty (a head
-equal to `L`), and a read that fails is stored in `blobs` as the failed outcome, exactly as the delete-guard preview stores one, so the loop
+git reads; the count of reads per blob stays one. Groups, in this order: **pin** (the id has a pin item in any state, `pinIds`,
+whether or not it has an accepted record, or the incoming record is sticky), **hot**, **warm**, **cold** (the incoming
+`Placement.Tier`), and **the rest**: every other id with no accepted record, scan-skipped ids, ids whose blob could not be parsed,
+and ids beyond the bound. The visit list is the groups concatenated, ordinal inside each group, and **only the entry loop uses
+it**: `PrepareAliases` and `PreviewDeletions` keep the ordinal list they have today (alias detection depends on that order). The
+pre-read keeps at most 64 MiB of blob bytes: it stops reading when the bytes held reach the bound (the blob that crosses it is
+kept), and the unread ids join the rest, so they are read in the loop as today. It reads only the visit set's accepted records,
+so a pull whose visit set is empty (a head equal to `L` with nothing waiting: no failed or deferred entry, held, pin or conflict
+item, or `repush` row, and a proven proof) reads no blob; with such work waiting, the visit set has those ids and they are read as
+today. A read that fails is stored in `blobs` as the failed outcome, exactly as the delete-guard preview stores one, so the loop
 consumes the same failure it would have met and records it as today (one read per blob, so a fault that fires once is not hidden
-by a second read); a read that reports cancellation is stored nowhere and ends the pass before the first entry, as a cancelled
-pass does today. It advances `SyncProgress.Counted` per blob. Only
-the visit order changes. Every list the summary exposes stays ordered by id (ordinal): `Rejected` already is (`:359`); `Deferred`,
-`Failed`, `ColderTier`, `Deleted`, `Held`, `PushDeletions`, `ClosedHeld`, `Notes` (ties in occurrence order) and `RepushMarked`
-are stably sorted by id before the summary is built (which restores the order they have today, so no consumer sees a change), and `Skipped` keeps the scan's items first and sorts only the items the loop
-added; `GuardTripped` comes from the preview over the ordinal ids and `Postponed` is empty, so both are unchanged. A resumed pass
-needs no state: after a cut-off the visit set holds the remainder and the same rule orders it.
+by a second read). A read that reports cancellation is stored nowhere and sets `gitCancelled` and `everyIdProcessed = false`, and
+the loop is skipped, exactly as a cancelled blob read in the loop does today. It advances `SyncProgress.Counted` per blob. Only
+the visit order changes. Every list the summary exposes stays ordered by id (ordinal): `Rejected` already is (`:359`); `Failed`,
+`ColderTier`, `Deleted`, `Held`, `PushDeletions`, `ClosedHeld`, `Notes` (ties in occurrence order) and `RepushMarked` are stably
+sorted by id before the summary is built, `Deferred` is sorted before the loop-independent `"(rejected records)"` entry is appended
+(`Pull.cs:332`), so that entry stays last as today, and `Skipped` keeps the scan's items first and sorts only the items the loop added;
+`GuardTripped` comes from the preview over the ordinal ids and `Postponed` is empty, so both are unchanged. A resumed pass needs no
+state: a cut-off pass did not move `L`, so the next pass's changed set still holds the entries already applied, which it re-reads and
+decides as no-ops (no transaction, no insert), and the group rule orders what remains.
 
 **D7. Arrivals (*new*).** Core `SyncArrivals.fs`: the value (`v` = 1; inserted counts per tier `hot`, `warm`, `cold`; `updated`;
 `removed`; `machines`, at most 8 names, each one line of at most 64 characters; `previews`, at most 50 of `{id, tier, project,
 text}`; `previewsOmitted`), `add` (counts add, machines union, previews append while fewer than 50, the rest counted in
 `previewsOmitted`) and hand-written JSON read and write with `Utf8JsonWriter` and `JsonDocument` (Core is reflection-free;
-no serializer). A stored value that is missing, over 64 KiB, not valid JSON or of another `v` reads as empty. In the applier, an
+no serializer). The writer uses relaxed escaping and checks the length first: a value over 48 KiB drops previews from the end (counted in
+`previewsOmitted`) until it fits, so a value this code wrote is always below the 64 KiB read cap. A stored value that is missing,
+over 64 KiB, not valid JSON or of another `v` reads as empty. In the applier, an
 entry result counts when it is `Carried`: `Inserted` by the tier the entry now holds (a `Colder` entry counts as warm, a sticky
 incoming record as hot), `Updated`, and a result whose effects say `Deleted` as `removed`; an `Inserted` entry also contributes a
 preview (the memory text and project in the one-line form `ReviewService.ShownField` uses, at most 200 characters; updated
@@ -154,17 +170,24 @@ and oversize input read as empty). `NoFormatStringsTests` stays green.
 Infrastructure (`TotalRecall.Infrastructure.Tests`, the existing rigs: `CycleRig`, `PullRig`, `ApplyRig`, `TwoMachineRig`,
 `NowRig`, `GitFact` where git starts): a pull-only run applies and does not push (`PushSkipped = "pull-only"`, nothing pushed, the
 remote unchanged) and a later full run pushes the local change; a head equal to `L` makes no fetch (no `fetch` command reaches the
-client; counting the client's commands) and reads no blob; a pull cut off after k entries (`BeforeTransaction` or a cancelled token)
-resumes with exactly the remainder, and a mixed repository (pins, hot, warm, cold, unreadable) is visited pins, hot, warm, cold,
+client; counting the client's commands) and, in a rig with nothing waiting (no failed or deferred entry, item or `repush` row),
+reads no blob, while one with an entry waiting reads its blob once; a pull cut off after k entries (`BeforeTransaction` or a cancelled token)
+resumes: the first pass's transactions plus the second's cover every entry once, the second pass's transactions and inserts are
+exactly the remainder in group order (the already applied ids are re-read and decide as no-ops, so the test asserts on
+transactions and inserts, never on which ids were visited), and a mixed repository (pins, hot, warm, cold, unreadable) is visited pins, hot, warm, cold,
 then the rest; past a lowered pre-read bound (an internal setting the test sets) the remainder is visited ordinal, read in the loop
 and applied, and no blob is read twice; progress: `Fetch` advances on fetch lines, `Counted` per pre-read blob and per applied
 entry, `Phase` reads `Lock` while a second handle holds the lock file with a long `LockWait` (then `Check` once released), the lines
-obey the rate with a fake clock and a quick stage prints none; a holding pacing delegate stops the apply before the next entry's
+obey the rate with a fake clock (never more than one per interval, none for a quick stage, none for a pull with nothing new); a holding pacing delegate stops the apply before the next entry's
 transaction (a recorded `BeforeTransaction` count stays flat), nothing is applied until it is released and then the pass finishes,
-a hold cancelled by the token ends `Cancelled` and records nothing further, a faulting delegate does not fail the pass, and with
-no delegate the apply is unchanged; two pulls accumulate arrivals (counts add, previews stop at 50 with `previewsOmitted` set), a
+a hold cancelled by the token ends `Cancelled` and records nothing further (no `L`, last-ok or last-error), a delegate that throws
+`OperationCanceledException` with the token not cancelled, or any other exception, is logged once and does not fail the pass, a delegate
+set on the runner's `Pacing` property **after a timer-started run began** holds that run at its next entry, a cancelled pre-read read
+ends the pass as a cancelled blob read does today (`AGitCancelledOnABlobRead_*`), and with
+no delegate the apply is unchanged; two pulls accumulate arrivals (counts add, previews stop at 50 with `previewsOmitted` set, a value with large non-ASCII previews stays under the read cap and its counts survive a read), a
 pass cancelled after some entries records those entries, a NothingNew pull writes no value, and a failing write is logged and does
-not change the result; the runner's pull-only and full modes reach the cycle with the options (through `RunCycleWith`), and the fetch-progress
+not change the result; the runner's pull-only and full modes reach the cycle with the options (through `RunCycleWith`), `TryRunAsync(kind, ct)` still
+implements the interface, `Progress` is readable before the first run and ends `Idle` after a cancelled one, and the fetch-progress
 callback and the runner's progress object are the ones the cycle uses; an id with a pin item and no accepted record is visited in
 the pin group. **No existing test is edited** (Shared decision 11): the ones that
 assert a visit order use ids of one tier, which the new rule leaves ordinal. If one fails for another reason, that is a defect to
@@ -187,8 +210,16 @@ Real git where it starts is `[GitFact]`-gated and runs under `TR_GITSYNC_TESTS=1
    `rev-parse`, identity check and proof run, no network call beyond the `ls-remote`). This part adds a test, no code.
 6. **Previews are for inserted entries; progress lines never print at stage start.** The parent says "previews" and "a bounded
    rate"; D7 and D3 fix both.
-7. **The pacing delegate's failure mode is specified:** cancellation ends the pass; any other exception is logged and the pass
-   continues (D5). The parent leaves it open.
+7. **The pacing delegate's failure mode is specified:** cancellation of the run ends the pass; any other exception is logged and
+   the pass continues (D5). The parent leaves it open.
+8. **Pacing is a property of the runner that every cycle consults at each entry** (D2), not a parameter of one call. This is the
+   parent's "an optional awaitable the runner controls", made to reach a run the timer started; a call-time parameter could not.
+9. **`CycleRunOptions` carries `PushAllowed` and `Pacing`** where the parent says "`RunAsync` gains `pushAllowed`"; the default
+   behaviour of `RunAsync(ct)` is unchanged.
+10. **Arrivals limits and reader.** The value's shape (`v`, machines at most 8 of 64 characters, `previewsOmitted`, previews for
+    inserted entries only), its size handling (D7) and `GitSyncArrivals.Read` are this document's; the parent gives the counts, the
+    50-preview cap and "accumulating until reported".
+11. **Progress lines have no closing line** (D3); the parent says only "a bounded rate".
 
 ## Risks and known limits
 
