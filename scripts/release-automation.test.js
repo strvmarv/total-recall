@@ -320,9 +320,9 @@ function checkRpForce(text) {
     const p = steps[iPush].text;
     if (!/^ {8}run: git push origin HEAD:main$/m.test(p)) problems.push('force: the push is not exactly git push origin HEAD:main');
   }
-  if (iNotice >= 0 && !/title of the release/i.test(steps[iNotice].text)) problems.push('force: the closing notice does not say the title of the release pull request must be checked');
-  if (iNotice >= 0 && !/at least one releasable commit \(feat or fix\)[^\n]*may open/.test(steps[iNotice].text)) problems.push('force: the closing notice does not say what a forced version needs (a feat or fix commit, otherwise no pull request may open)');
-  if (iNotice >= 0 && /perf|refactor|revert/.test(steps[iNotice].text)) problems.push('force: the closing notice claims perf, refactor or revert releases, which is not established');
+  if (iNotice >= 0 && !/opens at that version on the next run; check its title/.test(steps[iNotice].text)) problems.push('force: the closing notice does not say the pull request opens at that version on the next run and its title is to be checked');
+  if (iNotice >= 0 && /needs at least one|releasable commit|no pull request may open/.test(steps[iNotice].text)) problems.push('force: the closing notice says a forced version needs a releasable commit, which a dry run contradicted');
+  if (iNotice >= 0 && /[`$]|\s#/.test(steps[iNotice].text.split('\n').filter((l) => /::notice::/.test(l)).join('\n'))) problems.push('force: the closing notice holds a backtick, a dollar sign or a " #", which the shell or YAML would read');
   if (/--force|--force-with-lease|git push[^\n]* -f\b/.test(jobBlock(text, 'force') ?? '')) problems.push('force: a push forces');
   return problems;
 }
@@ -456,8 +456,9 @@ test('mutation: the secret in a run:, echoed or under another key is caught', ()
 
 test('mutation: a force push, a merge without the prs_created condition or a skipped token check is caught', () => {
   assert.ok(checkRpForce(mutateRp('git push origin HEAD:main', 'git push --force origin HEAD:main')).length > 0);
-  assert.ok(checkRpForce(mutateRp('(feat or fix)', '(feat, fix, perf, refactor, revert)')).length > 0);
-  assert.ok(checkRpForce(mutateRp('may open.', 'opens.')).some((p) => /closing notice/.test(p)));
+  assert.ok(checkRpForce(mutateRp('opens at that version on the next run; check its title.', 'needs at least one releasable commit.')).some((p) => /closing notice/.test(p)));
+  assert.ok(checkRpForce(mutateRp('which the tag message ignores.', 'which the tag message ignores, so no pull request may open.')).some((p) => /dry run contradicted/.test(p)));
+  assert.ok(checkRpForce(mutateRp('as a Chores line', 'as a `### Chores` line')).some((p) => /backtick/.test(p)));
   assert.ok(checkRpPrepare(mutateRp(/ {8}if: steps\.release-please\.outputs\.prs_created == 'true'\n/, '')).some((p) => /prs_created/.test(p)));
   assert.ok(checkRpPrepare(mutateRp("steps.release-please.outputs.prs_created == 'true'", 'steps.release-please.outputs.prs_created')).some((p) => /prs_created/.test(p)));
   const noToken = RELEASE_PLEASE.replace(/      - name: Check the release credential\n(?: {8}.*\n)+\n?/, '');
@@ -908,11 +909,14 @@ function checkDocs(agents, contributing, deliver, developDoc, exists = (path) =>
     if (/seven[- ]file|seven (version )?files|all seven/i.test(text)) problems.push(`${name} still counts seven version files`);
     if (/`release: v0\.x\.y; …`/.test(text)) problems.push(`${name} still shows the old \`release:\` commit style`);
     if (!/eight files/i.test(text)) problems.push(`${name} does not say the version is in eight files`);
-    if (/(releases|release) nothing (alone|by itself)/i.test(text)) problems.push(`${name} says refactor or perf release nothing alone, which is not established`);
+    if (/(refactor|perf)[^.]{0,80}release[s]? nothing (alone|by itself)/i.test(text)) problems.push(`${name} says refactor or perf release nothing alone, which a dry run contradicted`);
+    if (/needs at least one releasable commit/i.test(text)) problems.push(`${name} says a forced version needs a releasable commit, which a dry run contradicted`);
   }
   for (const word of ['scripts/check-pr-title.js', 'scripts/release-tag-message.js', 'release-please.yml', 'release-tag.yml', 'pr-title.yml']) {
     if (!agents.includes(word)) problems.push(`AGENTS.md does not name ${word}`);
   }
+  if (!/newer one wins/.test(agents)) problems.push('AGENTS.md does not say the newer Release-As wins');
+  if (!/never edit `package.json` alone/.test(agents)) problems.push('AGENTS.md manual fallback does not say never to edit package.json alone');
   const named = releasePathsOf(agents);
   if (named.length < 8) problems.push(`AGENTS.md rows name only ${named.length} release paths`);
   for (const path of named) if (!exists(path)) problems.push(`AGENTS.md names ${path}, which does not exist`);
@@ -952,8 +956,11 @@ test('mutation: the old wording, a missing script name, a missing path or an unt
   assert.ok(run({ contributing: d.contributing + '\nall SEVEN files\n' }).some((p) => /seven/.test(p)));
   assert.ok(run({ contributing: d.contributing + '\nCommit with `release: v0.x.y; …`\n' }).some((p) => /old `release:`/.test(p)));
   assert.ok(run({ agents: d.agents.replaceAll('release-tag.yml', 'x') }).some((p) => /release-tag\.yml/.test(p)));
-  assert.ok(run({ agents: d.agents + '\nrefactor releases nothing alone\n' }).some((p) => /not established/.test(p)));
-  assert.ok(run({ contributing: d.contributing + '\nperf releases nothing by itself\n' }).some((p) => /not established/.test(p)));
+  assert.ok(run({ agents: d.agents + '\nrefactor releases nothing alone\n' }).some((p) => /dry run contradicted/.test(p)));
+  assert.ok(run({ contributing: d.contributing + '\nperf releases nothing by itself\n' }).some((p) => /dry run contradicted/.test(p)));
+  assert.ok(run({ agents: d.agents + '\nA forced version needs at least one releasable commit.\n' }).some((p) => /forced version/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('the newer one wins', 'x') }).some((p) => /newer Release-As/.test(p)));
+  assert.ok(run({ agents: d.agents.replace('never edit `package.json` alone', 'x') }).some((p) => /package\.json alone/.test(p)));
   assert.ok(run({ exists: (path) => path !== 'scripts/release-pending.js' }).some((p) => /release-pending\.js, which does not exist/.test(p)));
   assert.ok(run({ deliver: d.deliver.replaceAll('`docs: <issue title>`', 'the title') }).some((p) => /Parent track/.test(p)));
   assert.ok(run({ deliver: d.deliver.replaceAll('`<type>: <issue title>`', 'the title') }).some((p) => /deliver\.md/.test(p)));
