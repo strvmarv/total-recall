@@ -331,13 +331,23 @@ function checkRpForce(text) {
 function checkRpPrepare(text) {
   const problems = checkRpStart(text, 'prepare', { pushes: false });
   const steps = stepsOf(text, 'prepare');
+  // The guard: release-please runs only when the tag of the manifest version exists. A release by hand merges
+  // its version bump before its tag; a run then would scan every commit back to the bootstrap commit and open
+  // a release pull request at a version nobody asked for.
+  const iFetch = steps.findIndex((s) => /^ {8}run: git fetch --tags --force origin$/m.test(s.text));
+  const iGuard = steps.findIndex((s) => /^ {8}run: node scripts\/release-guard\.js --root \. --output "\$GITHUB_OUTPUT"$/m.test(s.text));
   const iAction = steps.findIndex((s) => /uses: googleapis\/release-please-action@/m.test(s.text));
-  if (iAction !== 3) problems.push('prepare: the fourth step is not googleapis/release-please-action');
+  if (iFetch !== 3) problems.push('prepare: the fourth step is not git fetch --tags --force origin');
+  if (iGuard !== 4) problems.push('prepare: the fifth step is not node scripts/release-guard.js --root . --output "$GITHUB_OUTPUT"');
+  if (iGuard >= 0 && !/^ {8}id: guard$/m.test(steps[iGuard].text)) problems.push('prepare: the guard step has no id: guard');
+  if (iGuard >= 0 && /^ {8}if:/m.test(steps[iGuard].text)) problems.push('prepare: the guard step has an if:, so it can be skipped');
+  if (iAction !== 5) problems.push('prepare: the sixth step is not googleapis/release-please-action');
   // The job holds the admin token, so the action is pinned to a commit, with the tag it was taken from.
   if (iAction >= 0 && !/^ {8}uses: googleapis\/release-please-action@[0-9a-f]{40} # v4$/m.test(steps[iAction].text)) problems.push('prepare: the action is not pinned as googleapis/release-please-action@<40 lowercase hex> # v4');
   const action = steps[iAction]?.text ?? '';
   const id = (/^ {8}id: (.+)$/m.exec(action) ?? [])[1]?.trim();
   if (!id) problems.push('prepare: the release-please step has no id');
+  if (!/^ {8}if: steps\.guard\.outputs\.run == 'true'$/m.test(action)) problems.push("prepare: the release-please action runs without if: steps.guard.outputs.run == 'true'");
   if (!/^ {10}config-file: release-please-config\.json$/m.test(action)) problems.push('prepare: the action has no config-file: release-please-config.json');
   if (!/^ {10}manifest-file: \.release-please-manifest\.json$/m.test(action)) problems.push('prepare: the action has no manifest-file: .release-please-manifest.json');
   if (!/^ {10}token: \$\{\{ secrets\.RELEASE_PLEASE_TOKEN \}\}$/m.test(action)) problems.push('prepare: the action does not take the release token');
@@ -345,7 +355,7 @@ function checkRpPrepare(text) {
   const merge = steps.find((s) => /gh pr merge/.test(s.text));
   if (!merge) return [...problems, 'prepare: no step runs gh pr merge'];
   if (steps.indexOf(merge) !== iAction + 1) problems.push('prepare: the merge step does not follow the action');
-  if (id && !new RegExp(`^ {8}if: steps\\.${id}\\.outputs\\.prs_created == 'true'$`, 'm').test(merge.text)) problems.push("prepare: the merge runs without if: steps.<id>.outputs.prs_created == 'true'");
+  if (id && !new RegExp(`^ {8}if: steps\\.guard\\.outputs\\.run == 'true' && steps\\.${id}\\.outputs\\.prs_created == 'true'$`, 'm').test(merge.text)) problems.push("prepare: the merge runs without if: steps.guard.outputs.run == 'true' && steps.<id>.outputs.prs_created == 'true'");
   if (!/--auto --squash/.test(merge.text)) problems.push('prepare: the merge is not gh pr merge ... --auto --squash');
   if (id && !new RegExp(`^ {10}RELEASE_PR: \\$\\{\\{ steps\\.${id}\\.outputs\\.pr \\}\\}$`, 'm').test(merge.text)) problems.push('prepare: the pull request reaches the merge step through env: RELEASE_PR from the action output pr');
   if (!/jq -r \.number/.test(merge.text)) problems.push('prepare: the number is not read with jq -r .number');
@@ -405,7 +415,7 @@ test('release-please.yml: force starts checkout, setup-node, token check, then f
   assert.deepEqual(checkRpForce(RELEASE_PLEASE), []);
 });
 
-test('release-please.yml: prepare starts checkout, setup-node, token check, then runs the action and auto-merges only when a PR was created', () => {
+test('release-please.yml: prepare starts checkout, setup-node, token check, fetches the tags, runs the guard, then the action and auto-merges only when the guard allowed it and a PR was created', () => {
   assert.deepEqual(checkRpPrepare(RELEASE_PLEASE), []);
 });
 
@@ -462,7 +472,7 @@ test('mutation: a force push, a merge without the prs_created condition or a ski
   assert.ok(checkRpForce(mutateRp('needs at least one feat, fix, perf or refactor commit', 'needs a commit')).some((p) => /how to recover/.test(p)));
   assert.ok(checkRpForce(mutateRp('close the pull request before it merges', 'wait')).some((p) => /how to recover/.test(p)));
   assert.ok(checkRpForce(mutateRp('as a Chores line', 'as a `### Chores` line')).some((p) => /backtick/.test(p)));
-  assert.ok(checkRpPrepare(mutateRp(/ {8}if: steps\.release-please\.outputs\.prs_created == 'true'\n/, '')).some((p) => /prs_created/.test(p)));
+  assert.ok(checkRpPrepare(mutateRp(/ {8}if: steps\.guard\.outputs\.run == 'true' && steps\.release-please\.outputs\.prs_created == 'true'\n/, '')).some((p) => /prs_created/.test(p)));
   assert.ok(checkRpPrepare(mutateRp("steps.release-please.outputs.prs_created == 'true'", 'steps.release-please.outputs.prs_created')).some((p) => /prs_created/.test(p)));
   const noToken = RELEASE_PLEASE.replace(/      - name: Check the release credential\n(?: {8}.*\n)+\n?/, '');
   assert.notEqual(noToken, RELEASE_PLEASE);
@@ -473,6 +483,30 @@ test('mutation: a checkout that comes after the token check, or a forced dispatc
   assert.ok(checkRpForce(mutateRp(/ {8}run: git fetch --tags.*\n/, '        run: true\n')).some((p) => /no step for the tag fetch/.test(p)));
   assert.ok(checkRpForce(mutateRp('          ref: main\n', '')).some((p) => /not of main/.test(p)));
   assert.ok(checkRpForce(mutateRp("-c user.email='release@users.noreply.github.com' ", '')).some((p) => /user\.email/.test(p)));
+});
+
+test('mutation: a release-please run without the guard is caught', () => {
+  const guardIf = "        if: steps.guard.outputs.run == 'true'\n";
+  // the guard condition dropped from the action
+  const noActionIf = mutateRp(`        id: release-please\n${guardIf}`, '        id: release-please\n');
+  assert.ok(checkRpPrepare(noActionIf).some((p) => /action runs without if/.test(p)));
+  // the guard condition dropped from the merge step
+  const noMergeGuard = mutateRp("        if: steps.guard.outputs.run == 'true' && steps.release-please.outputs.prs_created == 'true'\n", "        if: steps.release-please.outputs.prs_created == 'true'\n");
+  assert.ok(checkRpPrepare(noMergeGuard).some((p) => /merge runs without if/.test(p)));
+  // the guard step missing, after the action, skippable, without its id or without the tag fetch
+  const noGuard = RELEASE_PLEASE.replace(/      - name: Check the release guard\n(?: {8}.*\n)+\n/, '');
+  assert.notEqual(noGuard, RELEASE_PLEASE);
+  assert.ok(checkRpPrepare(noGuard).length > 0);
+  const guardStep = /      - name: Check the release guard\n(?: {8}.*\n)+\n/.exec(RELEASE_PLEASE)[0];
+  const actionStart = RELEASE_PLEASE.indexOf('      - name: Run release-please\n');
+  const mergeStart = RELEASE_PLEASE.indexOf('      - name: Merge the release pull request when its checks pass\n');
+  const moved = RELEASE_PLEASE.replace(guardStep, '').replace('      - name: Merge the release pull request when its checks pass\n', `${guardStep}      - name: Merge the release pull request when its checks pass\n`);
+  assert.ok(actionStart >= 0 && mergeStart >= 0);
+  assert.ok(checkRpPrepare(moved).some((p) => /fifth step|sixth step/.test(p)));
+  assert.ok(checkRpPrepare(mutateRp('        id: guard\n', '')).some((p) => /id: guard/.test(p) || /fifth step/.test(p)));
+  assert.ok(checkRpPrepare(mutateRp('        id: guard\n', "        id: guard\n        if: always()\n")).some((p) => /can be skipped/.test(p)));
+  assert.ok(checkRpPrepare(mutateRp('run: git fetch --tags --force origin', 'run: git fetch origin')).some((p) => /fourth step/.test(p)));
+  assert.ok(checkRpPrepare(mutateRp('--root . --output "$GITHUB_OUTPUT"', '--root . >> "$GITHUB_OUTPUT"')).some((p) => /fifth step/.test(p)));
 });
 
 test('mutation: a changed trigger, permission or concurrency is caught', () => {
