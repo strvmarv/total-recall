@@ -25,6 +25,7 @@
     <Compile Include="SyncTree.fs" />
     <Compile Include="SyncManifest.fs" />
     <Compile Include="SyncIdentity.fs" />
+    <Compile Include="SyncArrivals.fs" />
     <Compile Include="SyncPublic.fs" />
     <Compile Include="SyncSettingsGuard.fs" />
     <Compile Include="SyncSetup.fs" />

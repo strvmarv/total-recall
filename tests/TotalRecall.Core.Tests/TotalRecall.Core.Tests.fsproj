@@ -25,6 +25,7 @@
     <Compile Include="SyncTreeTests.fs" />
     <Compile Include="SyncManifestTests.fs" />
     <Compile Include="SyncIdentityTests.fs" />
+    <Compile Include="SyncArrivalsTests.fs" />
     <Compile Include="SyncPublicTests.fs" />
     <Compile Include="SyncSettingsGuardTests.fs" />
     <Compile Include="SyncSetupTests.fs" />
