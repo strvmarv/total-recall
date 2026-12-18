@@ -65,6 +65,9 @@ jobs:
           fi
 
       - name: Test
+        # The git sync tests that start git are opt-in on a local run (#213); CI always runs them.
+        env:
+          TR_GITSYNC_TESTS: "1"
         run: dotnet test src/TotalRecall.sln --no-build --configuration Release --logger "console;verbosity=normal" --filter "Category!=Integration"
 
   # The tests above run on the JIT. NativeAOT has no code for generic instantiations nobody asked

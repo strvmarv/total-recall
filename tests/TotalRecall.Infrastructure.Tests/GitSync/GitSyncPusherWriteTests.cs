@@ -147,7 +147,7 @@ public sealed class GitSyncPusherWriteTests : IDisposable
         Assert.Equal(250, _rig.Remote.Git("diff-tree", "--no-commit-id", "--name-only", "-r", "main").Trim().Split('\n').Length);
     }
 
-    [ShFact]
+    [GitShFact]
     public async Task ARecordWithTheExecutableMode_KeepsItAfterAPatch()
     {
         var bytes = RecordWriter.Write(Rec(A, content: "old")).Bytes!;

@@ -38,8 +38,10 @@ worktree that is reused, as a resumed run does, already has both files, and the 
 fails its checksum, delete `models/bge-small-en-v1.5/` so that the next run fetches it again.
 
 ```sh verify
-dotnet test src/TotalRecall.sln --filter "Category!=Integration"
+TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"
 ```
+
+`TR_GITSYNC_TESTS=1` switches on the git sync tests that start git: on a local run they are skipped unless it is set (they always run when `CI` is set).
 
 ```sh verify
 npm run test:shim

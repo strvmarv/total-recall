@@ -51,8 +51,8 @@ internal sealed class NonRootShFactAttribute : FactAttribute
         get => false;
         set
         {
-            if (value && Skip is null)
-                Skip = GitFactAttribute.ComputeReason();
+            if (value)
+                Skip = GitSyncOptIn.Gate(() => Skip ?? GitFactAttribute.ComputeReason());
         }
     }
 }
@@ -66,15 +66,15 @@ internal sealed class GitShFactAttribute : FactAttribute
             Skip = "needs a POSIX sh";
         else if (!File.Exists("/bin/sh") && !File.Exists("/usr/bin/sh"))
             Skip = "no sh found";
-        else
-            Skip = GitFactAttribute.ComputeReason();
+        // The opt-in reason wins over the platform reasons above: a local run skips every git test the same way.
+        Skip = GitSyncOptIn.Gate(() => Skip ?? GitFactAttribute.ComputeReason());
     }
 }
 
-/// <summary>A fact that needs a usable <c>git</c> (2.28 or later); skipped with a reason when there is none.</summary>
+/// <summary>A fact that needs a usable <c>git</c> (2.28 or later); skipped with a reason when there is none, and with the opt-in reason unless the git sync tests are opted in.</summary>
 internal sealed class GitFactAttribute : FactAttribute
 {
-    private static readonly Lazy<string?> Reason = new(ComputeReason);
+    private static readonly Lazy<string?> Reason = new(() => GitSyncOptIn.Gate(ComputeReason));
 
     public GitFactAttribute()
     {
@@ -234,7 +234,19 @@ internal sealed class GitTestEnvironment : IDisposable
         return output;
     }
 
-    public (int ExitCode, string Output, string Error) TryRunGit(string workingDirectory, params string[] args)
+    public (int ExitCode, string Output, string Error) TryRunGit(string workingDirectory, params string[] args) =>
+        TryRunGitWithInput(workingDirectory, [], args);
+
+    private int _spawned;
+
+    /// <summary>The number of git processes this environment started (only <see cref="TryRunGitWithInput"/> starts one).</summary>
+    internal int Spawned => Volatile.Read(ref _spawned);
+
+    /// <summary>
+    /// <see cref="TryRunGit"/> with <paramref name="input"/> written to standard input, which is then closed. The one
+    /// place a test helper starts git, so <see cref="Spawned"/> counts every process.
+    /// </summary>
+    internal (int ExitCode, string Output, string Error) TryRunGitWithInput(string workingDirectory, byte[] input, params string[] args)
     {
         var git = GitExecutable.TryFind() ?? throw new InvalidOperationException("git is not on the PATH");
         var info = new ProcessStartInfo(git)
@@ -255,10 +267,20 @@ internal sealed class GitTestEnvironment : IDisposable
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
         info.Environment["LC_ALL"] = "C";
 
+        Interlocked.Increment(ref _spawned);
         using var process = Process.Start(info)!;
-        process.StandardInput.Close();
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            if (input.Length > 0)
+                process.StandardInput.BaseStream.Write(input, 0, input.Length);
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // git exited before it read all its input: its exit code and messages say why
+        }
         process.WaitForExit();
         return (process.ExitCode, stdout.Result, stderr.Result);
     }
@@ -318,6 +340,12 @@ internal sealed class BareRemote : IDisposable
 
     public string Url => new Uri(Path).AbsoluteUri;
 
+    /// <summary>The number of git processes this remote's environment has started so far.</summary>
+    internal int Spawned => _env.Spawned;
+
+    /// <summary>Runs git in the scratch clone the remote was seeded through.</summary>
+    internal string ScratchGit(params string[] args) => _env.RunGit(_scratch, args);
+
     public string Head() => _env.RunGit(Path, "rev-parse", "main").Trim();
 
     /// <summary>
@@ -332,8 +360,12 @@ internal sealed class BareRemote : IDisposable
         {
             Directory.CreateDirectory(remote.Path);
             remote._env.RunGit(remote.Path, "init", "--bare", "-b", "main");
-            remote._env.RunGit(remote._env.Root, "clone", remote.Path, remote._scratch);
-            remote.Identify();
+            // the identity rides on the clone as -c values (git writes them into the new repository's config)
+            remote._env.RunGit(remote._env.Root, "clone",
+                "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                remote.Path, remote._scratch);
+            // git before 2.31 leaves an empty remote's clone on the default branch name, so say main
+            remote._env.RunGit(remote._scratch, "checkout", "-B", "main");
             for (var i = 0; i < commits; i++)
             {
                 var files = i == 0 ? filesInFirstCommit : 1;
@@ -382,14 +414,6 @@ internal sealed class BareRemote : IDisposable
         GitTestEnvironment.ForceDelete(Path);
         Directory.CreateDirectory(Path);
         _env.RunGit(Path, "init", "--bare", "-b", "main");
-    }
-
-    private void Identify()
-    {
-        _env.RunGit(_scratch, "config", "user.name", "Test");
-        _env.RunGit(_scratch, "config", "user.email", "test@example.com");
-        _env.RunGit(_scratch, "config", "commit.gpgsign", "false");
-        _env.RunGit(_scratch, "checkout", "-B", "main");
     }
 
     /// <summary>Adds one commit (a file, written with exactly the given content) and returns the new head; an unchanged file still gives a commit.</summary>
