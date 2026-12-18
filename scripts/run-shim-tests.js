@@ -34,6 +34,7 @@ export const SHIM_TEST_TARGETS = [
   'scripts/release-notes.test.js',
   'scripts/check-pr-title.test.js',
   'scripts/release-tag-message.test.js',
+  'scripts/release-please-config.test.js',
   'scripts/host-docs.test.js',
   'scripts/host-config.test.js',
   'scripts/update-check-offline.test.js',
