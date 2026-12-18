@@ -71,7 +71,9 @@ like any other.
 `Counted(done, total)` and `Bytes(received)`; each call stores the clock's now as `LastProgressAt`. `Snapshot()` returns one
 immutable `SyncProgressSnapshot(Phase, Done, Total, BytesReceived, LastProgressAt)`, read under a lock so a reader never sees a
 torn value. `Done` and `Total` belong to the counted stage that is running: fetch objects (or deltas), pre-read records, applied
-entries; entering a stage resets them to 0 and counts as progress. The cycle enters `Lock` where `OnStep("lock")` fires (before
+entries; entering a stage resets them to 0 and counts as progress. The fetch is one stage for the rate rule below and for
+`Enter`; git's own sub-stages (counting, compressing, receiving, resolving deltas) only move `Done`, `Total` and the bytes to the
+latest line's values and count as progress. The cycle enters `Lock` where `OnStep("lock")` fires (before
 the lock wait, so a run waiting for another process's lock reads `Lock` for the whole wait), `Check` after the lock is held
 until the fetch begins, `Fetch` around the fetch, `Apply` for the pre-read and the entries, and calls `End()` (`Idle`) when the
 run ends. The cycle takes the object as an optional trailing constructor parameter (`SyncProgress? progress = null`; null does
@@ -144,9 +146,11 @@ no serializer). The writer uses relaxed escaping and checks the length first: a 
 `previewsOmitted`) until it fits, so a value this code wrote is always below the 64 KiB read cap. A stored value that is missing,
 over 64 KiB, not valid JSON or of another `v` reads as empty. In the applier, an
 entry result counts when it is `Carried`: `Inserted` by the tier the entry now holds (a `Colder` entry counts as warm, a sticky
-incoming record as hot), `Updated`, and a result whose effects say `Deleted` as `removed`; an `Inserted` entry also contributes a
+incoming record as hot), `Updated` (but a result whose effects say `Deleted` counts only as `removed`, never also as updated; a convergence, `ApplyConvergence`, counts as
+updated when it changed the entry and not otherwise); an `Inserted` entry also contributes a
 preview (the memory text and project in the one-line form `ReviewService.ShownField` uses, at most 200 characters; updated
-entries add a count only) and the record's `written_by` as a machine name (data, sanitised the same way). `ApplyAsync` collects
+entries add a count only) and the record's `written_by` as a machine name (data, sanitised the same way). The loop's `Tally` takes the tier (the incoming placement, or warm for a `Colder` result), the text, the project and `written_by` from the
+parsed record `theirs` it already holds for that id, so `EntryResult` does not change. `ApplyAsync` collects
 this and writes it **once per pass in a `finally`**, so a pass cancelled or failed mid-way records what it applied: one immediate
 transaction on the store's connection that reads the stored value, adds, and writes `_meta git_sync_arrivals`. An entry counts as an arrival when it landed in this store, whoever wrote the record: a record this machine wrote that comes
 back after a clone recovery or a rejoin is an insert here and counts. Nothing is written
@@ -189,8 +193,10 @@ pass cancelled after some entries records those entries, a NothingNew pull write
 not change the result; the runner's pull-only and full modes reach the cycle with the options (through `RunCycleWith`), `TryRunAsync(kind, ct)` still
 implements the interface, `Progress` is readable before the first run and ends `Idle` after a cancelled one, and the fetch-progress
 callback and the runner's progress object are the ones the cycle uses; an id with a pin item and no accepted record is visited in
-the pin group. **No existing test is edited** (Shared decision 11): the ones that
-assert a visit order use ids of one tier, which the new rule leaves ordinal. If one fails for another reason, that is a defect to
+the pin group. **No existing test is edited** (Shared decision 11). The first build step is to run the existing `GitSyncApplier*` and
+`GitSyncCycle*` tests against the pre-read and record any that mix ids with and without an accepted record (a deletion sorts into the
+rest group, after the records) before the rest is built on D6; the ones the recon found assert order over ids of one tier, which the new
+rule leaves ordinal. If one fails for another reason, that is a defect to
 report in the PR, not a test to change. `GitSyncCycleCallerTests` stays as it is (no new file names the cycle or the pusher).
 Real git where it starts is `[GitFact]`-gated and runs under `TR_GITSYNC_TESTS=1`.
 
