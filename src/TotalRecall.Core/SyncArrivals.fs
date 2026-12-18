@@ -44,8 +44,16 @@ let writeBound = 49152
 [<Literal>]
 let readCap = 65536
 
+/// `ofJson` reads a count above this as this.
+[<Literal>]
+let maxCount = 1000000000
+
 [<Literal>]
 let private Version = 1
+
+/// A sum that stops at `Int32.MaxValue` instead of wrapping.
+let private sat (a: int) (b: int) : int =
+    int (min (int64 a + int64 b) (int64 Int32.MaxValue))
 
 let empty : Arrivals =
     { Hot = 0
@@ -66,7 +74,14 @@ let isEmpty (a: Arrivals) : bool =
 let private cleanMachine (name: string) : string option =
     if isNull name then None
     else
-        let flat = String(name.ToCharArray() |> Array.map (fun c -> if Char.IsControl c then ' ' else c)).Trim()
+        let isBreak (c: char) =
+            Char.IsControl c
+            || (match Char.GetUnicodeCategory c with
+                | Globalization.UnicodeCategory.LineSeparator
+                | Globalization.UnicodeCategory.ParagraphSeparator
+                | Globalization.UnicodeCategory.Format -> true
+                | _ -> false)
+        let flat = String(name.ToCharArray() |> Array.map (fun c -> if isBreak c then ' ' else c)).Trim()
         let cut =
             if flat.Length <= maxMachineChars then flat
             elif Char.IsHighSurrogate flat.[maxMachineChars - 1] then flat.Substring(0, maxMachineChars - 1)
@@ -88,23 +103,23 @@ let private addMachine (machine: string option) (machines: string list) : string
 
 let private addPreview (preview: Preview) (a: Arrivals) : Arrivals =
     if List.length a.Previews < maxPreviews then { a with Previews = a.Previews @ [ preview ] }
-    else { a with PreviewsOmitted = a.PreviewsOmitted + 1 }
+    else { a with PreviewsOmitted = sat a.PreviewsOmitted 1 }
 
 /// A memory arrived in `tier` from `machine` (when known).
 let inserted (tier: Tier) (machine: string option) (preview: Preview) (a: Arrivals) : Arrivals =
     let counted =
         match tier with
-        | Tier.Hot -> { a with Hot = a.Hot + 1 }
-        | Tier.Warm -> { a with Warm = a.Warm + 1 }
-        | Tier.Cold -> { a with Cold = a.Cold + 1 }
+        | Tier.Hot -> { a with Hot = sat a.Hot 1 }
+        | Tier.Warm -> { a with Warm = sat a.Warm 1 }
+        | Tier.Cold -> { a with Cold = sat a.Cold 1 }
     { addPreview preview counted with Machines = addMachine machine a.Machines }
 
 /// A memory already here was changed by a pull from `machine` (when known).
 let updated (machine: string option) (a: Arrivals) : Arrivals =
-    { a with Updated = a.Updated + 1; Machines = addMachine machine a.Machines }
+    { a with Updated = sat a.Updated 1; Machines = addMachine machine a.Machines }
 
 /// A memory was removed by a pull.
-let removed (a: Arrivals) : Arrivals = { a with Removed = a.Removed + 1 }
+let removed (a: Arrivals) : Arrivals = { a with Removed = sat a.Removed 1 }
 
 /// Adds what one pass recorded (`pass`) to what is already stored (`stored`): counts add, machines are the union
 /// (stored first, at most `maxMachines`), previews are stored then pass up to `maxPreviews` and the overflow is
@@ -112,14 +127,14 @@ let removed (a: Arrivals) : Arrivals = { a with Removed = a.Removed + 1 }
 let merge (stored: Arrivals) (pass: Arrivals) : Arrivals =
     let all = stored.Previews @ pass.Previews
     let kept = List.truncate maxPreviews all
-    { Hot = stored.Hot + pass.Hot
-      Warm = stored.Warm + pass.Warm
-      Cold = stored.Cold + pass.Cold
-      Updated = stored.Updated + pass.Updated
-      Removed = stored.Removed + pass.Removed
+    { Hot = sat stored.Hot pass.Hot
+      Warm = sat stored.Warm pass.Warm
+      Cold = sat stored.Cold pass.Cold
+      Updated = sat stored.Updated pass.Updated
+      Removed = sat stored.Removed pass.Removed
       Machines = addMachines stored.Machines pass.Machines
       Previews = kept
-      PreviewsOmitted = stored.PreviewsOmitted + pass.PreviewsOmitted + (List.length all - List.length kept) }
+      PreviewsOmitted = sat (sat stored.PreviewsOmitted pass.PreviewsOmitted) (List.length all - List.length kept) }
 
 /// Lone surrogates cannot be written as UTF-8 JSON; they become U+FFFD so `toJson` never throws.
 let private scrub (s: string) : string =
@@ -175,17 +190,17 @@ let private write (a: Arrivals) (previews: Preview list) (omitted: int) : byte[]
 /// until it fits, so the value is always under `readCap`.
 let toJson (a: Arrivals) : string =
     let previews = List.truncate maxPreviews a.Previews
-    let cappedOmitted = a.PreviewsOmitted + (List.length a.Previews - List.length previews)
-    let machines = { a with Machines = List.truncate maxMachines a.Machines }
+    let cappedOmitted = sat a.PreviewsOmitted (List.length a.Previews - List.length previews)
+    let machines = { a with Machines = a.Machines |> List.choose cleanMachine |> addMachines [] }
     let rec fit (n: int) : byte[] =
         let kept = List.truncate n previews
-        let bytes = write machines kept (cappedOmitted + (List.length previews - n))
+        let bytes = write machines kept (sat cappedOmitted (List.length previews - n))
         if bytes.Length <= writeBound || n = 0 then bytes else fit (n - 1)
     Encoding.UTF8.GetString(fit (List.length previews))
 
 let private intOf (root: JsonElement) (name: string) : int =
     match root.TryGetProperty name with
-    | true, v -> max 0 (v.GetInt32())
+    | true, v -> int (min (max 0L (v.GetInt64())) (int64 maxCount))
     | _ -> 0
 
 let private stringOf (root: JsonElement) (name: string) : string =
@@ -233,6 +248,6 @@ let ofJson (json: string) : Arrivals =
                       Removed = intOf root "removed"
                       Machines = machines
                       Previews = kept
-                      PreviewsOmitted = intOf root "previewsOmitted" + (List.length previews - List.length kept) }
+                      PreviewsOmitted = int (min (int64 (intOf root "previewsOmitted") + int64 (List.length previews - List.length kept)) (int64 maxCount)) }
                 | _ -> empty
         with _ -> empty

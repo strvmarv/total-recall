@@ -126,4 +126,47 @@ let arrivalsTests =
             let a = { empty with Previews = [ { preview 1 with Text = "a\uD800b" } ] }
             let back = ofJson (toJson a)
             Expect.equal back.Previews.Length 1 "kept"
+
+        testCase "Counts_Saturate_InsteadOfWrapping" <| fun () ->
+            let big = { empty with Hot = System.Int32.MaxValue; Previews = []; PreviewsOmitted = System.Int32.MaxValue }
+            let one = inserted Hot None (preview 1) empty
+            let m = merge big one
+            Expect.equal m.Hot System.Int32.MaxValue "saturates at Int32.MaxValue"
+            let m2 = merge big { empty with PreviewsOmitted = 5 }
+            Expect.equal m2.PreviewsOmitted System.Int32.MaxValue "omitted saturates"
+            Expect.equal (inserted Hot None (preview 1) big).Hot System.Int32.MaxValue "inserted saturates"
+            let stored = ofJson "{\"v\":1,\"hot\":2147483647}"
+            let merged = merge stored one
+            Expect.isGreaterThan merged.Hot 0 "stays positive"
+            Expect.equal merged.Hot (maxCount + 1) "ceiling plus the arrival"
+
+        testCase "OfJson_ClampsCountsToTheCeiling" <| fun () ->
+            for raw in [ "2147483647"; "3000000000"; "1000000001" ] do
+                let a = ofJson ("{\"v\":1,\"hot\":" + raw + ",\"previewsOmitted\":" + raw + "}")
+                Expect.equal a.Hot maxCount ("hot " + raw)
+                Expect.equal a.PreviewsOmitted maxCount ("omitted " + raw)
+            Expect.equal (ofJson "{\"v\":1,\"hot\":1000000000}").Hot maxCount "at the ceiling"
+
+        testCase "ToJson_CleansAndCapsMachinesOfAHandBuiltRecord" <| fun () ->
+            let name i = "m" + string i + "\nline " + String.replicate 100000 "y"
+            let a = { empty with Hot = 1; Machines = [ for i in 1 .. 20 -> name i ] }
+            let json = toJson a
+            Expect.isLessThanOrEqual (bytesOf json) writeBound "within the write bound"
+            let back = ofJson json
+            Expect.equal back.Machines.Length 8 "capped"
+            for m in back.Machines do
+                Expect.isLessThanOrEqual m.Length 64 "at most 64 chars"
+                Expect.isFalse (m.Contains "\n") "one line"
+
+        testCase "Machines_LineSeparatorsAndFormatCharsBecomeSpaces" <| fun () ->
+            let name = "a\u2028b\u2029c\u202Ed\u2066e\u200Bf"
+            let a = empty |> updated (Some name)
+            Expect.equal a.Machines [ "a b c d e f" ] "each became a space"
+
+        testCase "Machines_CutOnASurrogatePair_KeepsNoLoneSurrogate" <| fun () ->
+            let name = String.replicate 63 "a" + "\U0001F600" + "tail"
+            let a = empty |> updated (Some name)
+            let m = List.head a.Machines
+            Expect.equal m.Length 63 "the pair is dropped whole"
+            Expect.isFalse (m |> Seq.exists System.Char.IsSurrogate) "no surrogate left"
     ]
