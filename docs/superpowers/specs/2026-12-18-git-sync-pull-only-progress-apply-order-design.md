@@ -57,7 +57,8 @@ started a run; the mode says what it does). `GitSyncRunner.RunAsync` and `TryRun
 `GitSyncRunMode mode = GitSyncRunMode.Full` and `ApplyPacing? pacing = null`; `IGitSyncRunner.TryRunAsync(kind, ct)` and so the
 scheduler are unchanged (a timer tick is a full cycle). `CycleAsync` calls `setup.Cycle.RunAsync(token, new
 CycleRunOptions(mode == Full, pacing))`; the existing `RunCycle` test seam keeps its shape and keeps working for the callers that
-use it. Nothing else of the runner changes: one gate, one connection, the endings of Shared decision 7. A pull-only run ends
+use it, and a *new* internal seam `RunCycleWith` (token and options) takes precedence when set, so a runner test can see the mode
+and the pacing the runner passes. Nothing else of the runner changes: one gate, one connection, the endings of Shared decision 7. A pull-only run ends
 `done` like any other.
 
 **D3. `SyncProgress` (*new*, public sealed class, `GitSync/SyncProgress.cs`).** Phases (`SyncPhase`): `Idle`, `Lock`, `Check`,
@@ -104,17 +105,20 @@ ordinal and still the set of ids to decide) and before `PrepareAliases`, a count
 have an accepted record (`view.Accepted`) and are not scan-skipped. For each it reads the blob once with `CatBlobAsync` into the
 existing `blobs` map (the map the alias pass and the delete-guard preview already consult with `TryGetValue` and the loop empties
 with `Remove`, so no blob is read twice) and parses it with `RecordReader.Parse` to classify the id; the parsed record may be kept
-beside the blob, but the loop's decision stays exactly what it is today. Groups, in this order: **pin** (the id has a pin item
-in any state, `pinIds`, or the incoming record is sticky), **hot**, **warm**, **cold** (the incoming `Placement.Tier`), and **the
-rest**: ids with no accepted record, scan-skipped ids, ids whose blob could not be read or parsed (the loop re-reads and records
-them as today), and ids beyond the bound. The visit list is the groups concatenated, ordinal inside each group. The pre-read keeps
+beside the blob, but the loop's decision stays exactly what it is today. The only change a test can see is the order of the
+git reads; the count of reads per blob stays one. Groups, in this order: **pin** (the id has a pin item
+in any state, `pinIds`, whether or not it has an accepted record, or the incoming record is sticky), **hot**, **warm**, **cold**
+(the incoming `Placement.Tier`), and **the rest**: every other id with no accepted record, scan-skipped ids, ids whose blob
+could not be parsed, and ids beyond the bound. The visit list is the groups concatenated, ordinal inside each group. The pre-read keeps
 at most 64 MiB of blob bytes: it stops reading when the bytes held reach the bound (the blob that crosses it is kept), and the
 unread ids join the rest, so they are read in the loop as today. It reads nothing for a pull whose visit set is empty (a head
-equal to `L`), and a failed or cancelled read in the pre-read is not recorded there: a cancellation ends the pass before the first
-entry as a cancelled pass does today, any other failure leaves the id unread. It advances `SyncProgress.Counted` per blob. Only
+equal to `L`), and a read that fails is stored in `blobs` as the failed outcome, exactly as the delete-guard preview stores one, so the loop
+consumes the same failure it would have met and records it as today (one read per blob, so a fault that fires once is not hidden
+by a second read); a read that reports cancellation is stored nowhere and ends the pass before the first entry, as a cancelled
+pass does today. It advances `SyncProgress.Counted` per blob. Only
 the visit order changes. Every list the summary exposes stays ordered by id (ordinal): `Rejected` already is (`:359`); `Deferred`,
 `Failed`, `ColderTier`, `Deleted`, `Held`, `PushDeletions`, `ClosedHeld`, `Notes` (ties in occurrence order) and `RepushMarked`
-are stably sorted by id before the summary is built, and `Skipped` keeps the scan's items first and sorts only the items the loop
+are stably sorted by id before the summary is built (which restores the order they have today, so no consumer sees a change), and `Skipped` keeps the scan's items first and sorts only the items the loop
 added; `GuardTripped` comes from the preview over the ordinal ids and `Postponed` is empty, so both are unchanged. A resumed pass
 needs no state: after a cut-off the visit set holds the remainder and the same rule orders it.
 
@@ -128,7 +132,8 @@ incoming record as hot), `Updated`, and a result whose effects say `Deleted` as 
 preview (the memory text and project in the one-line form `ReviewService.ShownField` uses, at most 200 characters; updated
 entries add a count only) and the record's `written_by` as a machine name (data, sanitised the same way). `ApplyAsync` collects
 this and writes it **once per pass in a `finally`**, so a pass cancelled or failed mid-way records what it applied: one immediate
-transaction on the store's connection that reads the stored value, adds, and writes `_meta git_sync_arrivals`. Nothing is written
+transaction on the store's connection that reads the stored value, adds, and writes `_meta git_sync_arrivals`. An entry counts as an arrival when it landed in this store, whoever wrote the record: a record this machine wrote that comes
+back after a clone recovery or a rejoin is an insert here and counts. Nothing is written
 when the pass added nothing, so a timer tick over an unchanged repository writes nothing. A failure to write is logged once
 (`ExceptionLogger.LogChain`) and never changes the pass's result. A *new* `GitSyncArrivals` class (Infrastructure) holds the
 read-modify-write and a `Read(connection)` that Part 3 and the tests use; clearing is Part 3's.
@@ -159,8 +164,9 @@ transaction (a recorded `BeforeTransaction` count stays flat), nothing is applie
 a hold cancelled by the token ends `Cancelled` and records nothing further, a faulting delegate does not fail the pass, and with
 no delegate the apply is unchanged; two pulls accumulate arrivals (counts add, previews stop at 50 with `previewsOmitted` set), a
 pass cancelled after some entries records those entries, a NothingNew pull writes no value, and a failing write is logged and does
-not change the result; the runner's pull-only and full modes reach the cycle with the options, and the fetch-progress callback
-and the runner's progress object are the ones the cycle uses. **No existing test is edited** (Shared decision 11): the ones that
+not change the result; the runner's pull-only and full modes reach the cycle with the options (through `RunCycleWith`), and the fetch-progress
+callback and the runner's progress object are the ones the cycle uses; an id with a pin item and no accepted record is visited in
+the pin group. **No existing test is edited** (Shared decision 11): the ones that
 assert a visit order use ids of one tier, which the new rule leaves ordinal. If one fails for another reason, that is a defect to
 report in the PR, not a test to change. `GitSyncCycleCallerTests` stays as it is (no new file names the cycle or the pusher).
 Real git where it starts is `[GitFact]`-gated and runs under `TR_GITSYNC_TESTS=1`.
