@@ -473,3 +473,394 @@ test('mutation: a changed trigger, permission or concurrency is caught', () => {
   assert.ok(checkRpTop(mutateRp('  contents: read\n', '  contents: write\n')).length > 0);
   assert.ok(checkRpTop(mutateRp('  cancel-in-progress: false\n', '  cancel-in-progress: true\n')).length > 0);
 });
+
+// ---- release-tag.yml: the tag and finish workflow ----
+//
+// `pending` (no environment, no secret) asks which merged release pull request is waiting. `tag` (environment
+// release) tags its merge commit M once CI is green and M is on main, and pushes only that tag after the notes
+// check. `finish` (environment release) runs after `tag`, also when it failed, and relabels the pull request
+// and starts release-please once the tag is at M and the Release run succeeded. The gates that end a job
+// quietly are step outputs (`proceed=false`) that every later step tests.
+
+/** The value of a job's `if:`, a folded or literal block scalar joined by spaces, or null. */
+function jobIf(text, job) {
+  const block = jobBlock(text, job);
+  if (!block) return null;
+  const lines = block.split('\n');
+  const i = lines.findIndex((l) => /^ {4}if:/.test(l));
+  if (i < 0) return null;
+  const parts = [lines[i].replace(/^ {4}if:\s*/, '').replace(/^[>|][-+]?$/, '')];
+  for (const l of lines.slice(i + 1)) {
+    if (!/^ {6}\S/.test(l)) break;
+    parts.push(l.trim());
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** The value of a step's `if:` (single line), or null. */
+const stepIf = (step) => (/^ {8}if: (.*)$/m.exec(step.text) ?? [])[1]?.trim() ?? null;
+
+const RT_PENDING_IF_PARTS = [
+  "github.event_name == 'workflow_dispatch'",
+  "github.event.workflow_run.conclusion == 'success'",
+  "github.event.workflow_run.event == 'push'",
+  'github.event.workflow_run.head_repository.full_name == github.repository',
+  "github.event.workflow_run.name == '.NET CI' && github.event.workflow_run.head_branch == 'main'",
+  "github.event.workflow_run.name == 'Release' && startsWith(github.event.workflow_run.head_branch, 'v')",
+];
+
+function checkRtTriggers(text) {
+  const problems = [];
+  const on = /^on:\n((?: {2}.*\n|\n)+)/m.exec(text)?.[1] ?? '';
+  if (!/^ {2}workflow_run:\n {4}workflows: \[".NET CI", "Release"\]\n {4}types: \[completed\]\n/m.test(on)) {
+    problems.push('the workflow does not trigger on workflow_run of ".NET CI" and "Release" with types [completed]');
+  }
+  if (!/^ {2}workflow_dispatch:\s*$/m.test(on)) problems.push('the workflow has no workflow_dispatch trigger');
+  if (/^ {4}inputs:/m.test(on)) problems.push('the workflow_dispatch takes inputs');
+  if (/^ {2}(?:push|pull_request|pull_request_target|schedule|release|issue_comment):/m.test(on)) problems.push('the workflow has a trigger besides workflow_run and workflow_dispatch');
+  return problems;
+}
+
+function checkRtTop(text) {
+  const problems = [];
+  const perms = topBlock(text, 'permissions');
+  if (!perms) problems.push('the workflow has no top-level permissions block');
+  else if (perms.map((l) => l.trim()).join('|') !== 'contents: read|pull-requests: read') problems.push('the workflow permissions are not only contents: read and pull-requests: read');
+  if (/^ {4}permissions:/m.test(text)) problems.push('a job sets its own permissions');
+  if (/:\s*write\b/.test(text)) problems.push('the workflow grants a write permission');
+  const conc = topBlock(text, 'concurrency')?.map((l) => l.trim()).join('|');
+  if (conc !== 'group: release-tag|cancel-in-progress: false') problems.push('concurrency is not group: release-tag with cancel-in-progress: false');
+  return problems;
+}
+
+function checkRtJobs(text) {
+  const problems = [];
+  const jobs = [...text.matchAll(/^ {2}([a-z][a-z-]*):\n/gm)].map((m) => m[1]).filter((j) => jobBlock(text, j)?.includes('runs-on:'));
+  if (jobs.join(',') !== 'pending,tag,finish') problems.push(`the jobs are ${jobs.join(',') || 'none'}, not pending, tag and finish`);
+  const pending = jobBlock(text, 'pending') ?? '';
+  if (/^ {4}environment:/m.test(pending)) problems.push('the pending job has an environment');
+  if (/secrets\./.test(pending)) problems.push('the pending job mentions a secret');
+  const cond = jobIf(text, 'pending');
+  if (cond === null) problems.push('the pending job has no if:');
+  else {
+    for (const part of RT_PENDING_IF_PARTS) if (!cond.includes(part)) problems.push(`the pending if: lacks ${part}`);
+    if (!cond.startsWith("github.event_name == 'workflow_dispatch' || (")) problems.push('the pending if: is not workflow_dispatch or a parenthesised set of guards');
+  }
+  for (const job of ['tag', 'finish']) {
+    const block = jobBlock(text, job);
+    if (!block) { problems.push(`there is no ${job} job`); continue; }
+    if (!/^ {4}environment: release$/m.test(block)) problems.push(`the ${job} job has no environment: release`);
+  }
+  const tag = jobBlock(text, 'tag') ?? '';
+  if (!/^ {4}needs: pending$/m.test(tag)) problems.push('tag does not have needs: pending');
+  if (jobIf(text, 'tag') !== "needs.pending.outputs.found == 'true'") problems.push("tag does not run only when needs.pending.outputs.found == 'true'");
+  const finish = jobBlock(text, 'finish') ?? '';
+  if (!/^ {4}needs: \[pending, tag\]$/m.test(finish)) problems.push('finish does not have needs: [pending, tag]');
+  if (jobIf(text, 'finish') !== "${{ !cancelled() && needs.pending.outputs.found == 'true' }}") problems.push("finish does not run with if: ${{ !cancelled() && needs.pending.outputs.found == 'true' }}");
+  return problems;
+}
+
+function checkRtPending(text) {
+  const problems = [];
+  const steps = stepsOf(text, 'pending');
+  if (!/uses: actions\/checkout@v5\b/.test(steps[0]?.text ?? '')) problems.push('pending: the first step is not actions/checkout@v5');
+  if (/^ {10}(?:token|ref):/m.test(steps[0]?.text ?? '')) problems.push('pending: the checkout sets token: or ref:');
+  if (!/uses: actions\/setup-node@v5\b/.test(steps[1]?.text ?? '') || !/^ {10}node-version: 20$/m.test(steps[1]?.text ?? '')) problems.push('pending: the second step is not setup-node with node-version: 20');
+  const list = steps[2];
+  if (!list || !/gh pr list --state merged --label "autorelease: pending" --base main\b/.test(list.text)) problems.push('pending: the third step does not run gh pr list --state merged --label "autorelease: pending" --base main');
+  if (list) {
+    if (!/--json number,title,headRefName,baseRefName,mergeCommit\b/.test(list.text)) problems.push('pending: gh pr list does not ask for number,title,headRefName,baseRefName,mergeCommit');
+    if (!/> "\$RUNNER_TEMP\/prs\.json"/.test(list.text)) problems.push('pending: gh pr list does not write to "$RUNNER_TEMP/prs.json"');
+    if (!/^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m.test(list.text)) problems.push('pending: gh pr list does not use the built-in token');
+  }
+  const select = steps[3];
+  if (!select || !/^ {8}id: select$/m.test(select.text) || !/node scripts\/release-pending\.js --prs "\$RUNNER_TEMP\/prs\.json"/.test(select.text)) problems.push('pending: the fourth step is not id: select running scripts/release-pending.js --prs "$RUNNER_TEMP/prs.json"');
+  if (select && !/>> "\$GITHUB_OUTPUT"/.test(select.text)) problems.push('pending: the select step does not append to $GITHUB_OUTPUT');
+  for (const k of ['found', 'number', 'version', 'sha']) {
+    if (!new RegExp(`^ {6}${k}: \\$\\{\\{ steps\\.select\\.outputs\\.${k} \\}\\}$`, 'm').test(jobBlock(text, 'pending') ?? '')) problems.push(`pending: the job output ${k} is not steps.select.outputs.${k}`);
+  }
+  if (steps.some((s) => /^ {8}continue-on-error:/m.test(s.text))) problems.push('pending: a step has continue-on-error:');
+  return problems;
+}
+
+/** Steps after index `from` that lack `needle` in their `if:`. */
+function lackingIf(steps, from, needle, label) {
+  const out = [];
+  steps.forEach((s, i) => {
+    if (i <= from) return;
+    if (!(stepIf(s) ?? '').includes(needle)) out.push(`${label}: the step "${s.name}" does not test ${needle}`);
+  });
+  return out;
+}
+
+function checkRtTag(text) {
+  const problems = checkRpStart(text, 'tag', { pushes: true });
+  const steps = stepsOf(text, 'tag');
+  const at = (re) => steps.findIndex((s) => re.test(s.text));
+  const iFetch = at(/^ {8}run: git fetch --force --tags origin main$/m);
+  const iGate = at(/^ {8}id: gate$/m);
+  const iAnc = at(/git merge-base --is-ancestor "\$SHA" origin\/main/);
+  const iCheckout = at(/git checkout --detach "\$SHA"/);
+  const iSync = at(/^ {8}run: node scripts\/sync-version\.js --check --expect "\$VERSION"$/m);
+  const iExisting = at(/^ {8}id: existing$/m);
+  const iMsg = at(/^ {8}run: node scripts\/release-tag-message\.js "\$VERSION" --changelog CHANGELOG\.md --out "\$RUNNER_TEMP\/[\w.-]+"$/m);
+  const iTag = at(/^ {8}run: .*\btag -a\b/m);
+  const iNotes = at(/^ {8}run: node scripts\/release-notes\.js "v\$VERSION" --check$/m);
+  const iPush = at(/^ {8}run: .*\bgit push\b/m);
+  const order = [['the fetch of main and the tags', iFetch], ['the CI lookup (id gate)', iGate], ['the ancestor check', iAnc], ['the checkout of the merge commit', iCheckout], ['the version check', iSync], ['the existing-tag step (id existing)', iExisting], ['the tag message', iMsg], ['the tag', iTag], ['the notes check', iNotes], ['the push', iPush]];
+  for (const [label, i] of order) if (i < 0) problems.push(`tag: there is no step for ${label}`);
+  if (order.every(([, i]) => i >= 0) && !order.every(([, i], k) => (k === 0 ? i > 2 : i > order[k - 1][1]))) {
+    problems.push('tag: the steps are not in order (token check, fetch, CI lookup, ancestor, checkout, version check, existing tag, message, tag, notes check, push)');
+  }
+  if (iGate >= 0) {
+    const g = steps[iGate].text;
+    if (!/gh run list --workflow dotnet-ci\.yml --event push --commit "\$SHA" --status success\b/.test(g)) problems.push('tag: the CI lookup is not gh run list --workflow dotnet-ci.yml --event push --commit "$SHA" --status success');
+    if (!/proceed=false/.test(g)) problems.push('tag: the CI lookup never sets proceed=false');
+    if (!/^ {10}GH_TOKEN: \$\{\{ secrets\.RELEASE_PLEASE_TOKEN \}\}$/m.test(g)) problems.push('tag: the CI lookup does not get GH_TOKEN from the release secret');
+    problems.push(...lackingIf(steps, iGate, "steps.gate.outputs.proceed != 'false'", 'tag'));
+  }
+  if (iExisting >= 0) {
+    const e = steps[iExisting].text;
+    if (!/git rev-parse "v\$VERSION\^\{commit\}"/.test(e) || !/= "\$SHA"/.test(e)) problems.push('tag: the existing-tag step does not compare git rev-parse "v$VERSION^{commit}" with "$SHA"');
+    if (!/proceed=false/.test(e)) problems.push('tag: the existing-tag step never sets proceed=false');
+    if (!/::error::[^\n]*\n\s*exit 1/.test(e)) problems.push('tag: a tag at another commit does not fail the job with ::error:: and exit 1');
+    problems.push(...lackingIf(steps, iExisting, "steps.existing.outputs.proceed != 'false'", 'tag'));
+  }
+  if (iAnc >= 0 && !/\|\| \{ echo "::error::[^"]*"; exit 1; \}/.test(steps[iAnc].text)) problems.push('tag: a merge commit that is not on main does not fail the job');
+  if (iTag >= 0) {
+    const t = steps[iTag].text;
+    if (!t.includes("-c user.name='total-recall release'")) problems.push('tag: the tag has no -c user.name');
+    if (!t.includes("-c user.email='release@users.noreply.github.com'")) problems.push('tag: the tag has no -c user.email');
+    if (!/tag -a "v\$VERSION" --cleanup=whitespace -F "\$RUNNER_TEMP\/[\w.-]+" "\$SHA"$/m.test(t)) problems.push('tag: the tag is not git tag -a "v$VERSION" --cleanup=whitespace -F <file> "$SHA"');
+  }
+  if (iPush >= 0 && !/^ {8}run: git push origin "refs\/tags\/v\$VERSION"$/m.test(steps[iPush].text)) problems.push('tag: the push is not exactly git push origin "refs/tags/v$VERSION"');
+  if (/--force|--force-with-lease|--tags\b[^\n]*push|git push[^\n]* -f\b|git push[^\n]*--mirror/.test(runTexts(text, 'tag').map((r) => r.value).join('\n').replace(/git fetch --force --tags origin main/, ''))) problems.push('tag: a push forces or pushes more than the one tag');
+  const checkout = steps[0]?.text ?? '';
+  if (!/^ {10}fetch-depth: 0$/m.test(checkout)) problems.push('tag: the checkout has no fetch-depth: 0');
+  return problems;
+}
+
+function checkRtFinish(text) {
+  const problems = checkRpStart(text, 'finish', { pushes: false });
+  const steps = stepsOf(text, 'finish');
+  const at = (re) => steps.findIndex((s) => re.test(s.text));
+  const iTagged = at(/^ {8}id: tagged$/m);
+  const iPublished = at(/^ {8}id: published$/m);
+  const iRelabel = at(/gh pr edit/);
+  const iDispatch = at(/gh workflow run/);
+  const order = [['the tag lookup (id tagged)', iTagged], ['the Release run lookup (id published)', iPublished], ['the relabel', iRelabel], ['the release-please dispatch', iDispatch]];
+  for (const [label, i] of order) if (i < 0) problems.push(`finish: there is no step for ${label}`);
+  if (order.every(([, i]) => i >= 0) && !order.every(([, i], k) => (k === 0 ? i > 2 : i > order[k - 1][1]))) problems.push('finish: the steps are not in order (token check, tag lookup, Release lookup, relabel, dispatch)');
+  if (iDispatch >= 0 && iDispatch !== steps.length - 1) problems.push('finish: the release-please dispatch is not the last step');
+  if (iTagged >= 0) {
+    const t = steps[iTagged].text;
+    if (!/git fetch --force --tags origin\b/.test(t)) problems.push('finish: the tag lookup does not fetch the tags');
+    if (!/git rev-parse "v\$VERSION\^\{commit\}"/.test(t) || !/= "\$SHA"/.test(t)) problems.push('finish: the tag lookup does not hold the tag at the merge commit (git rev-parse "v$VERSION^{commit}" = "$SHA")');
+    if (!/proceed=false/.test(t)) problems.push('finish: the tag lookup never sets proceed=false');
+  }
+  if (iPublished >= 0) {
+    const p = steps[iPublished].text;
+    if (!/gh run list --workflow release\.yml --event push --commit "\$SHA" --status success\b/.test(p)) problems.push('finish: the Release lookup is not gh run list --workflow release.yml --event push --commit "$SHA" --status success');
+    if (!/proceed=false/.test(p)) problems.push('finish: the Release lookup never sets proceed=false');
+    if (!/^ {10}GH_TOKEN: \$\{\{ secrets\.RELEASE_PLEASE_TOKEN \}\}$/m.test(p)) problems.push('finish: the Release lookup does not get GH_TOKEN from the release secret');
+    if (!(stepIf(steps[iPublished]) ?? '').includes("steps.tagged.outputs.proceed != 'false'")) problems.push("finish: the Release lookup does not test steps.tagged.outputs.proceed != 'false'");
+  }
+  if (iRelabel >= 0) {
+    const r = steps[iRelabel].text;
+    if (!/gh label create "autorelease: tagged"[^\n]*\|\| true/.test(r)) problems.push('finish: the label is not created first with gh label create "autorelease: tagged" ... || true');
+    if (!/gh pr edit "\$NUMBER" --remove-label "autorelease: pending" --add-label "autorelease: tagged"/.test(r)) problems.push('finish: the relabel is not gh pr edit "$NUMBER" --remove-label "autorelease: pending" --add-label "autorelease: tagged"');
+    if (/release-as/.test(r)) problems.push('finish: the relabel handles a release-as label (forced versions are a Release-As footer)');
+  }
+  if (iDispatch >= 0 && !/^ {8}run: gh workflow run release-please\.yml --ref main$/m.test(steps[iDispatch].text)) problems.push('finish: the dispatch is not exactly gh workflow run release-please.yml --ref main');
+  for (const i of [iRelabel, iDispatch]) {
+    if (i < 0) continue;
+    const cond = stepIf(steps[i]) ?? '';
+    for (const id of ['tagged', 'published']) {
+      if (!cond.includes(`steps.${id}.outputs.proceed != 'false'`)) problems.push(`finish: the step "${steps[i].name}" does not test steps.${id}.outputs.proceed != 'false'`);
+    }
+    if (!/^ {10}GH_TOKEN: \$\{\{ secrets\.RELEASE_PLEASE_TOKEN \}\}$/m.test(steps[i].text)) problems.push(`finish: the step "${steps[i].name}" does not get GH_TOKEN from the release secret`);
+  }
+  return problems;
+}
+
+function checkRtSafety(text) {
+  const problems = [];
+  if (/--admin/.test(text)) problems.push('the workflow uses --admin');
+  for (const job of ['pending', 'tag', 'finish']) {
+    for (const r of runTexts(text, job)) {
+      if (r.value.includes('${{')) problems.push(`the run: of "${r.step}" interpolates an expression into the shell`);
+      if (/secrets\./i.test(r.value)) problems.push(`the run: of "${r.step}" mentions a secret`);
+    }
+    for (const s of stepsOf(text, job)) {
+      const runs = (/^ {8}run:/m.test(s.text)) ? runTexts(text, job).find((r) => r.step === s.name)?.value ?? '' : '';
+      for (const [name, field] of [['VERSION', 'version'], ['SHA', 'sha'], ['NUMBER', 'number']]) {
+        if (new RegExp(`\\$\\{?${name}\\b`).test(runs) && !new RegExp(`^ {10}${name}: \\$\\{\\{ needs\\.pending\\.outputs\\.${field} \\}\\}$`, 'm').test(s.text)) {
+          problems.push(`the step "${s.name}" uses $${name} without env: ${name}: needs.pending.outputs.${field}`);
+        }
+      }
+    }
+  }
+  text.split('\n').forEach((l, i) => {
+    if (!/secrets\./.test(l) || l.trim().startsWith('#')) return;
+    if (!/^ +(?:GH_TOKEN|token): \$\{\{ secrets\.RELEASE_PLEASE_TOKEN \}\}$/.test(l)) problems.push(`line ${i + 1} uses a secret other than as GH_TOKEN or token:`);
+  });
+  if (/\becho\b[^\n]*(?:GH_TOKEN|RELEASE_PLEASE_TOKEN)/.test(text)) problems.push('the workflow echoes the token');
+  if (/continue-on-error:/.test(text)) problems.push('a step has continue-on-error:');
+  if (/uses: (?!actions\/)/.test(text)) problems.push('a step uses an action that is not actions/*');
+  if (/^ {4}environment:/m.test(jobBlock(text, 'pending') ?? '')) problems.push('the pending job has an environment');
+  return problems;
+}
+
+const checkRtWorkflow = (text) => [
+  ...checkRtTriggers(text),
+  ...checkRtTop(text),
+  ...checkRtJobs(text),
+  ...checkRtPending(text),
+  ...checkRtTag(text),
+  ...checkRtFinish(text),
+  ...checkRtSafety(text),
+];
+
+const RELEASE_TAG = read('release-tag.yml');
+
+/** `from` replaced by `to` once, in the whole workflow or only in `scope` ('tag' or 'finish': the text from that job on). */
+function mutateRt(from, to, scope = null) {
+  let head = '';
+  let body = RELEASE_TAG;
+  if (scope) {
+    const i = RELEASE_TAG.indexOf(`\n  ${scope}:\n`);
+    assert.ok(i >= 0, `release-tag.yml has a ${scope} job`);
+    head = RELEASE_TAG.slice(0, i);
+    body = RELEASE_TAG.slice(i);
+  }
+  const mutated = body.replace(from, to);
+  assert.notEqual(mutated, body, `release-tag.yml (${scope ?? 'whole'}) contains ${JSON.stringify(from)}`);
+  return head + mutated;
+}
+
+test('release-tag.yml: triggers are workflow_run of .NET CI and Release (completed) and workflow_dispatch', () => {
+  assert.deepEqual(checkRtTriggers(RELEASE_TAG), []);
+});
+
+test('release-tag.yml: read-only permissions and the release-tag concurrency group that does not cancel', () => {
+  assert.deepEqual(checkRtTop(RELEASE_TAG), []);
+});
+
+test('release-tag.yml: three jobs; pending guards who may start it; tag and finish run in the release environment', () => {
+  assert.deepEqual(checkRtJobs(RELEASE_TAG), []);
+});
+
+test('release-tag.yml: pending checks out, sets up node, lists the pending release pull requests and selects one', () => {
+  assert.deepEqual(checkRtPending(RELEASE_TAG), []);
+});
+
+test('release-tag.yml: tag runs the checks in order and pushes the one tag only after the notes check', () => {
+  assert.deepEqual(checkRtTag(RELEASE_TAG), []);
+});
+
+test('release-tag.yml: finish holds the tag at the merge commit, checks the Release run, relabels and dispatches last', () => {
+  assert.deepEqual(checkRtFinish(RELEASE_TAG), []);
+});
+
+test('release-tag.yml: no --admin, no expression in a run:, the secret only as GH_TOKEN or token:', () => {
+  assert.deepEqual(checkRtSafety(RELEASE_TAG), []);
+});
+
+test('release-tag.yml: the whole workflow passes', () => {
+  assert.deepEqual(checkRtWorkflow(RELEASE_TAG), []);
+});
+
+test('release-tag.yml: release.yml still fires on a push of v* tags and has the name Release', () => {
+  const release = read('release.yml');
+  assert.match(release, /^name: Release$/m);
+  assert.match(release, /^on:\n {2}push:\n {4}tags: \['v\*'\]|^on:\n {2}push:\n {4}tags:\n {6}- ['"]?v\*['"]?/m);
+  assert.match(read('dotnet-ci.yml'), /^name: \.NET CI$/m);
+});
+
+test('helpers: jobIf reads a folded condition and a one-line condition', () => {
+  assert.ok(jobIf(RELEASE_TAG, 'pending').startsWith("github.event_name == 'workflow_dispatch' || ("));
+  assert.equal(jobIf(RELEASE_TAG, 'tag'), "needs.pending.outputs.found == 'true'");
+  assert.equal(jobIf(RELEASE_TAG, 'no-such-job'), null);
+});
+
+test('mutation: dropping the workflow_run.event == push guard is caught', () => {
+  const mutated = mutateRt("      github.event.workflow_run.event == 'push' &&\n", '');
+  assert.ok(checkRtJobs(mutated).some((p) => /event == 'push'/.test(p)));
+});
+
+test('mutation: dropping the repository, branch or conclusion guard, or the dispatch alternative, is caught', () => {
+  assert.ok(checkRtJobs(mutateRt('      github.event.workflow_run.head_repository.full_name == github.repository &&\n', '')).some((p) => /head_repository/.test(p)));
+  assert.ok(checkRtJobs(mutateRt(" && github.event.workflow_run.head_branch == 'main')", ')')).some((p) => /head_branch == 'main'/.test(p)));
+  assert.ok(checkRtJobs(mutateRt("github.event.workflow_run.conclusion == 'success' &&\n      ", '')).some((p) => /conclusion/.test(p)));
+  assert.ok(checkRtJobs(mutateRt("github.event_name == 'workflow_dispatch' ||\n      (", '(')).length > 0);
+});
+
+test('mutation: an environment or a secret on the pending job is caught', () => {
+  assert.ok(checkRtJobs(mutateRt('    runs-on: ubuntu-latest\n    outputs:', '    runs-on: ubuntu-latest\n    environment: release\n    outputs:')).some((p) => /pending job has an environment/.test(p)));
+  assert.ok(checkRtJobs(mutateRt('GH_TOKEN: ${{ github.token }}', 'GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}')).some((p) => /pending job mentions a secret/.test(p)));
+});
+
+test('mutation: moving the push before the notes check is caught', () => {
+  const notes = 'run: node scripts/release-notes.js "v$VERSION" --check';
+  const push = 'run: git push origin "refs/tags/v$VERSION"';
+  const mutated = mutateRt(notes, '@@A@@').replace(push, notes).replace('@@A@@', push);
+  assert.notEqual(mutated, RELEASE_TAG);
+  assert.ok(checkRtTag(mutated).some((p) => /not in order|push is not exactly|no step for the notes check/.test(p)), checkRtTag(mutated).join('; '));
+});
+
+test('mutation: replacing !cancelled() with success() in finish is caught', () => {
+  assert.ok(checkRtJobs(mutateRt('${{ !cancelled() && needs.pending.outputs.found', "${{ success() && needs.pending.outputs.found")).some((p) => /finish does not run with if/.test(p)));
+  assert.ok(checkRtJobs(mutateRt('${{ !cancelled() && needs.pending.outputs.found == \'true\' }}', "needs.pending.outputs.found == 'true'")).some((p) => /finish does not run with if/.test(p)));
+});
+
+test('mutation: dropping the tag-at-M test from finish is caught', () => {
+  const mutated = mutateRt(/ {10}if git rev-parse -q --verify "refs\/tags\/v\$VERSION" > \/dev\/null && \[ "\$\(git rev-parse "v\$VERSION\^\{commit\}"\)" = "\$SHA" \]; then\n/, '          if true; then\n', 'finish');
+  assert.ok(checkRtFinish(mutated).some((p) => /hold the tag at the merge commit/.test(p)));
+});
+
+test('mutation: dropping the ancestor step is caught', () => {
+  const mutated = mutateRt('git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::The merge commit is not an ancestor of origin/main."; exit 1; }', 'true');
+  assert.ok(checkRtTag(mutated).some((p) => /no step for the ancestor check/.test(p)));
+});
+
+test('mutation: an ancestor check that cannot fail the job is caught', () => {
+  const mutated = mutateRt(' || { echo "::error::The merge commit is not an ancestor of origin/main."; exit 1; }', ' || true');
+  assert.ok(checkRtTag(mutated).some((p) => /does not fail the job/.test(p)));
+});
+
+test('mutation: a tag step that does not test the gate or the existing-tag output is caught', () => {
+  assert.ok(checkRtTag(mutateRt("        if: steps.gate.outputs.proceed != 'false' && steps.existing.outputs.proceed != 'false'\n        env:\n          VERSION: ${{ needs.pending.outputs.version }}\n        run: git push", "        env:\n          VERSION: ${{ needs.pending.outputs.version }}\n        run: git push")).some((p) => /does not test steps\.gate\.outputs\.proceed/.test(p)));
+  assert.ok(checkRtTag(mutateRt("steps.gate.outputs.proceed != 'false' && steps.existing.outputs.proceed != 'false'\n        env:\n          SHA", "steps.gate.outputs.proceed != 'false'\n        env:\n          SHA")).some((p) => /does not test steps\.existing\.outputs\.proceed/.test(p)));
+});
+
+test('mutation: finish steps that do not test the quiet-exit outputs are caught', () => {
+  const noDispatchGate = mutateRt("        if: steps.tagged.outputs.proceed != 'false' && steps.published.outputs.proceed != 'false'\n        env:\n          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}\n          GH_REPO: ${{ github.repository }}\n        run: gh workflow run", "        env:\n          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}\n          GH_REPO: ${{ github.repository }}\n        run: gh workflow run");
+  assert.ok(checkRtFinish(noDispatchGate).some((p) => /does not test steps\.tagged\.outputs\.proceed/.test(p)));
+  const noRelabelGate = mutateRt(" && steps.published.outputs.proceed != 'false'\n        env:\n          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}\n          GH_REPO: ${{ github.repository }}\n          NUMBER", "\n        env:\n          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}\n          GH_REPO: ${{ github.repository }}\n          NUMBER");
+  assert.ok(checkRtFinish(noRelabelGate).some((p) => /does not test steps\.published\.outputs\.proceed/.test(p)));
+});
+
+test('mutation: a dispatch that is not last, a force push or --admin is caught', () => {
+  assert.ok(checkRtFinish(mutateRt('gh workflow run release-please.yml --ref main', 'gh workflow run release-please.yml')).length > 0);
+  assert.ok(checkRtTag(mutateRt('git push origin "refs/tags/v$VERSION"', 'git push --force origin "refs/tags/v$VERSION"')).length > 0);
+  assert.ok(checkRtSafety(mutateRt('--add-label "autorelease: tagged"\n', '--add-label "autorelease: tagged" --admin\n')).some((p) => /--admin/.test(p)));
+});
+
+test('mutation: an expression in a run:, a secret under another key or an unpinned third-party action is caught', () => {
+  assert.ok(checkRtSafety(mutateRt('run: git checkout --detach "$SHA"', 'run: git checkout --detach "${{ needs.pending.outputs.sha }}"')).some((p) => /interpolates an expression/.test(p)));
+  assert.ok(checkRtSafety(mutateRt('          NUMBER: ${{ needs.pending.outputs.number }}', '          LEAK: ${{ secrets.RELEASE_PLEASE_TOKEN }}\n          NUMBER: ${{ needs.pending.outputs.number }}')).some((p) => /other than as GH_TOKEN or token:/.test(p)));
+  assert.ok(checkRtSafety(mutateRt('uses: actions/setup-node@v5', 'uses: someone/else@v1')).some((p) => /not actions/.test(p)));
+  assert.ok(checkRtSafety(mutateRt('        env:\n          SHA: ${{ needs.pending.outputs.sha }}\n        run: git checkout --detach "$SHA"', '        run: git checkout --detach "$SHA"')).some((p) => /without env: SHA/.test(p)));
+});
+
+test('mutation: a changed trigger, permission, concurrency or a skipped token check is caught', () => {
+  assert.ok(checkRtTriggers(mutateRt('workflows: [".NET CI", "Release"]', 'workflows: [".NET CI"]')).length > 0);
+  assert.ok(checkRtTriggers(mutateRt('  workflow_dispatch:\n', '  workflow_dispatch:\n  push:\n')).length > 0);
+  assert.ok(checkRtTop(mutateRt('  pull-requests: read\n', '  pull-requests: write\n')).length > 0);
+  assert.ok(checkRtTop(mutateRt('  cancel-in-progress: false\n', '  cancel-in-progress: true\n')).length > 0);
+  assert.ok(checkRtTop(mutateRt('group: release-tag', 'group: release')).length > 0);
+  const noToken = RELEASE_TAG.replace(/      - name: Check the release credential\n(?: {8}.*\n)+\n/, '');
+  assert.notEqual(noToken, RELEASE_TAG);
+  assert.ok(checkRtTag(noToken).length > 0 || checkRtFinish(noToken).length > 0);
+  assert.ok(checkRtJobs(mutateRt('    environment: release\n', '', 'finish')).some((p) => /finish job has no environment/.test(p)));
+});
