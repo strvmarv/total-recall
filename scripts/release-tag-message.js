@@ -6,7 +6,8 @@
 // The message has the shape scripts/release-notes.js reads: a title line `total-recall v<version>`, one
 // summary paragraph, then `Added`, `Changed` and `Fixed` as plain words (never `#` headings) with `- `
 // bullets. The section's BREAKING CHANGES list is not copied (release-notes.js ignores bullets under any
-// other heading); it leads the summary instead. Exit codes: 0 ok, 1 the message cannot be built, 2 a usage
+// other heading); it leads the summary instead. A section with only breaking items (a `build!:` change) gives
+// a title and a summary with no headings. Exit codes: 0 ok, 1 the message cannot be built, 2 a usage
 // error. Diagnostics go to stdout as GitHub Actions `::error::` annotations.
 //
 // Everything in the changelog is untrusted text (a commit subject): the summary is built through
@@ -144,14 +145,16 @@ export function buildSummary(sections) {
 
 /**
  * The tag message of `version` from the text of its CHANGELOG. Throws an Error when the changelog has no
- * section for the version or the section has no bullet under Added, Changed or Fixed: an empty tag would
- * give a release with no notes.
+ * section for the version or the section has nothing to summarize (no breaking item and no bullet under
+ * Added, Changed or Fixed): an empty tag would give a release with no notes.
  */
 export function buildTagMessage({ version, changelog }) {
   if (parseReleaseTag(`v${version}`) === null) throw new Error(`${version} is not a release version`);
   const sections = parseChangelogSection(changelog, version);
   if (sections === null) throw new Error(`the changelog has no section for ${version}`);
-  if (sections.added.length + sections.changed.length + sections.fixed.length === 0) {
+  // A breaking change is released even under a hidden type (`build!:`), and its section then holds only the
+  // BREAKING CHANGES list: that alone gives a title and a summary, with no Added, Changed or Fixed headings.
+  if (sections.breaking.length + sections.added.length + sections.changed.length + sections.fixed.length === 0) {
     throw new Error(`the changelog section for ${version} has no bullet under Added, Changed or Fixed`);
   }
   const summary = buildSummary(sections);

@@ -207,9 +207,31 @@ test('buildTagMessage throws for a missing version, an unusable version and a se
   assert.throws(() => buildTagMessage({ version: 'not-a-version', changelog: CHANGELOG }), /version/);
   const docsOnly = '## 1.0.0 (2026-01-01)\n\n### Documentation\n\n* **docs:** words\n';
   assert.throws(() => buildTagMessage({ version: '1.0.0', changelog: docsOnly }), /Added, Changed or Fixed/);
-  const breakingOnly = '## 1.0.0 (2026-01-01)\n\n### ⚠ BREAKING CHANGES\n\n* **a:** b\n';
-  assert.throws(() => buildTagMessage({ version: '1.0.0', changelog: breakingOnly }), /Added, Changed or Fixed/);
+  const choresOnly = '## 1.0.0 (2026-01-01)\n\n### Chores\n\n* release 1.0.0\n';
+  assert.throws(() => buildTagMessage({ version: '1.0.0', changelog: choresOnly }), /Added, Changed or Fixed/);
   assert.throws(() => buildTagMessage({ version: '1.0.0', changelog: '## 1.0.0 (2026-01-01)\n\n' }), /Added, Changed or Fixed/);
+});
+
+test('buildTagMessage of a breaking change under a hidden type (only breaking items) is a title and a summary', () => {
+  // `build!: drop node 18` gives a major release whose section holds only BREAKING CHANGES and Build.
+  const changelog = '## [5.0.0](x) (2026-12-19)\n\n### ⚠ BREAKING CHANGES\n\n* **build:** drop node 18 ([#9](https://x/9))\n\n### Build\n\n* **build:** drop node 18\n';
+  const message = buildTagMessage({ version: '5.0.0', changelog });
+  assert.equal(message, 'total-recall v5.0.0\n\nBreaking: drop node 18.\n');
+  const { notes, warnings } = buildReleaseNotes({ tag: 'v5.0.0', message, tags: ['v4.13.0'] });
+  assert.deepEqual(warnings, []);
+  assert.equal(notes.summary, 'Breaking: drop node 18.');
+  assert.deepEqual(notes.sections, { added: [], changed: [], fixed: [] });
+  assert.ok(notes.summary.length <= 200);
+  assert.ok(!message.split('\n').some((l) => l.startsWith('#')));
+  assert.ok(!/^(Added|Changed|Fixed)$/m.test(message));
+});
+
+test('buildTagMessage with nothing to summarize still throws, with the fixed message', () => {
+  const hidden = '## [5.0.0](x) (2026-12-19)\n\n### Build\n\n* **build:** drop node 18\n';
+  assert.throws(() => buildTagMessage({ version: '5.0.0', changelog: hidden }), /has no bullet under Added, Changed or Fixed/);
+  // A breaking heading with no usable bullet is nothing to summarize either.
+  const emptyBreaking = '## [5.0.0](x) (2026-12-19)\n\n### ⚠ BREAKING CHANGES\n\n* \n';
+  assert.throws(() => buildTagMessage({ version: '5.0.0', changelog: emptyBreaking }), /Added, Changed or Fixed/);
 });
 
 test('buildTagMessage works for a section with only Fixed', () => {
