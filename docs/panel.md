@@ -1,6 +1,6 @@
 # The panel (Claude Code)
 
-The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory and how many pinned directives apply, how the git sync is doing, the session's tasks, and anything that needs your attention.
+The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory, how many pinned directives apply and how many tokens were used, how the git sync is doing, the session's tasks, and anything that needs your attention.
 
 No other harness has it.
 
@@ -28,12 +28,24 @@ It was tested on macOS. Windows and Linux have not been tried.
 | Status line | `● ready`, the storage in use and when it was last read; on a machine joined to [git sync](configuration.md) also how the sync is doing, as `synced 12m` (the time since the last success), `not synced yet`, `last try failed` or `syncing…`; or `engine not installed yet`, or `status unavailable` |
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
-| MEMORY | Hot, warm and cold memory counts, and at the right of the heading how many pinned directives apply to this project (`3 pins`) |
+| MEMORY | Hot, warm and cold memory counts, at the right of the heading how many pinned directives apply to this project (`3 pins`), and under the counts three rows of tokens used, input and output, today, over 7 days and over 30 days (see [Tokens used](#tokens-used)) |
 | ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
 | PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, a draft marked `draft:`, and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
 | TASKS | The session's [task list](#tasks), with `Clear` (which empties the panel's view only) |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the MEMORY section is absent.
+
+### Tokens used
+
+Under the memory counts, three rows:
+
+```
+today   1.2M in · 38k out
+7 days  6.4M in · 210k out
+30 days 24M in · 902k out
+```
+
+They count the tokens of all the harnesses total-recall imports usage from, as of the last import: today is since local midnight, the other two roll back from now, and `in` includes cache writes and reads. A figure nothing counted is a dash (`—`), never 0, and the rows are left out when usage was never counted.
 
 The first time the sidebar opens it shows a short card instead, until you press `Got it`.
 

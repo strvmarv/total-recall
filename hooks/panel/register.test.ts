@@ -2637,12 +2637,20 @@ test('Review submits the fixed prompt, and the status is read when its turn ends
   expect(statusRuns()).toHaveLength(2)
 })
 
-// What an engine says besides the sync: memory counts, and what the panel no longer draws.
+// What an engine says besides the sync: memory counts, the tokens used, and what the panel no longer draws.
 const MEMORY_HOT = { memory: { hot: 2, warm: 103, cold: 0 } }
 const NOT_DRAWN = {
   pins: { count: 3, tokens: 157 },
   knowledge: { collections: 5, chunks: 10876 },
-  tokens: { today: { in: 1, out: 2 }, week: { in: 3, out: 4 }, month: { in: 5, out: 6 }, countedAt: 7 },
+}
+// What the engine counts, drawn as three rows under the memory counts.
+const TOKENS_USED = {
+  tokens: {
+    today: { in: 1_200_000, out: 38_000 },
+    week: { in: 6_400_000, out: 210_000 },
+    month: { in: 24_000_000, out: 902_000 },
+    countedAt: 7,
+  },
 }
 
 test('the bar holds the buttons that apply, in the order of their labels, each kept to its width', async ($, on) => {
@@ -2693,6 +2701,23 @@ test('no PINS, KNOWLEDGE, TOKENS USED or SYNC section is drawn, whatever the eng
     '2 hot · 103 warm · 0 cold',
   ])
   expect((await textsOf(pane)).join('\n')).not.toMatch(/PINS|KNOWLEDGE|TOKENS|SYNC|each injection|chunks/)
+})
+
+test('the tokens used are three rows under the memory counts, each kept to the pane', async ($, on) => {
+  const { pane } = await synced($, on, { review: 2 }, { ...MEMORY_HOT, ...NOT_DRAWN, ...TOKENS_USED })
+
+  const texts = await textsOf(pane)
+  expect(texts.slice(texts.indexOf('MEMORY'))).toEqual([
+    'MEMORY',
+    '3 pins',
+    '2 hot · 103 warm · 0 cold',
+    'today   1.2M in · 38k out',
+    '7 days  6.4M in · 210k out',
+    '30 days 24M in · 902k out',
+  ])
+  // A TOKENS USED heading and a counted age are not drawn, and no row is wider than the pane.
+  expect(texts.join('\n')).not.toMatch(/TOKENS USED|counted/)
+  for (const text of texts.slice(texts.indexOf('MEMORY'))) expect(text.length).toBeLessThanOrEqual(34)
 })
 
 test('a Review pressed during a turn is read again at the end of its own turn', async ($, on) => {

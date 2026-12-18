@@ -186,6 +186,10 @@ The approved design drew a section for the pins, the knowledge base, token usage
 - **The sync section went with the bar, not before it.** The change was built in cycles; the sync clause came first and the SYNC section left only with the bar that took its button, so the Sync button was never without a place between two commits.
 - **Unchanged.** The one-line bar, the first-time card, NEEDS ATTENTION and what each button does.
 
+## Deviation: the tokens used came back as rows
+
+Right after the trim, the person who runs the panel asked for token usage back. The 36-line ceiling of the trim left 3 lines, so it did not return as a section (a heading and a counted-age line would have taken 5): the MEMORY section ends with three rows, `today`, `7 days` and `30 days`, each `<label padded to 8><in> in · <out> out`, with no heading and no age. The figures and their windows are those of the engine's `panel status` `tokens`, whole or not at all; the section is drawn for the counts, the pins count or the tokens, any of the three.
+
 ## Left to the builder
 
 The JSON field names, the module split inside `hooks/panel/`, the exact wording of fixed prompts, toasts and the plain-text summary, number formatting, and timeouts.

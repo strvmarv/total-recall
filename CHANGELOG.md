@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **The panel shows the tokens used again, as three rows under the memory counts.** On Claude Code, the MEMORY section ends with `today`, `7 days` and `30 days` rows of input and output tokens (`today   1.2M in · 38k out`), without a heading of their own, so a full sidebar grows by 3 lines to about 36. They come from the same figures as before, all the harnesses total-recall imports usage from; a figure nothing counted is a dash, and the rows are left out when usage was never counted. The `counted <n>m ago` line is not shown.
+
 ## 4.12.0 - 2026-12-17
 
 The panel lists the open issues and pull requests of the repository the session is in, and its sidebar is a third shorter, with every button in one bar.
