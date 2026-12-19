@@ -282,7 +282,7 @@ function checkRpStart(text, job, { pushes }) {
   if (iNode !== 1) problems.push(`${job}: the second step is not actions/setup-node@v5`);
   if (iNode >= 0 && !/^ {10}node-version: 20$/m.test(steps[iNode].text)) problems.push(`${job}: setup-node does not use node-version: 20`);
   if (iToken !== 2) problems.push(`${job}: the third step is not node scripts/check-release-token.js`);
-  if (iToken >= 0 && !new RegExp(`^ {10}GH_TOKEN: ${secretRef.replace(/[$.{}]/g, '\\$&')}$`, 'm').test(steps[iToken].text)) problems.push(`${job}: the token check does not get GH_TOKEN from the release secret`);
+  if (iToken >= 0 && !new RegExp(`^ {10}GH_TOKEN: ${secretRef.replace(/[\\$.{}]/g, '\\$&')}$`, 'm').test(steps[iToken].text)) problems.push(`${job}: the token check does not get GH_TOKEN from the release secret`);
   const checkout = steps[iCheckout]?.text ?? '';
   const hasToken = /^ {10}token: \$\{\{ secrets\.RELEASE_PLEASE_TOKEN \}\}$/m.test(checkout);
   if (pushes && !hasToken) problems.push(`${job}: the checkout does not take the release token (it pushes)`);

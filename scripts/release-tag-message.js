@@ -23,10 +23,10 @@ const MAX_SUMMARY = 200;
 const EMPTY = () => ({ breaking: [], added: [], changed: [], fixed: [] });
 
 // A version heading: `## [4.14.0](compare-url) (date)`, `## 4.13.0 (date)` or the older `## 4.13.0 - date`.
-// The version must be followed by `]`, whitespace, `(` or the end of the line, so `4.1.0` does not match
-// `4.1.0-beta.1` or `4.1.01`.
-const headingFor = (version) =>
-  new RegExp(`^##[ \\t]+\\[?${version.replace(/[.*+?^${}()|[\\]\\\\-]/g, '\\$&')}\\]?(?:[ \\t(]|$)`);
+// The regular expression is fixed and the version it captures is compared as text, so a version is never
+// read as a pattern and `4.1.0` does not match `4.1.0-beta.1`, `4.1.01` or `4x1x0`.
+const HEADING = /^##[ \t]+\[?([^\][\s(]+)\]?(?:[ \t(]|$)/;
+const headingFor = (version) => ({ test: (line) => HEADING.exec(line)?.[1] === version });
 
 const BREAKING_TITLE = /^(?:\u26a0\ufe0f?\s*)?breaking changes$/i;
 const BULLET_LINE = /^[-*+][ \t]+(.*)$/;

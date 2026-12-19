@@ -67,6 +67,14 @@ test('parseChangelogSection finds a heading with a link and stops at the next ##
   assert.equal(s.fixed.length, 1);
 });
 
+test('parseChangelogSection takes a version literally: regular expression characters match only themselves', () => {
+  const text = '## [4x1x0](u) (2026-01-01)\n\n### Added\n\n* wrong ([a](b))\n\n## [4.1.0](u) (2026-01-02)\n\n### Added\n\n* right ([a](b))\n';
+  assert.deepEqual(parseChangelogSection(text, '4.1.0').added, ['right ([a](b))']);
+  assert.equal(parseChangelogSection(text, '4.*'), null);
+  assert.equal(parseChangelogSection(text, '(4.1.0'), null);
+  assert.equal(parseChangelogSection(text, '[4.1.0'), null);
+});
+
 test('parseChangelogSection joins a continuation line to its bullet with one space', () => {
   const s = parseChangelogSection(CHANGELOG, '4.14.0');
   assert.equal(s.added[1], `**sync:** retry a failed push after a network pause ([#247](${REPO}/issues/247)) and keep the clone clean`);
