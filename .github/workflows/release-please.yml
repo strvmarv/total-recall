@@ -1,0 +1,134 @@
+name: Release PR
+
+# Opens and updates the release pull request with release-please, and switches on auto-merge for it.
+#
+# prepare: runs on every push to main (and a manual run with no version). release-please reads the
+# commits since the last release, opens or updates the pull request that bumps the version files and
+# CHANGELOG.md, and when it did, `gh pr merge --auto --squash` lets GitHub merge it once the checks
+# pass. It never bypasses the ruleset, so the required checks and reviews of the `default` ruleset still apply.
+#
+# force: a manual run with a version. The release-as input of the action is ignored in manifest mode,
+# so the version is forced the way release-please documents: one empty commit to main whose message
+# ends in a `Release-As: <version>` footer. scripts/release-as-message.js refuses a version that is
+# not valid, not above package.json or already tagged. The push then runs prepare, which opens the
+# pull request at that version. The commit stays in history until the release, so later runs keep
+# the version.
+#
+# prepare also guards release-please (scripts/release-guard.js): it runs only when the tag of the manifest
+# version exists. A release by hand merges its version bump before its tag; release-please then would find
+# no release for the manifest version, scan every commit back to the bootstrap commit and open a release
+# pull request at a version nobody asked for, which would auto-merge. The guard skips it (with a notice)
+# until the tag is there, and a failure of the guard stops the job before release-please.
+#
+# Both jobs run in the `release-pr` environment and use RELEASE_PLEASE_TOKEN, an admin's token: with
+# the built-in token the pull request would start no checks and a push to main would be refused.
+# The token reaches steps only as GH_TOKEN or `token:`, and scripts/check-release-token.js checks it
+# first. The release-please action is pinned to a commit (it holds the admin token); the other
+# actions follow the repository convention of a major tag. The typed version and the action's output reach shell steps through env, never an
+# interpolated expression. scripts/release-automation.test.js pins all of this.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release-as:
+        description: Force the next release to this version (for example 4.14.0). Leave empty to follow the commits.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  force:
+    name: Force a release version
+    if: github.event_name == 'workflow_dispatch' && inputs.release-as != ''
+    runs-on: ubuntu-latest
+    environment: release-pr
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Check the release credential
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: node scripts/check-release-token.js
+
+      - name: Fetch the tags
+        run: git fetch --tags origin
+
+      - name: Build the Release-As message
+        env:
+          INPUT_RELEASE_AS: ${{ inputs.release-as }}
+        run: node scripts/release-as-message.js --root . --out "$RUNNER_TEMP/release-as-message.txt"
+
+      - name: Commit the forced version
+        run: git -c user.name='total-recall release' -c user.email='release@users.noreply.github.com' commit --allow-empty -F "$RUNNER_TEMP/release-as-message.txt"
+
+      - name: Push to main
+        run: git push origin HEAD:main
+
+      - name: Check the release pull request
+        run: |
+          echo "::notice::Pushed the forced version to main. The release pull request opens at that version on the next run; check its title. The forced commit shows as a Chores line in that release's CHANGELOG section, which the tag message ignores. A forced release needs at least one feat, fix, perf or refactor commit since the last release, because the tag message is built from the Added, Changed and Fixed sections; with only hidden types the release pull request opens but the tag cannot be built and the release stays pending, so close the pull request before it merges or fix its CHANGELOG section."
+
+  prepare:
+    name: Open or update the release PR
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release-as == '')
+    runs-on: ubuntu-latest
+    environment: release-pr
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Check the release credential
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: node scripts/check-release-token.js
+
+      - name: Fetch the tags
+        run: git fetch --tags --force origin
+
+      - name: Check the release guard
+        id: guard
+        run: node scripts/release-guard.js --root . --output "$GITHUB_OUTPUT"
+
+      - name: Run release-please
+        id: release-please
+        if: steps.guard.outputs.run == 'true'
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      - name: Merge the release pull request when its checks pass
+        if: steps.guard.outputs.run == 'true' && steps.release-please.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          RELEASE_PR: ${{ steps.release-please.outputs.pr }}
+        run: |
+          number=$(printf '%s' "$RELEASE_PR" | jq -r .number)
+          case "$number" in
+            ''|*[!0-9]*) echo "::error::The release-please action gave no pull request number."; exit 1 ;;
+          esac
+          gh pr merge "$number" --auto --squash
