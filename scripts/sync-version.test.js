@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkVersions, syncVersions, main } from './sync-version.js';
 
-// A throwaway tree that holds the seven version files (eight version fields) at one version.
+// A throwaway tree that holds the eight version files (nine version fields) at one version.
 // The formatting mimics the real files: 2-space JSON, a lockfile whose root entry sits under
 // packages[""], and a YAML manifest with a top-level `version:` line.
 function writeTree(dir, version) {
@@ -22,6 +22,7 @@ function writeTree(dir, version) {
     w(rel, `{\n  "name": "total-recall",\n  "version": "${version}",\n  "description": "d"\n}\n`);
   }
   w('hermes-plugin/plugin.yaml', `name: total-recall\nversion: ${version}\ndescription: d\n`);
+  w('.release-please-manifest.json', `{\n  ".": "${version}"\n}\n`);
 }
 
 function makeTree(version = '4.6.0') {
@@ -103,6 +104,35 @@ test('checkVersions: a missing file is a problem', () => {
   assert.equal(r.problems[0].field, '.cursor-plugin/plugin.json: version');
 });
 
+test('checkVersions: a manifest that disagrees is a problem naming .release-please-manifest.json', () => {
+  const dir = makeTree();
+  write(dir, '.release-please-manifest.json', '{\n  ".": "4.5.0"\n}\n');
+  const r = check(dir);
+  assert.equal(r.ok, false);
+  assert.equal(r.problems.length, 1, JSON.stringify(r.problems));
+  assert.equal(r.problems[0].field, '.release-please-manifest.json: .');
+  assert.equal(r.problems[0].expected, '4.6.0');
+  assert.equal(r.problems[0].actual, '4.5.0');
+});
+
+test('checkVersions: a missing manifest is a problem', () => {
+  const dir = makeTree();
+  fs.rmSync(path.join(dir, '.release-please-manifest.json'));
+  const r = check(dir);
+  assert.equal(r.ok, false);
+  assert.equal(r.problems[0].field, '.release-please-manifest.json: .');
+  assert.equal(r.problems[0].reason, 'file is missing');
+});
+
+test('checkVersions: a manifest without the "." key is a problem, not a pass', () => {
+  const dir = makeTree();
+  write(dir, '.release-please-manifest.json', '{\n  "other": "4.6.0"\n}\n');
+  const r = check(dir);
+  assert.equal(r.ok, false);
+  assert.equal(r.problems[0].field, '.release-please-manifest.json: .');
+  assert.equal(r.problems[0].actual, null);
+});
+
 for (const bad of ['4.7', 'v4.7.0', '4.7.0-', '4.7.0-1', '4.7.0+build', '04.7.0']) {
   test(`checkVersions: package.json version ${JSON.stringify(bad)} is invalid`, () => {
     const dir = makeTree(bad);
@@ -136,10 +166,11 @@ const ALL_FILES = [
   '.cursor-plugin/plugin.json',
   '.codex-plugin/plugin.json',
   'hermes-plugin/plugin.yaml',
+  '.release-please-manifest.json',
 ];
 const snapshot = (dir) => Object.fromEntries(ALL_FILES.map((f) => [f, read(dir, f)]));
 
-test('syncVersions: sets all eight fields, package.json included', () => {
+test('syncVersions: sets all nine fields, package.json included', () => {
   const dir = makeTree('4.6.0');
   const r = syncVersions({ root: dir, version: '4.7.0' });
   assert.equal(r.ok, true);
@@ -149,6 +180,23 @@ test('syncVersions: sets all eight fields, package.json included', () => {
   const lock = JSON.parse(read(dir, 'package-lock.json'));
   assert.equal(lock.version, '4.7.0');
   assert.equal(lock.packages[''].version, '4.7.0');
+});
+
+test('syncVersions: sets the manifest too', () => {
+  const dir = makeTree('4.6.0');
+  const r = syncVersions({ root: dir, version: '4.7.0' });
+  assert.equal(r.ok, true);
+  assert.equal(read(dir, '.release-please-manifest.json'), '{\n  ".": "4.7.0"\n}\n');
+});
+
+test('syncVersions: writes nothing when the manifest cannot be patched', () => {
+  const dir = makeTree('4.6.0');
+  write(dir, '.release-please-manifest.json', '{\n  "other": "4.6.0"\n}\n');
+  const before = snapshot(dir);
+  const r = syncVersions({ root: dir, version: '4.7.0' });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /\.release-please-manifest\.json/);
+  assert.deepEqual(snapshot(dir), before);
 });
 
 test('syncVersions: changes nothing but the version value, and leaves a colliding lockfile entry alone', () => {
@@ -362,6 +410,13 @@ test('script: runs as a CLI and exits with the result code', () => {
   assert.equal(ok.status, 0, ok.stderr);
   const bad = spawnSync(process.execPath, [script, '--check', '--expect', '9.9.9', '--root', dir, '--no-git'], { encoding: 'utf8' });
   assert.equal(bad.status, 1);
+});
+
+test('main --check: on the real repository root passes', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('./sync-version.js', import.meta.url)), '--check'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /version files agree/);
 });
 
 // ---- Cycle 5: the release workflow refuses a tag that does not match the version files ----
