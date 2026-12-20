@@ -8,9 +8,11 @@ name: PR title
 # as startup_failure and this required check never started. On pull_request the workflow and the script come
 # from the pull request's own merge commit, so a pull request can edit the check. That is accepted: the
 # maintainer sees the title at merge, and commit-title.yml reports a squash commit on main that is not a
-# conventional title. What must stay true is pinned by scripts/release-automation.test.js: the token is
-# contents: read only, no secret reaches the job, the checkout is the default one, and the title reaches
-# the script through the environment, never through a shell command.
+# conventional title. Two quick title edits start two runs that each judge the title as it was at that event;
+# if they finish out of order the last one to finish sets the check, which is accepted for the same reason.
+# What must stay true is pinned by scripts/release-automation.test.js: the token is contents: read only,
+# no secret reaches the job, nothing can skip the job, the checkout is the default one, and the title
+# reaches the script through the environment, never through a shell command.
 
 on:
   pull_request:

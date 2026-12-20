@@ -106,7 +106,10 @@ function checkPrTitleJob(text) {
   if (jobs.length !== 1) return [`the workflow has ${jobs.length} jobs, not one`];
   const block = jobBlock(text, jobs[0]);
   const name = (/^ {4}name: (.*)$/m.exec(block) ?? [])[1]?.trim();
-  return name === PR_TITLE_JOB ? [] : [`the job is not named "${PR_TITLE_JOB}"`];
+  const problems = name === PR_TITLE_JOB ? [] : [`the job is not named "${PR_TITLE_JOB}"`];
+  // A skipped job counts as a pass for a required check, so nothing may make this one conditional or wait.
+  if (/^ {4}(?:needs|if|environment|strategy|continue-on-error|outputs):/m.test(block)) problems.push('the job has needs, if, environment, strategy, continue-on-error or outputs');
+  return problems;
 }
 
 function checkPrTitleCheckout(text, jobName = 'pr-title') {
@@ -233,6 +236,13 @@ test('mutation: a secret in an expression or a passed-on secrets block is caught
   assert.ok(checkPrTitleSecrets(expr).some((p) => /secret in an expression/.test(p)));
   const passed = mutatePrTitle('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-latest\n    secrets: inherit\n');
   assert.ok(checkPrTitleSecrets(passed).some((p) => /passes secrets/.test(p)));
+});
+
+test('mutation: a job that can be skipped or made to wait (if, needs, environment, strategy, continue-on-error) is caught', () => {
+  for (const line of ['if: false', 'if: github.event.action == \'opened\'', 'needs: other', 'environment: release', 'strategy:\n      matrix:\n        x: [1]', 'continue-on-error: true']) {
+    const problems = checkPrTitleJob(mutatePrTitle('    runs-on: ubuntu-latest\n', `    runs-on: ubuntu-latest\n    ${line}\n`));
+    assert.ok(problems.some((p) => /needs, if, environment/.test(p)), `${line}: ${problems.join('; ')}`);
+  }
 });
 
 test('mutation: a renamed job, a second job or a skippable step is caught', () => {
