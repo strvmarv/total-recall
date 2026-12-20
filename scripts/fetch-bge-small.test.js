@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 echo "$url" >> "$FAKE_CALLS"
+[ -z "\${FAKE_CURL_FAIL:-}" ] || exit 22
 printf '%s' "\${FAKE_CURL_CONTENT:-GOOD downloaded}" > "$out"
 `;
 
@@ -119,8 +120,44 @@ test('a model.onnx that fails its checksum is downloaded again, and tokenizer.js
 test('a download that still fails its checksum exits non-zero and leaves nothing in the directory or in TMPDIR', withSandbox((s) => {
   const r = s.run({ FAKE_CURL_CONTENT: 'BAD download' });
   assert.notEqual(r.status, 0);
+  assert.match(r.stdout + r.stderr, /FAILED/);
+  assert.equal(r.urls.length, 1, 'the first failing download stops the script');
   assert.deepEqual(fs.existsSync(s.dest) ? fs.readdirSync(s.dest) : [], []);
   assert.deepEqual(fs.readdirSync(s.tmp), []);
+}));
+
+test('a curl that fails exits non-zero and leaves nothing in the directory or in TMPDIR', withSandbox((s) => {
+  const r = s.run({ FAKE_CURL_FAIL: '1' });
+  assert.notEqual(r.status, 0);
+  assert.equal(r.urls.length, 1);
+  assert.deepEqual(fs.existsSync(s.dest) ? fs.readdirSync(s.dest) : [], []);
+  assert.deepEqual(fs.readdirSync(s.tmp), []);
+}));
+
+test('a model directory that is a symlink is checked through the link: an extra file inside it fails', withSandbox((s) => {
+  const real = path.join(s.base, 'real-models');
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, 'model.onnx'), 'GOOD existing');
+  fs.writeFileSync(path.join(real, 'tokenizer.json'), 'GOOD existing');
+  fs.writeFileSync(path.join(real, 'evil.bin'), 'x');
+  fs.mkdirSync(path.dirname(s.dest), { recursive: true });
+  fs.symlinkSync(real, s.dest);
+  const r = s.run();
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /evil\.bin/);
+  assert.deepEqual(r.urls, []);
+}));
+
+test('a model directory that is a symlink to a clean directory still works', withSandbox((s) => {
+  const real = path.join(s.base, 'real-models');
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, 'model.onnx'), 'GOOD existing');
+  fs.writeFileSync(path.join(real, 'tokenizer.json'), 'GOOD existing');
+  fs.mkdirSync(path.dirname(s.dest), { recursive: true });
+  fs.symlinkSync(real, s.dest);
+  const r = s.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.urls, []);
 }));
 
 test('.verified and .DS_Store regular files next to the two good files are accepted', withSandbox((s) => {

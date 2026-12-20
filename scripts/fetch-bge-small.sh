@@ -13,8 +13,8 @@
 # release archives, so nothing unverified may sit in it. A download goes to a temporary file
 # outside <dest-dir> and is moved in only after it passes its SHA256.
 #
-# curl retries a 429 or a 5xx with a growing delay (1, 2, 4 ... 64 s, 127 s in all) and
-# obeys Retry-After.
+# curl retries a 429, 408 or a transient 5xx (500, 502, 503, 504) with a growing delay
+# (1, 2, 4 ... 64 s, 127 s in all) and obeys Retry-After.
 #
 # Usage: scripts/fetch-bge-small.sh [dest-dir]
 set -eu
@@ -42,7 +42,8 @@ fail() {  # $1=message
 # 1. Refuse anything in the directory that is not one of the expected regular files.
 if [ -e "$DEST" ] || [ -L "$DEST" ]; then
     [ -d "$DEST" ] || fail "$DEST exists and is not a directory: remove it and run again"
-    entries=$(find "$DEST" -mindepth 1 -maxdepth 1)
+    # The trailing slash makes find look inside a directory that is itself a symlink.
+    entries=$(find "${DEST%/}/" -mindepth 1 -maxdepth 1)
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
         case "${entry##*/}" in

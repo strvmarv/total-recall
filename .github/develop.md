@@ -34,9 +34,11 @@ With it, the command writes only inside the worktree, plus npm's own cache.
 
 The tests load the bge-small model, which is git-ignored and fetched, as CI does with the same script. The script downloads 133 MB
 and checks its sha256, so every fresh worktree downloads it once. It writes into `models/bge-small-en-v1.5/` inside the worktree. A
-worktree that is reused, as a resumed run does, already has both files, and the guard then skips the download. The script checks the
-files first and fetches only a missing or wrong one again, so a failed checksum needs no clean-up; it stops on any other
-entry in that directory (an extra file, a subdirectory or a symlink), which you remove.
+worktree that is reused, as a resumed run does, already has both files, and the guard then skips the download. A failed download never lands in
+the directory, because the script verifies it before moving it in. The guard above skips the script whenever both files
+exist, so a file left wrong by an older interrupted fetch is not rechecked: run `sh scripts/fetch-bge-small.sh` yourself and
+it fetches that file again. The script stops on any other entry in the directory (an extra file, a subdirectory or a
+symlink), which you remove.
 
 ```sh verify
 TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"
