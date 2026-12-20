@@ -268,6 +268,16 @@ jobs:
       - name: Upgrade npm for trusted publishing
         run: npm install -g npm@11
 
+      # Restore only, never save: this job reads the model cache that the .NET CI run on main saved
+      # and writes none (a release run is the wrong place to create an entry that later runs trust).
+      # The fetch script below still checks every file against its pinned SHA-256 and refuses any
+      # other entry in the directory, so a bad cache entry cannot reach the npm package or the archives.
+      - name: Restore the bge-small model cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/bge-small-en-v1.5
+          key: bge-small-${{ hashFiles('scripts/fetch-bge-small.sh') }}
+
       # Fetch the bge-small model so `npm pack` includes it (package.json `files`
       # lists models/, and the files allowlist overrides .gitignore at pack time).
       # This ships ONE top-level models/ copy in the npm package; the model is not

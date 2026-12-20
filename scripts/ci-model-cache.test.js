@@ -135,3 +135,67 @@ test('dotnet-ci.yml mutation: one job left without the cache steps is reported f
   assert.ok(problems.length >= 2);
   assert.ok(problems.every((p) => p.startsWith('aot-sync-smoke:')), problems.join('\n'));
 });
+
+// ---- release.yml: the publish job restores the cache and nothing in the file ever writes one ----
+
+const RELEASE = read('release.yml');
+
+function checkReleaseCache(text) {
+  const problems = [];
+  const steps = stepsOf(text, 'publish');
+  if (steps.length === 0) return ['release.yml has no publish job'];
+  const iFetch = steps.findIndex(isFetch);
+  if (iFetch < 0) problems.push(`publish: no step runs ${FETCH_RUN}`);
+  const iRestore = steps.findIndex((s) => usesAction(s, 'actions/cache/restore@v4'));
+  if (iRestore < 0) problems.push('publish: no actions/cache/restore@v4 step');
+  else {
+    const r = steps[iRestore];
+    if (iFetch >= 0 && iRestore > iFetch) problems.push('publish: the cache restore comes after the fetch step');
+    if (!hasWith(r, 'path', CACHE_PATH)) problems.push(`publish: the restore step path is not ${CACHE_PATH}`);
+    if (!hasWith(r, 'key', CACHE_KEY)) problems.push(`publish: the restore step key is not ${CACHE_KEY}`);
+  }
+  for (const job of ['check-version', 'build']) {
+    if (stepsOf(text, job).some((s) => /actions\/cache\//.test(s.text))) problems.push(`${job}: a cache step (the release workflow restores the cache in publish only)`);
+  }
+  // A release run reads the cache that main saved and never writes one: no save action, no combined
+  // restore-and-save action, and no setup action with a `cache:` input (it saves in its post step).
+  if (/uses: actions\/cache\/save\b/.test(text)) problems.push('release.yml uses actions/cache/save');
+  if (/uses: actions\/cache@/.test(text)) problems.push('release.yml uses actions/cache@ (restore and save)');
+  if (/^\s*cache:/m.test(text)) problems.push('release.yml has a cache: input line');
+  return problems;
+}
+
+test('release.yml: the publish job restores the model cache before the fetch and never saves a cache', () => {
+  assert.deepEqual(checkReleaseCache(RELEASE), []);
+});
+
+const RESTORE_STEP = `      - name: Restore the bge-small model cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${CACHE_PATH}
+          key: ${CACHE_KEY}
+
+`;
+const SAVE_STEP = `      - name: Save the bge-small model cache
+        uses: actions/cache/save@v4
+        with:
+          path: ${CACHE_PATH}
+          key: ${CACHE_KEY}
+
+`;
+
+const releaseMutations = {
+  'no restore step': (t) => inJob(t, 'publish', stepText(t, 'publish', isRestore), ''),
+  'a save step added after the fetch': (t) => inJob(t, 'publish', stepText(t, 'publish', isFetch), stepText(t, 'publish', isFetch) + SAVE_STEP),
+  'the combined actions/cache@v4 step added': (t) => inJob(t, 'publish', stepText(t, 'publish', isFetch), stepText(t, 'publish', isFetch) + SAVE_STEP.replace('actions/cache/save@v4', 'actions/cache@v4')),
+  'a cache: input on setup-node': (t) => inJob(t, 'publish', '          node-version: 22\n', '          node-version: 22\n          cache: npm\n'),
+  'the restore in another job': (t) => inJob(inJob(t, 'publish', stepText(t, 'publish', isRestore), ''), 'check-version', '\n    steps:\n', `\n    steps:\n${RESTORE_STEP}`),
+  'the restore after the fetch step': (t) => inJob(inJob(t, 'publish', stepText(t, 'publish', isRestore), ''), 'publish', stepText(t, 'publish', isFetch), stepText(t, 'publish', isFetch) + RESTORE_STEP),
+  'a different key': (t) => inJob(t, 'publish', "hashFiles('scripts/fetch-bge-small.sh')", "'v1'"),
+};
+
+for (const [label, mutate] of Object.entries(releaseMutations)) {
+  test(`release.yml mutation: ${label} is reported`, () => {
+    assert.ok(checkReleaseCache(mutate(RELEASE)).length > 0, `expected a problem for: ${label}`);
+  });
+}
