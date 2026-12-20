@@ -1132,6 +1132,15 @@ function checkDocs(agents, contributing, deliver, developDoc, exists = (path) =>
   for (const word of ['scripts/check-pr-title.js', 'scripts/release-tag-message.js', 'release-please.yml', 'release-tag.yml', 'pr-title.yml']) {
     if (!agents.includes(word)) problems.push(`AGENTS.md does not name ${word}`);
   }
+  for (const word of ['scripts/check-commit-subject.js', 'commit-title.yml']) {
+    if (!agents.includes(word)) problems.push(`AGENTS.md does not name ${word}`);
+    if (!contributing.includes(word)) problems.push(`CONTRIBUTING.md does not name ${word}`);
+  }
+  for (const [name, text] of [['AGENTS.md', agents], ['CONTRIBUTING.md', contributing]]) {
+    if (/pull_request_target/.test(text)) problems.push(`${name} names pull_request_target, which GitHub blocks on public repositories and the title check no longer uses`);
+    if (!/runs on `pull_request`[^\n]{0,160}\bcan edit\b/.test(text)) problems.push(`${name} does not say the PR title check runs on \`pull_request\` and that a pull request can edit it`);
+    if (!/`Commit title`[^\n]*after the merge[^\n]*blocks nothing/.test(text)) problems.push(`${name} does not say \`Commit title\` reports after the merge and blocks nothing`);
+  }
   if (!/forced release still needs at least one Added, Changed or Fixed entry/.test(agents)) problems.push('AGENTS.md does not warn that a forced release needs an Added, Changed or Fixed entry, or how to recover');
   if (/close the release pull request before it merges/.test(agents)) problems.push('AGENTS.md still advises closing the release pull request before it merges, which a push to main undoes');
   if (!/a closed one is recreated on the next push to `main`[^\n]*`Release-As:` commit stays in history[^\n]*durable fix[^\n]*`feat`, `fix`, `perf` or `refactor` commit[^\n]*edit the `CHANGELOG\.md` section in the release pull request/.test(agents)) problems.push('AGENTS.md does not say a closed release pull request is recreated and what the durable fix is');
@@ -1186,6 +1195,14 @@ test('mutation: the old wording, a missing script name, a missing path or an unt
   assert.ok(run({ contributing: d.contributing + '\nall SEVEN files\n' }).some((p) => /seven/.test(p)));
   assert.ok(run({ contributing: d.contributing + '\nCommit with `release: v0.x.y; …`\n' }).some((p) => /old `release:`/.test(p)));
   assert.ok(run({ agents: d.agents.replaceAll('release-tag.yml', 'x') }).some((p) => /release-tag\.yml/.test(p)));
+  assert.ok(run({ agents: d.agents.replaceAll('commit-title.yml', 'x') }).some((p) => /AGENTS\.md does not name commit-title\.yml/.test(p)));
+  assert.ok(run({ contributing: d.contributing.replaceAll('scripts/check-commit-subject.js', 'x') }).some((p) => /CONTRIBUTING\.md does not name scripts\/check-commit-subject\.js/.test(p)));
+  assert.ok(run({ agents: d.agents + '\nThe title check runs on pull_request_target.\n' }).some((p) => /names pull_request_target/.test(p)));
+  assert.ok(run({ contributing: d.contributing + '\npull_request_target\n' }).some((p) => /names pull_request_target/.test(p)));
+  assert.ok(run({ agents: d.agents.replaceAll('can edit', 'cannot change') }).some((p) => /can edit it/.test(p)));
+  assert.ok(run({ contributing: d.contributing.replaceAll('runs on `pull_request`', 'runs on a pull request') }).some((p) => /CONTRIBUTING\.md does not say the PR title check/.test(p)));
+  assert.ok(run({ contributing: d.contributing.replaceAll('blocks nothing', 'is required') }).some((p) => /Commit title/.test(p)));
+  assert.ok(run({ agents: d.agents.replaceAll('after the merge', 'later') }).some((p) => /Commit title/.test(p)));
   assert.ok(run({ agents: d.agents + '\nrefactor releases nothing alone\n' }).some((p) => /dry run contradicted/.test(p)));
   assert.ok(run({ contributing: d.contributing + '\nperf releases nothing by itself\n' }).some((p) => /dry run contradicted/.test(p)));
   assert.ok(run({ agents: d.agents + '\nA forced version needs at least one releasable commit.\n' }).some((p) => /forced version/.test(p)));
