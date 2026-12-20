@@ -29,6 +29,7 @@ export const SHIM_TEST_TARGETS = [
   'copilot/',
   'cursor/',
   'scripts/fetch-binary.test.js',
+  'scripts/fetch-bge-small.test.js',
   'scripts/sync-version.test.js',
   'scripts/release-workflow.test.js',
   'scripts/release-automation.test.js',
