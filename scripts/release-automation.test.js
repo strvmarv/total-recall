@@ -63,19 +63,32 @@ function runTexts(text, job) {
 
 // ---- pr-title.yml: the title check ----
 //
-// The workflow runs on `pull_request_target`, not `pull_request`: it then always runs the copy of
-// scripts/check-pr-title.js that is on main, and a pull request cannot change the check that judges
-// it. That is only safe because it checks out no pull request code and never puts the title in a
-// shell command, which these checks pin.
+// The workflow runs on `pull_request`. It first ran on `pull_request_target`, so that a pull request could
+// not change the check that judges it, but GitHub blocks that event on public repositories by default and
+// every run ended as `startup_failure`. On `pull_request` the workflow and the script come from the pull
+// request's own merge commit, so it can edit the check; `commit-title.yml` reports a bad title after the
+// merge. What stays safe is pinned here: only `contents: read`, no secret, the default checkout, and the
+// title never in a shell command.
 
 const PR_TITLE_JOB = 'PR title';
 
 function checkPrTitleTrigger(text) {
   const problems = [];
-  if (!/^on:\n {2}pull_request_target:\n {4}types: \[opened, edited, synchronize, reopened\]\n/m.test(text)) {
-    problems.push('the workflow does not trigger on pull_request_target with types [opened, edited, synchronize, reopened]');
+  if (!/^on:\n {2}pull_request:\n {4}types: \[opened, edited, synchronize, reopened\]\n/m.test(text)) {
+    problems.push('the workflow does not trigger on pull_request with types [opened, edited, synchronize, reopened]');
   }
-  if (/^ {2}pull_request:/m.test(text)) problems.push('the workflow also triggers on pull_request');
+  // The `on:` block only: the header comment may explain why the other event is not used.
+  const events = (topBlock(text, 'on') ?? []).map((l) => (/^ {2}([a-z_]+):/.exec(l) ?? [])[1]).filter(Boolean);
+  if (events.includes('pull_request_target')) problems.push('the workflow triggers on pull_request_target, which GitHub blocks on public repositories');
+  if (events.join(',') !== 'pull_request') problems.push(`the workflow triggers on ${events.join(', ') || 'nothing'}, not only pull_request`);
+  return problems;
+}
+
+// No secret reaches the job: a pull request can change this workflow, so a secret in it would be theirs.
+function checkPrTitleSecrets(text) {
+  const problems = [];
+  if (/\$\{\{[^}]*\bsecrets\b/.test(text)) problems.push('the workflow uses a secret in an expression');
+  if (/^\s*secrets:/m.test(text)) problems.push('the workflow passes secrets');
   return problems;
 }
 
@@ -132,6 +145,7 @@ function checkPrTitleStep(text) {
 const checkPrTitleWorkflow = (text) => [
   ...checkPrTitleTrigger(text),
   ...checkPrTitlePermissions(text),
+  ...checkPrTitleSecrets(text),
   ...checkPrTitleJob(text),
   ...checkPrTitleCheckout(text),
   ...checkPrTitleStep(text),
@@ -145,7 +159,7 @@ const mutatePrTitle = (from, to) => {
   return mutated;
 };
 
-test('pr-title.yml: triggers on pull_request_target for opened, edited, synchronize and reopened', () => {
+test('pr-title.yml: triggers on pull_request, and only that, for opened, edited, synchronize and reopened', () => {
   assert.deepEqual(checkPrTitleTrigger(PR_TITLE), []);
 });
 
@@ -153,11 +167,15 @@ test('pr-title.yml: the permissions are only contents: read', () => {
   assert.deepEqual(checkPrTitlePermissions(PR_TITLE), []);
 });
 
+test('pr-title.yml: no secret reaches the job', () => {
+  assert.deepEqual(checkPrTitleSecrets(PR_TITLE), []);
+});
+
 test('pr-title.yml: one job, named "PR title"', () => {
   assert.deepEqual(checkPrTitleJob(PR_TITLE), []);
 });
 
-test('pr-title.yml: the only checkout is the default one and no pull request code is fetched', () => {
+test('pr-title.yml: the only checkout is the default one, with no ref and no other repository', () => {
   assert.deepEqual(checkPrTitleCheckout(PR_TITLE), []);
 });
 
@@ -197,11 +215,24 @@ test('mutation: a title that does not reach the step through env is caught', () 
   assert.ok(checkPrTitleStep(other).some((p) => /env: PR_TITLE/.test(p)));
 });
 
-test('mutation: the plain pull_request trigger, a changed type list or extra permissions are caught', () => {
-  assert.ok(checkPrTitleTrigger(mutatePrTitle('pull_request_target:', 'pull_request:')).length > 0);
+test('mutation: pull_request_target back, a second event, a changed type list or extra permissions are caught', () => {
+  const target = checkPrTitleTrigger(mutatePrTitle('  pull_request:\n', '  pull_request_target:\n'));
+  assert.ok(target.some((p) => /pull_request_target/.test(p)), target.join('; '));
+  assert.ok(target.some((p) => /does not trigger on pull_request with/.test(p)), target.join('; '));
+  const both = checkPrTitleTrigger(mutatePrTitle('  pull_request:\n', '  pull_request_target:\n    types: [opened]\n  pull_request:\n'));
+  assert.ok(both.some((p) => /not only pull_request/.test(p)), both.join('; '));
+  const push = checkPrTitleTrigger(mutatePrTitle(/(    types: \[opened, edited, synchronize, reopened\]\n)/, '$1  push:\n    branches: [main]\n'));
+  assert.ok(push.some((p) => /push, pull_request|pull_request, push|not only pull_request/.test(p)), push.join('; '));
   assert.ok(checkPrTitleTrigger(mutatePrTitle('[opened, edited, synchronize, reopened]', '[opened, synchronize]')).length > 0);
   assert.ok(checkPrTitlePermissions(mutatePrTitle('  contents: read\n', '  contents: read\n  pull-requests: write\n')).length > 0);
   assert.ok(checkPrTitlePermissions(mutatePrTitle('  contents: read\n', '  contents: write\n')).length > 0);
+});
+
+test('mutation: a secret in an expression or a passed-on secrets block is caught', () => {
+  const expr = mutatePrTitle('PR_TITLE: ${{ github.event.pull_request.title }}', 'PR_TITLE: ${{ github.event.pull_request.title }}\n          TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}');
+  assert.ok(checkPrTitleSecrets(expr).some((p) => /secret in an expression/.test(p)));
+  const passed = mutatePrTitle('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-latest\n    secrets: inherit\n');
+  assert.ok(checkPrTitleSecrets(passed).some((p) => /passes secrets/.test(p)));
 });
 
 test('mutation: a renamed job, a second job or a skippable step is caught', () => {
