@@ -34,7 +34,7 @@ export function checkPrTitle(title) {
 }
 
 // Workflow-command text: `%`, CR and LF are escaped so one diagnostic stays one line.
-const annotate = (level, text) => `::${level}::${text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}\n`;
+export const annotate = (level, text) => `::${level}::${text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}\n`;
 
 /** Runs the check on env.PR_TITLE. Returns {code, out, err}; it prints nothing itself. */
 export function main(argv, env) {

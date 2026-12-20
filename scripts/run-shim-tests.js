@@ -36,6 +36,7 @@ export const SHIM_TEST_TARGETS = [
   'scripts/release-automation.test.js',
   'scripts/release-notes.test.js',
   'scripts/check-pr-title.test.js',
+  'scripts/check-commit-subject.test.js',
   'scripts/release-tag-message.test.js',
   'scripts/check-release-token.test.js',
   'scripts/release-as-message.test.js',
