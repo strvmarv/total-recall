@@ -109,10 +109,10 @@ function checkPrTitleJob(text) {
   return name === PR_TITLE_JOB ? [] : [`the job is not named "${PR_TITLE_JOB}"`];
 }
 
-function checkPrTitleCheckout(text) {
+function checkPrTitleCheckout(text, jobName = 'pr-title') {
   const problems = [];
-  const job = jobBlock(text, 'pr-title') ?? '';
-  const checkouts = stepsOf(text, 'pr-title').filter((s) => /uses: actions\/checkout@/.test(s.text));
+  const job = jobBlock(text, jobName) ?? '';
+  const checkouts = stepsOf(text, jobName).filter((s) => /uses: actions\/checkout@/.test(s.text));
   if (checkouts.length !== 1) problems.push(`the job has ${checkouts.length} checkout steps, not one`);
   for (const c of checkouts) {
     if (!/uses: actions\/checkout@v5\b/.test(c.text)) problems.push('the checkout is not actions/checkout@v5');
@@ -245,6 +245,155 @@ test('helpers: stepsOf and jobBlock read another job and return nothing for a mi
   assert.ok(stepsOf(PR_TITLE, 'pr-title').length >= 3);
   assert.deepEqual(stepsOf(PR_TITLE, 'no-such-job'), []);
   assert.equal(jobBlock(PR_TITLE, 'no-such-job'), null);
+});
+
+// ---- commit-title.yml: the report after the merge ----
+//
+// A squash commit on main whose subject is not a conventional title fails this run. It reports and blocks
+// nothing: it starts only on a push to main, it is not a required check, and no workflow waits for it.
+
+const COMMIT_TITLE = read('commit-title.yml');
+const COMMIT_JOB = 'commit-title';
+
+const mutateCommitTitle = (from, to) => {
+  const mutated = COMMIT_TITLE.replace(from, to);
+  assert.notEqual(mutated, COMMIT_TITLE, `commit-title.yml contains ${JSON.stringify(from)}`);
+  return mutated;
+};
+
+function checkCommitTitleTrigger(text) {
+  const problems = [];
+  if (!/^on:\n {2}push:\n {4}branches: \[main\]\n(?! {2,})/m.test(text)) problems.push('the workflow does not trigger on a push to [main] and nothing else under push:');
+  const events = (topBlock(text, 'on') ?? []).map((l) => (/^ {2}([a-z_]+):/.exec(l) ?? [])[1]).filter(Boolean);
+  if (events.join(',') !== 'push') problems.push(`the workflow triggers on ${events.join(', ') || 'nothing'}, not only push`);
+  return problems;
+}
+
+function checkCommitTitleJob(text) {
+  const problems = [];
+  if (!/^name: Commit title\n/.test(text)) problems.push('the workflow is not named "Commit title"');
+  // Counted by runs-on:, because `  push:` under on: looks like a job name to the other job regexes.
+  const jobs = [...text.matchAll(/^ {2}([a-z][a-z-]*):\n/gm)].map((m) => m[1]).filter((j) => jobBlock(text, j)?.includes('runs-on:'));
+  if (jobs.join(',') !== COMMIT_JOB) return [...problems, `the jobs are ${jobs.join(',') || 'none'}, not ${COMMIT_JOB}`];
+  const block = jobBlock(text, COMMIT_JOB);
+  if (!/^ {4}name: Commit title$/m.test(block)) problems.push('the job is not named "Commit title"');
+  if (/^ {4}(?:needs|if|environment|strategy|continue-on-error|outputs):/m.test(block)) problems.push('the job has needs, if, environment, strategy, continue-on-error or outputs');
+  return problems;
+}
+
+function checkCommitTitleStep(text) {
+  const problems = [];
+  const steps = stepsOf(text, COMMIT_JOB);
+  const check = steps.find((s) => /^ {8}run:.*check-commit-subject\.js/m.test(s.text));
+  if (!check) return ['no step runs node scripts/check-commit-subject.js'];
+  if (!/^ {8}run: node scripts\/check-commit-subject\.js$/m.test(check.text)) problems.push('the run: line is not exactly node scripts/check-commit-subject.js');
+  if (!/^ {8}env:\n {10}COMMIT_MESSAGE: \$\{\{ github\.event\.head_commit\.message \}\}$/m.test(check.text)) {
+    problems.push('the message does not reach the step through env: COMMIT_MESSAGE: ${{ github.event.head_commit.message }}');
+  }
+  if (steps.some((s) => /^(?: {6}- | {8})(?:if|continue-on-error):/m.test(s.text))) problems.push('a step has an if: or continue-on-error:, so the check can be skipped or ignored');
+  for (const r of runTexts(text, COMMIT_JOB)) {
+    if (r.value.includes('${{')) problems.push(`the run: of "${r.step}" interpolates an expression into the shell`);
+  }
+  const uses = [...text.matchAll(/github\.event\.head_commit\.message/g)].length;
+  if (uses !== 1) problems.push(`the message expression appears ${uses} times, not once (in env: COMMIT_MESSAGE)`);
+  return problems;
+}
+
+/** No other workflow starts on, waits for or names this one outside a comment. `others` is {file name: text}. */
+function checkNothingWaitsForCommitTitle(others) {
+  const problems = [];
+  for (const [file, text] of Object.entries(others)) {
+    const code = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    if (/Commit title|commit-title/.test(code)) problems.push(`${file} names the Commit title workflow`);
+  }
+  return problems;
+}
+
+const checkCommitTitleWorkflow = (text) => [
+  ...checkCommitTitleTrigger(text),
+  ...checkPrTitlePermissions(text),
+  ...checkPrTitleSecrets(text),
+  ...checkCommitTitleJob(text),
+  ...checkPrTitleCheckout(text, COMMIT_JOB),
+  ...checkCommitTitleStep(text),
+];
+
+function otherWorkflows() {
+  const dir = new URL('../.github/workflows/', import.meta.url);
+  const out = {};
+  for (const f of fs.readdirSync(dir)) if (/\.ya?ml$/.test(f) && f !== 'commit-title.yml') out[f] = fs.readFileSync(new URL(f, dir), 'utf8');
+  return out;
+}
+
+test('commit-title.yml: triggers on a push to main and only that', () => {
+  assert.deepEqual(checkCommitTitleTrigger(COMMIT_TITLE), []);
+});
+
+test('commit-title.yml: contents: read only and no secret', () => {
+  assert.deepEqual(checkPrTitlePermissions(COMMIT_TITLE), []);
+  assert.deepEqual(checkPrTitleSecrets(COMMIT_TITLE), []);
+});
+
+test('commit-title.yml: one job, named "Commit title", with nothing that makes it wait or skip', () => {
+  assert.deepEqual(checkCommitTitleJob(COMMIT_TITLE), []);
+});
+
+test('commit-title.yml: the only checkout is the default one', () => {
+  assert.deepEqual(checkPrTitleCheckout(COMMIT_TITLE, COMMIT_JOB), []);
+});
+
+test('commit-title.yml: the message reaches the script through env and the run: is the bare command', () => {
+  assert.deepEqual(checkCommitTitleStep(COMMIT_TITLE), []);
+});
+
+test('commit-title.yml: the whole workflow passes', () => {
+  assert.deepEqual(checkCommitTitleWorkflow(COMMIT_TITLE), []);
+});
+
+test('commit-title.yml: no other workflow names it, so nothing waits for it', () => {
+  const others = otherWorkflows();
+  assert.ok(Object.keys(others).length >= 5, Object.keys(others).join(', '));
+  assert.deepEqual(checkNothingWaitsForCommitTitle(others), []);
+});
+
+test('mutation: a second trigger, a branch list or a pull request trigger is caught', () => {
+  assert.ok(checkCommitTitleTrigger(mutateCommitTitle('  push:\n', '  pull_request:\n    types: [opened]\n  push:\n')).some((p) => /not only push/.test(p)));
+  assert.ok(checkCommitTitleTrigger(mutateCommitTitle('    branches: [main]\n', '    branches: [main, "feat/**"]\n')).some((p) => /does not trigger on a push to \[main\]/.test(p)));
+  assert.ok(checkCommitTitleTrigger(mutateCommitTitle('    branches: [main]\n', '    branches: [main]\n    tags: ["v*"]\n')).some((p) => /does not trigger on a push to \[main\]/.test(p)));
+  assert.ok(checkCommitTitleTrigger(mutateCommitTitle('  push:\n', '  workflow_run:\n    workflows: [X]\n  push:\n')).some((p) => /not only push/.test(p)));
+});
+
+test('mutation: extra permissions or a secret are caught', () => {
+  assert.ok(checkPrTitlePermissions(mutateCommitTitle('  contents: read\n', '  contents: write\n')).length > 0);
+  assert.ok(checkPrTitlePermissions(mutateCommitTitle('  contents: read\n', '  contents: read\n  issues: write\n')).length > 0);
+  assert.ok(checkPrTitleSecrets(mutateCommitTitle('COMMIT_MESSAGE: ${{ github.event.head_commit.message }}', 'COMMIT_MESSAGE: ${{ github.event.head_commit.message }}\n          T: ${{ secrets.X }}')).length > 0);
+});
+
+test('mutation: a renamed or second job, a needs, an if or continue-on-error is caught', () => {
+  assert.ok(checkCommitTitleJob(mutateCommitTitle('    name: Commit title\n', '    name: Check\n')).length > 0);
+  assert.ok(checkCommitTitleJob(mutateCommitTitle(/^name: Commit title\n/, 'name: Other\n')).length > 0);
+  assert.ok(checkCommitTitleJob(`${COMMIT_TITLE.replace(/\n*$/, '\n')}\n  other:\n    name: Other\n    runs-on: ubuntu-latest\n`).length > 0);
+  assert.ok(checkCommitTitleJob(mutateCommitTitle('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-latest\n    needs: other\n')).some((p) => /needs/.test(p)));
+  assert.ok(checkCommitTitleJob(mutateCommitTitle('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-latest\n    if: false\n')).some((p) => /needs, if/.test(p)));
+  assert.ok(checkCommitTitleStep(mutateCommitTitle('        run: node scripts/check-commit-subject.js\n', '        run: node scripts/check-commit-subject.js\n        continue-on-error: true\n')).some((p) => /continue-on-error/.test(p)));
+});
+
+test('mutation: a message put in the run: line, a dropped env or a checkout of another ref is caught', () => {
+  const inRun = checkCommitTitleStep(mutateCommitTitle('run: node scripts/check-commit-subject.js', 'run: COMMIT_MESSAGE="${{ github.event.head_commit.message }}" node scripts/check-commit-subject.js'));
+  assert.ok(inRun.some((p) => /interpolates an expression/.test(p)), inRun.join('; '));
+  assert.ok(inRun.some((p) => /not exactly node scripts\/check-commit-subject\.js/.test(p)), inRun.join('; '));
+  assert.ok(checkCommitTitleStep(mutateCommitTitle(/ +env:\n +COMMIT_MESSAGE: .*\n/, '')).some((p) => /env: COMMIT_MESSAGE/.test(p)));
+  assert.ok(checkCommitTitleStep(mutateCommitTitle('github.event.head_commit.message', 'github.event.head_commit.author.name')).some((p) => /env: COMMIT_MESSAGE/.test(p)));
+  assert.ok(checkPrTitleCheckout(mutateCommitTitle(/(      - uses: actions\/checkout@v5\n)/, '$1        with:\n          ref: main\n'), COMMIT_JOB).some((p) => /sets ref:/.test(p)));
+});
+
+test('mutation: another workflow that names Commit title, or waits for it, is caught, and a comment is not', () => {
+  const others = otherWorkflows();
+  const tag = others['release-tag.yml'];
+  assert.ok(tag.includes('workflows: [".NET CI", "Release"]'));
+  assert.ok(checkNothingWaitsForCommitTitle({ ...others, 'release-tag.yml': tag.replace('workflows: [".NET CI", "Release"]', 'workflows: [".NET CI", "Release", "Commit title"]') }).length > 0);
+  assert.ok(checkNothingWaitsForCommitTitle({ ...others, 'x.yml': 'needs: [commit-title]\n' }).length > 0);
+  assert.deepEqual(checkNothingWaitsForCommitTitle({ ...others, 'x.yml': '# see commit-title.yml, the report after the merge\n' }), []);
 });
 
 // ---- release-please.yml: the release pull request ----
