@@ -6,7 +6,7 @@ These apply only if you're building from source. The prebuilt binary is self-con
 
 - **.NET 10 SDK** — pinned by `global.json` at the repo root; builds the `net10.0` NativeAOT target
 - **npm** — for `npm ci`, which pulls `sqlite-vec` native libs needed by the csproj copy targets
-- **Embedding model** — run `sh scripts/fetch-bge-small.sh` once to fetch + sha256-verify the `bge-small-en-v1.5` ONNX model (~133 MB) into `models/bge-small-en-v1.5/`. The model is no longer committed to the repo (not in Git LFS); release builds fetch and bundle it into the per-RID artifact.
+- **Embedding model** — run `sh scripts/fetch-bge-small.sh` once to fetch + sha256-verify the `bge-small-en-v1.5` ONNX model (~133 MB) into `models/bge-small-en-v1.5/`. The model is no longer committed to the repo (not in Git LFS); release builds fetch and bundle it into the per-RID artifact. Rerunning the script downloads nothing when both files already verify, and it stops if the directory holds any other file, so delete the stray entry (or the directory) and run it again.
 
 ## Build
 
