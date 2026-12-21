@@ -7,7 +7,7 @@
       "trigger": "UserPromptSubmit",
       "action": {
         "type": "command",
-        "command": "npx --yes @strvmarv/total-recall pinned-floor --host kiro",
+        "command": "total-recall pinned-floor --host kiro",
         "timeout": 60
       }
     },
@@ -17,7 +17,7 @@
       "trigger": "UserPromptSubmit",
       "action": {
         "type": "agent",
-        "prompt": "Before answering the user's message: if it is a question, task, or involves project context — call `memory_search` with the user's message as the query (warm tier). Use the results to inform your answer. Do NOT search for pure greetings, one-word replies, or messages that are only asking you to run a command. Say nothing to the user about this check."
+        "prompt": "Before answering the user's message: if it is a question, task, or involves project context — call `memory_search` with the user's message as the query (warm tier). Use the results to inform your answer, and keep the `retrievalId` from the response: the Stop hook sends `memory_feedback` with it after you answer. Do NOT search for pure greetings, one-word replies, or messages that are only asking you to run a command. Say nothing to the user about this check."
       }
     }
   ]

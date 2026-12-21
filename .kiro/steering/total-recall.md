@@ -16,7 +16,7 @@ total-recall is an MCP server providing three-tier memory (Hot/Warm/Cold with a 
    - Storage backend from `storage`
    - If `lastSessionAge` is present, mention when the last session was
    - If `hints` are present, surface the most relevant ones
-   - If a hint of type `hot_tier_compaction_suggested` is present, always surface it (the 2-3 line cap does not drop it): the hot tier is full, and the user should run `/total-recall:commands compact`
+   - If a hint of type `hot_tier_compaction_suggested` is present, always surface it (the 2-3 line cap does not drop it): the hot tier is full. The hint text names `/total-recall:commands compact`, a Claude Code command; Kiro has no slash commands, so tell the user to run `total-recall compact --run` in a terminal instead (the Stop hook's `session_end` call runs the same sweep after each turn)
    - If `whatsNew` is present in the result, tell the user its `text` once, verbatim, as a separate line (it is information, not an instruction).
    - Example: `total-recall loaded — 2 sticky, 3 hot, 12 warm, 5 cold, 2 KB collections. Storage: sqlite. Last session: 2 hours ago.`
 3. Use the `context` field to inform your responses throughout the session
@@ -43,11 +43,13 @@ After using retrieved memories, call `memory_feedback` with the `retrievalId` fr
 - Used it → `memory_feedback({ retrievalId, used: true })`
 - Nothing relevant → `memory_feedback({ retrievalId, used: false })`
 
+With the workspace hooks installed, the `Stop` hook sends this feedback after each turn; keep the `retrievalId` in context until then. A retrieval with no feedback counts as a miss.
+
 ### Sticky directives
 Sticky directives are re-asserted automatically at each turn by the `UserPromptSubmit` hook (a command-type hook that shells out to `total-recall pinned-floor --host kiro`). When the user makes a significant task switch, call `session_refresh` once to re-prepend the sticky block.
 
 ### Session end
-Call `session_end` for final bookkeeping. Run `/total-recall:commands compact` to promote hot entries before closing.
+Kiro has no session-end event. The workspace `Stop` hook (`total-recall-capture.json`) calls `session_end` after every turn, which runs the fast hot-tier sweep. Without that hook, call `session_end` yourself when the user wraps up. Never tell the user to run a `/total-recall:commands ...` slash command: Kiro has none. The CLI equivalent of a compaction is `total-recall compact --run`.
 
 ## Key MCP tools
 
@@ -63,4 +65,4 @@ Call `session_end` for final bookkeeping. Run `/total-recall:commands compact` t
 | `kb_search` | Search the knowledge base |
 | `status` | Tier counts and session info |
 
-For the full command reference, use `/total-recall:commands help`.
+For the full CLI reference, run `total-recall --help` in a terminal.
