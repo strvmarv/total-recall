@@ -301,7 +301,7 @@ let private noneIfEmpty (v: string option) : string option =
     | _ -> v
 
 /// Whether a body differs from a record's (the base's, or the new one's), an empty project or scope counting as none.
-let private changedFromBase (bb: SyncRecord) (text: string) (project: string option) (scope: string option) : bool =
+let private bodyDiffersNormalised (bb: SyncRecord) (text: string) (project: string option) (scope: string option) : bool =
     text <> bb.Content || noneIfEmpty project <> noneIfEmpty bb.Project || noneIfEmpty scope <> noneIfEmpty bb.Scope
 
 /// The content group is merged in two parts, the body and the entry type (#256):
@@ -322,8 +322,8 @@ let private contentGroup
     | None ->
         let lc = l.Content
         // Against the base, a side changed the body, or is type-only: same body, different entry type.
-        let localChanged = b |> Option.exists (fun bb -> changedFromBase bb lc.Text lc.Project lc.Scope)
-        let recordChanged = b |> Option.exists (fun bb -> changedFromBase bb t.Content t.Project t.Scope)
+        let localChanged = b |> Option.exists (fun bb -> bodyDiffersNormalised bb lc.Text lc.Project lc.Scope)
+        let recordChanged = b |> Option.exists (fun bb -> bodyDiffersNormalised bb t.Content t.Project t.Scope)
         let localTypeOnly = not localChanged && (b |> Option.exists (fun bb -> lc.EntryType <> bb.EntryType))
         let recordTypeOnly = not recordChanged && (b |> Option.exists (fun bb -> t.EntryType <> bb.EntryType))
         // With a real local body edit pending, a sticky entry holds only a newer record that is not type-only.
@@ -332,7 +332,7 @@ let private contentGroup
             effSticky && bodyDiffers lc t
             && (b.IsNone || p.IsNone
                 || (if localChanged then gt ts p.Value && not recordTypeOnly
-                    else changedFromBase t lc.Text lc.Project lc.Scope))
+                    else bodyDiffersNormalised t lc.Text lc.Project lc.Scope))
         if sameContent lc t then
             match b with
             | Some _ -> g LeaveContent (if p.IsSome then ClearPending else KeepPending) []   // FC1

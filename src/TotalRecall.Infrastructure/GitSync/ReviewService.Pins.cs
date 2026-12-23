@@ -10,7 +10,8 @@ namespace TotalRecall.Infrastructure.GitSync;
 // of a pin-edit applies the held content group of the row's base to the pinned entry, as a local unpin does (D5), with the
 // vector of the base's text computed before the transaction. `decline` of a new-pin changes only the item; `decline` of a
 // pin-edit leaves a fresh content stamp above the base's pending, so the next sync pushes the text pinned here. No answer
-// pushes; an approval that keeps a specific entry type over the base's `Preference` (#256) also leaves such a stamp. Every answer runs in the frame of the held deletions (RunAsync) with the checks of CheckPin.
+// pushes; an approval that keeps a specific entry type over the base's `Preference` (#256) also leaves such a stamp. Every
+// answer runs in the frame of the held deletions (RunAsync) with the checks of CheckPin.
 
 /// <summary>
 /// What the checks of a pin answer read inside its transaction: the item, its row (active, with a base), the local entry,
@@ -35,7 +36,9 @@ public sealed partial class ReviewService
     /// Approves the <paramref name="kind"/> item of <paramref name="entryId"/> (D6) after the checks of <see cref="CheckPin"/>
     /// (with <c>unshowable-text</c> and <c>over-pin-cap</c>). A <c>new-pin</c>: the memory is pinned here. A <c>pin-edit</c>:
     /// the held text, project and scope become the pinned memory's, with an embedding computed first (a base that changed
-    /// since is <c>stale-item</c>, an embedder that throws is <c>failed</c>). The item becomes <c>approved</c>; nothing is pushed.
+    /// since is <c>stale-item</c>, an embedder that throws is <c>failed</c>). The item becomes <c>approved</c>. Nothing is
+    /// pushed, except when a specific local type is kept over the base's <c>Preference</c> (#256): a content stamp is then left
+    /// pending and the next sync pushes it.
     /// </summary>
     public Task<SetupResult> ApproveAsync(string entryId, string kind, string? shownHash, CancellationToken ct = default) =>
         RunPinAsync(

@@ -206,6 +206,51 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
         Assert.Null(Item("new-pin"));
     }
 
+    /// <summary>
+    /// #256: a held edit does not hold back the type: a specific type of the record replaces a local <c>Preference</c>, the
+    /// old default, so that a later decline or local edit does not push <c>Preference</c> over it. The text stays and no
+    /// content stamp is issued. A specific local type is left alone.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "preference")]
+    [InlineData(false, "preference")]
+    [InlineData(true, "decision")]
+    [InlineData(false, "decision")]
+    public void AHeldPinEdit_TakesASpecificTypeOverALocalPreference_AndKeepsTheText(bool hasBase, string localType)
+    {
+        var local = localType == "decision" ? EntryType.Decision : EntryType.Preference;
+        if (hasBase)
+        {
+            Is<EntryResult.Carried>(_rig.Apply(ApplyRig.Typed(ApplyRig.Rec(Id, "Pinned text.", minute: 10), local)));
+            _rig.Scan.Store.Move(Tier.Warm, ContentType.Memory, Tier.Hot, ContentType.Memory, Id);
+            _rig.Scan.Pin(Id);
+            _rig.RunScan();
+        }
+        else
+        {
+            _rig.Scan.AddMemory(Tier.Hot, Id, "Pinned text.", entryType: local);
+            _rig.Scan.Pin(Id);
+        }
+        var record = RemoteEdit("Remote edit.", 20);
+
+        Is<EntryResult.Carried>(_rig.Apply(record));
+
+        var found = _rig.Entry(Id)!.Row;
+        Assert.Equal("Pinned text.", found.Content);
+        Assert.Null(found.Project);
+        Assert.Equal(localType == "decision" ? EntryType.Decision : EntryType.Correction, found.EntryType);
+        Assert.True(Sticky());
+        Assert.Null(Row().ContentStamp);
+        Assert.Equal("open", Item("pin-edit")!.State);
+        var scan = _rig.RunScan();
+        Assert.Equal(0, scan.Content);
+        Assert.Null(Row().ContentStamp);
+
+        var transactions = _rig.Applier.TransactionCount;
+        Is<EntryResult.NoOp>(_rig.Apply(record));
+        Assert.Equal(transactions, _rig.Applier.TransactionCount);
+    }
+
     [Fact]
     public void ASecondRemoteEdit_MarksThePinEditItemUnseen_WithTheNewHashAndMachine()
     {

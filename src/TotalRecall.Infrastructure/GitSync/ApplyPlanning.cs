@@ -76,7 +76,10 @@ internal static class ApplyPlanning
         var content = m.Content.Item1;
         // The record's body, source and created_at; the entry type is taken separately (#256).
         var takes = content.IsTakeTheirs || content.IsTakeTheirsKeepType;
-        var takesType = content.IsTakeTheirs || content.IsTakeTheirsType;
+        // A held edit keeps the body here but not the old default type (#256): a later decline or local edit pushes this
+        // entry, and it must not push Preference over the record's specific type.
+        var takesType = content.IsTakeTheirs || content.IsTakeTheirsType
+            || (content.IsHeldAsPinEdit && l.Content.EntryType.IsPreference && !theirs.EntryType.IsPreference);
         var textChanged = takes && theirs.Content != l.Content.Text;
         var apply = m.Tags.ApplyLocal;
         UpdateEntryOpts? update = null;

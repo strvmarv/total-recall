@@ -67,10 +67,22 @@ public sealed class EntryTypeRepairSyncTests : IDisposable
     /// <summary>Puts the row back the way the old <c>memory_store</c> wrote a decision, then migrates again.</summary>
     private static void Repair(CycleRig machine)
     {
-        var tier = Found(machine).Tier;
-        var table = tier.IsHot ? "hot_memories" : tier.IsWarm ? "warm_memories" : "cold_memories";
         SyncDb.Exec(machine.Pull.Connection,
-            "UPDATE " + table + " SET entry_type = 'Preference', metadata = '{\"entry_type\":\"decision\"}' WHERE id = '" + Id + "'");
+            "UPDATE " + Table(machine) + " SET entry_type = 'Preference' WHERE id = '" + Id + "'");
+        MigrateAgain(machine);
+    }
+
+    private static string Table(CycleRig machine)
+    {
+        var tier = Found(machine).Tier;
+        return tier.IsHot ? "hot_memories" : tier.IsWarm ? "warm_memories" : "cold_memories";
+    }
+
+    /// <summary>Gives the row the old <c>memory_store</c>'s metadata, leaving its type column as it is, and migrates again.</summary>
+    private static void MigrateAgain(CycleRig machine)
+    {
+        SyncDb.Exec(machine.Pull.Connection,
+            "UPDATE " + Table(machine) + " SET metadata = '{\"entry_type\":\"decision\"}' WHERE id = '" + Id + "'");
         SyncDb.Exec(machine.Pull.Connection, "DELETE FROM _schema_version WHERE version >= 19");
         MigrationRunner.RunMigrations(machine.Pull.Connection);
     }
@@ -196,16 +208,19 @@ public sealed class EntryTypeRepairSyncTests : IDisposable
         _rig.B.Push.Now = _rig.A.Push.Now + Minute;
         Done(await _rig.RunB());
         Assert.Equal("open", GitSyncReviews.ReadPinItem(_rig.B.Pull.Connection, Id, "pin-edit")!.State);
+        // The hold keeps the text and takes a specific type over the local preference
+        Assert.Equal((SharedText, remoteType), Local(_rig.B));
         var head = _rig.A.Push.Remote.Head();
 
-        Repair(_rig.B);
+        // Deliberately a no-op on the pinned held entry: the migration skips it, so a preference stays one
+        MigrateAgain(_rig.B);
         _rig.B.Push.Now += 10 * Minute;
         var b = Done(await _rig.RunB());
 
         Assert.IsType<PushOutcome.NothingToPush>(b.Push);
         Assert.Equal(head, _rig.A.Push.Remote.Head());
         Assert.Equal((EditedText, remoteType), Remote());
-        Assert.Equal((SharedText, "preference"), Local(_rig.B));
+        Assert.Equal((SharedText, remoteType), Local(_rig.B));
         Assert.True(_rig.B.Pull.Store.IsSticky(ContentType.Memory, Id));
         var item = GitSyncReviews.ReadPinItem(_rig.B.Pull.Connection, Id, "pin-edit")!;
         Assert.Equal("open", item.State);
@@ -218,6 +233,43 @@ public sealed class EntryTypeRepairSyncTests : IDisposable
         _rig.A.Push.Now = _rig.B.Push.Now + Minute;
         Done(await _rig.RunA());
         AssertEverywhere(EditedText, remoteType);
+    }
+
+    /// <param name="declined">Whether B declines the held edit, else B edits its pinned text while the edit is held.</param>
+    [GitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APinnedTextPushedOverAHeldRepair_KeepsTheSpecificType(bool declined)
+    {
+        await SyncedOnBoth();
+        _rig.B.Push.Now += Minute;
+        _rig.B.Push.Pin(Id);
+        Done(await _rig.RunB());
+        Done(await _rig.RunA());
+        _rig.A.Push.Now += 2 * Minute;
+        _rig.A.Push.Edit(Found(_rig.A).Tier, Id, new UpdateEntryOpts { Content = EditedText });
+        Repair(_rig.A);
+        Done(await _rig.RunA());
+        Assert.Equal((EditedText, "decision"), Remote());
+        _rig.B.Push.Now = _rig.A.Push.Now + Minute;
+        Done(await _rig.RunB());
+        var item = GitSyncReviews.ReadPinItem(_rig.B.Pull.Connection, Id, "pin-edit")!;
+
+        var pinned = declined ? SharedText : "Use yarn, not npm.";
+        if (declined)
+        {
+            var answer = await ReviewServices.For(_rig.B.Pull.DbPath, () => _rig.B.Push.Now).DeclineAsync(Id, "pin-edit", item.RecordHash);
+            Assert.Equal(0, answer.ExitCode);
+        }
+        else
+        {
+            _rig.B.Push.Edit(Found(_rig.B).Tier, Id, new UpdateEntryOpts { Content = pinned });
+        }
+        _rig.B.Push.Now += Minute;
+
+        Assert.Equal([Id], Pushed(Done(await _rig.RunB())).Written);
+        Assert.Equal((pinned, "decision"), Remote());
+        Assert.Equal((pinned, "decision"), Local(_rig.B));
     }
 
     /// <param name="joinMinutes">When B's first sync runs, in minutes after A published the unrepaired record.</param>
