@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Data;
 using System.Text;
@@ -380,11 +381,35 @@ public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposa
     }
 
     /// <inheritdoc />
-    public void MoveForMaintenance(Tier fromTier, Tier toTier, ContentType type, string id)
+    public bool MoveForMaintenance(
+        Tier fromTier, Tier toTier, ContentType type, string id, int accessCount, long lastAccessedAt)
     {
         using var tx = BeginImmediateTransaction();
+        var entry = tx.Get(fromTier, type, id);
+        if (entry is null || entry.AccessCount != accessCount || entry.LastAccessedAt != lastAccessedAt)
+            return false;
         tx.Move(fromTier, type, toTier, type, id, keepUpdatedAt: true);
         tx.Commit();
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool TryRestoreVector(Tier tier, string id, string content, ReadOnlyMemory<float> embedding)
+    {
+        var table = MigrationRunner.TableName(tier, ContentType.Memory);
+        using var tx = _conn.BeginTransaction(deferred: false);
+        using var cmd = _conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText =
+            $"SELECT rowid FROM {table} WHERE id = $id AND content = $content " +
+            $"AND rowid NOT IN (SELECT rowid FROM {table}_vec)";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$content", content);
+        if (cmd.ExecuteScalar() is not long rowid)
+            return false;
+        VecRows.InsertBytes(_conn, tx, $"{table}_vec", rowid, MemoryMarshal.AsBytes(embedding.Span).ToArray());
+        tx.Commit();
+        return true;
     }
 
     /// <inheritdoc />

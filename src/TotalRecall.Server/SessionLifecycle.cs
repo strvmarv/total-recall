@@ -548,7 +548,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
             SessionId: _sessionId,
             Project: detectedProject,
             ImportSummary: importSummary,
-            WarmSweep: warmDemoted is int demoted ? new WarmSweepResult(demoted, coldDemoted) : null,
+            WarmSweep: warmDemoted is null && coldDemoted is null or 0 ? null : new WarmSweepResult(warmDemoted, coldDemoted),
             WarmPromoted: warmPromoted,
             ProjectDocs: docsFiles > 0 ? new ProjectDocsResult(docsFiles, docsChunks) : null,
             HotEntryCount: hotEntries.Count,
@@ -1837,7 +1837,7 @@ public sealed record TierSummary(
 /// <summary>Warm sweep outcome: how many entries were demoted out of hot (promotions are in
 /// <c>WarmPromoted</c>). The sweep result is null only when the sweep failed.</summary>
 public sealed record WarmSweepResult(
-    [property: JsonPropertyName("demoted")] int Demoted,
+    [property: JsonPropertyName("demoted")] int? Demoted,
     [property: JsonPropertyName("coldDemoted")] int? ColdDemoted = null);
 
 /// <summary>Project docs ingested during this call: files ingested and the chunks they produced.

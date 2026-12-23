@@ -43,7 +43,7 @@ public sealed class TierMaintenanceTests : IDisposable
     [Fact]
     public void MoveForMaintenance_KeepsUpdatedAt_AndTheVector()
     {
-        _store.MoveForMaintenance(Tier.Warm, Tier.Cold, ContentType.Memory, _id);
+        Assert.True(_store.MoveForMaintenance(Tier.Warm, Tier.Cold, ContentType.Memory, _id, 0, 1000));
 
         var e = _store.Get(Tier.Cold, ContentType.Memory, _id)!;
         Assert.Equal(1000, e.UpdatedAt);

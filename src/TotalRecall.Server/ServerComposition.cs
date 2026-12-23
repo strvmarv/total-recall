@@ -751,7 +751,7 @@ public static class ServerComposition
                 regressionCheck: BuildRegressionCheck(conn, retrievalLog, configSnapshot, cfg),
                 smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
                 transcriptTasks: transcriptTasks,
-                coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, vec, embedder, reindexProgress));
+                coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress));
 
             var statusOptions = new StatusOptions(
                 DbPath: resolvedDbPath,
@@ -1094,7 +1094,7 @@ public static class ServerComposition
                 compactionConfig: cfg.Compaction,
                 // Postgres _meta is shared across machines: the record is per machine.
                 smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: true, embedder: embedder),
-                coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, vec, embedder, reindexProgress: null));
+                coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress: null));
 
             var statusOptions = new StatusOptions(
                 DbPath: connStr,
@@ -1329,7 +1329,7 @@ public static class ServerComposition
                 // The lifecycle store here is a RoutingStore (not an IMetaStore): the
                 // record lives in the local SQLite store.
                 smokeTest: BuildSmokeTest(localStore, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
-                coldSweep: BuildColdSweep(localStore, localStore, localStore, compactionLog.LogEvent, cfg, vec, embedder, reindexProgress),
+                coldSweep: BuildColdSweep(localStore, localStore, localStore, compactionLog.LogEvent, cfg, embedder, reindexProgress),
                 transcriptTasks: transcriptTasks);
 
             var statusOptions = new StatusOptions(
@@ -1431,12 +1431,11 @@ public static class ServerComposition
         Infrastructure.Storage.IMetaStore meta,
         Func<Infrastructure.Telemetry.CompactionLogEntry, string> log,
         Core.Config.TotalRecallConfig cfg,
-        IVectorSearch vec,
         IEmbedder embedder,
         ReindexProgress? reindexProgress) =>
         new Infrastructure.Memory.WarmColdSweep(
             store, maintenance, meta, log, cfg.Compaction, cfg.Tiers.Warm.ColdDecayDays,
-            repair: new Infrastructure.Memory.VectorRepair(maintenance, vec, meta, embedder),
+            repair: new Infrastructure.Memory.VectorRepair(maintenance, meta, embedder),
             // Idle covers the window before a started re-embed reports Running, as for the smoke test.
             reembedUnfinished: () => reindexProgress
                 is { State: ReindexProgress.Phase.Idle or ReindexProgress.Phase.Running }).Run;

@@ -1,7 +1,5 @@
 using System;
-using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
-using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
 
 namespace TotalRecall.Infrastructure.Memory;
@@ -14,24 +12,27 @@ public sealed class VectorRepair
 {
     private const int DefaultLimit = 50;
 
+    /// <summary>The repair runs inside session start, so a slow or hung embedder gets this long in all.</summary>
+    private const long BudgetMs = 5000;
+
     private readonly ITierMaintenance _rows;
-    private readonly IVectorSearch _vec;
     private readonly IMetaStore _meta;
     private readonly IEmbedder _embedder;
     private readonly int _limit;
+    private readonly Func<long> _clockMs;
 
     public VectorRepair(
-        ITierMaintenance rows, IVectorSearch vec, IMetaStore meta, IEmbedder embedder, int limit = DefaultLimit)
+        ITierMaintenance rows, IMetaStore meta, IEmbedder embedder, int limit = DefaultLimit,
+        Func<long>? clockMs = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
-        ArgumentNullException.ThrowIfNull(vec);
         ArgumentNullException.ThrowIfNull(meta);
         ArgumentNullException.ThrowIfNull(embedder);
         _rows = rows;
-        _vec = vec;
         _meta = meta;
         _embedder = embedder;
         _limit = limit;
+        _clockMs = clockMs ?? (() => Environment.TickCount64);
     }
 
     /// <returns>How many memories got a vector back.</returns>
@@ -43,13 +44,15 @@ public sealed class VectorRepair
             || EmbedderFingerprint.Check(_meta, _embedder, out _) != EmbedderFingerprint.FingerprintState.Match)
             return 0;
 
+        var started = _clockMs();
         var repaired = 0;
         foreach (var row in missing)
         {
+            if (_clockMs() - started >= BudgetMs) break;
             try
             {
-                _vec.InsertEmbedding(row.Tier, ContentType.Memory, row.Id, _embedder.Embed(row.Content));
-                repaired++;
+                if (_rows.TryRestoreVector(row.Tier, row.Id, row.Content, _embedder.Embed(row.Content)))
+                    repaired++;
             }
             catch (Exception ex)
             {

@@ -5,7 +5,6 @@ using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Memory;
-using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Infrastructure.Tests.TestSupport;
@@ -117,7 +116,7 @@ public sealed class WarmColdSweepTests : IDisposable
     }
 
     private VectorRepair Repair(int limit = 50) =>
-        new(_store, new VectorSearch(_conn), _store, _embedder, limit);
+        new(_store, _store, _embedder, limit);
 
     private long Vectorless()
     {
@@ -170,5 +169,77 @@ public sealed class WarmColdSweepTests : IDisposable
 
         Assert.NotNull(In(Tier.Warm, idle));
         Assert.True(Vectorless() > 0);
+    }
+
+    /// <summary>Runs <paramref name="onEmbed"/> and fails when it says to.</summary>
+    private sealed class HookEmbedder(Action onEmbed) : IEmbedder
+    {
+        private readonly FakeEmbedder _inner = new();
+        public int Calls;
+        public float[] Embed(string text)
+        {
+            Calls++;
+            onEmbed();
+            return _inner.Embed(text);
+        }
+        public EmbedderDescriptor Descriptor => _inner.Descriptor;
+    }
+
+    [Fact]
+    public void Repair_StopsWhenItsTimeBudgetIsSpent()
+    {
+        LoseVectors("one", "two", "three");
+        long clock = 0;
+        var embedder = new HookEmbedder(() => { clock += 90_000; throw new TimeoutException("no answer"); });
+
+        Assert.Equal(0, new VectorRepair(_store, _store, embedder, clockMs: () => clock).Run());
+
+        Assert.Equal(1, embedder.Calls);
+    }
+
+    [Fact]
+    public void Repair_DoesNotWriteAVectorForTextThatChangedMeanwhile()
+    {
+        LoseVectors("one");
+        var embedder = new HookEmbedder(() =>
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = "UPDATE warm_memories SET content = 'edited by another writer'";
+            cmd.ExecuteNonQuery();
+        });
+
+        Assert.Equal(0, new VectorRepair(_store, _store, embedder).Run());
+
+        Assert.Equal(1, Vectorless());
+    }
+
+    [Fact]
+    public void MoveForMaintenance_SkipsAnEntryUsedSinceItWasRead()
+    {
+        var id = Warm("idle and unused", idleDays: 40, accessCount: 1);
+
+        Assert.False(_store.MoveForMaintenance(Tier.Warm, Tier.Cold, ContentType.Memory, id, 0, Now - 40 * Day));
+        Assert.NotNull(In(Tier.Warm, id));
+        Assert.True(_store.MoveForMaintenance(Tier.Warm, Tier.Cold, ContentType.Memory, id, 1, Now - 40 * Day));
+        Assert.False(_store.MoveForMaintenance(Tier.Warm, Tier.Cold, ContentType.Memory, id, 1, Now - 40 * Day));
+    }
+
+    [Fact]
+    public void Run_StillSweeps_WhenTheRepairItselfFails()
+    {
+        var idle = Warm("idle and unused", idleDays: 40);
+        var repair = new VectorRepair(new BrokenRows(), _store, _embedder);
+
+        Assert.Equal(1, Sweep(repair).Run("s", "c"));
+        Assert.NotNull(In(Tier.Cold, idle));
+    }
+
+    private sealed class BrokenRows : ITierMaintenance
+    {
+        public IReadOnlyList<MemoryWithoutVector> ListMemoriesWithoutVector(int limit) =>
+            throw new InvalidOperationException("database is busy");
+        public void SetDecayScore(Tier tier, ContentType type, string id, double score) { }
+        public bool MoveForMaintenance(Tier from, Tier to, ContentType type, string id, int accessCount, long lastAccessedAt) => false;
+        public bool TryRestoreVector(Tier tier, string id, string content, ReadOnlyMemory<float> embedding) => false;
     }
 }

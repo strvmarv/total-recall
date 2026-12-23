@@ -190,8 +190,13 @@ public sealed class MemoryStoreHandler : IToolHandler
         {
             existingId = _store.FindByContent(Tier.Cold, contentType, content);
             // Only a request for hot (pinned or explicit) brings it back.
-            if (existingId is not null && tier == Tier.Hot)
-                _store.Move(Tier.Cold, contentType, Tier.Hot, contentType, existingId);
+            if (existingId is not null && tier == Tier.Hot && _store.Get(Tier.Cold, contentType, existingId) is { } cold)
+            {
+                // Re-embedded: a cold vector may predate an unfinished re-embed. Counted as used, so
+                // the next compaction does not send it straight back.
+                MoveHelpers.MoveAndReEmbed(_store, _vectorSearch, _embedder, cold, Tier.Cold, contentType, Tier.Hot, contentType);
+                _store.Update(Tier.Hot, contentType, existingId, new UpdateEntryOpts { Touch = true, DecayScore = 1.0 });
+            }
         }
         if (existingId is not null)
         {

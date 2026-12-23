@@ -459,7 +459,7 @@ public class MemoryStoreHandlerTests
     [Fact]
     public async Task Store_PinnedContentAlreadyCold_MovesItToHotAndPinsIt()
     {
-        var (handler, store, _, _) = MakeHandler();
+        var (handler, store, embedder, _) = MakeHandler();
         store.Seed(Tier.Cold, ContentType.Memory, EntryBuilder.Build("cold-id", "old fact"));
 
         await handler.ExecuteAsync(ParseArgs("""{"content":"old fact","pinned":true}"""), CancellationToken.None);
@@ -468,5 +468,9 @@ public class MemoryStoreHandlerTests
         var move = Assert.Single(store.MoveCalls);
         Assert.Equal((Tier.Cold, Tier.Hot), (move.FromTier, move.ToTier));
         Assert.True(store.IsSticky(ContentType.Memory, "cold-id"));
+        // Re-embedded, not carried over: a cold vector may predate an unfinished re-embed.
+        Assert.Equal("old fact", Assert.Single(embedder.Calls));
+        // And counted as used, so the next compaction does not send it straight back.
+        Assert.Contains(store.UpdateCalls, c => c.Opts.Touch);
     }
 }

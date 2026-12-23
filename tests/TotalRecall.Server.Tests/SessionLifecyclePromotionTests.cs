@@ -81,7 +81,8 @@ public sealed class SessionLifecyclePromotionTests
         double promoteThreshold = 0.7,
         int maxEntries = 50,
         int hotMaxContentChars = 0,
-        IEmbedder? embedder = null)
+        IEmbedder? embedder = null,
+        Func<string, string, int>? coldSweep = null)
     {
         var store = new SessionLifecycleTests.FakeStore();
         var lifecycle = new SessionLifecycle(
@@ -94,6 +95,7 @@ public sealed class SessionLifecyclePromotionTests
             maxEntries: maxEntries,
             embedder: embedder ?? new FakeEmbedder(),
             vec: new FakeVectorSearch(),
+            coldSweep: coldSweep,
             promoteMinAccess: promoteMinAccess,
             promoteThreshold: promoteThreshold,
             hotMaxContentChars: hotMaxContentChars);
@@ -247,6 +249,39 @@ public sealed class SessionLifecyclePromotionTests
         Assert.NotNull(result.WarmSweep);
         Assert.Equal(2, result.WarmSweep!.Demoted);
         Assert.Equal(0, result.WarmPromoted);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Init_reports_how_many_entries_went_cold()
+    {
+        var (lifecycle, _, _) = MakeLifecycle(coldSweep: (_, _) => 3);
+
+        var result = await lifecycle.EnsureInitializedAsync();
+
+        Assert.Equal(3, result.WarmSweep!.ColdDemoted);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Init_survives_a_failing_cold_sweep()
+    {
+        var (lifecycle, _, _) = MakeLifecycle(coldSweep: (_, _) => throw new InvalidOperationException("boom"));
+
+        var result = await lifecycle.EnsureInitializedAsync();
+
+        Assert.Equal(0, result.WarmSweep!.Demoted);
+        Assert.Null(result.WarmSweep.ColdDemoted);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Init_keeps_the_cold_count_when_the_hot_sweep_fails()
+    {
+        var (lifecycle, store, _) = MakeLifecycle(embedder: new ThrowingEmbedder(), coldSweep: (_, _) => 2);
+        SeedWarm(store, id: "candidate", accessCount: 6, lastAccessed: NowMs); // promotion embeds, and fails
+
+        var result = await lifecycle.EnsureInitializedAsync();
+
+        Assert.Null(result.WarmSweep!.Demoted);
+        Assert.Equal(2, result.WarmSweep.ColdDemoted);
     }
 
     [Fact]

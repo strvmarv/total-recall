@@ -59,7 +59,9 @@ public sealed class WarmColdSweep
     {
         // A row moved while a re-embed runs could be left behind its cursor with an old vector.
         if (_reembedUnfinished?.Invoke() == true) return 0;
-        _repair?.Run();
+        // The repair failing must not keep the sweep from running.
+        try { _repair?.Run(); }
+        catch (Exception ex) { Console.Error.WriteLine($"total-recall: vector repair failed: {ex.Message}"); }
 
         var now = _nowMs();
         if (!IsDue(now)) return 0;
@@ -81,9 +83,13 @@ public sealed class WarmColdSweep
                         _coldDecayDays, _config.WarmThreshold, now))
                     continue;
 
-                _maintenance.MoveForMaintenance(Tier.Warm, Tier.Cold, ContentType.Memory, entry.Id);
+                // A search since the list was read keeps the entry warm.
+                if (!_maintenance.MoveForMaintenance(
+                        Tier.Warm, Tier.Cold, ContentType.Memory, entry.Id,
+                        entry.AccessCount, entry.LastAccessedAt))
+                    continue;
                 moved++;
-                _log?.Invoke(new CompactionLogEntry(
+                Log(new CompactionLogEntry(
                     SessionId: sessionId,
                     SourceTier: "warm",
                     TargetTier: "cold",
@@ -103,6 +109,20 @@ public sealed class WarmColdSweep
         // An incomplete pass is not recorded, so the next session start tries again.
         if (!failed) _meta.SetMeta(LastRunKey, now.ToString(CultureInfo.InvariantCulture));
         return moved;
+    }
+
+    // The move is already committed and the next pass will not list the entry, so the row is tried twice.
+    private void Log(CompactionLogEntry entry)
+    {
+        for (var attempt = 1; _log is not null && attempt <= 2; attempt++)
+        {
+            try { _log(entry); return; }
+            catch (Exception ex) when (attempt == 2)
+            {
+                Console.Error.WriteLine($"total-recall: a move to cold was not logged: {ex.Message}");
+            }
+            catch (Exception) { }
+        }
     }
 
     private bool IsDue(long now)
