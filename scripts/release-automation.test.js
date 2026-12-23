@@ -881,7 +881,7 @@ function checkRtFinish(text) {
   const at = (re) => steps.findIndex((s) => re.test(s.text));
   const iTagged = at(/^ {8}id: tagged$/m);
   const iPublished = at(/^ {8}id: published$/m);
-  const iRelabel = at(/gh pr edit/);
+  const iRelabel = at(/issues\/\$NUMBER\/labels/);
   const iDispatch = at(/gh workflow run/);
   const order = [['the tag lookup (id tagged)', iTagged], ['the Release run lookup (id published)', iPublished], ['the relabel', iRelabel], ['the release-please dispatch', iDispatch]];
   for (const [label, i] of order) if (i < 0) problems.push(`finish: there is no step for ${label}`);
@@ -903,7 +903,12 @@ function checkRtFinish(text) {
   if (iRelabel >= 0) {
     const r = steps[iRelabel].text;
     if (!/gh label create "autorelease: tagged"[^\n]*\|\| true/.test(r)) problems.push('finish: the label is not created first with gh label create "autorelease: tagged" ... || true');
-    if (!/gh pr edit "\$NUMBER" --remove-label "autorelease: pending" --add-label "autorelease: tagged"/.test(r)) problems.push('finish: the relabel is not gh pr edit "$NUMBER" --remove-label "autorelease: pending" --add-label "autorelease: tagged"');
+    const iAdd = r.search(/^ {10}gh api --silent "repos\/\$GH_REPO\/issues\/\$NUMBER\/labels" -f "labels\[\]=autorelease: tagged"$/m);
+    const iRemove = r.search(/^ {10}gh api --silent -X DELETE "repos\/\$GH_REPO\/issues\/\$NUMBER\/labels\/autorelease%3A%20pending"$/m);
+    if (iAdd < 0) problems.push('finish: the relabel does not add "autorelease: tagged" through the labels API');
+    if (iRemove < 0) problems.push('finish: the relabel does not remove "autorelease: pending" through the labels API');
+    if (iAdd >= 0 && iRemove >= 0 && iRemove < iAdd) problems.push('finish: the relabel removes pending before it adds tagged');
+    if (/\bgh pr edit\b/.test(r.replace(/^\s*#.*$/gm, ''))) problems.push('finish: the relabel uses gh pr edit, which needs read:org');
     if (/release-as/.test(r)) problems.push('finish: the relabel handles a release-as label (forced versions are a Release-As footer)');
   }
   if (iDispatch >= 0 && !/^ {8}run: gh workflow run release-please\.yml --ref main$/m.test(steps[iDispatch].text)) problems.push('finish: the dispatch is not exactly gh workflow run release-please.yml --ref main');
@@ -1079,7 +1084,15 @@ test('mutation: finish steps that do not test the quiet-exit outputs are caught'
 test('mutation: a dispatch that is not last, a force push or --admin is caught', () => {
   assert.ok(checkRtFinish(mutateRt('gh workflow run release-please.yml --ref main', 'gh workflow run release-please.yml')).length > 0);
   assert.ok(checkRtTag(mutateRt('git push origin "refs/tags/v$VERSION"', 'git push --force origin "refs/tags/v$VERSION"')).length > 0);
-  assert.ok(checkRtSafety(mutateRt('--add-label "autorelease: tagged"\n', '--add-label "autorelease: tagged" --admin\n')).some((p) => /--admin/.test(p)));
+  assert.ok(checkRtSafety(mutateRt('-f "labels[]=autorelease: tagged"\n', '-f "labels[]=autorelease: tagged" --admin\n')).some((p) => /--admin/.test(p)));
+});
+
+test('mutation: a relabel through gh pr edit, or one that removes pending first, is caught', () => {
+  const add = '          gh api --silent "repos/$GH_REPO/issues/$NUMBER/labels" -f "labels[]=autorelease: tagged"\n';
+  const remove = '          gh api --silent -X DELETE "repos/$GH_REPO/issues/$NUMBER/labels/autorelease%3A%20pending"\n';
+  assert.ok(checkRtFinish(mutateRt(add + remove, remove + add)).some((p) => /removes pending before/.test(p)));
+  assert.ok(checkRtFinish(mutateRt(remove, remove + '          gh pr edit "$NUMBER" --add-label x\n')).some((p) => /needs read:org/.test(p)));
+  assert.ok(checkRtFinish(mutateRt(remove, '')).some((p) => /does not remove/.test(p)));
 });
 
 test('mutation: an expression in a run:, a secret under another key or an unpinned third-party action is caught', () => {
