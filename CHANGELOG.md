@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.13.3](https://github.com/strvmarv/total-recall/compare/v4.13.2...v4.13.3) (2026-12-23)
+
+
+### Fixed
+
+* **memory:** move idle warm memories to cold, and keep vectors on tier moves ([#266](https://github.com/strvmarv/total-recall/issues/266)) ([a450f08](https://github.com/strvmarv/total-recall/commit/a450f082550c005eab6a7dfbb9aec7202700d11c))
+
 ## [4.13.2](https://github.com/strvmarv/total-recall/compare/v4.13.1...v4.13.2) (2026-12-23)
 
 
