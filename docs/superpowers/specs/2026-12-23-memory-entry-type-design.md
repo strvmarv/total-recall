@@ -48,7 +48,8 @@ corresponding column value (`Correction`, `Decision`, ...). Nothing else changes
   `metadata->>'entry_type'`.
 
 **Pinned memories on a git sync store are skipped (SQLite).** A row is not repaired when a `git_sync_entry`
-row exists for its id and it is pinned (`sticky = 1`), or when a `git_sync_review` row of kind `pin-edit`
+row exists for its id and it is pinned (`sticky = 1` in the `hot_*` tables, which alone have the column;
+every row of a `pinned_*` table; warm and cold rows are never pinned), or when a `git_sync_review` row of kind `pin-edit`
 exists for its id (any state). A held pin edit leaves the entry's text different from its base with no
 pending stamp; a repair would make the scan stamp it and the push would write the old pinned text over the
 other machine's edit, for an entry the merge never visits. Pins never decay, so little is lost.
@@ -81,9 +82,16 @@ repaired, cannot revert a repair. Two different specific types: the type goes wi
 restamped (`RestampPending`) so it is pushed; when it equals the record it is `ClearPending`/`KeepPending` as
 today. Under Rule B a `Conflict` is filed exactly where it is today (on body text).
 
-**Pin exception.** A pinned entry (`effSticky`) whose record's body differs from the local one, where today's
-FC2/NC2 or Rule A would apply the record's body, is `HeldAsPinEdit`; a type-only local stamp on a pinned entry
-never counts as newer for this, so the repair cannot push old pinned text over another machine's edit.
+**Pin exception.** Rule A is decided first. A pinned entry (`effSticky`) whose record's body differs from the
+local one is `HeldAsPinEdit` when the record changed the body against the base, or there is no base, or no
+body edit is pending here (today's held state). In those cases a type-only local stamp never counts as newer,
+so the repair cannot push old pinned text over another machine's edit. A pinned entry with a real pending body
+edit (or a declined pin edit waiting to push) that meets a type-only record keeps its content under Rule A
+and pushes it. `SyncMergeTests.fs` covers both of those against a newer type-only record.
+
+**Held content applied later.** Approving or unpinning applies the base's content through
+`ApplyPlanning.ApplyBaseContent`. It follows Rule B too: a base type of `Preference` keeps a specific local
+type, and the row is stamped as Rule B's restamp would.
 
 `settled` groups (`Own`, `Older`, `Unchanged`) are not changed by either rule.
 
