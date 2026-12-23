@@ -66,10 +66,16 @@ internal sealed class PushRig : IDisposable
 
     public string AddMemory(
         Tier tier, string id, string content = "Use bun, not npm.", IReadOnlyList<string>? tags = null, string? project = null,
-        string? scope = null, SourceTool? source = null, long createdAt = 1_700_000_000_000L, EntryType? entryType = null) =>
-        Store.Insert(tier, ContentType.Memory, new InsertEntryOpts(
+        string? scope = null, SourceTool? source = null, long createdAt = 1_700_000_000_000L, EntryType? entryType = null)
+    {
+        // Through a transaction: it stores no scope as '', the shape of a legacy row.
+        using var tx = Store.BeginTransaction();
+        var added = tx.Insert(tier, ContentType.Memory, new InsertEntryOpts(
             Content: content, SourceTool: source, Project: project, Tags: tags, Id: id, Scope: scope,
             EntryType: entryType, CreatedAt: createdAt));
+        tx.Commit();
+        return added;
+    }
 
     /// <summary>Pins a memory: a warm or cold one is promoted to hot first, as the pin tool does.</summary>
     public void Pin(string id)

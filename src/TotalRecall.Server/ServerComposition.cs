@@ -1418,18 +1418,11 @@ public static class ServerComposition
     }
 
     /// <summary>
-    /// Resolves the configured scope default from <c>[scope] default</c> in
-    /// the TOML config. Returns <c>null</c> when the section or key is absent.
+    /// The effective default scope: <c>[scope] default</c> from the TOML config,
+    /// else <see cref="ScopeDefault.Fallback"/>. Never null or blank.
     /// </summary>
-    private static string? ResolveScopeDefault(Core.Config.TotalRecallConfig cfg)
-    {
-        if (!FSharpOption<Core.Config.ScopeConfig>.get_IsSome(cfg.Scope))
-            return null;
-        var scopeCfg = cfg.Scope.Value;
-        if (!FSharpOption<string>.get_IsSome(scopeCfg.Default))
-            return null;
-        return scopeCfg.Default.Value;
-    }
+    private static string ResolveScopeDefault(Core.Config.TotalRecallConfig cfg) =>
+        ScopeDefault.Resolve(ScopeDefault.FromConfig(cfg));
 
     /// <summary>
     /// Resolves the effective pinned content character limit from

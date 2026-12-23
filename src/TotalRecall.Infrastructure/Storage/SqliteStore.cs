@@ -31,8 +31,9 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
     /// Production constructor. Opens a new connection at <paramref name="dbPath"/>,
     /// loads sqlite-vec, applies pragmas, and runs all pending migrations.
     /// </summary>
-    public SqliteStore(string dbPath)
+    public SqliteStore(string dbPath, string? defaultScope = null)
     {
+        DefaultScope = ResolveDefaultScope(defaultScope);
         _conn = SqliteConnection.Open(dbPath);
         _ownsConnection = true;
         MigrationRunner.RunMigrations(_conn);
@@ -48,12 +49,25 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
     /// the caller owns. Does NOT run migrations — the caller is expected to
     /// have already done so. Disposal is the caller's responsibility.
     /// </summary>
-    public SqliteStore(MsSqliteConnection connection)
+    public SqliteStore(MsSqliteConnection connection, string? defaultScope = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
+        DefaultScope = ResolveDefaultScope(defaultScope);
         _conn = connection;
         _ownsConnection = false;
     }
+
+    /// <summary>
+    /// The scope this store writes for an entry given none (the non-transactional
+    /// writes only; <see cref="SqliteStoreTransaction"/> stores what it is given).
+    /// </summary>
+    public string DefaultScope { get; }
+
+    private static string ResolveDefaultScope(string? defaultScope) =>
+        defaultScope is null ? ScopeDefault.Current : ScopeDefault.Resolve(defaultScope);
+
+    private InsertEntryOpts WithScope(InsertEntryOpts opts) =>
+        string.IsNullOrWhiteSpace(opts.Scope) ? opts with { Scope = DefaultScope } : opts;
 
     /// <summary>
     /// The underlying SQLite connection. Exposed so app-layer, one-time
@@ -117,7 +131,7 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         var id = opts.Id ?? Guid.NewGuid().ToString();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        SqlRows.InsertRow(_conn, null, table, id, opts, now);
+        SqlRows.InsertRow(_conn, null, table, id, WithScope(opts), now);
         return id;
     }
 
@@ -136,7 +150,7 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         using var tx = _conn.BeginTransaction();
         try
         {
-            var rowid = SqlRows.InsertRow(_conn, tx, table, id, opts, now);
+            var rowid = SqlRows.InsertRow(_conn, tx, table, id, WithScope(opts), now);
             // Remove any orphan vec row at this rowid before inserting. An
             // orphan exists when a previous content row was deleted without
             // cleaning its vec counterpart (e.g. via the pre-fix write-time
@@ -167,6 +181,9 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         ArgumentNullException.ThrowIfNull(opts);
         var table = MigrationRunner.TableName(tier, type);
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // Null leaves the scope as it is; a blank one means the default.
+        if (opts.Scope is not null && string.IsNullOrWhiteSpace(opts.Scope))
+            opts = opts with { Scope = DefaultScope };
         SqlRows.UpdateRow(_conn, null, table, id, opts, now);
     }
 
