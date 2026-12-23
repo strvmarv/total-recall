@@ -61,7 +61,7 @@ Every other local creation: a null, empty or whitespace scope becomes the effect
 
 **Exception: git sync.** The transactional store path, which git sync uses to apply another machine's records, stores what the record says, empty included. Filling it in would make the stored entry differ from the record (the plan made before the transaction and the one made inside it would disagree, and a pinned memory could be held as a false pin edit). The read rule makes the empty value harmless.
 
-The effective default is resolved in one place and used by handlers and stores alike; a blank `[scope] default` resolves to `user:local` (today `ResolveScopeDefault` passes a blank string through, and searches would ask for `""`). Every production construction of a store that writes or filters must use the configured value, in the server and in CLI commands. How it reaches them is the builder's choice, but the plan lists every construction site.
+The effective default is resolved in one place and used by handlers and stores alike; a blank `[scope] default` resolves to `user:local` (today `ResolveScopeDefault` passes a blank string through, and searches would ask for `""`). Every production construction of a `SqliteStore` that writes or filters must use the configured value, in the server and in CLI commands. How it reaches them is the builder's choice, but the plan lists every construction site.
 
 ### Known effects, accepted
 
