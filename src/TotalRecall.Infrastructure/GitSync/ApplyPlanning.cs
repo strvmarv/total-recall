@@ -205,13 +205,20 @@ internal static class ApplyPlanning
     /// or clear, scope, entry type, source or clear, <c>created_at</c>) and the hot limit are those of a <c>TakeTheirs</c>;
     /// <paramref name="vector"/> is the vector of the base's text (null when the text does not change). Written with
     /// <see cref="WriteStore"/> inside the caller's transaction; returns the entry as read back.
+    /// One exception (#256): a base type of <c>Preference</c> never replaces a specific local type. The apply is then a
+    /// <c>TakeTheirsKeepType</c>, the returned entry's type differs from the base's, and the caller must leave a content
+    /// stamp above the base's pending so the kept type is pushed.
     /// </summary>
     internal static SyncMerge.LocalEntry ApplyBaseContent(
         SqliteStoreTransaction tx, string id, LocalRead.Present current, SyncRecord baseRecord, float[]? vector, int hotMaxContentChars)
     {
         var keep = SyncMerge.StampAction.KeepPending;
         var merged = new SyncMerge.Merged(
-            Tuple.Create(SyncMerge.ContentApply.TakeTheirs, keep),
+            Tuple.Create(
+                baseRecord.EntryType.IsPreference && !current.View.Content.EntryType.IsPreference
+                    ? SyncMerge.ContentApply.TakeTheirsKeepType
+                    : SyncMerge.ContentApply.TakeTheirs,
+                keep),
             new SyncMerge.TagsOutcome(current.View.Tags, false, false),
             Tuple.Create(SyncMerge.StickyApply.LeaveSticky, keep),
             Tuple.Create<FSharpOption<Tier>, SyncMerge.StampAction>(null!, keep),

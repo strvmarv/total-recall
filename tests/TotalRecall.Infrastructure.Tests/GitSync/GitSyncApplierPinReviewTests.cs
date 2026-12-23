@@ -341,11 +341,12 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
     }
 
     /// <summary>A memory pinned here (<see cref="PinnedHere"/>) with a held remote edit (text, project <c>o/r</c>, scope <c>s</c>).</summary>
-    private void HeldEdit(ApplyRig? rig = null, string text = "Remote edit.", Tier? tier = null)
+    private void HeldEdit(ApplyRig? rig = null, string text = "Remote edit.", Tier? tier = null, EntryType? remoteType = null)
     {
         var r = rig ?? _rig;
         PinnedHere(r);
-        Is<EntryResult.Carried>(r.Apply(RemoteEdit(text, 20, tier: tier)));
+        var remote = RemoteEdit(text, 20, tier: tier);
+        Is<EntryResult.Carried>(r.Apply(remoteType is null ? remote : ApplyRig.Typed(remote, remoteType)));
         Assert.Equal("open", Item("pin-edit", r)!.State);
         Assert.Equal("Pinned text.", r.Entry(Id)!.Row.Content);
     }
@@ -726,6 +727,58 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
         var transactions = rig.Applier.TransactionCount;
         Is<EntryResult.NoOp>(rig.Apply(RemoteEdit(text, 20, tier: recordTier)));
         Assert.Equal(transactions, rig.Applier.TransactionCount);
+    }
+
+    /// <summary>
+    /// #256: unpinning applies the held content, but a held <c>Preference</c> does not replace the entry's specific type: the
+    /// type stays and a content stamp above the base's is left pending so it is pushed. A specific held type is applied
+    /// with no stamp.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnpinningHereWhileAnEditIsHeld_KeepsASpecificTypeOverAPreference(bool preference)
+    {
+        var type = preference ? EntryType.Preference : EntryType.Decision;
+        HeldEdit(remoteType: type);
+        _rig.Scan.Store.SetSticky(ContentType.Memory, Id, false);
+        _rig.RunScan();
+        var record = ApplyRig.Typed(RemoteEdit("Remote edit.", 20), type);
+
+        Is<EntryResult.Carried>(_rig.Apply(record));
+
+        var found = _rig.Entry(Id)!.Row;
+        Assert.Equal("Remote edit.", found.Content);
+        Assert.Equal(preference ? EntryType.Correction : EntryType.Decision, found.EntryType);
+        if (preference)
+        {
+            Assert.NotNull(Row().ContentStamp);
+            Assert.True(SyncStamp.StampModule.compare(Row().ContentStamp!, Base().ContentStamp) > 0);
+        }
+        else
+        {
+            Assert.Null(Row().ContentStamp);
+        }
+        Assert.Empty(_rig.PinItems(Id));
+        AssertScanQuiet();
+
+        var transactions = _rig.Applier.TransactionCount;
+        Is<EntryResult.NoOp>(_rig.Apply(record));
+        Assert.Equal(transactions, _rig.Applier.TransactionCount);
+    }
+
+    [Fact]
+    public void UnpinningWithAHeldPreference_AndNoStampToIssue_Defers_AndWritesNothing()
+    {
+        HeldEdit(remoteType: EntryType.Preference);
+        _rig.Scan.Store.SetSticky(ContentType.Memory, Id, false);
+        _rig.RunScan();
+        _rig.Scan.Exec($"DELETE FROM _meta WHERE key = '{SyncIdentity.MetaKeys.Machine}'");
+        var before = _rig.Full();
+
+        Is<EntryResult.Deferred>(_rig.Apply(ApplyRig.Typed(RemoteEdit("Remote edit.", 20), EntryType.Preference)));
+
+        Assert.Equal(before, _rig.Full());
     }
 
     [Theory]
