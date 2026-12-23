@@ -47,6 +47,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private readonly IReadOnlyList<IImporter> _importers;
     private readonly IStore _store;
     private readonly ICompactionLogReader _compactionLog;
+    private readonly Func<string, string, int>? _coldSweep;
     private readonly Func<long> _nowMs;
     // When this lifecycle (the server process) came up. Everything at or after
     // it belongs to the running session, so lastSessionAge ignores it.
@@ -119,7 +120,8 @@ public sealed class SessionLifecycle : ISessionLifecycle
         Func<IReadOnlyList<TotalRecall.Infrastructure.Eval.RegressionFinding>?>? regressionCheck = null,
         Func<SmokeTestResult?>? smokeTest = null,
         Func<long, long?>? lastRetrievalBefore = null,
-        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
+        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
+        Func<string, string, int>? coldSweep = null)
     {
         ArgumentNullException.ThrowIfNull(importers);
         ArgumentNullException.ThrowIfNull(store);
@@ -153,6 +155,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         _regressionCheck = regressionCheck;
         _smokeTest = smokeTest;
         _transcriptTasks = transcriptTasks;
+        _coldSweep = coldSweep;
         _promoteMinAccess = promoteMinAccess > 0 ? promoteMinAccess : 5;
         _promoteThreshold = promoteThreshold > 0 ? promoteThreshold : 0.7;
         _compactionConfig = compactionConfig ?? new Core.Config.CompactionConfig(
@@ -347,6 +350,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         // Task 7 — access-earned warm→hot promotion happens inside the sweep
         // (after demotions); the promoted ids feed the hints block below.
         var (warmPromoted, warmPromotedIds, warmDemoted) = RunWarmSweep();
+        var coldDemoted = RunColdSweep();
 
         // 3. Hot entries listing — used for both context and hot count.
         // I1 (tier model v2): EXCLUDE sticky rows here — they are injected
@@ -544,7 +548,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
             SessionId: _sessionId,
             Project: detectedProject,
             ImportSummary: importSummary,
-            WarmSweep: warmDemoted is int demoted ? new WarmSweepResult(demoted) : null,
+            WarmSweep: warmDemoted is int demoted ? new WarmSweepResult(demoted, coldDemoted) : null,
             WarmPromoted: warmPromoted,
             ProjectDocs: docsFiles > 0 ? new ProjectDocsResult(docsFiles, docsChunks) : null,
             HotEntryCount: hotEntries.Count,
@@ -732,6 +736,22 @@ public sealed class SessionLifecycle : ISessionLifecycle
         {
             Console.Error.WriteLine($"total-recall: warm sweep failed: {ex.Message}");
             return (0, Array.Empty<string>(), null);
+        }
+    }
+
+    /// <summary>The warm-to-cold pass (#257), apart from the hot sweep so neither failure stops the other.</summary>
+    /// <returns>How many memories moved to cold, or null when the pass failed or is not wired.</returns>
+    private int? RunColdSweep()
+    {
+        if (_coldSweep is null) return null;
+        try
+        {
+            return _coldSweep(_sessionId, _configSnapshot?.Resolve() ?? "default");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"total-recall: warm-to-cold sweep failed: {ex.Message}");
+            return null;
         }
     }
 
@@ -1491,6 +1511,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         // I1: before/after hot counts are total occupancy — INCLUDE sticky.
         var beforeHotCount = _store.Count(Tier.Hot, ContentType.Memory);
         try { RunWarmSweep(); } catch { /* best-effort */ } // return value unused here
+        RunColdSweep();
         var afterHotCount = _store.Count(Tier.Hot, ContentType.Memory);
 
         // 2. Re-assemble context.
@@ -1816,7 +1837,8 @@ public sealed record TierSummary(
 /// <summary>Warm sweep outcome: how many entries were demoted out of hot (promotions are in
 /// <c>WarmPromoted</c>). The sweep result is null only when the sweep failed.</summary>
 public sealed record WarmSweepResult(
-    [property: JsonPropertyName("demoted")] int Demoted);
+    [property: JsonPropertyName("demoted")] int Demoted,
+    [property: JsonPropertyName("coldDemoted")] int? ColdDemoted = null);
 
 /// <summary>Project docs ingested during this call: files ingested and the chunks they produced.
 /// Null when nothing was ingested (including a re-run deduplicated by import_log).</summary>

@@ -185,6 +185,14 @@ public sealed class MemoryStoreHandler : IToolHandler
         // Idempotent: if the same content already exists in the target tier,
         // return its id without re-embedding or inserting a duplicate.
         var existingId = _store.FindByContent(tier, contentType, content);
+        // A memory the sweep moved to cold is still the same memory (#257): return it, not a second copy.
+        if (existingId is null && tier != Tier.Cold && contentType.IsMemory)
+        {
+            existingId = _store.FindByContent(Tier.Cold, contentType, content);
+            // Only a request for hot (pinned or explicit) brings it back.
+            if (existingId is not null && tier == Tier.Hot)
+                _store.Move(Tier.Cold, contentType, Tier.Hot, contentType, existingId);
+        }
         if (existingId is not null)
         {
             // Tier model v2 (Task 5): honor pinned:true even on the idempotent
