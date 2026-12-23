@@ -20,7 +20,7 @@ namespace TotalRecall.Infrastructure.Storage;
 /// </summary>
 public static class PostgresMigrationRunner
 {
-    private const int SchemaVersion = 5;
+    private const int SchemaVersion = 6;
 
     private const string SchemaVersionDdl = """
         CREATE TABLE IF NOT EXISTS _schema_version (
@@ -319,6 +319,32 @@ public static class PostgresMigrationRunner
                 "ON CONFLICT (key) DO UPDATE SET value = '1'");
 
             RecordSchemaVersion(conn, tx, 5, now);
+        }
+
+        if (currentVersion < 6)
+        {
+            // v6 (#256): memory_store wrote 'Preference' to entry_type whatever type it was given and kept
+            // the given one only in metadata.entry_type. Such rows get their type back. Only entry_type is
+            // written: updated_at and decay_score are left as they are. Same six values as the SQLite
+            // migration 19 (Schema.cs).
+            foreach (var name in ContentTableNames)
+            {
+                Exec(conn, tx, $"""
+                    UPDATE {name}
+                    SET entry_type = CASE metadata->>'entry_type'
+                        WHEN 'correction' THEN 'Correction'
+                        WHEN 'decision'   THEN 'Decision'
+                        WHEN 'surfaced'   THEN 'Surfaced'
+                        WHEN 'imported'   THEN 'Imported'
+                        WHEN 'compacted'  THEN 'Compacted'
+                        WHEN 'ingested'   THEN 'Ingested'
+                    END
+                    WHERE entry_type = 'Preference'
+                      AND metadata->>'entry_type' IN ('correction','decision','surfaced','imported','compacted','ingested')
+                    """);
+            }
+
+            RecordSchemaVersion(conn, tx, 6, now);
         }
 
         tx.Commit();
