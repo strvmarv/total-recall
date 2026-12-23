@@ -45,8 +45,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
-using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Search;
+using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Storage;
 
 namespace TotalRecall.Server.Handlers;
@@ -194,7 +194,10 @@ public sealed class MemoryStoreHandler : IToolHandler
             {
                 // Re-embedded: a cold vector may predate an unfinished re-embed. Counted as used, so
                 // the next compaction does not send it straight back.
-                MoveHelpers.MoveAndReEmbed(_store, _vectorSearch, _embedder, cold, Tier.Cold, contentType, Tier.Hot, contentType);
+                // Embedded before anything moves, so a failed embed leaves the cold entry as it was.
+                var fresh = _embedder.Embed(cold.Content);
+                _store.Move(Tier.Cold, contentType, Tier.Hot, contentType, existingId);
+                _vectorSearch.InsertEmbedding(Tier.Hot, contentType, existingId, fresh);
                 _store.Update(Tier.Hot, contentType, existingId, new UpdateEntryOpts { Touch = true, DecayScore = 1.0 });
             }
         }

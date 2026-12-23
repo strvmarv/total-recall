@@ -1834,8 +1834,11 @@ public sealed record TierSummary(
     [property: JsonPropertyName("kb")] int Kb,
     [property: JsonPropertyName("collections")] int Collections);
 
-/// <summary>Warm sweep outcome: how many entries were demoted out of hot (promotions are in
-/// <c>WarmPromoted</c>). The sweep result is null only when the sweep failed.</summary>
+/// <summary>
+/// <c>Demoted</c> counts entries moved out of hot, null when that sweep failed. <c>ColdDemoted</c> counts
+/// warm entries moved to cold, null when that pass failed or is not wired. The whole record is null when the
+/// hot sweep failed and nothing went cold.
+/// </summary>
 public sealed record WarmSweepResult(
     [property: JsonPropertyName("demoted")] int? Demoted,
     [property: JsonPropertyName("coldDemoted")] int? ColdDemoted = null);

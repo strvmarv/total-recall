@@ -12,7 +12,10 @@ public sealed class VectorRepair
 {
     private const int DefaultLimit = 50;
 
-    /// <summary>The repair runs inside session start, so a slow or hung embedder gets this long in all.</summary>
+    /// <summary>
+    /// The repair runs inside session start, so it starts no further row once this much time has passed.
+    /// A call already under way is not interrupted: a hung remote embedder holds it for its own timeout.
+    /// </summary>
     private const long BudgetMs = 5000;
 
     private readonly ITierMaintenance _rows;
