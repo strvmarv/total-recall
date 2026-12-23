@@ -47,7 +47,7 @@
 **Files:**
 - Modify: `src/TotalRecall.Infrastructure/Storage/Schema.cs`
 - Create: `tests/TotalRecall.Infrastructure.Tests/Storage/EntryTypeRepairMigrationTests.cs` (no `Integration` trait)
-- Modify: `SchemaTests.cs`, `Transcripts/TranscriptSchemaTests.cs`, `Transcripts/TranscriptOpenTests.cs`, `GitSync/GitSyncSchemaTests.cs` (18 → 19), `AGENTS.md`, `src/TotalRecall.Infrastructure/AGENTS.md`
+- Modify: `SchemaTests.cs`, `Transcripts/TranscriptSchemaTests.cs`, `Transcripts/TranscriptOpenTests.cs`, `GitSync/GitSyncSchemaTests.cs`, `GitSync/SyncSetupUnblockTests.cs` (18 → 19; where a test deletes `version = 18` to re-run that migration, delete `version >= 18` and expect 19 afterwards), `AGENTS.md`, `src/TotalRecall.Infrastructure/AGENTS.md`
 
 **Interfaces:** Produces `Migration19_EntryTypeRepair(MsSqliteConnection, SqliteTransaction)`, last in `Migrations`.
 
@@ -83,21 +83,24 @@
 
 The rules (spec section 3), applied in `contentGroup` only when the group is not `settled`:
 
-1. Pin hold: `effSticky && pinDiffers` and either there is no base, or no body edit is pending (`p` none, or local body = base body), or the record changed the body and its stamp is newer than `p` → `HeldAsPinEdit, ClearPending`.
+1. Pin hold: `effSticky && pinDiffers` and either there is no base, or no body edit is pending (`p` none, or local body = base body), or the record's stamp is newer than `p` and the record is not type-only → `HeldAsPinEdit, ClearPending`.
 2. Body winner: with a base, a pending `p`, and exactly one side type-only while the other changed the body → the side that changed the body; otherwise as FC1 to FC5 and NC1 to NC4 decide today.
 3. Type: the body winner's, except that when it is `Preference` and the other side's is not, the other's.
-4. Outcome: record body + record type → `TakeTheirs`; record body + local type → `TakeTheirsKeepType, RestampPending`; local body + record type where the types differ → `TakeTheirsType`; local body + local type → `LeaveContent` (`AdoptCreatedAt` where NC1 applies). Whenever the result differs from the record in body or type and the existing pending stamp is not newer than the record's → `RestampPending`. Conflicts are filed as today, except none where rule 2 decided the body.
+4. Outcome, chosen by which side won the body and which supplied the type, not by comparing values ("record body" includes its source and `created_at`): record body + record type → `TakeTheirs`; record body + local type → `TakeTheirsKeepType, RestampPending`; local body + record type where the types differ → `TakeTheirsType`; local body + local type → `LeaveContent` (`AdoptCreatedAt` where NC1 applies). `TakeTheirsKeepType` and `TakeTheirsType` always restamp. FC4's `LeaveContent` stays `KeepPending`; a kept local body or type whose pending stamp is not newer than the record's is restamped. Conflicts are filed as today, except none where rule 2 decided the body.
 
 - [ ] **Step 1:** Tests in `SyncMergeTests.fs`, using its `record`/`fields`/`input` helpers (record type `Decision`; set `Preference` where needed):
   - local type-only (base `Preference`, local `Decision`) vs record changed body: `TakeTheirsKeepType, RestampPending`, no review; both stamp orders.
   - record type-only vs local changed body: `TakeTheirsType, RestampPending`; both stamp orders.
   - local type-only vs record changed body and type `Correction`: `TakeTheirs, ClearPending`.
-  - no base, same text, local `Correction`, record `Preference`: content is not taken as `Preference` (`LeaveContent` or `AdoptCreatedAt`), `RestampPending`.
+  - no base, same text, local `Correction`, record `Preference`: `TakeTheirsKeepType, RestampPending`, no review.
   - no base, different text, local `Correction`, record `Preference`: `TakeTheirsKeepType, RestampPending`, and the `Conflict` today's NC4 files.
   - `p` none, record `Preference` with new text, local `Correction`: `TakeTheirsKeepType, RestampPending`.
   - two specific types, different: the body winner's type.
+  - pinned, body edit pending, newer record whose body and type equal the base's: `HeldAsPinEdit`.
+  - settled groups (`Own`, `Older`, `Unchanged`) with a `Preference` or type-only difference: today's outcome.
   - pinned, type-only pending, record changed body: `HeldAsPinEdit, ClearPending`, both stamp orders.
   - pinned, body edit pending (also the declined-pin case: base = record's new text, local = old pinned text, `p` pending), newer type-only record: not held; `TakeTheirsType, RestampPending` or `LeaveContent`, never `HeldAsPinEdit`. For the declined case note the record's body equals the base's.
+  The property tests' reference interpreter in the same file (near line 1100) matches on `ContentApply`: add the two new cases with `PlanStore`'s field mapping.
 - [ ] **Step 2:** `SyncApplyTests.fs`: `demotesToWarm` is true for `TakeTheirsKeepType` with over-limit record text on a hot non-sticky entry, false for `TakeTheirsType`.
 - [ ] **Step 3:** Run `dotnet test tests/TotalRecall.Core.Tests`; expect FAIL to compile (new cases).
 - [ ] **Step 4:** Implement. In `PlanStore`, `TakeTheirsKeepType` writes what `TakeTheirs` writes without `EntryType` (and re-embeds on changed text); `TakeTheirsType` writes `EntryType` only. `ExpectedEntry` follows from the plan. Check `git grep -n "TakeTheirs"` for any other consumer.
