@@ -22,7 +22,7 @@ namespace TotalRecall.Infrastructure.Storage;
 /// already-opened connection and skips migrations. The borrowed-connection
 /// form does NOT own disposal.
 /// </summary>
-public sealed class SqliteStore : IStore, IMetaStore, IDisposable
+public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposable
 {
     private readonly MsSqliteConnection _conn;
     private readonly bool _ownsConnection;
@@ -366,6 +366,24 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         // meaning, and the vector left behind could be read as a later row's (#257).
         using var tx = BeginImmediateTransaction();
         tx.Move(fromTier, fromType, toTier, toType, id);
+        tx.Commit();
+    }
+
+    /// <inheritdoc />
+    public void SetDecayScore(Tier tier, ContentType type, string id, double score)
+    {
+        using var cmd = _conn.CreateCommand();
+        cmd.CommandText = $"UPDATE {MigrationRunner.TableName(tier, type)} SET decay_score = $score WHERE id = $id";
+        cmd.Parameters.AddWithValue("$score", score);
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <inheritdoc />
+    public void MoveForMaintenance(Tier fromTier, Tier toTier, ContentType type, string id)
+    {
+        using var tx = BeginImmediateTransaction();
+        tx.Move(fromTier, type, toTier, type, id, keepUpdatedAt: true);
         tx.Commit();
     }
 

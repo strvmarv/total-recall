@@ -19,7 +19,7 @@ namespace TotalRecall.Infrastructure.Storage;
 /// All inserts stamp <c>owner_id</c> from the value supplied at construction.
 /// Tags are stored as JSONB; embeddings use the pgvector <c>vector</c> type.
 /// </summary>
-public sealed class PostgresStore : IStore, IMetaStore
+public sealed class PostgresStore : IStore, IMetaStore, ITierMaintenance
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly string _ownerId;
@@ -472,6 +472,30 @@ VALUES
 
         cmd.CommandText = sql.ToString();
         return ReadAll(cmd);
+    }
+
+    /// <inheritdoc />
+    public void SetDecayScore(Tier tier, ContentType type, string id, double score) =>
+        ExecuteById(
+            $"UPDATE {TableName(type)} SET decay_score = @value WHERE tier = @tier AND id = @id",
+            tier, id, score);
+
+    /// <inheritdoc />
+    public void MoveForMaintenance(Tier fromTier, Tier toTier, ContentType type, string id) =>
+        // A memory tier move is a column change on the row, so the embedding stays with it.
+        ExecuteById(
+            $"UPDATE {TableName(type)} SET tier = @value WHERE tier = @tier AND id = @id",
+            fromTier, id, TierString(toTier));
+
+    private void ExecuteById(string sql, Tier tier, string id, object value)
+    {
+        using var conn = _dataSource.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.Parameters.AddWithValue("@value", value);
+        cmd.Parameters.AddWithValue("@tier", TierString(tier));
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.ExecuteNonQuery();
     }
 
     public void Move(
