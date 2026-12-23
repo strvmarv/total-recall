@@ -85,13 +85,16 @@ today. Under Rule B a `Conflict` is filed exactly where it is today (on body tex
 **Pin exception.** Rule A is decided first. A pinned entry (`effSticky`) whose record's body differs from the
 local one is `HeldAsPinEdit` when the record changed the body against the base, or there is no base, or no
 body edit is pending here (today's held state). In those cases a type-only local stamp never counts as newer,
-so the repair cannot push old pinned text over another machine's edit. A pinned entry with a real pending body
+so the repair cannot push old pinned text over another machine's edit.
+Where a real local body edit is pending, it is held only when the record's stamp is newer, as today. A pinned entry with a real pending body
 edit (or a declined pin edit waiting to push) that meets a type-only record keeps its content under Rule A
 and pushes it. `SyncMergeTests.fs` covers both of those against a newer type-only record.
 
 **Held content applied later.** Approving or unpinning applies the base's content through
 `ApplyPlanning.ApplyBaseContent`. It follows Rule B too: a base type of `Preference` keeps a specific local
-type, and the row is stamped as Rule B's restamp would.
+type. `ApplyBaseContent` cannot write the row, so its two callers issue the content stamp as Rule B's restamp
+would: `ReviewService.ApprovePinEdit` (whose "nothing is pushed" message becomes conditional) and the pin-edit
+step in `GitSyncApplier.Entry.cs`. Tests cover approve and unpin against a `Preference` base.
 
 `settled` groups (`Own`, `Older`, `Unchanged`) are not changed by either rule.
 
@@ -126,7 +129,7 @@ Docs: the migration count in `AGENTS.md`, the migration table in
 - A machine still on an older version that pulls a repaired record while it holds an unpushed edit of that
   entry loses the edit, without a conflict item. Upgrade all machines, or sync before upgrading.
 - Pinned memories on a git sync store are not repaired. Approving another machine's pin edit takes that
-  record's type as it stands.
+  record's type, unless it is `Preference` and the local type is specific.
 - Entries that arrive as `Preference` after the migration and were never repaired here stay so (older
   versions writing to a shared Postgres store, rows copied by the TypeScript-format data migration).
 - Repaired entries are not re-sent to Cortex.
