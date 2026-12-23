@@ -125,11 +125,11 @@ public sealed class GitSyncSchemaTests
     }
 
     [Fact]
-    public void SchemaVersion_IsEighteen()
+    public void SchemaVersion_IsNineteen()
     {
         using var conn = Migrated();
-        Assert.Equal(18L, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
-        Assert.Equal(18L, Scalar(conn, "SELECT COUNT(*) FROM _schema_version"));
+        Assert.Equal(19L, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
+        Assert.Equal(19L, Scalar(conn, "SELECT COUNT(*) FROM _schema_version"));
     }
 
     [Fact]
@@ -150,11 +150,11 @@ public sealed class GitSyncSchemaTests
     {
         using var conn = Migrated();
         Exec(conn, "INSERT INTO git_sync_entry (entry_id, state) VALUES ('keep-me', 'active')");
-        Exec(conn, "DELETE FROM _schema_version WHERE version = 18");
+        Exec(conn, "DELETE FROM _schema_version WHERE version >= 18");
 
         MigrationRunner.RunMigrations(conn);
 
-        Assert.Equal(18L, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
+        Assert.Equal(19L, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
         Assert.Equal(new[] { "keep-me|active" }, Rows(conn, "SELECT entry_id, state FROM git_sync_entry"));
     }
 
@@ -180,12 +180,12 @@ public sealed class GitSyncSchemaTests
         foreach (var t in new[] { "git_sync_entry", "git_sync_review", "git_sync_issue", "git_sync_alias" })
             Exec(conn, $"DROP TABLE {t}");
         Exec(conn, "DROP INDEX idx_import_log_target_entry_id");
-        Exec(conn, "DELETE FROM _schema_version WHERE version = 18");
+        Exec(conn, "DELETE FROM _schema_version WHERE version >= 18");
         Assert.Equal(17L, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
 
         MigrationRunner.RunMigrations(conn);
 
-        Assert.Equal(18L, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
+        Assert.Equal(19L, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
         foreach (var t in new[] { "git_sync_entry", "git_sync_review", "git_sync_issue", "git_sync_alias" })
             Assert.Equal(1L, Scalar(conn, $"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='{t}'"));
         Assert.Equal(

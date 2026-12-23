@@ -89,6 +89,10 @@ internal sealed class ApplyRig : IDisposable
             originHash is null ? FSharpOption<SyncRecordModule.Origin>.None : FSharpOption<SyncRecordModule.Origin>.Some(new SyncRecordModule.Origin("claude-code", originHash)),
             writtenBy is null ? FSharpOption<string>.None : FSharpOption<string>.Some(writtenBy));
 
+    /// <summary>The record with another entry type.</summary>
+    public static SyncRecordModule.SyncRecord Typed(SyncRecordModule.SyncRecord r, EntryType type) =>
+        new(r.Id, r.Content, type, r.Tags, r.Source, r.CreatedAtMs, r.Project, r.Scope, r.Placement, r.ContentStamp, r.Origin, r.WrittenBy);
+
     public static ParsedRecord Parsed(SyncRecordModule.SyncRecord record) =>
         RecordReader.Parse(RecordWriter.Write(record).Bytes!, SyncValidation.recordPath(record.Id)).Parsed
         ?? throw new InvalidOperationException("the record is not valid");

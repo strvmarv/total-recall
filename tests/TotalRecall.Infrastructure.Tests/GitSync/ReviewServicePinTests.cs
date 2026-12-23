@@ -94,14 +94,15 @@ public sealed class ReviewServicePinTests : IDisposable
         ApplyRig.Rec(id, text, tier: Tier.Hot, tags: ["r"], project: "o/r", scope: "s", minute: minute, stickyMinute: 10, writtenBy: writtenBy);
 
     /// <summary>A synced memory pinned here (moved to hot, pinned, scanned), then a remote edit held as an open pin-edit item.</summary>
-    private void HeldEdit(ApplyRig? rig = null, string text = "A remote edit, held.", string id = Id)
+    private void HeldEdit(ApplyRig? rig = null, string text = "A remote edit, held.", string id = Id, EntryType? remoteType = null)
     {
         var r = rig ?? _rig;
         Is<EntryResult.Carried>(r.Apply(ApplyRig.Rec(id, "Pinned text.", minute: 10)));
         r.Scan.Store.Move(Tier.Warm, ContentType.Memory, Tier.Hot, ContentType.Memory, id);
         r.Scan.Pin(id);
         r.RunScan();
-        Is<EntryResult.Carried>(r.Apply(RemoteEdit(text, 20, id: id)));
+        var remote = RemoteEdit(text, 20, id: id);
+        Is<EntryResult.Carried>(r.Apply(remoteType is null ? remote : ApplyRig.Typed(remote, remoteType)));
         Assert.Equal("open", Item("pin-edit", r, id)!.State);
         Assert.Equal("Pinned text.", r.Entry(id)!.Row.Content);
         Assert.True(Sticky(r, id));
@@ -419,6 +420,53 @@ public sealed class ReviewServicePinTests : IDisposable
         Assert.Null(Row().ContentStamp);
         Assert.Equal("approved", Item("pin-edit")!.State);
         AssertScanQuiet();
+    }
+
+    /// <summary>#256: a held <c>Preference</c>, the old default, does not replace the entry's specific type; the kept type is pushed.</summary>
+    [Fact]
+    public async Task ApprovingAPinEditWithAPreferenceBase_KeepsTheSpecificType_AndLeavesAStampAboveTheBase()
+    {
+        HeldEdit(remoteType: EntryType.Preference);
+        Assert.Equal(EntryType.Preference, Base().EntryType);
+
+        var result = await Service().ApproveAsync(Id, "pin-edit", Shown("A remote edit, held.", "o/r", "s"));
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal([$"approved {Id}: the held edit is now the pinned text here; the next sync pushes its type"], result.Lines);
+        var found = _rig.Entry(Id)!.Row;
+        Assert.Equal("A remote edit, held.", found.Content);
+        Assert.Equal(EntryType.Correction, found.EntryType);
+        var row = Row();
+        Assert.NotNull(row.ContentStamp);
+        Assert.True(SyncStamp.StampModule.compare(row.ContentStamp!, Base().ContentStamp) > 0);
+        Assert.Equal("approved", Item("pin-edit")!.State);
+        AssertScanQuiet();
+    }
+
+    [Fact]
+    public async Task ApprovingAPinEditWithASpecificBaseType_AppliesIt_WithNoStamp()
+    {
+        HeldEdit(remoteType: EntryType.Decision);
+
+        var result = await Service().ApproveAsync(Id, "pin-edit", Shown("A remote edit, held.", "o/r", "s"));
+
+        Assert.Equal([$"approved {Id}: the held edit is now the pinned text here; nothing is pushed"], result.Lines);
+        Assert.Equal(EntryType.Decision, _rig.Entry(Id)!.Row.EntryType);
+        Assert.Null(Row().ContentStamp);
+        AssertScanQuiet();
+    }
+
+    [Fact]
+    public async Task ApprovingAPinEditThatKeepsTheType_WithNoStampToIssue_Fails_AndWritesNothing()
+    {
+        HeldEdit(remoteType: EntryType.Preference);
+        _rig.Scan.Exec($"DELETE FROM _meta WHERE key = '{SyncIdentity.MetaKeys.Machine}'");
+        var before = _rig.Full();
+
+        var result = await Service().ApproveAsync(Id, "pin-edit", Shown("A remote edit, held.", "o/r", "s"));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(before, _rig.Full());
     }
 
     [Fact]

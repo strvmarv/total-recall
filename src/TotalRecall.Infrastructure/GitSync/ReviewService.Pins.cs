@@ -9,8 +9,9 @@ namespace TotalRecall.Infrastructure.GitSync;
 // here (moved to hot when it is not there, sticky, decay 1.0, the row's comparison columns following, no stamp); `approve`
 // of a pin-edit applies the held content group of the row's base to the pinned entry, as a local unpin does (D5), with the
 // vector of the base's text computed before the transaction. `decline` of a new-pin changes only the item; `decline` of a
-// pin-edit leaves a fresh content stamp above the base's pending, so the next sync pushes the text pinned here. Nothing is
-// pushed by an answer. Every answer runs in the frame of the held deletions (RunAsync) with the checks of CheckPin.
+// pin-edit leaves a fresh content stamp above the base's pending, so the next sync pushes the text pinned here. No answer
+// pushes; an approval that keeps a specific entry type over the base's `Preference` (#256) also leaves such a stamp. Every
+// answer runs in the frame of the held deletions (RunAsync) with the checks of CheckPin.
 
 /// <summary>
 /// What the checks of a pin answer read inside its transaction: the item, its row (active, with a base), the local entry,
@@ -35,7 +36,9 @@ public sealed partial class ReviewService
     /// Approves the <paramref name="kind"/> item of <paramref name="entryId"/> (D6) after the checks of <see cref="CheckPin"/>
     /// (with <c>unshowable-text</c> and <c>over-pin-cap</c>). A <c>new-pin</c>: the memory is pinned here. A <c>pin-edit</c>:
     /// the held text, project and scope become the pinned memory's, with an embedding computed first (a base that changed
-    /// since is <c>stale-item</c>, an embedder that throws is <c>failed</c>). The item becomes <c>approved</c>; nothing is pushed.
+    /// since is <c>stale-item</c>, an embedder that throws is <c>failed</c>). The item becomes <c>approved</c>. Nothing is
+    /// pushed, except when a specific local type is kept over the base's <c>Preference</c> (#256): a content stamp is then left
+    /// pending and the next sync pushes it.
     /// </summary>
     public Task<SetupResult> ApproveAsync(string entryId, string kind, string? shownHash, CancellationToken ct = default) =>
         RunPinAsync(
@@ -232,8 +235,10 @@ public sealed partial class ReviewService
     /// <summary>
     /// D6, <c>pin-edit</c>: the base's content group applied to the pinned entry as a local unpin applies it (D5,
     /// <see cref="ApplyPlanning.ApplyBaseContent"/>) with the vector computed before the transaction (a base that changed
-    /// since is <c>stale-item</c>), the row's comparison columns from the stored entry (the pending content stamp stays
-    /// none), and the item approved. The entry stays pinned and in hot.
+    /// since is <c>stale-item</c>), the row's comparison columns from the stored entry, and the item approved. The entry
+    /// stays pinned and in hot. The pending content stamp stays none, unless the entry kept a specific type over the base's
+    /// <c>Preference</c> (#256): then a stamp above the base's is left pending (no stamp to issue: <c>failed</c>, nothing
+    /// committed).
     /// </summary>
     private SetupResult ApprovePinEdit(SqliteStoreTransaction tx, string entryId, PinFacts facts, Embedded? embedded)
     {
@@ -245,11 +250,22 @@ public sealed partial class ReviewService
         tx.BeforeStep = BeforeStep;
         var applied = ApplyPlanning.ApplyBaseContent(
             tx, entryId, facts.Entry, facts.Base.Record, embedded.Vector, env.HotMaxContentChars);
+        var row = ApplyPlanning.WithComparison(facts.Row, applied);
+        var keptType = !applied.Content.EntryType.Equals(facts.Base.Record.EntryType);
+        if (keptType)
+        {
+            var stamp = ApplyPlanning.IssueStamp(
+                conn, dbTx, NowMs(), FSharpOption<SyncStamp.Stamp>.Some(facts.Base.Record.ContentStamp));
+            if (stamp is null)
+                return Failed(NoStampText); // not committed: the applied content is rolled back
+            row = row with { ContentStamp = stamp.Value };
+        }
         BeforeStep?.Invoke("row");
-        GitSyncRows.Write(conn, ApplyPlanning.WithComparison(facts.Row, applied), dbTx);
+        GitSyncRows.Write(conn, row, dbTx);
         BeforeStep?.Invoke("resolve");
         GitSyncReviews.ResolvePinItem(conn, entryId, PinEditKind, "approved", dbTx);
-        return SetupResult.Done($"approved {entryId}: the held edit is now the pinned text here; nothing is pushed");
+        var pushed = keptType ? "the next sync pushes its type" : "nothing is pushed";
+        return SetupResult.Done($"approved {entryId}: the held edit is now the pinned text here; {pushed}");
     }
 
     /// <summary>D7, <c>new-pin</c>: only the item changes (<c>declined</c>); the entry stays ordinary, no stamp is issued.</summary>

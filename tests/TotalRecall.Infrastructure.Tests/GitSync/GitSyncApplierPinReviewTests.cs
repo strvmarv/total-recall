@@ -206,6 +206,51 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
         Assert.Null(Item("new-pin"));
     }
 
+    /// <summary>
+    /// #256: a held edit does not hold back the type: a specific type of the record replaces a local <c>Preference</c>, the
+    /// old default, so that a later decline or local edit does not push <c>Preference</c> over it. The text stays and no
+    /// content stamp is issued. A specific local type is left alone.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "preference")]
+    [InlineData(false, "preference")]
+    [InlineData(true, "decision")]
+    [InlineData(false, "decision")]
+    public void AHeldPinEdit_TakesASpecificTypeOverALocalPreference_AndKeepsTheText(bool hasBase, string localType)
+    {
+        var local = localType == "decision" ? EntryType.Decision : EntryType.Preference;
+        if (hasBase)
+        {
+            Is<EntryResult.Carried>(_rig.Apply(ApplyRig.Typed(ApplyRig.Rec(Id, "Pinned text.", minute: 10), local)));
+            _rig.Scan.Store.Move(Tier.Warm, ContentType.Memory, Tier.Hot, ContentType.Memory, Id);
+            _rig.Scan.Pin(Id);
+            _rig.RunScan();
+        }
+        else
+        {
+            _rig.Scan.AddMemory(Tier.Hot, Id, "Pinned text.", entryType: local);
+            _rig.Scan.Pin(Id);
+        }
+        var record = RemoteEdit("Remote edit.", 20);
+
+        Is<EntryResult.Carried>(_rig.Apply(record));
+
+        var found = _rig.Entry(Id)!.Row;
+        Assert.Equal("Pinned text.", found.Content);
+        Assert.Null(found.Project);
+        Assert.Equal(localType == "decision" ? EntryType.Decision : EntryType.Correction, found.EntryType);
+        Assert.True(Sticky());
+        Assert.Null(Row().ContentStamp);
+        Assert.Equal("open", Item("pin-edit")!.State);
+        var scan = _rig.RunScan();
+        Assert.Equal(0, scan.Content);
+        Assert.Null(Row().ContentStamp);
+
+        var transactions = _rig.Applier.TransactionCount;
+        Is<EntryResult.NoOp>(_rig.Apply(record));
+        Assert.Equal(transactions, _rig.Applier.TransactionCount);
+    }
+
     [Fact]
     public void ASecondRemoteEdit_MarksThePinEditItemUnseen_WithTheNewHashAndMachine()
     {
@@ -341,21 +386,26 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
     }
 
     /// <summary>A memory pinned here (<see cref="PinnedHere"/>) with a held remote edit (text, project <c>o/r</c>, scope <c>s</c>).</summary>
-    private void HeldEdit(ApplyRig? rig = null, string text = "Remote edit.", Tier? tier = null)
+    private void HeldEdit(ApplyRig? rig = null, string text = "Remote edit.", Tier? tier = null, EntryType? remoteType = null)
     {
         var r = rig ?? _rig;
         PinnedHere(r);
-        Is<EntryResult.Carried>(r.Apply(RemoteEdit(text, 20, tier: tier)));
+        var remote = RemoteEdit(text, 20, tier: tier);
+        Is<EntryResult.Carried>(r.Apply(remoteType is null ? remote : ApplyRig.Typed(remote, remoteType)));
         Assert.Equal("open", Item("pin-edit", r)!.State);
         Assert.Equal("Pinned text.", r.Entry(Id)!.Row.Content);
     }
 
     /// <summary>The plan <see cref="ApplyPlanning.PlanStore"/> makes for a merge that takes the record's content group and nothing else.</summary>
-    private static ApplyPlanning.StorePlan TakeTheirsPlan(SyncMerge.LocalEntry local, SyncRecord.SyncRecord record)
+    private static ApplyPlanning.StorePlan TakeTheirsPlan(SyncMerge.LocalEntry local, SyncRecord.SyncRecord record) =>
+        ContentPlan(SyncMerge.ContentApply.TakeTheirs, local, record);
+
+    /// <summary>As <see cref="TakeTheirsPlan"/>, for any content apply.</summary>
+    private static ApplyPlanning.StorePlan ContentPlan(SyncMerge.ContentApply apply, SyncMerge.LocalEntry local, SyncRecord.SyncRecord record)
     {
         var keep = SyncMerge.StampAction.KeepPending;
         var merged = new SyncMerge.Merged(
-            Tuple.Create(SyncMerge.ContentApply.TakeTheirs, keep),
+            Tuple.Create(apply, keep),
             new SyncMerge.TagsOutcome(local.Tags, false, false),
             Tuple.Create(SyncMerge.StickyApply.LeaveSticky, keep),
             Tuple.Create<FSharpOption<Tier>, SyncMerge.StampAction>(null!, keep),
@@ -382,6 +432,8 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
     [InlineData("take-theirs")]
     [InlineData("take-theirs-no-project")]
     [InlineData("take-theirs-source")]
+    [InlineData("take-theirs-keep-type")]
+    [InlineData("type-only")]
     [InlineData("adopt")]
     [InlineData("tags")]
     [InlineData("unpin")]
@@ -412,6 +464,8 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
         {
             "insert" => new ApplyPlanning.StorePlan(true, Tier.Hot, false, null, null, true, false, false),
             "insert-colder" => new ApplyPlanning.StorePlan(true, Tier.Warm, false, null, null, true, true, false),
+            "take-theirs-keep-type" => ContentPlan(SyncMerge.ContentApply.TakeTheirsKeepType, local!, record),
+            "type-only" => ContentPlan(SyncMerge.ContentApply.TakeTheirsType, local!, record),
             var t when t.StartsWith("take-theirs", StringComparison.Ordinal) => TakeTheirsPlan(local!, record),
             "adopt" => new ApplyPlanning.StorePlan(false, null, false, new UpdateEntryOpts { CreatedAt = 1_720_000_000_000L }, null, false, false, false),
             "tags" => new ApplyPlanning.StorePlan(false, null, false, new UpdateEntryOpts { Tags = ["c", "b", "c"] }, null, false, false, false),
@@ -442,6 +496,23 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
             return;
         }
         Assert.Equal(Assert.IsType<LocalRead.Present>(read).View, expected);
+        // #256: the entry type and the rest of the content group are written separately
+        if (shape == "take-theirs-keep-type")
+        {
+            Assert.Null(plan.Update!.EntryType);
+            Assert.Equal("Their text.", expected!.Content.Text);
+            Assert.Equal(EntryType.Preference, expected.Content.EntryType);
+            Assert.True(plan.TextChanged);
+        }
+        if (shape == "type-only")
+        {
+            Assert.False(plan.TextChanged);
+            Assert.Equal(record.EntryType, expected!.Content.EntryType);
+            Assert.Equal("Local text.", expected.Content.Text);
+            Assert.Equal("p", expected.Content.Project!.Value);
+            Assert.Equal(local.Content.CreatedAtMs, expected.Content.CreatedAtMs);
+            Assert.Equal(SourceTool.ClaudeCode, expected.Content.Source!.Value);
+        }
         if (shape.StartsWith("insert", StringComparison.Ordinal) || shape is "take-theirs" or "take-theirs-no-project")
         {
             Assert.Null(expected!.Content.Project);
@@ -701,6 +772,58 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
         var transactions = rig.Applier.TransactionCount;
         Is<EntryResult.NoOp>(rig.Apply(RemoteEdit(text, 20, tier: recordTier)));
         Assert.Equal(transactions, rig.Applier.TransactionCount);
+    }
+
+    /// <summary>
+    /// #256: unpinning applies the held content, but a held <c>Preference</c> does not replace the entry's specific type: the
+    /// type stays and a content stamp above the base's is left pending so it is pushed. A specific held type is applied
+    /// with no stamp.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnpinningHereWhileAnEditIsHeld_KeepsASpecificTypeOverAPreference(bool preference)
+    {
+        var type = preference ? EntryType.Preference : EntryType.Decision;
+        HeldEdit(remoteType: type);
+        _rig.Scan.Store.SetSticky(ContentType.Memory, Id, false);
+        _rig.RunScan();
+        var record = ApplyRig.Typed(RemoteEdit("Remote edit.", 20), type);
+
+        Is<EntryResult.Carried>(_rig.Apply(record));
+
+        var found = _rig.Entry(Id)!.Row;
+        Assert.Equal("Remote edit.", found.Content);
+        Assert.Equal(preference ? EntryType.Correction : EntryType.Decision, found.EntryType);
+        if (preference)
+        {
+            Assert.NotNull(Row().ContentStamp);
+            Assert.True(SyncStamp.StampModule.compare(Row().ContentStamp!, Base().ContentStamp) > 0);
+        }
+        else
+        {
+            Assert.Null(Row().ContentStamp);
+        }
+        Assert.Empty(_rig.PinItems(Id));
+        AssertScanQuiet();
+
+        var transactions = _rig.Applier.TransactionCount;
+        Is<EntryResult.NoOp>(_rig.Apply(record));
+        Assert.Equal(transactions, _rig.Applier.TransactionCount);
+    }
+
+    [Fact]
+    public void UnpinningWithAHeldPreference_AndNoStampToIssue_Defers_AndWritesNothing()
+    {
+        HeldEdit(remoteType: EntryType.Preference);
+        _rig.Scan.Store.SetSticky(ContentType.Memory, Id, false);
+        _rig.RunScan();
+        _rig.Scan.Exec($"DELETE FROM _meta WHERE key = '{SyncIdentity.MetaKeys.Machine}'");
+        var before = _rig.Full();
+
+        Is<EntryResult.Deferred>(_rig.Apply(ApplyRig.Typed(RemoteEdit("Remote edit.", 20), EntryType.Preference)));
+
+        Assert.Equal(before, _rig.Full());
     }
 
     [Theory]

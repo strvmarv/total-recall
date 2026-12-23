@@ -442,6 +442,50 @@ public class MemoryStoreHandlerTests
         Assert.True(store.IsSticky(ContentType.Knowledge, "pk-1"));
     }
 
+    // #256: the entry_type column takes the given entryType, not a fixed Preference.
+    [Theory]
+    [InlineData("correction")]
+    [InlineData("preference")]
+    [InlineData("decision")]
+    [InlineData("surfaced")]
+    [InlineData("imported")]
+    [InlineData("compacted")]
+    [InlineData("ingested")]
+    public async Task Store_EntryType_WritesGivenTypeToColumn(string entryType)
+    {
+        var (handler, store, _, _) = MakeHandler("et-1");
+        var args = ParseArgs($$"""{"content":"x","entryType":"{{entryType}}"}""");
+
+        await handler.ExecuteAsync(args, CancellationToken.None);
+
+        var call = Assert.Single(store.InsertWithEmbeddingCalls);
+        Assert.Equal(ExpectedEntryType(entryType), call.Opts.EntryType);
+    }
+
+    private static EntryType ExpectedEntryType(string name) => name switch
+    {
+        "correction" => EntryType.Correction,
+        "preference" => EntryType.Preference,
+        "decision" => EntryType.Decision,
+        "surfaced" => EntryType.Surfaced,
+        "imported" => EntryType.Imported,
+        "compacted" => EntryType.Compacted,
+        "ingested" => EntryType.Ingested,
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name),
+    };
+
+    [Fact]
+    public async Task Store_NoEntryType_WritesPreferenceToColumn()
+    {
+        var (handler, store, _, _) = MakeHandler("et-2");
+        var args = ParseArgs("""{"content":"x"}""");
+
+        await handler.ExecuteAsync(args, CancellationToken.None);
+
+        var call = Assert.Single(store.InsertWithEmbeddingCalls);
+        Assert.Equal(EntryType.Preference, call.Opts.EntryType);
+    }
+
     // A memory the sweep moved to cold is still the same memory (#257).
     [Fact]
     public async Task Store_ContentAlreadyCold_ReturnsItsIdWithoutInserting()

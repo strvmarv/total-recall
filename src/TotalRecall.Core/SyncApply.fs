@@ -77,7 +77,7 @@ let demotesToWarm (maxChars: int) (d: MergeDecision) (theirs: SyncRecord) (local
         match local with
         | None -> false
         | Some l ->
-            let takesRecordText = (fst m.Content = TakeTheirs)
+            let takesRecordText = (fst m.Content = TakeTheirs || fst m.Content = TakeTheirsKeepType)
             let resultTier = defaultArg (fst m.Tier) l.Tier
             let resultSticky = l.Sticky && (fst m.Sticky <> UnpinLocally)
             let resultText = if takesRecordText then theirs.Content else l.Content.Text

@@ -588,6 +588,15 @@ public sealed partial class GitSyncApplier
                 // no longer exceeds the base's for is dropped.
                 var rowApplied = ApplyPlanning.DropBeatenTierStamp(
                     ApplyPlanning.WithComparison(rowAfter, applied), applied.Tier, baseRecord, appliedColder);
+                // #256: the entry kept a specific type over the base's Preference, so it is stamped to be pushed.
+                if (!applied.Content.EntryType.Equals(baseRecord.EntryType))
+                {
+                    var stamp = ApplyPlanning.IssueStamp(
+                        conn, dbTx, _nowMs(), FSharpOption<SyncStamp.Stamp>.Some(baseRecord.ContentStamp));
+                    if (stamp is null)
+                        return new EntryResult.Deferred("no stamp can be issued for the kept entry type", Busy: false);
+                    rowApplied = rowApplied with { ContentStamp = stamp.Value };
+                }
                 GitSyncRows.Write(conn, rowApplied, dbTx);
                 rowWritten = true;
             }
