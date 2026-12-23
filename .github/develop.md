@@ -41,7 +41,7 @@ it fetches that file again. The script stops on any other entry in the directory
 symlink), which you remove.
 
 ```sh verify
-if git diff --name-only origin/main...HEAD | grep -qE 'Sync|Storage/(Sqlite|SqlRows|Schema|MigrationRunner)'; then export TR_GITSYNC_TESTS=1; fi
+if git diff --name-only origin/main...HEAD | grep -qE 'Sync|Storage/(Sqlite|SqlRows|Schema|MigrationRunner|ScopeDefault)|SensitiveContentScanner'; then export TR_GITSYNC_TESTS=1; fi
 dotnet test src/TotalRecall.sln --filter "Category!=Integration"
 ```
 

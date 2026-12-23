@@ -142,7 +142,7 @@ npm wrapper layer (zero-dep Node):
 dotnet build src/TotalRecall.sln
 
 # Test (all, skip integration). The git sync tests that start git are skipped on a local
-# run unless TR_GITSYNC_TESTS=1 (they always run when CI is set and in the /develop verify);
+# run unless TR_GITSYNC_TESTS=1 (they always run when CI is set; the /develop verify turns them on only for those changes);
 # test a change to git sync code, or to how SqliteStore writes rows (their tests seed through it),
 # with it on. They are slow, so leave them off otherwise: CI runs them on every PR. A test that starts git must carry
 # [GitFact]/[GitTheory]/[GitShFact]/[NonRootShFact(RequiresGit = true)] so it is gated.

@@ -635,7 +635,7 @@ public static class ServerComposition
                 maxEntries: toolCacheCfg?.MaxEntries ?? 200,
                 defaultTtlSeconds: toolCacheCfg?.DefaultTtlSeconds ?? 600);
 
-            var store = new SqliteStore(conn);
+            var store = new SqliteStore(conn, ResolveScopeDefault(cfg));
             var vec = new VectorSearch(conn);
             var fts = new FtsSearch(conn);
             var embedder = EmbedderFactory.CreateFromConfig(cfg.Embedding);
@@ -647,7 +647,7 @@ public static class ServerComposition
             (var reindexProgress, reindexCts, reindexTask) = MaybeStartBackgroundReindex(
                 decision, resolvedDbPath, cfg.Embedding,
                 onCompleted: () => System.Threading.Volatile.Read(ref archivePassBox.Value)?.Kick(force: true));
-            var hybrid = new HybridSearch(vec, fts, store);
+            var hybrid = new HybridSearch(vec, fts, store, ResolveScopeDefault(cfg));
 
             var compactionLog = new CompactionLog(conn);
             var importLog = new ImportLog(conn);
@@ -1175,7 +1175,7 @@ public static class ServerComposition
                 maxEntries: toolCacheCfgCortex?.MaxEntries ?? 200,
                 defaultTtlSeconds: toolCacheCfgCortex?.DefaultTtlSeconds ?? 600);
 
-            var localStore = new SqliteStore(conn);
+            var localStore = new SqliteStore(conn, ResolveScopeDefault(cfg));
             var vec = new VectorSearch(conn);
             var fts = new FtsSearch(conn);
             var embedder = EmbedderFactory.CreateFromConfig(cfg.Embedding);
@@ -1194,7 +1194,7 @@ public static class ServerComposition
                 decision, resolvedDbPath, cfg.Embedding,
                 onCompleted: () => System.Threading.Volatile.Read(ref archivePassBox.Value)?.Kick(force: true));
 
-            var hybrid = new HybridSearch(vec, fts, localStore);
+            var hybrid = new HybridSearch(vec, fts, localStore, ResolveScopeDefault(cfg));
 
             var cortexClient = CortexClient.Create(cortexUrl, cortexPat);
             var syncQueue = new SyncQueue(conn);
