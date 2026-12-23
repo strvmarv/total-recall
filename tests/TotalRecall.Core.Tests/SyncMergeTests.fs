@@ -1082,6 +1082,26 @@ let entryTypeRuleTests =
             expectContent d LeaveContent RestampPending "the pinned text is pushed"
             Expect.isEmpty d.Reviews "not held again"
 
+        testCase "pinned, all types equal, body edit only in a newer record older than a pending content stamp: held" <| fun _ ->
+            let i = input |> localSticky |> theirText "remote" (theirs 3) |> pendingContent (ours 5)
+            let d = decide i
+            expectContent d HeldAsPinEdit ClearPending "held"
+            Expect.equal d.Reviews [ PinEdit ] "pin-edit"
+
+        testCase "an empty project or scope in the base is no body change here: the local change is type-only" <| fun _ ->
+            for emptyBase in [ (fun (r: SyncRecord) -> { r with Project = Some "" }); (fun r -> { r with Scope = Some "" }) ] do
+                let i =
+                    types Preference Decision Preference |> withBase emptyBase |> theirText "remote" (theirs 3)
+                    |> pendingContent (ours 5)
+                expectContent (decide i) TakeTheirsKeepType RestampPending "record body, local type"
+
+        testCase "an empty project or scope in the record is no body change there: the record is type-only" <| fun _ ->
+            for emptyTheirs in [ (fun (r: SyncRecord) -> { r with Project = Some "" }); (fun r -> { r with Scope = Some "" }) ] do
+                let i =
+                    types Preference Preference Decision |> withTheirs emptyTheirs |> withLocal (withText "edit")
+                    |> pendingContent (ours 2)
+                expectContent (decide i) TakeTheirsType RestampPending "local body, record type"
+
         testCase "settled groups are not changed by the type rules" <| fun _ ->
             // Own: the record carries the stamp this row sent.
             let own =

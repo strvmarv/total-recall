@@ -294,6 +294,16 @@ let private sameContent (l: ContentFields) (t: SyncRecord) : bool =
 let private bodyDiffers (l: ContentFields) (r: SyncRecord) : bool =
     l.Text <> r.Content || l.Project <> r.Project || l.Scope <> r.Scope
 
+/// An empty project or scope reads back from the store as none.
+let private noneIfEmpty (v: string option) : string option =
+    match v with
+    | Some "" -> None
+    | _ -> v
+
+/// Whether a body differs from the base record's, an empty project or scope counting as none.
+let private changedFromBase (bb: SyncRecord) (text: string) (project: string option) (scope: string option) : bool =
+    text <> bb.Content || noneIfEmpty project <> noneIfEmpty bb.Project || noneIfEmpty scope <> noneIfEmpty bb.Scope
+
 /// The content group is merged in two parts, the body and the entry type (#256):
 /// - A side that changed only the type never beats a side that changed the body (needs a base and a pending stamp).
 /// - `Preference`, the old default, never replaces a specific type, whichever side wins the body.
@@ -312,9 +322,8 @@ let private contentGroup
     | None ->
         let lc = l.Content
         // Against the base, a side changed the body, or is type-only: same body, different entry type.
-        let localChanged = b |> Option.exists (bodyDiffers lc)
-        let recordChanged =
-            b |> Option.exists (fun bb -> t.Content <> bb.Content || t.Project <> bb.Project || t.Scope <> bb.Scope)
+        let localChanged = b |> Option.exists (fun bb -> changedFromBase bb lc.Text lc.Project lc.Scope)
+        let recordChanged = b |> Option.exists (fun bb -> changedFromBase bb t.Content t.Project t.Scope)
         let localTypeOnly = not localChanged && (b |> Option.exists (fun bb -> lc.EntryType <> bb.EntryType))
         let recordTypeOnly = not recordChanged && (b |> Option.exists (fun bb -> t.EntryType <> bb.EntryType))
         // With a real local body edit pending, a sticky entry holds only a newer record that is not type-only.
