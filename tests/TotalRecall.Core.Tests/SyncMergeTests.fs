@@ -1102,6 +1102,15 @@ let entryTypeRuleTests =
                     |> pendingContent (ours 2)
                 expectContent (decide i) TakeTheirsType RestampPending "local body, record type"
 
+        testCase "pinned, only the type pending: an empty scope in the record is no body difference to hold" <| fun _ ->
+            let emptyScope (r: SyncRecord) = { r with Scope = Some "" }
+            let i =
+                types Preference Decision Correction |> localSticky |> withBase emptyScope |> withTheirs emptyScope
+                |> pendingContent (ours 2)
+            let d = decide i
+            Expect.notEqual (fst (groups d).Content) HeldAsPinEdit "not held"
+            Expect.isEmpty d.Reviews "not offered for review"
+
         testCase "settled groups are not changed by the type rules" <| fun _ ->
             // Own: the record carries the stamp this row sent.
             let own =

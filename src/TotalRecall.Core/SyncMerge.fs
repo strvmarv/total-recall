@@ -300,7 +300,7 @@ let private noneIfEmpty (v: string option) : string option =
     | Some "" -> None
     | _ -> v
 
-/// Whether a body differs from the base record's, an empty project or scope counting as none.
+/// Whether a body differs from a record's (the base's, or the new one's), an empty project or scope counting as none.
 let private changedFromBase (bb: SyncRecord) (text: string) (project: string option) (scope: string option) : bool =
     text <> bb.Content || noneIfEmpty project <> noneIfEmpty bb.Project || noneIfEmpty scope <> noneIfEmpty bb.Scope
 
@@ -327,9 +327,12 @@ let private contentGroup
         let localTypeOnly = not localChanged && (b |> Option.exists (fun bb -> lc.EntryType <> bb.EntryType))
         let recordTypeOnly = not recordChanged && (b |> Option.exists (fun bb -> t.EntryType <> bb.EntryType))
         // With a real local body edit pending, a sticky entry holds only a newer record that is not type-only.
+        // With a stamp pending but no body edit, an empty project or scope is no difference from the record's.
         let holdsPinEdit =
             effSticky && bodyDiffers lc t
-            && (b.IsNone || p.IsNone || not localChanged || (gt ts p.Value && not recordTypeOnly))
+            && (b.IsNone || p.IsNone
+                || (if localChanged then gt ts p.Value && not recordTypeOnly
+                    else changedFromBase t lc.Text lc.Project lc.Scope))
         if sameContent lc t then
             match b with
             | Some _ -> g LeaveContent (if p.IsSome then ClearPending else KeepPending) []   // FC1
