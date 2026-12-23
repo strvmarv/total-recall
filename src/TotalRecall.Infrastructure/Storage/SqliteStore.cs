@@ -362,24 +362,11 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         ContentType toType,
         string id)
     {
-        var fromTable = MigrationRunner.TableName(fromTier, fromType);
-        var toTable = MigrationRunner.TableName(toTier, toType);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-        using var tx = _conn.BeginTransaction();
-        try
-        {
-            // Read + insert into the target, then delete the source, all in
-            // this one transaction.
-            SqlRows.CopyRow(_conn, tx, fromTable, toTable, id, now);
-            SqlRows.DeleteRow(_conn, tx, fromTable, id);
-            tx.Commit();
-        }
-        catch
-        {
-            tx.Rollback();
-            throw;
-        }
+        // The row and its vector move together: a row left without its vector is no longer found by
+        // meaning, and the vector left behind could be read as a later row's (#257).
+        using var tx = BeginImmediateTransaction();
+        tx.Move(fromTier, fromType, toTier, toType, id);
+        tx.Commit();
     }
 
     // --- row deserialization ---------------------------------------------
