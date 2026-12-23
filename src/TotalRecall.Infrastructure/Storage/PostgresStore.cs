@@ -487,6 +487,10 @@ VALUES
             $"UPDATE {TableName(type)} SET tier = @value WHERE tier = @tier AND id = @id",
             fromTier, id, TierString(toTier));
 
+    /// <summary>Always empty: a move never separates a row from its embedding here.</summary>
+    public IReadOnlyList<MemoryWithoutVector> ListMemoriesWithoutVector(int limit) =>
+        Array.Empty<MemoryWithoutVector>();
+
     private void ExecuteById(string sql, Tier tier, string id, object value)
     {
         using var conn = _dataSource.OpenConnection();

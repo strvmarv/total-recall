@@ -24,6 +24,8 @@ public sealed class WarmColdSweep
     private readonly Core.Config.CompactionConfig _config;
     private readonly int _coldDecayDays;
     private readonly Func<long> _nowMs;
+    private readonly VectorRepair? _repair;
+    private readonly Func<bool>? _reembedUnfinished;
 
     public WarmColdSweep(
         IStore store,
@@ -32,7 +34,9 @@ public sealed class WarmColdSweep
         Func<CompactionLogEntry, string>? log,
         Core.Config.CompactionConfig config,
         int coldDecayDays,
-        Func<long>? nowMs = null)
+        Func<long>? nowMs = null,
+        VectorRepair? repair = null,
+        Func<bool>? reembedUnfinished = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(maintenance);
@@ -45,11 +49,18 @@ public sealed class WarmColdSweep
         _config = config;
         _coldDecayDays = coldDecayDays;
         _nowMs = nowMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        _repair = repair;
+        _reembedUnfinished = reembedUnfinished;
     }
 
+    /// <summary>Restore missing vectors (every call), then move what has gone cold (when due).</summary>
     /// <returns>How many memories moved to cold; 0 when the sweep is not due.</returns>
     public int Run(string sessionId, string configSnapshotId)
     {
+        // A row moved while a re-embed runs could be left behind its cursor with an old vector.
+        if (_reembedUnfinished?.Invoke() == true) return 0;
+        _repair?.Run();
+
         var now = _nowMs();
         if (!IsDue(now)) return 0;
 

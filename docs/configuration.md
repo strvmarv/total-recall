@@ -25,7 +25,7 @@ max_content_chars = 1200          # Max characters per hot entry (oversize rejec
 max_entries = 10000               # Max entries in warm tier
 retrieval_top_k = 5               # Results returned per search
 similarity_threshold = 0.65       # Min cosine similarity for retrieval
-cold_decay_days = 30              # Days before unused warm entries decay to cold
+cold_decay_days = 30              # Idle days before a never-searched warm memory can move to cold
 
 [tiers.cold]
 chunk_max_tokens = 512            # Max tokens per knowledge base chunk
@@ -34,10 +34,10 @@ lazy_summary_threshold = 5        # Accesses before generating summary
 
 [compaction]
 decay_half_life_hours = 168       # Score half-life (168h = 1 week)
-warm_threshold = 0.3              # Score below which warm→cold
+warm_threshold = 0.3              # Decay score a memory must be below to leave hot (session end) or warm
 promote_threshold = 0.7           # Min decay_score to promote (cold→warm, and warm→hot)
 promote_min_access = 5            # Min access_count for warm→hot promotion (paired with promote_threshold on decay_score)
-warm_sweep_interval_days = 7      # How often to run warm sweep
+warm_sweep_interval_days = 7      # Days between warm-to-cold sweeps (run at session start)
 
 [search]
 fts_weight = 0.3                  # BM25 weight in hybrid ranking (0.0 = vector only, 1.0 = FTS only)
@@ -101,6 +101,14 @@ dimensions = 384                  # Embedding dimensions
 # [user]
 # user_id = "alice"               # or set TOTAL_RECALL_USER_ID env var
 ```
+
+### Moving warm memories to cold
+
+At session start, once every `warm_sweep_interval_days`, each warm memory's decay score is recomputed and saved. A memory moves to cold when all three hold: it has been idle longer than `cold_decay_days`, no search has ever returned it, and its score is below `warm_threshold`. With the default settings the third follows from the first two; a longer per-type decay (for example `decay_half_life_correction`) can keep a type warm for longer.
+
+Cold memories are still searched by default. The move does not change a memory's last-updated time and is not sent to git sync or Cortex. The first sweep after upgrading moves the whole backlog at once. `session_start` reports the number in `warmSweep.coldDemoted`.
+
+A session start also gives a search vector back to memories that lack one, up to 50 at a time.
 
 **The update check:** with `updates.check = true` (the default) the server asks GitHub in the background, no earlier than 60 seconds after it starts and only when the last answer is older than the interval, whether a newer release exists, and a host that was already told its version gets one "is available" line per release. After an answer it waits the full `updates.check_interval_hours` before asking again; after a failed attempt it tries again no sooner than an hour later. It never runs while `updates.notice = false`, and a development build never runs it. The request carries only the version you run in its `User-Agent` header; see [PRIVACY.md](../PRIVACY.md). The environment variable `TOTAL_RECALL_NO_UPDATE_CHECK` turns the check off without a config file when it is set to any non-empty value other than `0` or `false` (any case, spaces trimmed); `0`, `false` or empty leave `updates.check` to decide. Codex forwards the variable to its server. Cursor does not pass it to its plugin server (a sanitized environment), so use `updates.check = false` there. A variable set only in an MCP `env` block is not seen by the Claude Code hook that shows the notice, which can still show a release an earlier check recorded.
 

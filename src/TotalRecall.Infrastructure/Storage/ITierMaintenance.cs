@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using TotalRecall.Core;
 
 namespace TotalRecall.Infrastructure.Storage;
@@ -14,4 +15,10 @@ public interface ITierMaintenance
 
     /// <summary>Move an entry and its vector to another tier.</summary>
     void MoveForMaintenance(Tier fromTier, Tier toTier, ContentType type, string id);
+
+    /// <summary>Memories in any tier that have no search vector, at most <paramref name="limit"/>.</summary>
+    IReadOnlyList<MemoryWithoutVector> ListMemoriesWithoutVector(int limit);
 }
+
+/// <summary>A memory row whose search vector is missing.</summary>
+public sealed record MemoryWithoutVector(Tier Tier, string Id, string Content);

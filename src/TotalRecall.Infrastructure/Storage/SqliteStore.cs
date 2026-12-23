@@ -387,6 +387,25 @@ public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposa
         tx.Commit();
     }
 
+    /// <inheritdoc />
+    public IReadOnlyList<MemoryWithoutVector> ListMemoriesWithoutVector(int limit)
+    {
+        var found = new List<MemoryWithoutVector>();
+        foreach (var tier in new[] { Tier.Hot, Tier.Warm, Tier.Cold })
+        {
+            if (found.Count >= limit) break;
+            var table = MigrationRunner.TableName(tier, ContentType.Memory);
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText =
+                $"SELECT id, content FROM {table} WHERE rowid NOT IN (SELECT rowid FROM {table}_vec) LIMIT $n";
+            cmd.Parameters.AddWithValue("$n", limit - found.Count);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                found.Add(new MemoryWithoutVector(tier, reader.GetString(0), reader.GetString(1)));
+        }
+        return found;
+    }
+
     // --- row deserialization ---------------------------------------------
 
     /// <summary>
