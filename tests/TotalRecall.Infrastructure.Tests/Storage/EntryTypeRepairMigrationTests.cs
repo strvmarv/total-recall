@@ -183,6 +183,8 @@ public sealed class EntryTypeRepairMigrationTests
         Synced("unpinned-synced");
         Insert(conn, "warm_memories", "warm-synced", Meta("correction"));
         Synced("warm-synced");
+        Insert(conn, "warm_memories", "warm-conflict", Meta("correction"));
+        Exec(conn, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES ('warm-conflict', 'conflict', 'open', 1)");
         const string sync = "SELECT * FROM git_sync_entry ORDER BY entry_id";
         const string reviews = "SELECT * FROM git_sync_review ORDER BY entry_id";
         var entriesBefore = Rows(conn, sync);
@@ -195,6 +197,7 @@ public sealed class EntryTypeRepairMigrationTests
         Assert.Equal("Correction", TypeOf(conn, "hot_memories", "sticky-unsynced"));
         Assert.Equal("Correction", TypeOf(conn, "hot_memories", "unpinned-synced"));
         Assert.Equal("Correction", TypeOf(conn, "warm_memories", "warm-synced"));
+        Assert.Equal("Correction", TypeOf(conn, "warm_memories", "warm-conflict"));
         Assert.Equal(entriesBefore, Rows(conn, sync));
         Assert.Equal(reviewsBefore, Rows(conn, reviews));
     }

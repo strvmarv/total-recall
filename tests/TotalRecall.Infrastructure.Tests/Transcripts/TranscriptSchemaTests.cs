@@ -278,7 +278,7 @@ public sealed class TranscriptSchemaTests
     }
 
     [Fact]
-    public void Run_OnAMainSchemaDatabase_LeavesMainVersionAt18_AndMetaUntouched()
+    public void Run_OnAMainSchemaDatabase_LeavesMainVersionAt19_AndMetaUntouched()
     {
         using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(":memory:");
         MigrationRunner.RunMigrations(conn);
