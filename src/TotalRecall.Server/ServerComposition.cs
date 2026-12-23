@@ -750,7 +750,8 @@ public static class ServerComposition
                 configSnapshot: configSnapshot,
                 regressionCheck: BuildRegressionCheck(conn, retrievalLog, configSnapshot, cfg),
                 smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
-                transcriptTasks: transcriptTasks);
+                transcriptTasks: transcriptTasks,
+                coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress));
 
             var statusOptions = new StatusOptions(
                 DbPath: resolvedDbPath,
@@ -1092,7 +1093,8 @@ public static class ServerComposition
                 promoteThreshold: cfg.Compaction.PromoteThreshold,
                 compactionConfig: cfg.Compaction,
                 // Postgres _meta is shared across machines: the record is per machine.
-                smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: true, embedder: embedder));
+                smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: true, embedder: embedder),
+                coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress: null));
 
             var statusOptions = new StatusOptions(
                 DbPath: connStr,
@@ -1327,6 +1329,7 @@ public static class ServerComposition
                 // The lifecycle store here is a RoutingStore (not an IMetaStore): the
                 // record lives in the local SQLite store.
                 smokeTest: BuildSmokeTest(localStore, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
+                coldSweep: BuildColdSweep(localStore, localStore, localStore, compactionLog.LogEvent, cfg, embedder, reindexProgress),
                 transcriptTasks: transcriptTasks);
 
             var statusOptions = new StatusOptions(
@@ -1421,6 +1424,22 @@ public static class ServerComposition
     /// The effective default scope: <c>[scope] default</c> from the TOML config,
     /// else <see cref="ScopeDefault.Fallback"/>. Never null or blank.
     /// </summary>
+    /// <summary>The warm-to-cold pass for a lifecycle. Cortex passes the local store, so nothing it writes is queued.</summary>
+    private static Func<string, string, int> BuildColdSweep(
+        Infrastructure.Storage.IStore store,
+        Infrastructure.Storage.ITierMaintenance maintenance,
+        Infrastructure.Storage.IMetaStore meta,
+        Func<Infrastructure.Telemetry.CompactionLogEntry, string> log,
+        Core.Config.TotalRecallConfig cfg,
+        IEmbedder embedder,
+        ReindexProgress? reindexProgress) =>
+        new Infrastructure.Memory.WarmColdSweep(
+            store, maintenance, meta, log, cfg.Compaction, cfg.Tiers.Warm.ColdDecayDays,
+            repair: new Infrastructure.Memory.VectorRepair(maintenance, meta, embedder),
+            // Idle covers the window before a started re-embed reports Running, as for the smoke test.
+            reembedUnfinished: () => reindexProgress
+                is { State: ReindexProgress.Phase.Idle or ReindexProgress.Phase.Running }).Run;
+
     private static string ResolveScopeDefault(Core.Config.TotalRecallConfig cfg) =>
         ScopeDefault.Resolve(ScopeDefault.FromConfig(cfg));
 

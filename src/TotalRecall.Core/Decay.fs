@@ -81,3 +81,20 @@ let calculateDecayScore
     let freqFactor = 1.0 + (log (1.0 + float accessCount) / log 2.0)
     let typeWeight = typeWeight entryType
     timeFactor * freqFactor * typeWeight
+
+/// Whether a warm entry goes cold (#257). All three must hold: it has been idle longer than
+/// cold_decay_days, no search has ever returned it, and its score is below the warm threshold. Under
+/// the default settings the score test is already true by then; a longer per-type decay constant can
+/// keep a type warm for longer. A cold_decay_days of 0 or less switches this off.
+let shouldGoCold
+    (lastAccessedAtMs: int64)
+    (accessCount: int)
+    (score: float)
+    (coldDecayDays: int)
+    (warmThreshold: float)
+    (nowMs: int64)
+    : bool =
+    coldDecayDays > 0
+    && accessCount = 0
+    && nowMs - lastAccessedAtMs > int64 coldDecayDays * 24L * 60L * 60L * 1000L
+    && score < warmThreshold
