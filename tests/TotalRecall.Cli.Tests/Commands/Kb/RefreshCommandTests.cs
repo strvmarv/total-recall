@@ -117,6 +117,40 @@ public sealed class RefreshCommandTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("project:x", "project:x", false)]
+    [InlineData("project:x", "project:x", true)]
+    [InlineData("", null, false)]
+    [InlineData("", null, true)]
+    public async Task Refresh_KeepsRootScope(string stored, string? expected, bool directory)
+    {
+        var source = Path.Combine(Path.GetTempPath(), "totalrecall-refresh-scope-" + Guid.NewGuid().ToString("N"));
+        if (directory) Directory.CreateDirectory(source);
+        else File.WriteAllText(source, "# test\n");
+        try
+        {
+            var store = new FakeStore();
+            store.Seed(Tier.Cold, ContentType.Knowledge, EntryFactory.Make(
+                id: "coll-a",
+                metadataJson: "{\"type\":\"collection\",\"name\":\"Alpha\",\"source_path\":\"" + source.Replace("\\", "\\\\") + "\"}",
+                scope: stored));
+            var ingester = new FakeFileIngester();
+            var cmd = new RefreshCommand(store, new FakeVectorSearch(), ingester, new StringWriter());
+
+            Assert.Equal(0, await cmd.RunAsync(new[] { "coll-a" }));
+
+            var scope = directory
+                ? Assert.Single(ingester.DirCalls).Scope
+                : Assert.Single(ingester.FileCalls).Scope;
+            Assert.Equal(expected, scope);
+        }
+        finally
+        {
+            if (directory) Directory.Delete(source, true);
+            else File.Delete(source);
+        }
+    }
+
     [Fact]
     public async Task HappyPath_DirectorySource()
     {

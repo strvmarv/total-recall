@@ -12,7 +12,7 @@ namespace TotalRecall.Infrastructure.Ingestion;
 /// <summary>
 /// Options for <see cref="HierarchicalIndex.CreateCollection"/>.
 /// </summary>
-public sealed record CreateCollectionOpts(string Name, string SourcePath);
+public sealed record CreateCollectionOpts(string Name, string SourcePath, string? Scope = null);
 
 /// <summary>
 /// A single chunk to be added under a document. <c>HeadingPath</c>,
@@ -31,7 +31,8 @@ public sealed record ChunkInput(
 public sealed record AddDocumentOpts(
     string CollectionId,
     string SourcePath,
-    IReadOnlyList<ChunkInput> Chunks);
+    IReadOnlyList<ChunkInput> Chunks,
+    string? Scope = null);
 
 /// <summary>
 /// Resolved collection entry with the collection name extracted from
@@ -88,7 +89,8 @@ public sealed class HierarchicalIndex
                 Content: content,
                 Source: opts.SourcePath,
                 MetadataJson: metadataJson,
-                EntryType: EntryType.Ingested));
+                EntryType: EntryType.Ingested,
+                Scope: opts.Scope));
 
         var embedding = _embedder.Embed(content);
         _vectorSearch.InsertEmbedding(
@@ -127,7 +129,8 @@ public sealed class HierarchicalIndex
                 Source: opts.SourcePath,
                 CollectionId: opts.CollectionId,
                 MetadataJson: docMetadata,
-                EntryType: EntryType.Ingested));
+                EntryType: EntryType.Ingested,
+                Scope: opts.Scope));
 
         var docEmbedding = _embedder.Embed(docContent);
         _vectorSearch.InsertEmbedding(
@@ -148,7 +151,8 @@ public sealed class HierarchicalIndex
                     ParentId: docId,
                     CollectionId: opts.CollectionId,
                     MetadataJson: chunkMetadata,
-                    EntryType: EntryType.Ingested));
+                    EntryType: EntryType.Ingested,
+                    Scope: opts.Scope));
 
             var chunkEmbedding = _embedder.Embed(chunk.Content);
             _vectorSearch.InsertEmbedding(
