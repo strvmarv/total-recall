@@ -242,7 +242,8 @@ internal static class EntryFactory
         double decayScore = 1.0,
         string metadataJson = "",
         string? parentId = null,
-        string? collectionId = null)
+        string? collectionId = null,
+        string scope = "")
     {
         return new Entry(
             id,
@@ -255,7 +256,7 @@ internal static class EntryFactory
             createdAt, updatedAt, lastAccessedAt, accessCount, decayScore,
             parentId is null ? FSharpOption<string>.None : FSharpOption<string>.Some(parentId),
             collectionId is null ? FSharpOption<string>.None : FSharpOption<string>.Some(collectionId),
-            "",
+            scope,
             EntryType.Preference,
             metadataJson, 0);
     }

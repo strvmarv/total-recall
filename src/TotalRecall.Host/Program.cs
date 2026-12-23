@@ -68,6 +68,7 @@ using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Migration;
+using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Transcripts;
 using TotalRecall.Infrastructure.WhatsNew;
 using TotalRecall.Server;
@@ -79,6 +80,10 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        // Every SqliteStore this process builds, server or CLI, writes this scope
+        // for an entry given none. Read lazily, on the first store.
+        ScopeDefault.SetSource(() => ScopeDefault.FromConfig(new ConfigLoader().LoadEffectiveConfig()));
+
         if (args.Length == 0 || args[0] == "serve")
         {
             return await RunServeAsync().ConfigureAwait(false);

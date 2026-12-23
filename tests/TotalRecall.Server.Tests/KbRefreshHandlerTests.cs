@@ -49,7 +49,8 @@ public class KbRefreshHandlerTests : IDisposable
         string id,
         string? metadataJson = "{}",
         string? parentId = null,
-        string? collectionId = null) =>
+        string? collectionId = null,
+        string scope = "") =>
         new(
             id, "content-" + id,
             FSharpOption<string>.None, FSharpOption<string>.None,
@@ -58,7 +59,7 @@ public class KbRefreshHandlerTests : IDisposable
             100L, 200L, 300L, 0, 0.5,
             parentId is null ? FSharpOption<string>.None : FSharpOption<string>.Some(parentId),
             collectionId is null ? FSharpOption<string>.None : FSharpOption<string>.Some(collectionId),
-            "",
+            scope,
             EntryType.Preference,
             metadataJson ?? "{}", 0);
 
@@ -130,6 +131,28 @@ public class KbRefreshHandlerTests : IDisposable
         Assert.Single(ingester.DirCalls);
         Assert.Equal(_tmpDir, ingester.DirCalls[0].DirPath);
         Assert.Empty(ingester.FileCalls);
+    }
+
+    [Theory]
+    [InlineData("project:x", "project:x", false)]
+    [InlineData("project:x", "project:x", true)]
+    [InlineData("", null, false)]
+    [InlineData("", null, true)]
+    public async Task Refresh_KeepsRootScope(string stored, string? expected, bool directory)
+    {
+        var (handler, store, _, ingester) = MakeHandler();
+        var source = directory ? _tmpDir : _tmpFile;
+        var meta = $$"""{"type":"collection","source_path":"{{source.Replace("\\", "\\\\")}}"}""";
+        var root = MakeEntry("c", metadataJson: meta, collectionId: "c", scope: stored);
+        store.Seed(Tier.Cold, ContentType.Knowledge, root);
+        store.SeedList(Tier.Cold, ContentType.Knowledge, root);
+
+        await handler.ExecuteAsync(Args("""{"collection":"c"}"""), CancellationToken.None);
+
+        var scope = directory
+            ? Assert.Single(ingester.DirCalls).Scope
+            : Assert.Single(ingester.FileCalls).Scope;
+        Assert.Equal(expected, scope);
     }
 
     [Fact]

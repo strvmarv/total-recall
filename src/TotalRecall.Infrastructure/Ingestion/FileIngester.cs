@@ -70,17 +70,22 @@ public sealed class FileIngester : IFileIngester
     /// Read <paramref name="filePath"/>, chunk it, write a document +
     /// chunks under <paramref name="collectionId"/> (or a new collection
     /// derived from the parent directory name if null), and return the
-    /// document id along with a validation probe result.
+    /// document id along with a validation probe result. A blank
+    /// <paramref name="scope"/> takes the given collection's stored scope; if
+    /// that is blank too, the store fills its default.
     /// </summary>
     public IngestFileResult IngestFile(string filePath, string? collectionId = null, string? scope = null)
     {
         ArgumentNullException.ThrowIfNull(filePath);
-        // scope is accepted for interface parity and future wiring; HierarchicalIndex
-        // will honour it once Task 13 threads scope through the ingestion chain.
-
         var content = File.ReadAllText(filePath);
         var chunks = Chunker.chunkFile(content, filePath, DefaultChunkerOpts);
         var chunkArray = ListModule.ToArray(chunks);
+
+        if (string.IsNullOrWhiteSpace(scope))
+        {
+            scope = collectionId is null ? null : _index.GetCollection(collectionId)?.Entry.Scope;
+            if (string.IsNullOrWhiteSpace(scope)) scope = null;
+        }
 
         var resolvedCollectionId = collectionId;
         if (resolvedCollectionId is null)
@@ -88,7 +93,7 @@ public sealed class FileIngester : IFileIngester
             var dirPath = Path.GetDirectoryName(filePath) ?? string.Empty;
             var dirName = Path.GetFileName(dirPath);
             resolvedCollectionId = _index.CreateCollection(
-                new CreateCollectionOpts(dirName, dirPath));
+                new CreateCollectionOpts(dirName, dirPath, scope));
         }
 
         var chunkInputs = new ChunkInput[chunkArray.Length];
@@ -96,7 +101,7 @@ public sealed class FileIngester : IFileIngester
             chunkInputs[i] = ConvertChunk(chunkArray[i]);
 
         var docId = _index.AddDocumentToCollection(new AddDocumentOpts(
-            resolvedCollectionId, filePath, chunkInputs));
+            resolvedCollectionId, filePath, chunkInputs, scope));
 
         var chunkContents = new string[chunkArray.Length];
         for (var i = 0; i < chunkArray.Length; i++)
@@ -120,12 +125,10 @@ public sealed class FileIngester : IFileIngester
     public IngestDirectoryResult IngestDirectory(string dirPath, string? glob = null, string? scope = null)
     {
         ArgumentNullException.ThrowIfNull(dirPath);
-        // scope is accepted for interface parity and future wiring; see IngestFile.
-
         var trimmed = dirPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var dirName = Path.GetFileName(trimmed);
         if (string.IsNullOrEmpty(dirName)) dirName = trimmed;
-        var collectionId = _index.CreateCollection(new CreateCollectionOpts(dirName, dirPath));
+        var collectionId = _index.CreateCollection(new CreateCollectionOpts(dirName, dirPath, scope));
 
         var files = WalkDirectory(dirPath);
 

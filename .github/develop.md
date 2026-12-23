@@ -41,10 +41,14 @@ it fetches that file again. The script stops on any other entry in the directory
 symlink), which you remove.
 
 ```sh verify
-TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"
+if git diff --name-only origin/main...HEAD | grep -qE 'Sync|Storage/(Sqlite|SqlRows|Schema|MigrationRunner|ScopeDefault)|SensitiveContentScanner'; then export TR_GITSYNC_TESTS=1; fi
+dotnet test src/TotalRecall.sln --filter "Category!=Integration"
 ```
 
-`TR_GITSYNC_TESTS=1` switches on the git sync tests that start git: on a local run they are skipped unless it is set (they always run when `CI` is set).
+`TR_GITSYNC_TESTS=1` switches on the git sync tests that start git: on a local run they are skipped unless it is set (they always run when `CI` is set,
+so every pull request runs them). They are slow (a full run with them took about 45 minutes on one Mac, about 5 without), so the block sets it only
+when the branch touches git sync code or the SQLite write path. The second matters because those tests create their data through `SqliteStore`: a change
+to how it writes rows can break them without touching any sync file.
 
 ```sh verify
 npm run test:shim

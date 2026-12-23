@@ -159,6 +159,19 @@ public class KbIngestFileHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_CollectionWithoutScope_PassesNull()
+    {
+        var fake = new RecordingFakeFileIngester();
+        var handler = new KbIngestFileHandler(fake, scopeDefault: "user:configured");
+
+        await handler.ExecuteAsync(
+            Args($$"""{"path":"{{_tmpFile.Replace("\\", "\\\\")}}","collection":"coll-42"}"""),
+            CancellationToken.None);
+
+        Assert.Null(Assert.Single(fake.FileCalls).Scope);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ExplicitScopeOverridesConfiguredDefault()
     {
         var fake = new RecordingFakeFileIngester();

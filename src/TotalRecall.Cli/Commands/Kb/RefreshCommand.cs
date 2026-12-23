@@ -130,6 +130,9 @@ public sealed class RefreshCommand : ICliCommand
                 return 1;
             }
 
+            // Read the scope before the root is deleted; blank means the default.
+            var scope = string.IsNullOrWhiteSpace(entry.Scope) ? null : entry.Scope;
+
             // Delete children (by ParentId OR CollectionId match, excluding the root itself).
             var all = store.List(Tier.Cold, ContentType.Knowledge, null);
             var children = new List<Entry>();
@@ -177,13 +180,13 @@ public sealed class RefreshCommand : ICliCommand
             int chunks;
             if (isDir)
             {
-                var result = ingester.IngestDirectory(sourcePath, null);
+                var result = ingester.IngestDirectory(sourcePath, null, scope);
                 files = result.DocumentCount;
                 chunks = result.TotalChunks;
             }
             else
             {
-                var result = ingester.IngestFile(sourcePath, null);
+                var result = ingester.IngestFile(sourcePath, null, scope);
                 files = 1;
                 chunks = result.ChunkCount;
             }

@@ -103,7 +103,10 @@ internal class NowRig : IDisposable
     {
         Inserted.Add(id);
         using var conn = SyncDb.OpenMigrated(DbPath);
-        new SqliteStore(conn).Insert(tier ?? Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: text, Id: id));
+        // Through a transaction: it stores no scope as '', the shape of a legacy row.
+        using var tx = new SqliteStore(conn).BeginTransaction();
+        tx.Insert(tier ?? Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: text, Id: id));
+        tx.Commit();
     }
 
     public bool Has(string id)

@@ -43,7 +43,7 @@ warm_sweep_interval_days = 7      # How often to run warm sweep
 fts_weight = 0.3                  # BM25 weight in hybrid ranking (0.0 = vector only, 1.0 = FTS only)
 
 [scope]
-default = "user:local"            # Default scope for new entries (e.g., "user", "team")
+default = "user:local"            # Scope stored on writes that name none (e.g. "user:paul"); rows with no scope count as it
 
 [regression]
 miss_rate_delta = 0.1             # Alert if miss rate increased by this much vs. previous snapshot
