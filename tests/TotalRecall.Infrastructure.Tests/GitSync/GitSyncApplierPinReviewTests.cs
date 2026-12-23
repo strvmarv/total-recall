@@ -351,11 +351,15 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
     }
 
     /// <summary>The plan <see cref="ApplyPlanning.PlanStore"/> makes for a merge that takes the record's content group and nothing else.</summary>
-    private static ApplyPlanning.StorePlan TakeTheirsPlan(SyncMerge.LocalEntry local, SyncRecord.SyncRecord record)
+    private static ApplyPlanning.StorePlan TakeTheirsPlan(SyncMerge.LocalEntry local, SyncRecord.SyncRecord record) =>
+        ContentPlan(SyncMerge.ContentApply.TakeTheirs, local, record);
+
+    /// <summary>As <see cref="TakeTheirsPlan"/>, for any content apply.</summary>
+    private static ApplyPlanning.StorePlan ContentPlan(SyncMerge.ContentApply apply, SyncMerge.LocalEntry local, SyncRecord.SyncRecord record)
     {
         var keep = SyncMerge.StampAction.KeepPending;
         var merged = new SyncMerge.Merged(
-            Tuple.Create(SyncMerge.ContentApply.TakeTheirs, keep),
+            Tuple.Create(apply, keep),
             new SyncMerge.TagsOutcome(local.Tags, false, false),
             Tuple.Create(SyncMerge.StickyApply.LeaveSticky, keep),
             Tuple.Create<FSharpOption<Tier>, SyncMerge.StampAction>(null!, keep),
@@ -382,6 +386,8 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
     [InlineData("take-theirs")]
     [InlineData("take-theirs-no-project")]
     [InlineData("take-theirs-source")]
+    [InlineData("take-theirs-keep-type")]
+    [InlineData("type-only")]
     [InlineData("adopt")]
     [InlineData("tags")]
     [InlineData("unpin")]
@@ -412,6 +418,8 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
         {
             "insert" => new ApplyPlanning.StorePlan(true, Tier.Hot, false, null, null, true, false, false),
             "insert-colder" => new ApplyPlanning.StorePlan(true, Tier.Warm, false, null, null, true, true, false),
+            "take-theirs-keep-type" => ContentPlan(SyncMerge.ContentApply.TakeTheirsKeepType, local!, record),
+            "type-only" => ContentPlan(SyncMerge.ContentApply.TakeTheirsType, local!, record),
             var t when t.StartsWith("take-theirs", StringComparison.Ordinal) => TakeTheirsPlan(local!, record),
             "adopt" => new ApplyPlanning.StorePlan(false, null, false, new UpdateEntryOpts { CreatedAt = 1_720_000_000_000L }, null, false, false, false),
             "tags" => new ApplyPlanning.StorePlan(false, null, false, new UpdateEntryOpts { Tags = ["c", "b", "c"] }, null, false, false, false),
@@ -442,6 +450,23 @@ public sealed class GitSyncApplierPinReviewTests : IDisposable
             return;
         }
         Assert.Equal(Assert.IsType<LocalRead.Present>(read).View, expected);
+        // #256: the entry type and the rest of the content group are written separately
+        if (shape == "take-theirs-keep-type")
+        {
+            Assert.Null(plan.Update!.EntryType);
+            Assert.Equal("Their text.", expected!.Content.Text);
+            Assert.Equal(EntryType.Preference, expected.Content.EntryType);
+            Assert.True(plan.TextChanged);
+        }
+        if (shape == "type-only")
+        {
+            Assert.False(plan.TextChanged);
+            Assert.Equal(record.EntryType, expected!.Content.EntryType);
+            Assert.Equal("Local text.", expected.Content.Text);
+            Assert.Equal("p", expected.Content.Project!.Value);
+            Assert.Equal(local.Content.CreatedAtMs, expected.Content.CreatedAtMs);
+            Assert.Equal(SourceTool.ClaudeCode, expected.Content.Source!.Value);
+        }
         if (shape.StartsWith("insert", StringComparison.Ordinal) || shape is "take-theirs" or "take-theirs-no-project")
         {
             Assert.Null(expected!.Content.Project);

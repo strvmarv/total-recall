@@ -74,11 +74,13 @@ internal static class ApplyPlanning
         var colderResult = SyncApply.demotesToWarm(hotMaxContentChars, d, theirs ?? throw new InvalidOperationException("a merge needs a record"), local);
 
         var content = m.Content.Item1;
-        var takes = content.IsTakeTheirs;
+        // The record's body, source and created_at; the entry type is taken separately (#256).
+        var takes = content.IsTakeTheirs || content.IsTakeTheirsKeepType;
+        var takesType = content.IsTakeTheirs || content.IsTakeTheirsType;
         var textChanged = takes && theirs.Content != l.Content.Text;
         var apply = m.Tags.ApplyLocal;
         UpdateEntryOpts? update = null;
-        if (takes || content.IsAdoptCreatedAt || apply)
+        if (takes || takesType || content.IsAdoptCreatedAt || apply)
         {
             var project = takes ? Unopt(theirs.Project) : null;
             var scope = takes ? Unopt(theirs.Scope) : null;
@@ -89,7 +91,7 @@ internal static class ApplyPlanning
                 Project = project,
                 ClearProject = takes && project is null,
                 Scope = takes ? scope ?? "" : null,
-                EntryType = takes ? theirs.EntryType : null,
+                EntryType = takesType ? theirs.EntryType : null,
                 SourceTool = source,
                 ClearSourceTool = takes && source is null,
                 CreatedAt = takes || content.IsAdoptCreatedAt ? theirs.CreatedAtMs : null,
@@ -132,7 +134,7 @@ internal static class ApplyPlanning
     /// The entry as the store holds it after <paramref name="plan"/> is carried out (pin review D4, "When it runs"), read the
     /// way <see cref="LocalEntryReader.ToLocalEntry"/> reads it: null for a deletion; for an insert the record's content
     /// and tags, non-sticky, in the insert tier; otherwise <paramref name="local"/> with the update applied (the content
-    /// group of a TakeTheirs, a <c>created_at</c>, the tags), in <c>MoveTo</c> or its own tier, and not sticky after an
+    /// group of a TakeTheirs, all or without or only its entry type, a <c>created_at</c>, the tags), in <c>MoveTo</c> or its own tier, and not sticky after an
     /// unpin or a move (a move does not carry the flag). An empty project or scope becomes none. Null when there is no entry.
     /// </summary>
     internal static SyncMerge.LocalEntry? ExpectedEntry(StorePlan plan, SyncRecord? theirs, SyncMerge.LocalEntry? local)

@@ -977,6 +977,128 @@ let deletionEdgeTests =
     ]
 
 // ------------------------------------------------------------------------------------------------
+// the entry type is merged separately from the body (text, project, scope): #256
+
+let private withBaseType (t: EntryType) : MergeInput -> MergeInput = withBase (fun r -> { r with EntryType = t })
+let private withTheirType (t: EntryType) : MergeInput -> MergeInput = withTheirs (fun r -> { r with EntryType = t })
+let private withLocalType (t: EntryType) : MergeInput -> MergeInput =
+    withLocal (fun l -> { l with Content = { l.Content with EntryType = t } })
+
+/// Base, local and record types, and a record that is newer than the base.
+let private types (baseType: EntryType) (localType: EntryType) (recordType: EntryType) : MergeInput =
+    input |> withBaseType baseType |> withLocalType localType |> withTheirType recordType
+    |> withTheirs (withContentStamp (theirs 3))
+
+/// A local pending stamp older and one newer than the record's (theirs 3).
+let private bothOrders = [ ours 2; ours 5 ]
+
+[<Tests>]
+let entryTypeRuleTests =
+    testList "SyncMerge entry type rules" [
+        testCase "a local type-only change never beats a record's body edit" <| fun _ ->
+            for pending in bothOrders do
+                let d = decide (types Preference Decision Preference |> theirText "remote" (theirs 3) |> pendingContent pending)
+                expectContent d TakeTheirsKeepType RestampPending "record body, local type"
+                Expect.isEmpty d.Reviews "no review"
+
+        testCase "a record's type-only change never beats a local body edit" <| fun _ ->
+            for pending in bothOrders do
+                let d = decide (types Preference Preference Decision |> withLocal (withText "edit") |> pendingContent pending)
+                expectContent d TakeTheirsType RestampPending "local body, record type"
+                Expect.isEmpty d.Reviews "no review"
+
+        testCase "a record's type-only change between two specific types: the local body edit and its type are kept and pushed" <| fun _ ->
+            for pending in bothOrders do
+                let d = decide (types Decision Decision Correction |> withLocal (withText "edit") |> pendingContent pending)
+                expectContent d LeaveContent RestampPending "local body and type"
+                Expect.isEmpty d.Reviews "no review"
+
+        testCase "a local type-only change against a record's body edit with a specific type: the record's content" <| fun _ ->
+            for pending in bothOrders do
+                let d = decide (types Preference Decision Correction |> theirText "remote" (theirs 3) |> pendingContent pending)
+                expectContent d TakeTheirs ClearPending "record body and type"
+                Expect.isEmpty d.Reviews "no review"
+
+        testCase "no base, same text: Preference does not replace the local specific type" <| fun _ ->
+            let d = decide (types Preference Correction Preference |> noBase)
+            expectContent d TakeTheirsKeepType RestampPending "record content, local type"
+            Expect.isEmpty d.Reviews "no review"
+
+        testCase "no base, different text: the conflict is filed as before and the local type is kept" <| fun _ ->
+            let i =
+                types Preference Correction Preference |> noBase |> theirText "remote" (theirs 3)
+                |> withLocal (withText "mine") |> pendingContent (ours 2)
+            let d = decide i
+            expectContent d TakeTheirsKeepType RestampPending "record content, local type"
+            Expect.equal d.Reviews [ Conflict { Side = Side.Local; Text = "mine"; Stamp = Some (ours 2) } ] "local loser"
+
+        testCase "nothing pending: a record's new text with Preference keeps the local specific type" <| fun _ ->
+            let d = decide (types Preference Correction Preference |> theirText "remote" (theirs 3))
+            expectContent d TakeTheirsKeepType RestampPending "record content, local type"
+
+        testCase "FC4: a local body that wins takes the record's specific type over its own Preference; the conflict stays" <| fun _ ->
+            let i =
+                types Preference Preference Decision |> theirText "remote" (theirs 3)
+                |> withLocal (withText "edit") |> pendingContent (ours 5)
+            let d = decide i
+            expectContent d TakeTheirsType RestampPending "local body, record type"
+            Expect.equal d.Reviews [ Conflict { Side = Remote; Text = "remote"; Stamp = Some (theirs 3) } ] "remote loser"
+
+        testCase "same body, a newer local Preference takes the record's specific type and has nothing to push" <| fun _ ->
+            let d = decide (types Preference Preference Decision |> pendingContent (ours 5))
+            expectContent d TakeTheirsType ClearPending "the result is the record's body and type"
+
+        testCase "two different specific types: the type goes with the winning body" <| fun _ ->
+            let i =
+                types Preference Correction Decision |> theirText "remote" (theirs 3) |> withLocal (withText "edit")
+            expectContent (decide (pendingContent (ours 2) i)) TakeTheirs ClearPending "record wins both"
+            expectContent (decide (pendingContent (ours 5) i)) LeaveContent KeepPending "local wins both"
+
+        testCase "pinned, body edit pending, a newer record equal to the base is held as before" <| fun _ ->
+            let i = input |> localSticky |> withTheirs (withContentStamp (theirs 3)) |> withLocal (withText "edit") |> pendingContent (ours 2)
+            expectContent (decide i) HeldAsPinEdit ClearPending "held"
+
+        testCase "pinned, only the type pending: a record's body edit is held in both stamp orders" <| fun _ ->
+            for pending in bothOrders do
+                let i =
+                    types Preference Decision Preference |> localSticky |> theirText "remote" (theirs 3) |> pendingContent pending
+                let d = decide i
+                expectContent d HeldAsPinEdit ClearPending "held"
+                Expect.equal d.Reviews [ PinEdit ] "pin-edit"
+
+        testCase "pinned, body edit pending, a newer type-only record is not held" <| fun _ ->
+            let i = types Preference Preference Decision |> localSticky |> withLocal (withText "edit") |> pendingContent (ours 2)
+            let d = decide i
+            expectContent d TakeTheirsType RestampPending "the edit is kept and pushed"
+            Expect.isEmpty d.Reviews "not offered for review"
+
+        testCase "pinned, a declined pin edit waiting to push is not held by a type-only record" <| fun _ ->
+            // The base and the record hold the declined new text; the entry holds the old pinned text, pending.
+            let i =
+                types Preference Decision Correction |> localSticky
+                |> withBase (fun r -> { r with Content = "new" }) |> theirText "new" (theirs 3)
+                |> withLocal (withText "old") |> pendingContent (ours 2)
+            let d = decide i
+            expectContent d LeaveContent RestampPending "the pinned text is pushed"
+            Expect.isEmpty d.Reviews "not held again"
+
+        testCase "settled groups are not changed by the type rules" <| fun _ ->
+            // Own: the record carries the stamp this row sent.
+            let own =
+                types Preference Decision Preference |> withTheirs (withContentStamp (ours 3))
+                |> pendingContent (ours 3) |> pushingContent (ours 3)
+            expectContent (decide own) LeaveContent ClearPending "own"
+            // Older: the base is newer than the record.
+            let older =
+                types Decision Decision Preference |> withBase (withContentStamp (theirs 4)) |> withTheirs (withContentStamp (theirs 2))
+            expectContent (decide older) LeaveContent KeepPending "older"
+            // Unchanged: a type-only local change waits to be pushed.
+            let unchanged =
+                input |> withBaseType Preference |> withTheirType Preference |> pendingContent (ours 4)
+            expectContent (decide unchanged) LeaveContent KeepPending "unchanged"
+    ]
+
+// ------------------------------------------------------------------------------------------------
 // generators, the reference interpreter and the properties
 
 let private genStamp : Gen<Stamp> = Gen.elements [ for n in 0 .. 5 do yield ours n; yield theirs n ]
@@ -986,7 +1108,7 @@ let private genText : Gen<string> = Gen.elements [ "base"; "a"; "b" ]
 let private genTags : Gen<string list> = Gen.elements [ []; [ "x" ]; [ "y" ]; [ "x"; "y" ]; [ "x"; "y"; "z" ] ]
 let private genProject : Gen<string option> = Gen.elements [ None; Some "p" ]
 let private genScope : Gen<string option> = Gen.elements [ None; Some "global" ]
-let private genEntryType : Gen<EntryType> = Gen.elements [ Decision; Correction ]
+let private genEntryType : Gen<EntryType> = Gen.elements [ Preference; Decision; Correction ]
 let private genBool : Gen<bool> = Gen.elements [ true; false ]
 
 let private genRecord : Gen<SyncRecord> =
@@ -1101,6 +1223,8 @@ let private apply (i: MergeInput) (d: MergeDecision) : MergeInput =
             let content =
                 match fst m.Content with
                 | TakeTheirs -> contentOf r
+                | TakeTheirsKeepType -> { contentOf r with EntryType = l.Content.EntryType }
+                | TakeTheirsType -> { l.Content with EntryType = r.EntryType }
                 | AdoptCreatedAt -> { l.Content with CreatedAtMs = r.CreatedAtMs }
                 | LeaveContent
                 | HeldAsPinEdit -> l.Content

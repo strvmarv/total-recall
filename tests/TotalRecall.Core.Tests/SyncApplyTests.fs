@@ -140,6 +140,11 @@ let hotLimitTests =
             Expect.isTrue (demotesToWarm 10 takeText (record long Hot false) (Some(local "short" Hot false))) "hot"
             Expect.isFalse (demotesToWarm 10 takeText (record long Warm false) (Some(local "short" Warm false))) "warm"
 
+        testCase "TakeTheirsKeepType takes the record's text, so it demotes; TakeTheirsType does not" <| fun () ->
+            let content (apply: ContentApply) = mergeWith (fun m -> { m with Content = (apply, RestampPending) })
+            Expect.isTrue (demotesToWarm 10 (content TakeTheirsKeepType) (record long Hot false) (Some(local "short" Hot false))) "record text"
+            Expect.isFalse (demotesToWarm 10 (content TakeTheirsType) (record long Hot false) (Some(local "short" Hot false))) "local text"
+
         testCase "a project-only TakeTheirs on a long hot entry does not demote" <| fun () ->
             Expect.isFalse (demotesToWarm 10 takeText (record long Hot false) (Some(local long Hot false))) "same text"
 
@@ -258,7 +263,7 @@ let private genVisit : Gen<VisitInput> =
 let private genOutcome : Gen<EntryOutcome> =
     gen {
         let! flags = Gen.elements [ true; false ]
-        let! c = Gen.elements [ LeaveContent; AdoptCreatedAt; TakeTheirs; HeldAsPinEdit ]
+        let! c = Gen.elements [ LeaveContent; AdoptCreatedAt; TakeTheirs; TakeTheirsKeepType; TakeTheirsType; HeldAsPinEdit ]
         let! s = Gen.elements [ LeaveSticky; UnpinLocally; ReviewNewPin ]
         let! action = Gen.elements [ KeepPending; ClearPending; RestampPending ]
         let! tier = Gen.elements [ None; Some Hot; Some Warm; Some Cold ]
