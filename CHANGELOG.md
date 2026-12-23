@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.13.1](https://github.com/strvmarv/total-recall/compare/v4.13.0...v4.13.1) (2026-12-23)
+
+
+### Fixed
+
+* **kiro:** run session_end and memory_feedback from the Stop hook, drop slash commands ([#260](https://github.com/strvmarv/total-recall/issues/260)) ([d779553](https://github.com/strvmarv/total-recall/commit/d7795531c1d70c4e2326e5ebea339a7f10f15f2e))
+
 ## [4.13.0](https://github.com/strvmarv/total-recall/compare/v4.12.0...v4.13.0) (2026-12-18)
 
 The Claude Code panel shows the tokens used again, as three rows under the memory counts.
