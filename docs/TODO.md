@@ -323,12 +323,6 @@ All UI sections poll on-demand or on page load. Real-time updates (e.g. "new mem
 
 **Files:** `src/TotalRecall.Web/WebUiServer.cs` (add SSE endpoint), `src/TotalRecall.Web/ClientApp/src/lib/` (new `useEventSource.ts`)
 
-### MemoryStoreHandler ignores caller entryType for the column
-
-`memory_store` parses and validates the `entryType` argument into metadata JSON but hardcodes `EntryType.Preference` for the `entry_type` column in the `InsertWithEmbedding` call. `memory_extract` (Phase 3) maps the validated string to the correct `EntryType` discriminated union value and writes it to the column — the two siblings diverge. Fix `MemoryStoreHandler` to map the validated string to the `EntryType` DU (consider per-type decay accuracy impact on existing rows that were silently written as Preference). Found during Phase 3 code review.
-
-**Files:** `src/TotalRecall.Server/Handlers/MemoryStoreHandler.cs` (`InsertWithEmbedding` call), `src/TotalRecall.Server/Handlers/MemoryExtractHandler.cs` (reference implementation)
-
 ## Follow-ups deferred from the MCP bootstrap shim
 
 Items identified during the MCP bootstrap shim implementation but intentionally deferred.

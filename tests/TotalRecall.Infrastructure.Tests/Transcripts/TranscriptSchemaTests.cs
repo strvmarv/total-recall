@@ -286,8 +286,8 @@ public sealed class TranscriptSchemaTests
 
         TranscriptMigrationRunner.Run(conn);
 
-        Assert.Equal(18, Scalar(conn, "SELECT COUNT(*) FROM _schema_version"));
-        Assert.Equal(18, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
+        Assert.Equal(19, Scalar(conn, "SELECT COUNT(*) FROM _schema_version"));
+        Assert.Equal(19, Scalar(conn, "SELECT MAX(version) FROM _schema_version"));
         Assert.Equal(meta, Rows(conn, "SELECT key, value FROM _meta ORDER BY key"));
         Assert.Equal(5, TranscriptMigrationRunner.CurrentVersion(conn));
     }

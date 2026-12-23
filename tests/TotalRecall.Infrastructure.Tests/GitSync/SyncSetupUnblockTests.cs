@@ -492,14 +492,14 @@ public sealed class SyncSetupUnblockTests : IDisposable
         foreach (var t in new[] { "git_sync_entry", "git_sync_review", "git_sync_issue", "git_sync_alias" })
             SyncDb.Exec(Conn, $"DROP TABLE {t}");
         SyncDb.Exec(Conn, "DROP INDEX idx_import_log_target_entry_id");
-        SyncDb.Exec(Conn, "DELETE FROM _schema_version WHERE version = 18");
+        SyncDb.Exec(Conn, "DELETE FROM _schema_version WHERE version >= 18");
 
         var result = await Service().UnblockAsync(A);
 
         AssertRefused(result, SyncSetup.Refusal.NotBlocked);
         using var cmd = Conn.CreateCommand();
         cmd.CommandText = "SELECT MAX(version) FROM _schema_version";
-        Assert.Equal(18L, (long)cmd.ExecuteScalar()!);
+        Assert.Equal(19L, (long)cmd.ExecuteScalar()!);
         Assert.Equal("none", RowText(A));
     }
 }

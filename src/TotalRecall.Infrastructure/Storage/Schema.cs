@@ -238,6 +238,8 @@ public static class MigrationRunner
         Migration17_HotStickyColumn,
         // Migration 18: git sync state tables (sync foundations) and an index on import_log(target_entry_id)
         Migration18_GitSync,
+        // Migration 19: one-time repair of stored entry types (#256)
+        Migration19_EntryTypeRepair,
     };
 
     /// <summary>
@@ -928,7 +930,63 @@ public static class MigrationRunner
             Exec(conn, tx, sql);
     }
 
+    /// <summary>
+    /// Migration 19 — memory_store wrote <c>Preference</c> to <c>entry_type</c> whatever type it was given,
+    /// keeping the given one only in <c>metadata.entry_type</c> (#256). Such rows get their type back. Only
+    /// <c>entry_type</c> is written, and nothing in any <c>git_sync_*</c> table: the next git sync scan sees
+    /// the content hash change. The pinned tables are dropped on most stores, so absent tables are skipped.
+    /// A pinned entry under git sync, and any entry with a <c>pin-edit</c> review item, is left alone:
+    /// stamping it would push the old pinned text over another machine's edit.
+    /// </summary>
+    private static void Migration19_EntryTypeRepair(
+        MsSqliteConnection conn,
+        Microsoft.Data.Sqlite.SqliteTransaction tx)
+    {
+        // Unreadable metadata must not raise, or the database would never open again.
+        const string given = "CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.entry_type') END";
+
+        var hot = new[] { TableName(Tier.Hot, ContentType.Memory), TableName(Tier.Hot, ContentType.Knowledge) };
+        foreach (var tbl in AllTablePairs.Select(p => TableName(p.Item1, p.Item2)).Concat(PinnedContentTables))
+        {
+            if (!TableExists(conn, tx, tbl)) continue;
+
+            var synced = $"EXISTS (SELECT 1 FROM git_sync_entry e WHERE e.entry_id = {tbl}.id)";
+            var syncedPin =
+                PinnedContentTables.Contains(tbl) ? $"AND NOT {synced}"
+                : hot.Contains(tbl) ? $"AND NOT (sticky = 1 AND {synced})"
+                : "";
+
+            Exec(conn, tx, $$"""
+                UPDATE {{tbl}}
+                SET entry_type = CASE {{given}}
+                    WHEN 'correction' THEN 'Correction'
+                    WHEN 'decision'   THEN 'Decision'
+                    WHEN 'surfaced'   THEN 'Surfaced'
+                    WHEN 'imported'   THEN 'Imported'
+                    WHEN 'compacted'  THEN 'Compacted'
+                    WHEN 'ingested'   THEN 'Ingested'
+                END
+                WHERE entry_type = 'Preference'
+                  AND {{given}} IN ('correction','decision','surfaced','imported','compacted','ingested')
+                  AND NOT EXISTS (SELECT 1 FROM git_sync_review r WHERE r.entry_id = {{tbl}}.id AND r.kind = 'pin-edit')
+                  {{syncedPin}}
+                """);
+        }
+    }
+
     // --- helpers ----------------------------------------------------------
+
+    private static bool TableExists(
+        MsSqliteConnection conn,
+        Microsoft.Data.Sqlite.SqliteTransaction tx,
+        string table)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $n";
+        cmd.Parameters.AddWithValue("$n", table);
+        return (long)cmd.ExecuteScalar()! > 0;
+    }
 
     private static void Exec(
         MsSqliteConnection conn,
