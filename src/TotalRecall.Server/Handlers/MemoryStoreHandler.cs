@@ -206,12 +206,8 @@ public sealed class MemoryStoreHandler : IToolHandler
 
         ct.ThrowIfCancellationRequested();
 
-        // PRE-EXISTING behavior: ALL memory_store inserts use EntryType.Preference
-        // in the column regardless of the `entryType` arg (which lands in
-        // metadata JSON only). This means a pinned:true stored entry has
-        // entry_type=Preference in the column, whereas an entry moved into the
-        // pinned tier via memory_pin preserves its original entry_type column
-        // value. Task 8 (session-start injection) must handle both cases.
+        // The entry_type column takes the given entryType (#256); Preference
+        // when the caller omits it.
         var id = _store.InsertWithEmbedding(
             tier,
             contentType,
@@ -222,7 +218,7 @@ public sealed class MemoryStoreHandler : IToolHandler
                 Tags: tags,
                 MetadataJson: metadataJson,
                 Scope: scope,
-                EntryType: EntryType.Preference),
+                EntryType: TierNames.ParseEntryType(entryType) ?? EntryType.Preference),
             vector);
 
         // Tier model v2 (Task 5): pinned:true → mark the new hot row sticky and
