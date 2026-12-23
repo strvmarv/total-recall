@@ -68,7 +68,8 @@ public sealed class KbIngestFileHandler : IToolHandler
         var collection = ReadOptionalString(args, "collection");
         var scope = args.TryGetProperty("scope", out var scopeEl) && scopeEl.ValueKind == JsonValueKind.String
             ? scopeEl.GetString()
-            : _scopeDefault;
+            // With a collection, the ingester takes the collection's scope.
+            : collection is null ? _scopeDefault : null;
 
         ct.ThrowIfCancellationRequested();
 

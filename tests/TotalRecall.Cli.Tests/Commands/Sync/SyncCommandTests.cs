@@ -338,7 +338,7 @@ public sealed class SyncCommandTests : IDisposable
             var store = new SqliteStore(conn);
             store.SetMeta("git_sync_machine", "4f2a9c1e");
             foreach (var hold in holds.Where(h => h.Direction == "remote"))
-                store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: hold.Text, Id: hold.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
+                SeedUnscoped(store, Tier.Warm, new InsertEntryOpts(Content: hold.Text, Id: hold.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
             Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
             foreach (var hold in holds)
             {
@@ -411,8 +411,8 @@ public sealed class SyncCommandTests : IDisposable
             foreach (var pin in pins)
             {
                 var edit = pin.Kind == "pin-edit";
-                store.Insert(
-                    edit ? Tier.Hot : Tier.Warm, ContentType.Memory,
+                SeedUnscoped(
+                    store, edit ? Tier.Hot : Tier.Warm,
                     new InsertEntryOpts(
                         Content: pin.Text, Id: pin.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L,
                         Project: edit ? null : pin.Project, Scope: edit ? null : pin.Scope));
@@ -430,6 +430,14 @@ public sealed class SyncCommandTests : IDisposable
         }
         MsSqliteConnection.ClearAllPools();
         GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
+    }
+
+    /// <summary>Inserts a memory through a transaction, which stores no scope as '' (the store would fill it in).</summary>
+    private static void SeedUnscoped(SqliteStore store, Tier tier, InsertEntryOpts opts)
+    {
+        using var tx = store.BeginTransaction();
+        tx.Insert(tier, ContentType.Memory, opts);
+        tx.Commit();
     }
 
     private static void AddReviewRow(
@@ -1140,7 +1148,7 @@ public sealed class SyncCommandTests : IDisposable
             var store = new SqliteStore(conn);
             store.SetMeta("git_sync_machine", "4f2a9c1e");
             foreach (var c in conflicts)
-                store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: c.Applied, Id: c.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
+                SeedUnscoped(store, Tier.Warm, new InsertEntryOpts(Content: c.Applied, Id: c.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
             Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
             foreach (var c in conflicts)
             {

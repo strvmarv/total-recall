@@ -74,6 +74,9 @@ public sealed class KbRefreshHandler : IToolHandler
             throw new InvalidOperationException(
                 "Collection has no source_path in metadata; cannot refresh");
 
+        // Read the scope before the root is deleted; blank means the default.
+        var scope = string.IsNullOrWhiteSpace(entry.Scope) ? null : entry.Scope;
+
         // Delete children (rows whose ParentId or CollectionId points at the
         // root, excluding the root itself). Mirrors RefreshCommand.cs:134-150.
         var all = _store.List(Tier.Cold, ContentType.Knowledge, null);
@@ -120,13 +123,13 @@ public sealed class KbRefreshHandler : IToolHandler
         int chunks;
         if (isDir)
         {
-            var result = _ingester.IngestDirectory(sourcePath, null);
+            var result = _ingester.IngestDirectory(sourcePath, null, scope);
             files = result.DocumentCount;
             chunks = result.TotalChunks;
         }
         else
         {
-            var result = _ingester.IngestFile(sourcePath, null);
+            var result = _ingester.IngestFile(sourcePath, null, scope);
             files = 1;
             chunks = result.ChunkCount;
         }

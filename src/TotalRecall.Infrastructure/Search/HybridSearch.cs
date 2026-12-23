@@ -59,11 +59,17 @@ public sealed class HybridSearch : IHybridSearch
     private readonly IVectorSearch _vectorSearch;
     private readonly IFtsSearch _ftsSearch;
     private readonly IStore _store;
+    private readonly string _defaultScope;
 
+    /// <param name="defaultScope">
+    /// The scope a stored empty scope counts as when filtering; null means
+    /// <see cref="ScopeDefault.Current"/>.
+    /// </param>
     public HybridSearch(
         IVectorSearch vectorSearch,
         IFtsSearch ftsSearch,
-        IStore store)
+        IStore store,
+        string? defaultScope = null)
     {
         ArgumentNullException.ThrowIfNull(vectorSearch);
         ArgumentNullException.ThrowIfNull(ftsSearch);
@@ -71,6 +77,7 @@ public sealed class HybridSearch : IHybridSearch
         _vectorSearch = vectorSearch;
         _ftsSearch = ftsSearch;
         _store = store;
+        _defaultScope = defaultScope is null ? ScopeDefault.Current : ScopeDefault.Resolve(defaultScope);
     }
 
     /// <summary>
@@ -174,7 +181,7 @@ public sealed class HybridSearch : IHybridSearch
         HashSet<string>? scopeSet = null;
         if (opts.Scopes is { Count: > 0 } scopeList)
         {
-            scopeSet = new HashSet<string>(scopeList, StringComparer.Ordinal);
+            scopeSet = new HashSet<string>(ScopeDefault.Matching(scopeList, _defaultScope), StringComparer.Ordinal);
         }
 
         var merged = new List<SearchResult>(candidates.Count);

@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Search;
+using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Server.Handlers;
 using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
@@ -24,6 +26,26 @@ public class MemoryImportHandlerTests
 
     private static JsonElement ParseArgs(string json) =>
         JsonDocument.Parse(json).RootElement.Clone();
+
+    [Fact]
+    public async Task MemoryImport_FoundByDefaultScope()
+    {
+        using var conn = SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var store = new SqliteStore(conn, "user:local");
+        var vec = new VectorSearch(conn);
+        var embedder = new RecordingFakeEmbedder();
+        var handler = new MemoryImportHandler(store, vec, embedder);
+
+        await handler.ExecuteAsync(
+            ParseArgs("""{"entries":[{"content":"zebra migration notes"}]}"""), CancellationToken.None);
+
+        var search = new HybridSearch(vec, new FtsSearch(conn), store, "user:local");
+        var found = search.Search(
+            new[] { (Tier.Warm, ContentType.Memory) }, "zebra", embedder.Embed("zebra"),
+            new HybridSearchOpts(TopK: 5, Scopes: new[] { "user:local" }));
+        Assert.Equal("zebra migration notes", Assert.Single(found).Entry.Content);
+    }
 
     [Fact]
     public async Task HappyPath_InsertsAndEmbeds()
