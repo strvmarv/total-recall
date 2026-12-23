@@ -164,7 +164,11 @@ test('.github/develop.md: the repository profile parses, pins the account, sets 
     // --ignore-scripts: the package's postinstall and prepare write outside the worktree (home-directory host configs, .git/config).
     'npm ci --ignore-scripts',
     '[ -f models/bge-small-en-v1.5/model.onnx ] && [ -f models/bge-small-en-v1.5/tokenizer.json ] || sh scripts/fetch-bge-small.sh',
-    'TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"',
+    // The slow git sync tests run locally only for git sync or SQLite write path changes; CI always runs them.
+    [
+      "if git diff --name-only origin/main...HEAD | grep -qE 'Sync|Storage/(Sqlite|SqlRows|Schema|MigrationRunner)'; then export TR_GITSYNC_TESTS=1; fi",
+      'dotnet test src/TotalRecall.sln --filter "Category!=Integration"',
+    ].join('\n'),
     'npm run test:shim',
     // CI's catalog drift guard: build, then diff `dump-catalog` on stdout (no file written outside the worktree).
     [
@@ -201,7 +205,8 @@ test('verify-files: this repo profile writes each block byte-exact to verify-<i>
   assert.equal(fs.readFileSync(parsed.files[0], 'utf8'), 'npm ci --ignore-scripts\n');
   assert.equal(
     fs.readFileSync(parsed.files[2], 'utf8'),
-    'TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"\n',
+    "if git diff --name-only origin/main...HEAD | grep -qE 'Sync|Storage/(Sqlite|SqlRows|Schema|MigrationRunner)'; then export TR_GITSYNC_TESTS=1; fi\n" +
+      'dotnet test src/TotalRecall.sln --filter "Category!=Integration"\n',
   );
 });
 
