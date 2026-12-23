@@ -240,12 +240,13 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
 
         if (opts?.Scopes is { Count: > 0 } scopes)
         {
+            var matching = ScopeDefault.Matching(scopes, DefaultScope);
             var scopeParams = new List<string>();
-            for (var i = 0; i < scopes.Count; i++)
+            for (var i = 0; i < matching.Count; i++)
             {
                 var paramName = $"$scope{i}";
                 scopeParams.Add(paramName);
-                cmd.Parameters.AddWithValue(paramName, scopes[i]);
+                cmd.Parameters.AddWithValue(paramName, matching[i]);
             }
             whereClauses.Add($"scope IN ({string.Join(", ", scopeParams)})");
         }

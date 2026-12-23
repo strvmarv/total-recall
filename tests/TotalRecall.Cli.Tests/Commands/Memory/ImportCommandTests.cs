@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using TotalRecall.Cli.Commands.Memory;
 using TotalRecall.Cli.Tests.TestSupport;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Storage;
 using Xunit;
 
 namespace TotalRecall.Cli.Tests.Commands.Memory;
@@ -49,6 +50,22 @@ public sealed class ImportCommandTests : IDisposable
         var p = Path.Combine(Path.GetTempPath(), $"tr-import-{Guid.NewGuid():N}.json");
         File.WriteAllText(p, content);
         return p;
+    }
+
+    [Fact]
+    public async Task CliImport_NonDefaultScope()
+    {
+        using var conn = SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var store = new SqliteStore(conn, "team:x");
+        var cmd = new ImportCommand(store, new FakeVectorSearch(), new RecordingEmbedder(), new StringWriter());
+        var p = WriteTempFile("{\"entries\":[{\"content\":\"scoped\"}]}");
+        try
+        {
+            Assert.Equal(0, await cmd.RunAsync(new[] { p }));
+            Assert.Equal("team:x", Assert.Single(store.List(Tier.Warm, ContentType.Memory)).Scope);
+        }
+        finally { File.Delete(p); }
     }
 
     [Fact]
