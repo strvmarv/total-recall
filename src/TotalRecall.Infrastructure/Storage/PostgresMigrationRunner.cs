@@ -359,9 +359,9 @@ public static class PostgresMigrationRunner
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText =
-            "INSERT INTO _schema_version (version, applied_at) VALUES ($v, $t)";
-        cmd.Parameters.AddWithValue("$v", version);
-        cmd.Parameters.AddWithValue("$t", appliedAt);
+            "INSERT INTO _schema_version (version, applied_at) VALUES (@v, @t)";
+        cmd.Parameters.AddWithValue("v", version);
+        cmd.Parameters.AddWithValue("t", appliedAt);
         cmd.ExecuteNonQuery();
     }
 
