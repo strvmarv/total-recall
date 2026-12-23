@@ -79,4 +79,18 @@ let decayTests =
                 "Compacted weight should be 1.0"
             Expect.floatClose Accuracy.medium (weight Ingested) 0.9
                 "Ingested weight should be 0.9"
+
+        // A warm entry goes cold only when all three hold (#257): idle longer than cold_decay_days,
+        // never returned by a search, and a score below the warm threshold.
+        testCase "shouldGoCold needs idle, never accessed and a low score" <| fun _ ->
+            let now = 100L * 24L * MS_PER_HOUR
+            let idle days = now - int64 days * 24L * MS_PER_HOUR
+            let goes last access score = Decay.shouldGoCold last access score 30 0.3 now
+            Expect.isTrue (goes (idle 31) 0 0.02) "idle, unused, low score"
+            Expect.isFalse (goes (idle 30) 0 0.02) "exactly cold_decay_days is not longer than it"
+            Expect.isFalse (goes (idle 31) 1 0.02) "returned by a search once"
+            Expect.isFalse (goes (idle 31) 0 0.3) "score at the threshold"
+
+        testCase "shouldGoCold is off when cold_decay_days is not positive" <| fun _ ->
+            Expect.isFalse (Decay.shouldGoCold 0L 0 0.0 0 0.3 1_000_000_000_000L) "disabled"
     ]

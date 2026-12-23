@@ -120,9 +120,10 @@ public sealed class MemoryExtractHandler : IToolHandler
         {
             ct.ThrowIfCancellationRequested();
 
-            // Dedup across the live tiers: a fact already in Hot or Warm is not stored twice.
+            // Dedup across the tiers: a fact already stored, in cold too, is not stored twice.
             var existing = _store.FindByContent(Tier.Warm, ContentType.Memory, content)
-                ?? _store.FindByContent(Tier.Hot, ContentType.Memory, content);
+                ?? _store.FindByContent(Tier.Hot, ContentType.Memory, content)
+                ?? _store.FindByContent(Tier.Cold, ContentType.Memory, content);
             if (existing is not null)
             {
                 duplicates++;

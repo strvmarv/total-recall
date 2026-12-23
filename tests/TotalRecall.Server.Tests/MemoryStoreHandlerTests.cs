@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
 using TotalRecall.Server.Handlers;
+using TotalRecall.Server.Tests.Handlers;
 using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
 
@@ -483,5 +484,37 @@ public class MemoryStoreHandlerTests
 
         var call = Assert.Single(store.InsertWithEmbeddingCalls);
         Assert.Equal(EntryType.Preference, call.Opts.EntryType);
+    }
+
+    // A memory the sweep moved to cold is still the same memory (#257).
+    [Fact]
+    public async Task Store_ContentAlreadyCold_ReturnsItsIdWithoutInserting()
+    {
+        var (handler, store, _, _) = MakeHandler();
+        store.Seed(Tier.Cold, ContentType.Memory, EntryBuilder.Build("cold-id", "old fact"));
+
+        var result = await handler.ExecuteAsync(ParseArgs("""{"content":"old fact"}"""), CancellationToken.None);
+
+        Assert.Equal("{\"id\":\"cold-id\"}", result.Content[0].Text);
+        Assert.Empty(store.InsertWithEmbeddingCalls);
+        Assert.Empty(store.MoveCalls);
+    }
+
+    [Fact]
+    public async Task Store_PinnedContentAlreadyCold_MovesItToHotAndPinsIt()
+    {
+        var (handler, store, embedder, _) = MakeHandler();
+        store.Seed(Tier.Cold, ContentType.Memory, EntryBuilder.Build("cold-id", "old fact"));
+
+        await handler.ExecuteAsync(ParseArgs("""{"content":"old fact","pinned":true}"""), CancellationToken.None);
+
+        Assert.Empty(store.InsertWithEmbeddingCalls);
+        var move = Assert.Single(store.MoveCalls);
+        Assert.Equal((Tier.Cold, Tier.Hot), (move.FromTier, move.ToTier));
+        Assert.True(store.IsSticky(ContentType.Memory, "cold-id"));
+        // Re-embedded, not carried over: a cold vector may predate an unfinished re-embed.
+        Assert.Equal("old fact", Assert.Single(embedder.Calls));
+        // And counted as used, so the next compaction does not send it straight back.
+        Assert.Contains(store.UpdateCalls, c => c.Opts.Touch);
     }
 }

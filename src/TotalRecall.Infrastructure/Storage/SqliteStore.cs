@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Data;
 using System.Text;
@@ -22,7 +23,7 @@ namespace TotalRecall.Infrastructure.Storage;
 /// already-opened connection and skips migrations. The borrowed-connection
 /// form does NOT own disposal.
 /// </summary>
-public sealed class SqliteStore : IStore, IMetaStore, IDisposable
+public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposable
 {
     private readonly MsSqliteConnection _conn;
     private readonly bool _ownsConnection;
@@ -362,24 +363,72 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         ContentType toType,
         string id)
     {
-        var fromTable = MigrationRunner.TableName(fromTier, fromType);
-        var toTable = MigrationRunner.TableName(toTier, toType);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // The row and its vector move together: a row left without its vector is no longer found by
+        // meaning, and the vector left behind could be read as a later row's (#257).
+        using var tx = BeginImmediateTransaction();
+        tx.Move(fromTier, fromType, toTier, toType, id);
+        tx.Commit();
+    }
 
-        using var tx = _conn.BeginTransaction();
-        try
+    /// <inheritdoc />
+    public void SetDecayScore(Tier tier, ContentType type, string id, double score)
+    {
+        using var cmd = _conn.CreateCommand();
+        cmd.CommandText = $"UPDATE {MigrationRunner.TableName(tier, type)} SET decay_score = $score WHERE id = $id";
+        cmd.Parameters.AddWithValue("$score", score);
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <inheritdoc />
+    public bool MoveForMaintenance(
+        Tier fromTier, Tier toTier, ContentType type, string id, int accessCount, long lastAccessedAt)
+    {
+        using var tx = BeginImmediateTransaction();
+        var entry = tx.Get(fromTier, type, id);
+        if (entry is null || entry.AccessCount != accessCount || entry.LastAccessedAt != lastAccessedAt)
+            return false;
+        tx.Move(fromTier, type, toTier, type, id, keepUpdatedAt: true);
+        tx.Commit();
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool TryRestoreVector(Tier tier, string id, string content, ReadOnlyMemory<float> embedding)
+    {
+        var table = MigrationRunner.TableName(tier, ContentType.Memory);
+        using var tx = _conn.BeginTransaction(deferred: false);
+        using var cmd = _conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText =
+            $"SELECT rowid FROM {table} WHERE id = $id AND content = $content " +
+            $"AND rowid NOT IN (SELECT rowid FROM {table}_vec)";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$content", content);
+        if (cmd.ExecuteScalar() is not long rowid)
+            return false;
+        VecRows.InsertBytes(_conn, tx, $"{table}_vec", rowid, MemoryMarshal.AsBytes(embedding.Span).ToArray());
+        tx.Commit();
+        return true;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<MemoryWithoutVector> ListMemoriesWithoutVector(int limit)
+    {
+        var found = new List<MemoryWithoutVector>();
+        foreach (var tier in new[] { Tier.Hot, Tier.Warm, Tier.Cold })
         {
-            // Read + insert into the target, then delete the source, all in
-            // this one transaction.
-            SqlRows.CopyRow(_conn, tx, fromTable, toTable, id, now);
-            SqlRows.DeleteRow(_conn, tx, fromTable, id);
-            tx.Commit();
+            if (found.Count >= limit) break;
+            var table = MigrationRunner.TableName(tier, ContentType.Memory);
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText =
+                $"SELECT id, content FROM {table} WHERE rowid NOT IN (SELECT rowid FROM {table}_vec) LIMIT $n";
+            cmd.Parameters.AddWithValue("$n", limit - found.Count);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                found.Add(new MemoryWithoutVector(tier, reader.GetString(0), reader.GetString(1)));
         }
-        catch
-        {
-            tx.Rollback();
-            throw;
-        }
+        return found;
     }
 
     // --- row deserialization ---------------------------------------------

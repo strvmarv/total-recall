@@ -19,7 +19,7 @@ namespace TotalRecall.Infrastructure.Storage;
 /// All inserts stamp <c>owner_id</c> from the value supplied at construction.
 /// Tags are stored as JSONB; embeddings use the pgvector <c>vector</c> type.
 /// </summary>
-public sealed class PostgresStore : IStore, IMetaStore
+public sealed class PostgresStore : IStore, IMetaStore, ITierMaintenance
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly string _ownerId;
@@ -473,6 +473,43 @@ VALUES
         cmd.CommandText = sql.ToString();
         return ReadAll(cmd);
     }
+
+    /// <inheritdoc />
+    public void SetDecayScore(Tier tier, ContentType type, string id, double score)
+    {
+        using var conn = _dataSource.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"UPDATE {TableName(type)} SET decay_score = @score WHERE tier = @tier AND id = @id";
+        cmd.Parameters.AddWithValue("@score", score);
+        cmd.Parameters.AddWithValue("@tier", TierString(tier));
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <inheritdoc />
+    public bool MoveForMaintenance(
+        Tier fromTier, Tier toTier, ContentType type, string id, int accessCount, long lastAccessedAt)
+    {
+        // A memory tier move is a column change on the row, so the embedding stays with it.
+        using var conn = _dataSource.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            $"UPDATE {TableName(type)} SET tier = @to_tier WHERE tier = @from_tier AND id = @id " +
+            "AND access_count = @access_count AND last_accessed_at = @last_accessed_at";
+        cmd.Parameters.AddWithValue("@to_tier", TierString(toTier));
+        cmd.Parameters.AddWithValue("@from_tier", TierString(fromTier));
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.AddWithValue("@access_count", accessCount);
+        cmd.Parameters.AddWithValue("@last_accessed_at", lastAccessedAt);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>Always empty: a move never separates a row from its embedding here.</summary>
+    public IReadOnlyList<MemoryWithoutVector> ListMemoriesWithoutVector(int limit) =>
+        Array.Empty<MemoryWithoutVector>();
+
+    /// <summary>Never needed: see <see cref="ListMemoriesWithoutVector"/>.</summary>
+    public bool TryRestoreVector(Tier tier, string id, string content, ReadOnlyMemory<float> embedding) => false;
 
     public void Move(
         Tier fromTier,
