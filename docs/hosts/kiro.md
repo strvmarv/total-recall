@@ -42,7 +42,7 @@ Add only the items above and keep the rest of the file. On Path 1, and for a fal
 ## User steps
 
 1. Start a new Kiro session.
-2. Hooks are per workspace and the install script does not copy them (its header comment says so): to get the floor, the retrieval reminder, the `session_start` call and the capture hook in a workspace, copy the package's `.kiro/hooks/` directory into that workspace's `.kiro/hooks/`. This step is from that comment and was not run.
+2. Hooks are per workspace and the install script does not copy them (its header comment says so): to get the floor, the retrieval reminder, the `session_start` call and the capture hook in a workspace, copy the package's `.kiro/hooks/` directory into that workspace's `.kiro/hooks/`.
 
 ## Verify
 
@@ -54,15 +54,18 @@ In the next session, the user pastes the check prompt from `INSTALL.md`, Step 4.
 
 - The `total-recall` MCP server.
 - The startup instructions, as an `always`-inclusion steering file that tells the model to call `session_start`.
-- With the workspace hooks copied: the pinned-directive floor (a `UserPromptSubmit` command hook running `pinned-floor --host kiro`, whose plain-text output Kiro appends to context), a `UserPromptSubmit` agent hook that reminds the model to search memory, a `SessionStart` agent hook that calls `session_start`, and a `Stop` agent hook for capture (all from `.kiro/hooks/` and `AGENTS.md`).
+- With the workspace hooks copied: the pinned-directive floor (a `UserPromptSubmit` command hook running `pinned-floor --host kiro`, whose plain-text output Kiro appends to context), a `UserPromptSubmit` agent hook that reminds the model to search memory, a `SessionStart` agent hook that calls `session_start`, and a `Stop` agent hook that runs after every turn: it sends `memory_feedback` for the turn's search, captures corrections, preferences and decisions, and calls `session_end`, which runs the fast hot-tier sweep (Kiro has no session-end event) (all from `.kiro/hooks/` and `AGENTS.md`).
 - Updating: run `npm install -g @strvmarv/total-recall` again (add `--ignore-scripts` if you installed that way), then restart Kiro.
 
 ## Known gaps
 
 - Without the workspace hooks there is no floor and no capture hook; only the steering file's instruction remains.
 - The token-growth throttle is inactive for Kiro (the payload lacks `transcript_path`); the floor runs on the turn count only.
-- The plain install's entry is `npx --yes @strvmarv/total-recall@<version>`, pinned to the installed version and refreshed by a later install. The static workspace hooks you copy from `.kiro/hooks/` still run `npx --yes @strvmarv/total-recall` with no version, because the script does not write them (see [What the install script changes](../npm-postinstall.md#the-npx-entries)).
+- The floor hook runs `total-recall` from PATH, which both install paths provide (`npm install -g`). The plain install's MCP entry is `npx --yes @strvmarv/total-recall@<version>` instead, pinned to the installed version and refreshed by a later install (see [What the install script changes](../npm-postinstall.md#the-npx-entries)); after an update both are the same version, but an older `total-recall` earlier on PATH would serve the floor. The Verify step shows which one PATH finds.
+- Kiro has no slash commands. Text that names `/total-recall:commands ...` (the `hot_tier_compaction_suggested` hint, the floor's compaction nudge) does not apply here; the terminal equivalent of a compaction is `total-recall compact --run`, and the steering file tells the model so.
 
 ## Evidence
 
-Everything here is read from `scripts/install-kiro-hooks.js`, `.kiro/` and `AGENTS.md`; nothing was run on Kiro. The header comment of `scripts/install-kiro-hooks.js` states that hooks are not copied.
+The install steps are read from `scripts/install-kiro-hooks.js`, `.kiro/` and `AGENTS.md`; the install script was not run on Kiro. The header comment of `scripts/install-kiro-hooks.js` states that hooks are not copied.
+
+Observed on Kiro (Windows, total-recall 4.13.0, 2026-12-21), with workspace hooks of the same shape as `.kiro/hooks/`: the `total-recall pinned-floor --host kiro` command hook exits 0 and its plain-text output (the pinned block, or the compaction nudge) reaches the model on the following prompts; the `Stop` agent hook's `memory_feedback` and `session_end` calls run after each turn, and `memory_search`, `kb_search` and `memory_store` keep working in the same session after `session_end`.
