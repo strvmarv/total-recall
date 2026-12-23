@@ -81,6 +81,7 @@ Writes: in the three non-transactional methods, `opts.Scope` that is null or whi
 - Modify: `src/TotalRecall.Infrastructure/Storage/SqliteStore.cs` (`List`, scope clause)
 - Modify: `src/TotalRecall.Infrastructure/Search/HybridSearch.cs` (constructor, scope post-filter)
 - Test: `tests/TotalRecall.Infrastructure.Tests/EmptyScopeReadTests.cs`
+- Test: `CliImport_NonDefaultScope` goes in a memory import command test in `tests/TotalRecall.Cli.Tests`, and `MemoryImport_FoundByDefaultScope` in a `tests/TotalRecall.Server.Tests` file; the other cases below go in `EmptyScopeReadTests.cs`. Step 2 runs all three.
 
 **Interfaces:**
 - Consumes: `ScopeDefault.Matching`, `ScopeDefault.Current`, `SqliteStore.DefaultScope`.
