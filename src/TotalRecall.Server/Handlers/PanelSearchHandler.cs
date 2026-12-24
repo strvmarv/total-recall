@@ -120,7 +120,8 @@ public sealed class PanelSearchHandler : IToolHandler
 
     private static PanelSearchResultDto ToRow(SyncSearchResult r)
     {
-        var content = r.Content;
+        // The remote may send no content; the deserializer then leaves it null.
+        var content = r.Content ?? "";
         var cut = content.Length > RemoteContentMaxChars;
         if (cut)
         {
@@ -135,7 +136,7 @@ public sealed class PanelSearchHandler : IToolHandler
             Project: null,
             Source: r.Source,
             Score: r.Score,
-            Preview: Preview(r.Content),
+            Preview: Preview(content),
             Remote: true,
             Content: content,
             Cut: cut ? true : null);

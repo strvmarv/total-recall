@@ -80,7 +80,7 @@ src/
 │   ├── Diagnostics/              — ExceptionLogger.LogChain (walks InnerException chain, AOT-safe)
 │   └── Config/                   — TOML loader, defaults.toml as embedded resource
 │
-├── TotalRecall.Server/           — JSON-RPC stdio MCP server, 45 core tool handlers (56–57 with mode-dependent tools)
+├── TotalRecall.Server/           — JSON-RPC stdio MCP server, 46 core tool handlers (57–58 with mode-dependent tools)
 │   ├── McpServer.cs              — request dispatch, lifecycle, error translation
 │   ├── Handlers/                 — one file per MCP tool (memory_*, kb_*, eval_*, session_*, status, …)
 │   └── AutoMigrationGuard.cs     — 5-state migration state machine (TS → .NET on first launch)

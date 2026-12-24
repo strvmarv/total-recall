@@ -167,6 +167,19 @@ public sealed class PanelSearchHandlerTests
     }
 
     [Fact]
+    public async Task Remote_result_without_content_reads_as_empty()
+    {
+        var remote = new FakeRemote { Results = new[] { new SyncSearchResult("none", null!, 0.5, null, null) } };
+        var handler = new PanelSearchHandler(new RecordingFakeEmbedder(), new RecordingFakeHybridSearch(), remote);
+
+        var row = Assert.Single(await Run(handler, """{"query":"q","kind":"knowledge"}"""));
+
+        Assert.Equal("", row.GetProperty("content").GetString());
+        Assert.Equal("", row.GetProperty("preview").GetString());
+        Assert.False(row.TryGetProperty("cut", out _));
+    }
+
+    [Fact]
     public async Task Remote_results_are_limited_to_10()
     {
         var remote = new FakeRemote
