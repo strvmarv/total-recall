@@ -101,6 +101,10 @@ export function drawSidebar(
     )
   }
 
+  // The desktop's rules set the GitHub lists and the tasks apart. Without issues the lists' rule is above PRS.
+  const hasIssues = sections.some(({ key }) => key === 'issues')
+  const isRuled = (key: string) => key === 'issues' || key === 'tasks' || (key === 'pulls' && !hasIssues)
+
   return (
     <Box flexDirection="column">
       {viewButtons}
@@ -113,6 +117,7 @@ export function drawSidebar(
       <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
         {sections.map(({ key, title, note, rows, button }) => (
           <Box key={key} flexDirection="column" marginTop={1}>
+            {views !== null && isRuled(key) && <Text dimColor wrap="truncate-end">{'─'.repeat(views.width)}</Text>}
             <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
               <Text bold>{title}</Text>
               {note !== null && <Text>{note}</Text>}

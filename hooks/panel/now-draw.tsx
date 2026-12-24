@@ -39,17 +39,19 @@ export type NowPress = {
 
 const LABELS = { pin: 'Pin', unpin: 'Unpin', forget: 'Forget' }
 
-// `isStyled` says the build takes a `plain` button: an older one draws each row framed.
+// `isStyled` says the build takes a `plain` button: an older one draws each row framed. `width` is the
+// columns of the dim rule above each list after the first.
 export function drawNow(
   { Box, Button, Text }: Table,
   { lists }: NowModel,
   press: NowPress,
-  { isScrolling, isStyled }: { isScrolling: boolean; isStyled: boolean },
+  { isScrolling, isStyled, width }: { isScrolling: boolean; isStyled: boolean; width: number },
 ) {
   return (
     <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
       {lists.map(({ key: list, title, notice, rows, more }) => (
         <Box key={list} flexDirection="column" marginTop={1}>
+          {list !== 'recalled' && <Text dimColor wrap="truncate-end">{'─'.repeat(width)}</Text>}
           <Text bold>{title}</Text>
           {notice !== null && <Text dimColor>{notice}</Text>}
           {rows.map(({ key, id, label, project, open }) => (

@@ -4176,7 +4176,8 @@ const withHeld = () => {
 const VIEWS = ['Overview', 'Now']
 const withoutViews = (labels: string[]) => labels.filter(one => !VIEWS.includes(one))
 const ROW_A = 'row:recalled:a'
-const NO_PINNED = ['PINNED (0)', 'nothing pinned']
+const RULE = '─'.repeat(PANE.props.bodyColumns)
+const NO_PINNED = [RULE, 'PINNED (0)', 'nothing pinned']
 
 const presser = (the: any, pane: any) => async (key: string) => {
   await pane.press({ key })
@@ -4201,7 +4202,6 @@ const onNow = async ($: any, on: any, attached?: string[]) => {
 
 // The commands as the desktop's Overview names them, in their order.
 const COMMANDS = ['Sync now', 'Compact hot tier', 'Review sync items', 'Show as bar', 'Hide panel']
-const RULE = '─'.repeat(PANE.props.bodyColumns)
 
 test('the desktop sidebar has the two views, Overview first, with the sections of the terminal', async ($, on) => {
   const the = await withDesk($, on, ['terminal', 'desktop'])
@@ -4244,7 +4244,6 @@ test('Now has the view tabs and no command', async ($, on) => {
   await presser(the, pane)('view-now')
 
   expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Now:primary'])
-  expect(await textsOf(pane)).not.toContain(RULE)
   expect((await styledButtons(await $.ui.mount(PANE))).every((one: string) => one.endsWith(':as-is'))).toBe(true)
 })
 
@@ -4291,7 +4290,7 @@ test('Now lists what was recalled and stored, of subagents too, newest first', a
   // Each is one unframed line.
   expect((await styledButtons(pane)).slice(2).every((one: string) => one.endsWith(':plain'))).toBe(true)
   const texts = await textsOf(pane)
-  expect(texts).toEqual(['RECALLED THIS SESSION', 'STORED THIS SESSION', ...NO_PINNED])
+  expect(texts).toEqual(['RECALLED THIS SESSION', RULE, 'STORED THIS SESSION', ...NO_PINNED])
   // Overview is a press away.
   await press('view-overview')
   expect(await textsOf(pane)).toContain('THIS SESSION')
@@ -4303,7 +4302,7 @@ test('every list says when nothing is there yet', async ($, on) => {
   await presser(the, pane)('view-now')
 
   expect(await textsOf(pane)).toEqual([
-    'RECALLED THIS SESSION', 'nothing recalled yet', 'STORED THIS SESSION', 'nothing stored yet',
+    'RECALLED THIS SESSION', 'nothing recalled yet', RULE, 'STORED THIS SESSION', 'nothing stored yet',
     ...NO_PINNED,
   ])
 })
@@ -4370,7 +4369,7 @@ test('a memory that is gone says so and leaves the lists', async ($, on) => {
   await press(ROW_A)
 
   expect(await textsOf(pane)).toEqual([
-    'RECALLED THIS SESSION', 'no longer stored · nothing recalled yet', 'STORED THIS SESSION', 'nothing stored yet',
+    'RECALLED THIS SESSION', 'no longer stored · nothing recalled yet', RULE, 'STORED THIS SESSION', 'nothing stored yet',
     ...NO_PINNED,
   ])
   await press('view-now')
@@ -4474,7 +4473,7 @@ for (const reason of ['clear', 'resume', 'start']) {
     // Recalled anew, it is not open.
     await recall($, the, hit('a', FIRST))
     await press('view-now')
-    expect(await textsOf(pane)).toEqual(['RECALLED THIS SESSION', 'STORED THIS SESSION', 'nothing stored yet', ...NO_PINNED])
+    expect(await textsOf(pane)).toEqual(['RECALLED THIS SESSION', RULE, 'STORED THIS SESSION', 'nothing stored yet', ...NO_PINNED])
   })
 }
 
@@ -4490,7 +4489,7 @@ test('an answer that lands after a clear is dropped', async ($, on) => {
   await the.clock.settle()
 
   expect(await buttonsOf(pane)).toContain('› first line second line')
-  expect(await textsOf(pane)).toEqual(['RECALLED THIS SESSION', 'STORED THIS SESSION', 'nothing stored yet', ...NO_PINNED])
+  expect(await textsOf(pane)).toEqual(['RECALLED THIS SESSION', RULE, 'STORED THIS SESSION', 'nothing stored yet', ...NO_PINNED])
 })
 
 test('no memory text is ever logged', async ($, on) => {
@@ -4519,7 +4518,7 @@ const pinned = (count: number, of = (i: number): object => ({})) => ({ limit, of
 }
 const asks = (...offsets: number[]) => offsets.map(offset => ({ sticky: true, limit: 20, offset }))
 const pinRows = async (pane: any) => (await buttonsOf(pane)).filter((one: string) => one.startsWith('› pin '))
-const REST = ['RECALLED THIS SESSION', 'STORED THIS SESSION', 'nothing stored yet']
+const REST = ['RECALLED THIS SESSION', RULE, 'STORED THIS SESSION', 'nothing stored yet']
 
 test('the pinned list names each project, global for none, in pages of twenty', async ($, on) => {
   const the = await withDesk($, on)
@@ -4556,14 +4555,14 @@ test('a page that cannot be read never says that nothing is pinned', async ($, o
   const { the, pane, press } = await onNow($, on)
   the.surface.pinsAnswer = (args: any) => (args.offset === 0 ? pinned(45)(args) : told('pin 20', true))
   await press('view-now')
-  expect(await textsOf(pane)).toEqual([...REST, 'PINNED', 'the pinned list could not be read'])
+  expect(await textsOf(pane)).toEqual([...REST, RULE, 'PINNED', 'the pinned list could not be read'])
   expect(the.logs.map((one: any) => one.text)).toContain('total-recall panel: memory_list failed')
   expect(the.logs.map((one: any) => one.text).join('\n')).not.toContain('pin 20')
 
   the.surface.pinsAnswer = pinned(1)
   await press('view-now')
   expect(await pinRows(pane)).toEqual(['› pin 0'])
-  expect(await textsOf(pane)).toEqual([...REST, 'PINNED (1)'])
+  expect(await textsOf(pane)).toEqual([...REST, RULE, 'PINNED (1)'])
 })
 
 test('a server that cannot be reached says the list is not available here', async ($, on) => {
@@ -4571,7 +4570,7 @@ test('a server that cannot be reached says the list is not available here', asyn
   the.surface.pinsAnswer = () => undefined
   await press('view-now')
 
-  expect(await textsOf(pane)).toEqual([...REST, 'PINNED', 'the pinned list is not available here'])
+  expect(await textsOf(pane)).toEqual([...REST, RULE, 'PINNED', 'the pinned list is not available here'])
 })
 
 test('a fallback store asks nothing and says so', async ($, on) => {
@@ -4935,7 +4934,7 @@ test('the confirm deletes, and the memory leaves every list', async ($, on) => {
   expect(writesOf(the)).toEqual(DELETE_A)
   expect(the.engineRuns()).toHaveLength(runs + 1)
   expect(await textsOf(pane)).toEqual([
-    'RECALLED THIS SESSION', 'nothing recalled yet', 'STORED THIS SESSION', 'nothing stored yet', ...NO_PINNED,
+    'RECALLED THIS SESSION', 'nothing recalled yet', RULE, 'STORED THIS SESSION', 'nothing stored yet', ...NO_PINNED,
   ])
 })
 
@@ -5017,7 +5016,7 @@ test('a delete of a memory already gone says no longer stored', async ($, on) =>
 
   expect(writesOf(the)).toEqual(DELETE_A)
   expect(await textsOf(pane)).toEqual([
-    'RECALLED THIS SESSION', 'no longer stored · nothing recalled yet', 'STORED THIS SESSION', 'nothing stored yet',
+    'RECALLED THIS SESSION', 'no longer stored · nothing recalled yet', RULE, 'STORED THIS SESSION', 'nothing stored yet',
     ...NO_PINNED,
   ])
 })
@@ -5395,4 +5394,44 @@ test('a first read that answers after a measurement is dropped', async ($, on) =
   await the.clock.settle()
 
   expect((await barsOf(pane))[0]).toContain('context 75%')
+})
+
+// ---- The rules above ISSUES and TASKS on the desktop ----
+
+// The line each rule of a drawing sits above.
+const underRules = async (ui: any) => {
+  const texts = await textsOf(ui)
+
+  return texts.flatMap((text: string, at: number) => (text === RULE ? [texts[at + 1]] : []))
+}
+
+const deskWith = async ($: any, on: any, seed: Record<string, unknown>) => {
+  emptiableState(on, seed)
+  const the = await onDesktop($, on, { run: answering(() => FULL) }, ['terminal', 'desktop'])
+  await band($, the, deskBand(true))
+  await answered($, the, 'task_list', { tasks: [{ id: '1', subject: 'a task', status: 'pending' }] })
+
+  return the
+}
+
+test('the desktop Overview has a rule above ISSUES and above TASKS, none above PRS, and the terminal none', async ($, on) => {
+  await deskWith($, on, { issues: issuesStored(), pulls: pullsStored() })
+  const desktop = await $.ui.mount(DESK_PANE)
+
+  // The last rule is the one above the commands.
+  expect((await underRules(desktop)).slice(0, -1)).toEqual(['ISSUES', 'TASKS'])
+  expect(await textsOf(await $.ui.mount(PANE))).not.toContain(RULE)
+})
+
+test('without issues the rule moves above PRS', async ($, on) => {
+  await deskWith($, on, { pulls: pullsStored() })
+
+  expect((await underRules(await $.ui.mount(DESK_PANE))).slice(0, -1)).toEqual(['PRS', 'TASKS'])
+})
+
+test('Now has a rule above STORED and above PINNED', async ($, on) => {
+  const { pane } = await onNow($, on)
+
+  const under = await underRules(pane)
+  expect(under.map((text: string) => text.replace(/ \(.*/, ''))).toEqual(['STORED THIS SESSION', 'PINNED'])
 })
