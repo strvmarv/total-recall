@@ -60,6 +60,7 @@ npm wrapper layer (zero-dep Node):
 | Task | Location |
 |------|----------|
 | Add/modify MCP tool | `src/TotalRecall.Server/Handlers/<ToolName>Handler.cs` |
+| CLI `memory export` / `memory import` (stream the version 1 envelope, so neither holds the database or the file in memory; export reads inside one read snapshot; `IStore.Enumerate` sorts rowids only, because sorting whole rows held them all in memory; `--out` replaces the file by rename after a whole export, so its owner, group, ACLs and hard links are not kept; import validates the whole file in a first pass before it writes; the `memory_export` / `memory_import` MCP tools are still in-memory) | `src/TotalRecall.Cli/Commands/Memory/ExportCommand.cs`, `ImportCommand.cs`, `EnvelopeWriter.cs`, `EnvelopeReader.cs`, `ExportTarget.cs`; `IStore.Enumerate` / `BeginReadSnapshot` in `src/TotalRecall.Infrastructure/Storage/SqliteStore.cs` |
 | Handler wiring | `src/TotalRecall.Server/ServerComposition.cs` → `BuildRegistry()` |
 | Pinned-block rendering (Server + CLI) | `src/TotalRecall.Infrastructure/Memory/PinnedBlockRenderer.cs` |
 | What's-new notice (decider, renderer, per-host `whats-new/` state, host ids, packaged notes) | `src/TotalRecall.Infrastructure/WhatsNew/`; wiring in `src/TotalRecall.Server/Handlers/SessionStartHandler.cs` and `ServerComposition.BuildWhatsNew` |

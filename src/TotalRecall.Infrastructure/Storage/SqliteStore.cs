@@ -292,6 +292,52 @@ public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposa
         return ReadAll(cmd);
     }
 
+    /// <summary>
+    /// Every entry of the table in <see cref="List"/>'s default order, holding one row at a time. It reads the
+    /// rowids in that order first (8 bytes per entry), then each row by its rowid. One
+    /// <c>SELECT * ... ORDER BY created_at</c> would not do: no index gives that order, so SQLite sorts whole
+    /// rows, content included, and merging its sorted runs holds a record of every run in memory, which grows
+    /// with the size of the database. Without a read snapshot, a row deleted after the rowids were read is
+    /// skipped. A caller that needs one consistent view must take <see cref="BeginReadSnapshot"/>.
+    /// </summary>
+    public IEnumerable<Entry> Enumerate(Tier tier, ContentType type)
+    {
+        var table = MigrationRunner.TableName(tier, type);
+
+        var rowids = new List<long>();
+        using (var idCmd = _conn.CreateCommand())
+        {
+            idCmd.CommandText = $"SELECT rowid FROM {table} ORDER BY {ParseOrderBy(null)}";
+            using var ids = idCmd.ExecuteReader();
+            while (ids.Read())
+                rowids.Add(ids.GetInt64(0));
+        }
+
+        using var cmd = _conn.CreateCommand();
+        cmd.CommandText = $"SELECT * FROM {table} WHERE rowid = $rowid";
+        var rowid = cmd.Parameters.Add("$rowid", SqliteType.Integer);
+        foreach (var id in rowids)
+        {
+            rowid.Value = id;
+            Entry entry;
+            // Closed before the yield, so no statement is left running while the caller works.
+            using (var reader = cmd.ExecuteReader())
+            {
+                if (!reader.Read()) continue;
+                entry = RowToEntry(reader);
+            }
+            yield return entry;
+        }
+    }
+
+    /// <summary>
+    /// A deferred transaction on this store's connection: it only reads, so in WAL mode it does not block a
+    /// writer on another connection. The same rule as <see cref="BeginTransaction"/> applies to what else may
+    /// use the connection: of this store's methods, only <see cref="Enumerate"/> and <see cref="IsSticky"/>
+    /// are meant to be called while it is open.
+    /// </summary>
+    public IDisposable? BeginReadSnapshot() => _conn.BeginTransaction(deferred: true);
+
     public int Count(Tier tier, ContentType type)
     {
         var table = MigrationRunner.TableName(tier, type);
