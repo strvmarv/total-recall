@@ -167,10 +167,23 @@ public sealed class RoutingStoreTests
         Assert.Empty(items);
     }
 
-    // Tier model v2 (Task 9): the pinned tier is retired and its local-only
-    // sync guards are removed, so the former Delete_Pinned/Insert_Pinned/
-    // Move_IntoPinned "does-not-enqueue" tests no longer describe real behavior
-    // (sticky-hot rows sync like any hot row) and have been removed.
+    // A pinned entry syncs like any hot entry; only the pin flag stays local.
+    [Fact]
+    public void PinnedEntry_QueuesItsContent_ButNotThePinFlag()
+    {
+        using var conn = OpenAndMigrate();
+        var syncQueue = new SyncQueue(conn);
+        var store = new RoutingStore(new SqliteStore(conn), Substitute.For<IRemoteBackend>(), syncQueue);
+
+        var id = store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts("pinned text", Sticky: true));
+        store.Update(Tier.Hot, ContentType.Memory, id, new UpdateEntryOpts { Content = "edited pinned text" });
+
+        var items = syncQueue.Drain(10);
+        Assert.Equal(new[] { "upsert", "upsert" }, items.Select(i => i.Operation));
+        Assert.Contains("\"pinned text\"", items[0].Payload);
+        Assert.Contains("edited pinned text", items[1].Payload);
+        Assert.All(items, i => Assert.DoesNotContain("sticky", i.Payload));
+    }
 
     [Fact]
     public void Delete_NonPinned_StillEnqueues()

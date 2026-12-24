@@ -46,8 +46,8 @@ public sealed class MemoryUnpinHandler : IToolHandler
     private readonly IVectorSearch _vec;
     private readonly IEmbedder _embedder;
     private readonly CompactionLog? _compactionLog;
-    // Intentionally retained but currently unused: pinned tier movements are not synced to
-    // Cortex (local-only); kept for ctor-signature stability and future use.
+    // Unused: in Cortex mode the RoutingStore does the queueing. Kept for
+    // ctor-signature stability.
     private readonly SyncQueue? _syncQueue;
     private readonly TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? _configSnapshot;
 
@@ -109,7 +109,7 @@ public sealed class MemoryUnpinHandler : IToolHandler
         // earned resident and resumes the normal decay lifecycle.
         _store.SetSticky(fromType, id, false);
 
-        // Sticky (unpin) movements are not synced to Cortex (local-only policy).
+        // Nothing to sync: only the local sticky flag changed.
         if (_compactionLog is not null)
         {
             _compactionLog.LogEvent(new CompactionLogEntry(

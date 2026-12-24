@@ -363,9 +363,10 @@ misses rather than silently counting as hits.
 **Offline resilience**: if Cortex is unreachable, local reads/writes continue. The queue
 is durable (SQLite) and survives process restarts.
 
-**Pins are not synced to Cortex**: the remote Cortex backend has no pin support, so the pin
-itself is not synced. Syncing it requires a companion Cortex server change, tracked in
-`docs/TODO.md`.
+**Pinned entries sync to Cortex; the pin flag does not**: the remote Cortex backend has no pin
+support. `RoutingStore` queues a pinned entry like any hot entry, content included, and a pull
+applies remote changes and tombstones to it; only the sticky flag is local. Syncing the flag
+requires a companion Cortex server change, tracked in `docs/TODO.md`.
 
 **Pins in Postgres mode**: `migrate_to_remote` copies pinned entries as pinned. A pinned entry
 is never evicted from the Postgres hot tier and does not count against its limit. A new pin is

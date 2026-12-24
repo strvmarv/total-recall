@@ -4,7 +4,7 @@ Total Recall Cortex is the shared backend platform that adds team knowledge base
 
 In Cortex mode, the plugin operates as a hybrid:
 - **User memories** are stored locally (fast reads/writes), synced bidirectionally to Cortex every 300 seconds and at session boundaries. Knowledge base entries you ingest locally, including the project docs ingested at session start, are pushed to Cortex the same way
-- **Pins are not synced** — Cortex has no sticky-pin support yet, so the pin itself is not synced
+- **Pinned text is synced; the pin is not** — Cortex has no sticky-pin support yet. A pinned entry is pushed and pulled like any other hot memory, content included, and only the pin flag stays on this machine. So a change or delete made in Cortex also applies to your pinned entry. Do not pin anything you would not store in Cortex
 - **Moving to Postgres keeps pins** — `migrate_to_remote` copies pinned entries as pinned. In Postgres mode a pinned entry is never evicted from the hot tier and does not count against `tiers.hot.max_entries`. Entries copied by an earlier version are not changed: pin them again with `memory_pin`
 - **Global knowledge** (team KB, connector-ingested data) is queried remotely from Cortex
 - **Telemetry** (usage, skill usage, retrieval events, compaction log) is pushed to Cortex for unified dashboards
