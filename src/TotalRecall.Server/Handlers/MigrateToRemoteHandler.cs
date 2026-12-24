@@ -61,8 +61,7 @@ public sealed class MigrateToRemoteHandler : IToolHandler
         """).RootElement.Clone();
 
     // (Tier, ContentType) cartesian product — drives iteration order.
-    // Uses TierNames.AllTablePairs but pinned is skipped at loop time
-    // (local-only; Cortex has no pinned support yet).
+    // Pinned entries are hot entries with the sticky flag, and arrive pinned.
     private static readonly (Tier Tier, ContentType Type)[] _allPairs =
         TierNames.AllTablePairs;
 
@@ -304,7 +303,8 @@ public sealed class MigrateToRemoteHandler : IToolHandler
                         MetadataJson: metadataJson,
                         Id: entry.Id,
                         EntryType: entry.EntryType,
-                        Scope: entry.Scope);
+                        Scope: entry.Scope,
+                        Sticky: tier.IsHot && source.IsSticky(type, entry.Id));
 
                     var embedding = targetEmbedder.Embed(entry.Content);
                     target.InsertWithEmbedding(tier, type, opts, embedding);

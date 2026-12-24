@@ -7,6 +7,7 @@
 // Each test seeds FakeStore instances and asserts the handler's
 // observed side-effects and return payload.
 
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -259,5 +260,21 @@ public sealed class MigrateToRemoteHandlerTests
             c => c.Tier.IsHot && c.Opts.Id == "hot-migrate");
         Assert.Contains(target.InsertWithEmbeddingCalls,
             c => c.Tier.IsWarm && c.Opts.Id == "warm-migrate");
+    }
+
+    [Fact]
+    public async Task PinnedEntries_ArriveAsPins()
+    {
+        var source = new FakeStore();
+        var target = new FakeStore();
+        source.SeedList(Tier.Hot, ContentType.Memory, MakeEntry("pin"), MakeEntry("plain"));
+        source.SetSticky(ContentType.Memory, "pin", true);
+        var handler = MakeHandler(source, target, new RecordingFakeEmbedder(), new FakeVectorSearch());
+
+        await handler.ExecuteAsync(null, CancellationToken.None);
+
+        var pinned = target.InsertWithEmbeddingCalls.ToDictionary(c => c.Opts.Id!, c => c.Opts.Sticky);
+        Assert.True(pinned["pin"]);
+        Assert.False(pinned["plain"]);
     }
 }
