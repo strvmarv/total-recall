@@ -4187,7 +4187,7 @@ const withHeld = () => {
 
   return { answer, release }
 }
-const VIEWS = ['Overview', 'Now']
+const VIEWS = ['Overview', 'Now', 'Stats']
 const withoutViews = (labels: string[]) => labels.filter(one => !VIEWS.includes(one))
 const ROW_A = 'row:recalled:a'
 const RULE = '─'.repeat(PANE.props.bodyColumns)
@@ -4243,7 +4243,7 @@ test('the desktop Overview ends with every command, below the last section and a
   await the.clock.settle()
 
   expect(await styledButtons(pane)).toEqual(
-    ['Overview:primary', 'Now:secondary', 'Clear:as-is', ...COMMANDS.map(one => `${one}:plain`)])
+    ['Overview:primary', 'Now:secondary', 'Stats:secondary', 'Clear:as-is', ...COMMANDS.map(one => `${one}:plain`)])
   const rule = (await pane.findAll({ type: 'Text' })).at(-1)!
   expect([rule.text, rule.props.dimColor]).toEqual([RULE, true])
   // Each keeps its key.
@@ -4257,7 +4257,7 @@ test('Now has the view tabs and no command', async ($, on) => {
   const pane = await $.ui.mount(DESK_PANE)
   await presser(the, pane)('view-now')
 
-  expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Now:primary'])
+  expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Now:primary', 'Stats:secondary'])
   expect((await styledButtons(await $.ui.mount(PANE))).every((one: string) => one.endsWith(':as-is'))).toBe(true)
 })
 
@@ -4266,7 +4266,7 @@ test('a desktop on a build before 2.1.346 gets the order but neither style', asy
   await band($, the, deskBand(true))
   const pane = await $.ui.mount(DESK_PANE)
 
-  expect(await styledButtons(pane)).toEqual(['Overview:as-is', 'Now:as-is', 'Show as bar:as-is', 'Hide panel:as-is'])
+  expect(await styledButtons(pane)).toEqual(['Overview:as-is', 'Now:as-is', 'Stats:as-is', 'Show as bar:as-is', 'Hide panel:as-is'])
   expect(await textsOf(pane)).toContain(RULE)
 })
 
@@ -4302,7 +4302,7 @@ test('Now lists what was recalled and stored, of subagents too, newest first', a
   const rows = await buttonsOf(pane)
   expect(rows).toEqual([...VIEWS, '› of d', '› of b', '› of c', '› first line second line', '› kept'])
   // Each is one unframed line.
-  expect((await styledButtons(pane)).slice(2).every((one: string) => one.endsWith(':plain'))).toBe(true)
+  expect((await styledButtons(pane)).slice(VIEWS.length).every((one: string) => one.endsWith(':plain'))).toBe(true)
   const texts = await textsOf(pane)
   expect(texts).toEqual(['RECALLED THIS SESSION', RULE, 'STORED THIS SESSION', ...NO_PINNED])
   // Overview is a press away.
@@ -5510,12 +5510,12 @@ test('from 2.1.355 the view tabs are underlined, the line under the one on show 
   await band($, the, deskBand(true))
   const pane = await $.ui.mount(DESK_PANE)
 
-  expect(await styledButtons(pane)).toEqual(['Overview:plain', 'Now:plain', 'Show as bar:plain', 'Hide panel:plain'])
-  expect(await tabLines(pane)).toEqual(['claude', 'promptBorder'])
+  expect(await styledButtons(pane)).toEqual(['Overview:plain', 'Now:plain', 'Stats:plain', 'Show as bar:plain', 'Hide panel:plain'])
+  expect(await tabLines(pane)).toEqual(['claude', 'promptBorder', 'promptBorder'])
 
   await presser(the, pane)('view-now')
 
-  expect(await tabLines(pane)).toEqual(['promptBorder', 'claude'])
+  expect(await tabLines(pane)).toEqual(['promptBorder', 'claude', 'promptBorder'])
 })
 
 test('from 2.1.355 Clear is a dim word after the count in the tasks heading, and still clears', async ($, on) => {
@@ -6000,3 +6000,361 @@ for (const reason of ['clear', 'resume']) {
     expect(the.agentReads.count).toBe(before + 1)
   })
 }
+
+// ---- The Stats view (desktop) ----
+
+const SCAN = 'Look for duplicates'
+const TIERS = 'looked for within each tier: a hot copy and a warm copy are not grouped'
+const report = (scoredEvents = 30, hitRate = 0.4) => told(JSON.stringify({ totalEvents: 41, scoredEvents, hitRate }))
+// Groups of members, each named by its id.
+const insights = (groups: string[][], scannedMemories = 200, scannableMemories = 512) => told(JSON.stringify({
+  scannedMemories, scannableMemories,
+  nearDuplicates: groups.map(ids => ({ members: ids.map(id => ({ id, preview: `of ${id}` })) })),
+}))
+// The server's answers by tool; `memory_get` answers `whole <id>`.
+const reporting = (the: any, over: Record<string, (e: any) => unknown> = {}) => {
+  const by: Record<string, (e: any) => unknown> = {
+    eval_report: () => report(), insights: () => insights([['a', 'b'], ['c', 'd', 'e']]), memory_delete: deleted(), ...over,
+  }
+  serving(the, e => by[e.tool]?.(e))
+}
+const callsOf = (the: any, tool: string) => the.mcp.filter((one: any) => one.tool === tool).map((one: any) => one.args)
+const USED_UP = { tokens: {
+  today: { in: 12000, out: null }, week: { in: 6400000, out: 210000 }, month: { in: null, out: null }, countedAt: 1,
+} }
+const onStats = async (
+  $: any, on: any, { status = {}, over = {}, version = '2.1.346', attached = ['desktop'] }: any = {},
+) => {
+  const run = answering(() => JSON.stringify({ ...JSON.parse(FULL), ...status }))
+  const the = await onDesktop($, on, { run, version }, attached)
+  await band($, the, deskBand(true))
+  reporting(the, over)
+  const pane = await $.ui.mount(DESK_PANE)
+  const press = presser(the, pane)
+  await press('view-stats')
+
+  return { the, pane, press }
+}
+const onScan = async ($: any, on: any, options?: any) => {
+  const shown = await onStats($, on, options)
+  await shown.press('scan')
+
+  return shown
+}
+const DUP_A = 'row:duplicates:a'
+const dupRows = async (pane: any) => (await buttonsOf(pane)).filter((one: string) => one.startsWith('› of '))
+
+test('Stats reads the recall figures once as it opens, reads the status, and scans nothing', async ($, on) => {
+  const { the, pane, press } = await onStats($, on, { status: USED_UP })
+
+  expect(the.mcp.map(({ tool, args }: any) => ({ tool, args }))).toEqual([{ tool: 'eval_report', args: { days: 7 } }])
+  expect(the.engineRuns()).toHaveLength(2)
+  expect(await textsOf(pane)).toEqual([
+    'TOKENS USED', 'today   12k in', '7 days  6.4M in · 210k out',
+    RULE, 'RECALL, LAST 7 DAYS', 'used in 40% of 30 searches',
+    RULE, 'MEMORY', '2 hot · 103 warm · 0 cold',
+    RULE, 'NEAR-DUPLICATES',
+  ])
+  expect(await buttonsOf(pane)).toEqual([...VIEWS, SCAN])
+  expect(await styledButtons(pane)).toContain('Stats:primary')
+  expect(the.pinReads).toEqual([])
+
+  await press('view-overview')
+  expect(await textsOf(pane)).toContain('THIS SESSION')
+})
+
+test('without token figures or counts Stats begins with the recall, and says it is being read', async ($, on) => {
+  const { answer, release } = withHeld()
+  const { the, pane } = await onStats($, on, { status: { memory: null }, over: { eval_report: () => answer } })
+  expect(await textsOf(pane)).toEqual(['RECALL, LAST 7 DAYS', 'reading…', RULE, 'NEAR-DUPLICATES'])
+
+  release(report(0, 0))
+  await the.clock.settle()
+  expect(await textsOf(pane)).toContain('no scored searches in the last 7 days')
+})
+
+test('from 2.1.355 Stats draws lines between its sections and insets each', async ($, on) => {
+  const { pane } = await onStats($, on, { version: BARS_BUILD })
+  const under = await underLines(pane)
+
+  // None above the first, which without token figures is the recall.
+  expect(under).toHaveLength(2)
+  expect(under[0]!.next.text).toContain('MEMORY')
+  expect(under[1]!.next.text).toContain('NEAR-DUPLICATES')
+  for (const { next } of under) expect(next.props.paddingRight).toBe(2)
+  expect(await tabLines(pane)).toEqual(['promptBorder', 'promptBorder', 'claude'])
+})
+
+test('the terminal tree is the same whatever Stats read, also with a desktop attached', async ($, on) => {
+  const { the, press } = await onStats($, on, { attached: ['terminal', 'desktop'] })
+  const terminal = await $.ui.mount(PANE)
+  const before = JSON.stringify(await terminal.drawn())
+  expect(await buttonsOf(terminal)).not.toContain('Stats')
+
+  await press('scan')
+  await press(DUP_A)
+  expect(callsOf(the, 'memory_get')).toHaveLength(1)
+  expect(JSON.stringify(await terminal.drawn())).toBe(before)
+})
+
+test('the recall figures are read at a main turn\'s end and each minute, only with Stats on show', async ($, on) => {
+  const { the, press } = await onStats($, on)
+  const reads = () => callsOf(the, 'eval_report').length
+  await complete($)
+  await the.clock.settle()
+  expect(reads()).toBe(2)
+  await subagentDone($)
+  await the.clock.settle()
+  expect(reads()).toBe(2)
+  await the.clock.advance(60_000)
+  await the.clock.settle()
+  expect(reads()).toBe(3)
+
+  for (const view of ['view-overview', 'view-now']) {
+    await press(view)
+    await complete($)
+    await the.clock.advance(60_000)
+    await the.clock.settle()
+    expect(reads()).toBe(3)
+  }
+
+  the.panes[0]!.isPlaced = false
+  await press('view-stats')
+  await complete($)
+  await the.clock.settle()
+  expect(reads()).toBe(3)
+})
+
+test('a drawing reads nothing', async ($, on) => {
+  const { the, pane } = await onStats($, on)
+  await pane.unmount()
+  await $.ui.mount(DESK_PANE)
+  await the.clock.settle()
+
+  expect(callsOf(the, 'eval_report')).toHaveLength(1)
+})
+
+for (const [what, answer, text] of [
+  ['refused', () => told('private', true), 'could not read the recall figures'],
+  ['without the count', () => told('{"hitRate":0}'), 'could not read the recall figures'],
+  ['unreachable', () => undefined, 'not available here'],
+] as const) {
+  test(`a recall report that is ${what} says so, and the rest works`, async ($, on) => {
+    const { the, pane, press } = await onScan($, on, { over: { eval_report: answer } })
+
+    expect(await textsOf(pane)).toContain(text)
+    expect(await dupRows(pane)).toHaveLength(5)
+    // Asked again, it is read again.
+    reporting(the)
+    await press('view-stats')
+    expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+  })
+}
+
+test('a scan runs on a press alone, once for two, and lists its groups', async ($, on) => {
+  const { answer, release } = withHeld()
+  const { the, pane } = await onStats($, on, { over: { insights: () => answer } })
+  the.surface.pinsAnswer = pinned(1, () => ({ id: 'b' }))
+  await Promise.all([pane.press({ key: 'scan' }), pane.press({ key: 'scan' })])
+  await the.clock.settle()
+  expect(callsOf(the, 'insights')).toEqual([{}])
+  expect((await textsOf(pane)).at(-1)).toBe('looking…')
+  expect(await buttonsOf(pane)).toEqual(VIEWS)
+  expect(the.pinReads).toEqual([])
+
+  release(insights([['a', 'b'], ['c', 'd', 'e']]))
+  await the.clock.settle()
+  const texts = await textsOf(pane)
+  expect(texts).toContain('checked 200 of 512 hot and warm memories · just now')
+  expect(texts).toContain(TIERS)
+  expect(await dupRows(pane)).toEqual(['› of a', '› of b', '› of c', '› of d', '› of e'])
+  // The pinned list was read for the marks.
+  expect(the.pinReads).toHaveLength(1)
+  expect(texts.filter((one: string) => one === 'pinned')).toHaveLength(1)
+  expect(texts).not.toContain('pins are not marked')
+  expect(await buttonsOf(pane)).toContain(SCAN)
+})
+
+test('Stats opened again with a result reads the pinned list anew, and keeps the result', async ($, on) => {
+  const { the, pane, press } = await onScan($, on)
+  await press('view-overview')
+  await press('view-stats')
+
+  expect(the.pinReads).toHaveLength(2)
+  expect(callsOf(the, 'insights')).toHaveLength(1)
+  expect(await dupRows(pane)).toHaveLength(5)
+})
+
+test('a scan with a long list of groups draws ten of them and five of each', async ($, on) => {
+  const groups = Array.from({ length: 12 }, (_, i) => Array.from({ length: 7 }, (_one, j) => `${i}-${j}`))
+  const { pane } = await onScan($, on, { over: { insights: () => insights(groups) } })
+
+  expect(await dupRows(pane)).toHaveLength(50)
+  const texts = await textsOf(pane)
+  expect(texts.filter((one: string) => one === '+2 not shown')).toHaveLength(11)
+})
+
+for (const [what, answer, text] of [
+  ['refused', () => told('of a', true), 'could not look for duplicates'],
+  ['unreadable', () => told(NOT_READY), 'could not look for duplicates'],
+  ['unreachable', () => Promise.reject(new Error('of a')), 'not available here'],
+] as const) {
+  test(`a scan that is ${what} says so and can be tried again`, async ($, on) => {
+    const { the, pane, press } = await onScan($, on, { over: { insights: answer } })
+    expect((await textsOf(pane)).at(-1)).toBe(text)
+    expect(the.logs.map((one: any) => one.text).join('\n')).not.toContain('of a')
+
+    reporting(the)
+    await press('scan')
+    expect(await dupRows(pane)).toHaveLength(5)
+  })
+}
+
+test('a duplicate opens to Forget alone, and the confirm deletes it and drops its group', async ($, on) => {
+  const { the, pane, press } = await onScan($, on)
+  await recall($, the, hit('a', 'of a'))
+  await press(DUP_A)
+  expect(await textsOf(pane)).toContain('whole a')
+  expect(await actionsOf(pane)).toEqual(['Forget'])
+
+  await press('forget')
+  expect(await actionsOf(pane)).toEqual(['Confirm forget'])
+  await press('confirm-forget')
+  expect(callsOf(the, 'memory_delete')).toEqual([])
+  await pause(the)
+  await press('confirm-forget')
+
+  expect(callsOf(the, 'memory_delete')).toEqual([{ id: 'a' }])
+  expect(await dupRows(pane)).toEqual(['› of c', '› of d', '› of e'])
+  expect(await actionsOf(pane)).toEqual([])
+  // Now's list has lost it too.
+  await press('view-now')
+  expect(await textsOf(pane)).toContain('nothing recalled yet')
+})
+
+test('a duplicate forgotten in Now leaves its group in Stats', async ($, on) => {
+  const { the, pane, press } = await onScan($, on)
+  await recall($, the, hit('a', 'of a'))
+  await press('view-now')
+  await press(ROW_A)
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+  await press('view-stats')
+
+  expect(await dupRows(pane)).toEqual(['› of c', '› of d', '› of e'])
+})
+
+test('a duplicate that is gone says so and leaves, and an opened one takes the text stored now', async ($, on) => {
+  const { the, pane, press } = await onScan($, on)
+  await press('row:duplicates:c')
+  expect(await dupRows(pane)).toEqual(['› of a', '› of b', '› of d', '› of e'])
+  expect(await buttonsOf(pane)).toContain('› whole c')
+
+  the.surface.mcpAnswer = () => told('null')
+  await press(DUP_A)
+  expect(await textsOf(pane)).toContain('no longer stored')
+  expect(await buttonsOf(pane)).not.toContain('› of b')
+})
+
+test("the assistant's delete of a duplicate removes its group, its update the line, and the open row closes", async ($, on) => {
+  const { the, pane, press } = await onScan($, on)
+  await press('row:duplicates:b')
+  await answered($, the, 'memory_delete', { deleted: true }, { id: 'a' })
+  // The one left of the group was open.
+  expect(await textsOf(pane)).not.toContain('whole b')
+  expect(await dupRows(pane)).toEqual(['› of c', '› of d', '› of e'])
+
+  await answered($, the, 'memory_update', { updated: true }, { id: 'c', content: 'of c anew' })
+  expect(await dupRows(pane)).toEqual(['› of c anew', '› of d', '› of e'])
+  await answered($, the, 'memory_update', { updated: false }, { id: 'c', content: 'of nothing' })
+  expect(await dupRows(pane)).toContain('› of c anew')
+})
+
+test('a new scan closes the open duplicate', async ($, on) => {
+  const { the, pane, press } = await onScan($, on)
+  await press(DUP_A)
+  await press('forget')
+  await press('scan')
+
+  expect(callsOf(the, 'insights')).toHaveLength(2)
+  expect(await textsOf(pane)).not.toContain('whole a')
+  await press(DUP_A)
+  expect(await actionsOf(pane)).toEqual(['Forget'])
+})
+
+for (const reason of ['clear', 'resume', 'start']) {
+  test(`a scan still out at ${reason} is given up and its answer dropped`, async ($, on) => {
+    const { answer, release } = withHeld()
+    const { the, pane, press } = await onScan($, on, { over: { insights: () => answer } })
+    await again(reason)($)
+    await the.clock.settle()
+    expect(await textsOf(pane)).toContain('THIS SESSION')
+    await press('view-stats')
+    expect(await buttonsOf(pane)).toEqual([...VIEWS, SCAN])
+
+    release(insights([['a', 'b']]))
+    await the.clock.settle()
+    expect(await dupRows(pane)).toEqual([])
+    expect((await textsOf(pane)).at(-1)).toBe('NEAR-DUPLICATES')
+    reporting(the)
+    await press('scan')
+    expect(await dupRows(pane)).toHaveLength(5)
+  })
+}
+
+test('a clear empties a result, also with Overview on show', async ($, on) => {
+  const { the, pane, press } = await onScan($, on)
+  await press('view-overview')
+  await end($, 'clear')
+  await press('view-stats')
+
+  expect(await dupRows(pane)).toEqual([])
+  expect(callsOf(the, 'insights')).toHaveLength(1)
+})
+
+test('a recall report that never comes is given up at a clear', async ($, on) => {
+  const { the, pane, press } = await onStats($, on, { over: { eval_report: () => new Promise(() => {}) } })
+  await press('view-stats')
+  expect(callsOf(the, 'eval_report')).toHaveLength(1)
+  await end($, 'clear')
+  reporting(the)
+  await press('view-stats')
+
+  expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+})
+
+for (const storage of ['postgres', 'sqlite (cortex failed)']) {
+  test(`under ${storage} Stats calls neither report and draws no button`, async ($, on) => {
+    const { the, pane, press } = await onStats($, on, { status: { ...USED_UP, storage } })
+    await complete($)
+    await the.clock.advance(60_000)
+    await the.clock.settle()
+
+    expect(the.mcp).toEqual([])
+    const texts = await textsOf(pane)
+    expect(texts.filter((one: string) => one === 'not available here')).toHaveLength(2)
+    expect(texts).toContain('today   12k in')
+    expect(await buttonsOf(pane)).toEqual(VIEWS)
+    await press('view-overview')
+  })
+}
+
+test('while memories wait to be re-embedded there is no scan button and no earlier result', async ($, on) => {
+  let reembed: boolean | null = null
+  const run = answering(() => JSON.stringify({ ...JSON.parse(FULL), reembed }))
+  const the = await onDesktop($, on, { run })
+  await band($, the, deskBand(true))
+  reporting(the)
+  const pane = await $.ui.mount(DESK_PANE)
+  const press = presser(the, pane)
+  await press('view-stats')
+  await press('scan')
+  expect(await dupRows(pane)).toHaveLength(5)
+
+  reembed = true
+  await press('view-stats')
+  expect((await textsOf(pane)).at(-1)).toBe('not available until stored memories are re-embedded')
+  expect(await buttonsOf(pane)).toEqual(VIEWS)
+  expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+})

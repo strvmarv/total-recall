@@ -2,14 +2,18 @@
 // What the two reports' answers say and what the view draws. A duplicate is opened and forgotten by
 // the rules of now-logic.js.
 
-import { cutToWidth, formatCount, isObject, jsonObject, syncAgeText } from './logic.js';
+import { TOKEN_WINDOWS, cutToWidth, formatCount, isObject, jsonObject, syncAgeText } from './logic.js';
 import { isFallbackStore, labelWidthOf, openModel, rowOf, textOfAnswer } from './now-logic.js';
 
 export const GROUPS_MAX = 10;
 export const MEMBERS_MAX = 5;
 
-const WINDOWS = [['today', 'today'], ['week', '7 days'], ['month', '30 days']];
 const NOT_HERE = 'not available here';
+
+/** Whether the store can answer the two reports: both read the local database. */
+export function hasReports(storage) {
+  return storage !== 'postgres' && !isFallbackStore(storage);
+}
 
 /** The recall figures of an `eval_report` answer. */
 export function readRecall(answer) {
@@ -45,7 +49,7 @@ export function readScan(answer, at) {
 // A side nothing counted is left out, and so is a window with neither.
 const tokenRows = (tokens) => {
   if (!tokens) return null;
-  const rows = WINDOWS.flatMap(([name, label]) => {
+  const rows = TOKEN_WINDOWS.flatMap(([name, label]) => {
     const sides = ['in', 'out']
       .filter((side) => tokens[name][side] !== null)
       .map((side) => `${formatCount(tokens[name][side])} ${side}`);
@@ -78,8 +82,8 @@ const withoutResult = (button, notice) => ({
 });
 
 const dupsModel = ({ now, dups, open, gone, width, storage, hasStatus, sync, reembed, at }, isAvailable) => {
-  // Both reports read the local database, and before a re-embed the vectors cannot be compared.
   if (!isAvailable) return withoutResult(false, NOT_HERE);
+  // Before a re-embed the vectors cannot be compared.
   if (reembed === true) return withoutResult(false, 'not available until stored memories are re-embedded');
   if (dups === null) return withoutResult(true, null);
   if (dups.state === 'scanning') return withoutResult(false, 'looking…');
@@ -122,7 +126,7 @@ const dupsModel = ({ now, dups, open, gone, width, storage, hasStatus, sync, ree
  */
 export function statsModel(input) {
   const { now, storage, tokens, memory } = input;
-  const isAvailable = storage !== 'postgres' && !isFallbackStore(storage);
+  const isAvailable = hasReports(storage);
   return {
     tokens: tokenRows(tokens),
     recall: recallText(now.recall, isAvailable),

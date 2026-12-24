@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   EMPTY_NOW, PAGE, PINS_MAX, TEXT_MAX, serverNameOf, recordCall, withoutId, changesPins, changesEntry, textOfAnswer,
   readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, nowModel,
-  withoutDup, withDupText, rowOf, labelWidthOf,
+  withoutDup, withDupText, recordDup, rowOf, labelWidthOf,
 } from './now-logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -457,6 +457,29 @@ test('a new text rewrites the preview of a listed duplicate', () => {
   assert.equal(withDupText(dups, 'z', 'x'), dups);
   assert.equal(withDupText(dups, 'b', 'text of b'), dups);
   for (const other of [null, { state: 'scanning' }]) assert.equal(withDupText(other, 'a', 'x'), other);
+});
+
+test("an agent's delete or update of a duplicate changes the scan's result, and nothing else does", () => {
+  const row = (id) => rowOf(id, 'memory', `text of ${id}`, null);
+  const dups = { state: 'ready', at: 1, scanned: 5, scannable: 5, groups: [[row('a'), row('b')], [row('c'), row('d')]] };
+  const after = (name, input, answer, ran = {}) =>
+    recordDup(dups, `${PLUGIN}${name}`, input, { text: JSON.stringify(answer), ...ran });
+
+  for (const deleted of [true, false]) {
+    assert.deepEqual(after('memory_delete', { id: 'a' }, { deleted }).groups, [dups.groups[1]]);
+  }
+  assert.equal(after('memory_update', { id: 'b', content: 'new' }, { updated: true }).groups[0][1].preview, 'new');
+  for (const same of [
+    after('memory_delete', { id: 'a' }, { deleted: true }, { isError: true }),
+    after('memory_delete', { id: 'z' }, { deleted: true }),
+    after('memory_delete', {}, { deleted: true }),
+    after('memory_delete', { id: 'a' }, {}),
+    after('memory_update', { id: 'a', content: 'new' }, { updated: false }),
+    after('memory_update', { id: 'a', tags: [] }, { updated: true }),
+    after('memory_get', { id: 'a' }, { deleted: true }),
+    recordDup(dups, 'Read', { id: 'a' }, { result: 'x' }),
+  ]) assert.equal(same, dups);
+  assert.equal(recordDup(null, `${PLUGIN}memory_delete`, { id: 'a' }, { text: '{"deleted":true}' }), null);
 });
 
 test('the label width follows the pane, within its bounds', () => {

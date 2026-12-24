@@ -196,6 +196,13 @@ export function changesEntry(tool, input, ran, id) {
     (name === 'memory_delete' && typeof answer?.deleted === 'boolean');
 }
 
+/** The scan's result after a tool call of any agent; `dups` itself when the call changed no duplicate. */
+export function recordDup(dups, tool, input, ran) {
+  if (!changesEntry(tool, input, ran, input?.id)) return dups;
+  if (nameOf(tool) === 'memory_delete') return withoutDup(dups, input?.id);
+  return typeof input?.content === 'string' ? withDupText(dups, input.id, input.content) : dups;
+}
+
 const joinedText = (answer) => (Array.isArray(answer?.content)
   ? answer.content.filter((one) => one?.type === 'text' && typeof one.text === 'string').map((one) => one.text).join('')
   : null);
