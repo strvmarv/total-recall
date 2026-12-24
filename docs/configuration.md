@@ -121,3 +121,7 @@ A session start also gives a search vector back to memories that lack one, up to
 **Relocating the database:** set `TOTAL_RECALL_DB_PATH` to an absolute path or `~/`-prefixed path. See [Relocating the database](database-location.md) for cloud-sync and shared-workspace guidance.
 
 **Switching to Postgres:** uncomment the `[storage]` section with your connection string. The binary auto-detects the backend — no code changes, no flag. Pair with `[embedding] provider = "bedrock"` or `"openai"` for remote embeddings. Run `migrate_to_remote` to copy local memories to the shared database with re-embedding.
+
+## Secrets in output
+
+`config_get`, `config_set`, `total-recall config get`, `total-recall config set` and the web UI Config page hide secrets. `cortex.pat` and `embedding.api_key` show as `***`. A Postgres `storage.connection_string` keeps its host and database and shows its passwords as `***`; one that Npgsql cannot read is hidden whole, and no error repeats it. A password inside `cortex.url`, `embedding.endpoint` or `git_sync.remote` is hidden too, as is the query string of a `scheme://` address. `config.toml` itself keeps the real values.

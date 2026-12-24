@@ -93,7 +93,7 @@ public sealed class ConfigSetHandler : IToolHandler
         // Capture old value for the response envelope.
         var beforeTable = _tableProvider();
         var oldValue = ConfigWriter.GetNestedValue(beforeTable, key);
-        var oldValueText = FormatForWire(oldValue);
+        var oldValueText = FormatForWire(ConfigRedactor.RedactValue(key, oldValue));
 
         var userConfigPath = _userConfigPath
             ?? Path.Combine(ConfigLoader.GetDataDir(), "config.toml");
@@ -103,7 +103,7 @@ public sealed class ConfigSetHandler : IToolHandler
         var dto = new ConfigSetResultDto(
             Key: key,
             OldValue: oldValueText,
-            NewValue: FormatForWire(coerced),
+            NewValue: FormatForWire(ConfigRedactor.RedactValue(key, coerced)),
             Written: true);
         var jsonText = JsonSerializer.Serialize(dto, JsonContext.Default.ConfigSetResultDto);
         return Task.FromResult(new ToolCallResult
