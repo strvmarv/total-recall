@@ -225,6 +225,23 @@ public sealed class ExportTargetTests : IDisposable
         AssertExport(File.ReadAllText(In("b/x.json")));
     }
 
+    // The kernel refuses `..` after something that is not a directory; so must we.
+    [Theory]
+    [InlineData("missing/../x.json")]
+    [InlineData("afile/../x.json")]
+    public async Task SymlinkWithDotDotAfterANonDirectory_Exit1_NothingReplaced(string linkTarget)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        File.WriteAllText(In("x.json"), Old);
+        File.WriteAllText(In("afile"), "");
+        File.CreateSymbolicLink(In("link.json"), linkTarget);
+
+        Assert.Equal(1, await Export(In("link.json")));
+
+        Assert.Equal(Old, File.ReadAllText(In("x.json")));
+        Assert.Equal(new[] { "afile", "link.json", "x.json" }, Names());
+    }
+
     [Fact]
     public async Task SymlinkCycle_Exit1()
     {

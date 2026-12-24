@@ -15,6 +15,8 @@ namespace TotalRecall.Cli.Commands.Memory;
 /// <c>/dev/</c>, <c>/proc/</c> or <c>\\.\</c> is written directly.
 /// Known limit: on Windows through the npm launcher, Ctrl+C kills the engine outright, so a temporary
 /// file can stay (the existing target is untouched).
+/// A replaced file keeps its mode bits, but not its group or its ACLs.
+/// While blocked opening or writing a FIFO, the first Ctrl+C is not seen: a second one ends the process.
 /// </summary>
 internal sealed class ExportTarget : IDisposable
 {
@@ -47,11 +49,10 @@ internal sealed class ExportTarget : IDisposable
         if (IsDevicePath(target)) return Direct(path);
         if (Directory.Exists(target)) throw new IOException($"'{path}' is a directory");
 
-        if (File.Exists(target))
+        var probe = Probe(full);
+        if (probe is not null)
         {
-            // Without truncating. It also refuses a file we may not write, which a rename would replace.
-            var probe = new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
-            // A FIFO blocks here until it is read, so keep this stream.
+            // A FIFO blocks in the open until it is read, so keep this stream.
             if (!probe.CanSeek) return new ExportTarget(probe, target, temp: null);
             probe.Dispose();
         }
@@ -113,6 +114,21 @@ internal sealed class ExportTarget : IDisposable
         Abandon();
     }
 
+    // Opens the path as the person gave it, without truncating, so the kernel applies its own rules to any link
+    // on it (Linux's fs.protected_symlinks refuses another user's link in /tmp), which reading the link here
+    // would skip. It also refuses a file we may not write, which a rename would replace. Null: no file yet.
+    private static FileStream? Probe(string full)
+    {
+        try
+        {
+            return new FileStream(full, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
     private static ExportTarget Direct(string path) =>
         new(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read), path, temp: null);
 
@@ -154,6 +170,8 @@ internal sealed class ExportTarget : IDisposable
             if (part == ".") continue;
             if (part == "..")
             {
+                if (!Directory.Exists(resolved))
+                    throw new IOException($"'{full}' leads through '{resolved}', which is not a directory");
                 resolved = Path.GetDirectoryName(resolved) ?? "/";
                 continue;
             }
