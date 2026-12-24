@@ -144,6 +144,14 @@ public sealed class StatusCommand : TranscriptsCommandBase
                 Out.WriteLine($"{(settings.Enabled ? "on" : "off")}, nothing stored");
                 PrintAutomated(settings, null);
                 return exit;
+            case TranscriptOpenStatus.Outdated:
+                // A session start upgrades it only while the archive is on and its storage mode supports it.
+                var atStart = settings.Enabled && !string.Equals(storageMode, "postgres", StringComparison.OrdinalIgnoreCase);
+                Out.WriteLine($"{opened.Message}; it is updated " + (atStart ? "at the next session start, or " : "") +
+                              "by a command that changes the archive");
+                Out.WriteLine($"{(settings.Enabled ? "on" : "off")}, not counted until it is updated");
+                PrintAutomated(settings, null);
+                return exit;
             case TranscriptOpenStatus.Opened when opened.Store is not null:
                 break;
             default:
