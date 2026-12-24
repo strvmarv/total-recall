@@ -124,9 +124,9 @@ export function drawSidebar(
     )
   }
 
-  // The desktop's rules set the GitHub lists and the tasks apart. Without issues the lists' rule is above PRS.
+  // The desktop's rules set the GitHub lists, what is running and the tasks apart. Without issues the lists' rule is above PRS.
   const hasIssues = sections.some(({ key }) => key === 'issues')
-  const isRuled = (key: string) => key === 'issues' || key === 'tasks' || (key === 'pulls' && !hasIssues)
+  const isRuled = (key: string) => key === 'issues' || key === 'running' || key === 'tasks' || (key === 'pulls' && !hasIssues)
 
   const isLined = views?.isLined === true
   const inset = insetOf(isLined)

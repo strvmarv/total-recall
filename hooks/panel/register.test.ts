@@ -162,6 +162,18 @@ function world(
   })
 
   // The environment the module reads, and the network: nothing is reachable unless a test says so.
+  // The session's agents, as `surface.agentsAnswer` gives them each time they are asked for.
+  const agentReads = { count: 0 }
+  on('agent.list', async () => {
+    agentReads.count += 1
+
+    return surface.agentsAnswer()
+  })
+  on('agent.spawn', () => ({ model: 'm', agentId: 'a' }))
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  on('classic.Stop', () => ({}))
+  on('classic.SubagentStop', () => ({}))
+
   const env: Record<string, string | undefined> = {}
   on('env.get', (_: any, e: any) => ({ value: env[e.name] }))
   const fetches: { url: string; init: any }[] = []
@@ -220,6 +232,7 @@ function world(
     submitWait: 0,
     toolAnswer: null as null | ((e: any) => unknown),
     mcpAnswer: null as null | ((e: any) => unknown),
+    agentsAnswer: (): any => ({ value: [] }),
     pinsAnswer: (_: any): unknown => ({ value: { content: [{ type: 'text', text: '{"entries":[]}' }], isError: false } }),
   }
   const opens: any[] = []
@@ -227,6 +240,7 @@ function world(
   const toasts: string[] = []
   on('session.surfaces', () => ({ value: surface.attached }))
   on('session.attach', (_: any, e: any) => ({ clientId: e.clientId }))
+  on('session.detach', (_: any, e: any) => ({ clientId: e.clientId }))
   on('ui.panes', () => {
     surface.paneAsks += 1
 
@@ -260,7 +274,7 @@ function world(
     return { value: undefined }
   })
 
-  return { usageReads, submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
+  return { agentReads, usageReads, submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
 }
 
 // Every `$.state` write; the kit takes one `state.set` hook from a test.
@@ -300,7 +314,7 @@ function emptiableState(on: any, seed: Record<string, unknown> = {}, slow?: { ke
     return { value: { isSet: true, version: version + 1 } }
   })
 
-  return () => held.clear()
+  return Object.assign(() => held.clear(), { valueOf: (key: string) => held.get(key)?.value })
 }
 
 const start = ($: any, isInteractive = true) =>
@@ -5519,3 +5533,470 @@ test('from 2.1.355 Clear is a dim word after the count in the tasks heading, and
 
   expect(await textsOf(pane)).not.toContain('TASKS')
 })
+
+// ---- The RUNNING section (desktop) ----
+
+const RUNNING_BUILD = '2.1.355'
+const agentOf = (id: string, status = 'running', extra = {}) =>
+  ({ id, description: `job ${id}`, type: 'Explore', status, ...extra })
+const listing = (the: any, ...agents: unknown[]) => {
+  the.surface.agentsAnswer = () => ({ value: agents })
+}
+// The next read answers `agents` once released; the ones after it answer as before.
+const holdRead = (the: any, ...agents: unknown[]) => {
+  const before = the.surface.agentsAnswer
+  const { answer, release } = withHeld()
+  the.surface.agentsAnswer = () => {
+    the.surface.agentsAnswer = before
+
+    return answer
+  }
+
+  return {
+    release: async () => {
+      release({ value: agents })
+      await the.clock.settle()
+    },
+  }
+}
+const RUNNING_ROW = /^ *(pending|running|waiting|idle|done|failed|stopped|ended)\*? |^\+\d+ more$|^\* as of/
+// The rows of the RUNNING section, or null where no section is drawn.
+const runningRows = async (ui: any) => {
+  const texts: string[] = await textsOf(ui)
+
+  return texts.includes('RUNNING') ? texts.filter(one => RUNNING_ROW.test(one)) : null
+}
+// A desktop on a build that reads agents, its sidebar docked and on show.
+const running = async ($: any, on: any, agents: unknown[] = [], options: Parameters<typeof world>[1] = {}) => {
+  const the = world(on, { version: RUNNING_BUILD, ...options })
+  listing(the, ...agents)
+  the.surface.attached = ['desktop']
+  await start($)
+  await the.clock.settle()
+  await band($, the, deskBand(true))
+  await the.clock.settle()
+  const pane = await $.ui.mount(DESK_PANE)
+
+  return { the, pane }
+}
+const submitFrom = async ($: any, the: any, kind: string) => {
+  await $.prompt.submit({ text: 'hi', origin: { kind } })
+  await the.clock.settle()
+}
+const spawn = async ($: any, the: any) => {
+  await $.agent.spawn({ tool_use_id: 'u', prompt: 'p', description: 'd', subagentType: 'Explore' })
+  await the.clock.settle()
+}
+const agentDone = async ($: any, the: any, agentId = 'a', reason = 'answer') => {
+  await $.turn.complete({ answer: 'x', durationMs: 1, isAborted: reason === 'aborted', turnId: 's', reason, agentId })
+  await the.clock.settle()
+}
+const agentStarts = async ($: any, the: any, agentId = 'a') => {
+  await $.turn.start({ text: '', turnId: 's', agentId })
+  await the.clock.settle()
+}
+const stopWith = async ($: any, the: any, fields = {}) => {
+  await $.classic.Stop({ stop_hook_active: false, ...fields })
+  await the.clock.settle()
+}
+const clearSession = async ($: any, the: any, reason = 'clear') => {
+  await end($, reason)
+  await the.clock.settle()
+  await the.clock.advance(1000)
+}
+
+test('a held, older agent list never shows a newer agent as ended', async ($, on) => {
+  const { the, pane } = await running($, on)
+  const held = holdRead(the)
+  await submitFrom($, the, 'plugin')
+  listing(the, agentOf('a'))
+  await spawn($, the)
+  await held.release()
+
+  expect(await runningRows(pane)).toEqual(['running Explore job a'])
+})
+
+test('an agent list asked for before a clear refills nothing', async ($, on) => {
+  const { the, pane } = await running($, on)
+  const held = holdRead(the, agentOf('a'))
+  await submitFrom($, the, 'plugin')
+  await clearSession($, the)
+  await held.release()
+  // A stop writes the record out, with anything that answer had put into it.
+  await stopWith($, the, { background_tasks: [] })
+
+  expect(await runningRows(pane)).toBeNull()
+})
+
+test('an agent that ended since the last read is hidden by the person\'s prompt', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  listing(the, agentOf('a', 'completed'))
+  await submitFrom($, the, 'composer')
+
+  expect(await runningRows(pane)).toBeNull()
+})
+
+test('a desktop attaching to a session that already has a person reads the agents', async ($, on) => {
+  const the = world(on, { version: RUNNING_BUILD })
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  expect(the.agentReads.count).toBe(0)
+
+  the.surface.attached = ['terminal', 'desktop']
+  await attach($)
+  await the.clock.settle()
+
+  expect(the.agentReads.count).toBeGreaterThan(0)
+})
+
+for (const [reason, word] of [['answer', 'done'], ['aborted', 'stopped']] as const) {
+  test(`an agent gone from the list at its turn end shows ${word}`, async ($, on) => {
+    const { the, pane } = await running($, on, [agentOf('a')])
+    listing(the)
+    await agentDone($, the, 'a', reason)
+
+    expect(await runningRows(pane)).toEqual([`${word} Explore job a`])
+  })
+
+  test(`a held list that still shows it running does not undo ${word}`, async ($, on) => {
+    const { the, pane } = await running($, on, [agentOf('a')])
+    const held = holdRead(the, agentOf('a'))
+    await submitFrom($, the, 'plugin')
+    listing(the)
+    await agentDone($, the, 'a', reason)
+    await held.release()
+
+    expect(await runningRows(pane)).toEqual([`${word} Explore job a`])
+  })
+}
+
+test('a turn end stands for an agent the list still shows running then and drops later', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  await agentDone($, the)
+  expect(await runningRows(pane)).toEqual(['running Explore job a'])
+
+  listing(the)
+  await submitFrom($, the, 'plugin')
+  expect(await runningRows(pane)).toEqual(['done Explore job a'])
+})
+
+test('a spawn lists the agent and its turn end shows it done, the pane staying open', async ($, on) => {
+  const { the, pane } = await running($, on)
+  expect(await runningRows(pane)).toBeNull()
+
+  listing(the, agentOf('a'))
+  await spawn($, the)
+  expect(await runningRows(pane)).toEqual(['running Explore job a'])
+  expect(await textsOf(pane)).toContain('1 running')
+
+  listing(the)
+  await agentDone($, the)
+  expect(await runningRows(pane)).toEqual(['done Explore job a'])
+})
+
+test('a woken agent shows as running at its turn start', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a', 'completed')])
+  await spawn($, the)
+  listing(the, agentOf('a', 'completed'), agentOf('b'))
+  await agentStarts($, the, 'b')
+  expect(await runningRows(pane)).toEqual(['running Explore job b'])
+
+  listing(the, agentOf('b', 'completed'))
+  await agentStarts($, the, 'c')
+  listing(the, agentOf('b'))
+  await agentStarts($, the, 'b')
+  expect(await runningRows(pane)).toEqual(['running Explore job b'])
+})
+
+test('a person\'s prompt removes an ended agent and a task notification does not', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  listing(the)
+  await agentDone($, the)
+  await submitFrom($, the, 'task-notification')
+  expect(await runningRows(pane)).toEqual(['done Explore job a'])
+
+  await submitFrom($, the, 'composer')
+  expect(await runningRows(pane)).toBeNull()
+})
+
+test('a stop lists a background task, one without it removes it, one with no list keeps it', async ($, on) => {
+  const { the, pane } = await running($, on)
+  const task = { id: 't', type: 'shell', status: 'running', description: 'watch' }
+  await stopWith($, the, { background_tasks: [task] })
+  const listed = ['running* shell watch', "* as of the last turn's end"]
+  expect(await runningRows(pane)).toEqual(listed)
+
+  await stopWith($, the)
+  expect(await runningRows(pane)).toEqual(listed)
+
+  await stopWith($, the, { background_tasks: [] })
+  expect(await runningRows(pane)).toBeNull()
+
+  await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'a', agent_type: 'x', agent_transcript_path: '', background_tasks: [task] })
+  await the.clock.settle()
+  expect(await runningRows(pane)).toEqual(listed)
+})
+
+test('every five seconds the agents are read while one is busy and the sidebar is shown', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  const busy = the.agentReads.count
+  await the.clock.advance(5000)
+  expect(the.agentReads.count).toBe(busy + 1)
+
+  listing(the, agentOf('a', 'completed'))
+  await the.clock.advance(5000)
+  expect(await runningRows(pane)).toEqual(['done Explore job a'])
+  const after = the.agentReads.count
+  await the.clock.advance(20000)
+  expect(the.agentReads.count).toBe(after)
+})
+
+test('while an agent is idle the minute tick reads and the short timer does not', async ($, on) => {
+  const { the } = await running($, on, [agentOf('a', 'idle')])
+  const before = the.agentReads.count
+  await the.clock.advance(20000)
+  expect(the.agentReads.count).toBe(before)
+
+  await the.clock.advance(40000)
+  expect(the.agentReads.count).toBe(before + 1)
+})
+
+for (const word of ['off', 'line'] as const) {
+  test(`${word} picked in another session stops the reads of a busy agent`, async ($, on) => {
+    const { the } = await running($, on, [agentOf('a')])
+    the.store.set('choice', word)
+    const before = the.agentReads.count
+    await the.clock.advance(30000)
+
+    expect(the.agentReads.count).toBe(before)
+  })
+}
+
+test('the sidebar chosen again after off reads the agents, and hides the ones ended meanwhile', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a'), agentOf('b')])
+  await command($, 'off')
+  await the.clock.settle()
+  listing(the, agentOf('a', 'completed'), agentOf('b'))
+  const before = the.agentReads.count
+  await submitFrom($, the, 'plugin')
+  await the.clock.advance(30000)
+  expect(the.agentReads.count).toBe(before)
+
+  await pane.unmount()
+  await command($, 'sidebar')
+  await the.clock.settle()
+  expect(the.agentReads.count).toBeGreaterThan(before)
+  expect(await runningRows(await $.ui.mount(DESK_PANE))).toEqual(['running Explore job b'])
+})
+
+test('opening the sidebar reads the agents, and so does each desktop attach', async ($, on) => {
+  const the = world(on, { version: RUNNING_BUILD })
+  the.surface.attached = ['desktop']
+  await start($)
+  await the.clock.settle()
+  const started = the.agentReads.count
+  await band($, the, deskBand(true))
+  expect(the.agentReads.count).toBeGreaterThan(started)
+
+  const opened = the.agentReads.count
+  await attach($)
+  await the.clock.settle()
+  expect(the.agentReads.count).toBeGreaterThan(opened)
+})
+
+for (const isEmptied of [false, true]) {
+  test(`after a clear a running agent is listed again and an ended one is not${isEmptied ? ', the state emptied' : ''}`, async ($, on) => {
+    const empty = emptiableState(on)
+    const { the, pane } = await running($, on, [agentOf('a'), agentOf('b')])
+    listing(the, agentOf('a', 'completed'), agentOf('b'))
+    await clearSession($, the)
+    if (isEmptied) empty()
+    // With the state held by the test a write redraws nothing: the pane is drawn anew.
+    await pane.unmount()
+
+    expect(await runningRows(await $.ui.mount(DESK_PANE))).toEqual(['running Explore job b'])
+  })
+}
+
+test('a failed read leaves the rows as they were', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  the.surface.agentsAnswer = () => ({ deny: 'private detail' })
+  const before = the.agentReads.count
+  await submitFrom($, the, 'composer')
+
+  expect(the.agentReads.count).toBe(before + 1)
+  expect(await runningRows(pane)).toEqual(['running Explore job a'])
+  expect(the.logs.some(one => one.text.includes('private'))).toBe(false)
+})
+
+test('a build before 2.1.355 reads no agents and draws no section', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')], { version: '2.1.354' })
+  await spawn($, the)
+  await agentDone($, the)
+  await stopWith($, the, { background_tasks: [{ id: 't', type: 'shell', status: 'running', description: 'w' }] })
+  await submitFrom($, the, 'composer')
+  await the.clock.advance(120000)
+
+  expect(the.agentReads.count).toBe(0)
+  expect(await runningRows(pane)).toBeNull()
+})
+
+for (const word of ['off', 'line'] as const) {
+  test(`with the panel ${word} no agents are read`, async ($, on) => {
+    const the = world(on, { version: RUNNING_BUILD, stored: { choice: word } })
+    the.surface.attached = ['desktop']
+    await start($)
+    await the.clock.settle()
+    await spawn($, the)
+    await agentStarts($, the)
+    await agentDone($, the)
+    await submitFrom($, the, 'composer')
+    await clearSession($, the)
+
+    expect(the.agentReads.count).toBe(0)
+  })
+}
+
+test('a terminal alone reads no agents, and the terminal tree has no RUNNING', async ($, on) => {
+  const the = world(on, { version: RUNNING_BUILD })
+  listing(the, agentOf('a'))
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
+  await spawn($, the)
+  await submitFrom($, the, 'composer')
+  expect(the.agentReads.count).toBe(0)
+
+  the.surface.attached = ['terminal', 'desktop']
+  await attach($)
+  await stopWith($, the, { background_tasks: [{ id: 't', type: 'shell', status: 'running', description: 'w' }] })
+  await the.clock.settle()
+
+  expect(await runningRows(await $.ui.mount(PANE))).toBeNull()
+  expect(await runningRows(await $.ui.mount(DESK_PANE))).not.toBeNull()
+})
+
+test('a desktop whose viewport cannot dock reads no agents, and docking again hides the ended ones', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a'), agentOf('b')])
+  await pane.unmount()
+  await band($, the, deskBand(false))
+  const before = the.agentReads.count
+  listing(the, agentOf('a', 'completed'), agentOf('b'))
+  await spawn($, the)
+  await submitFrom($, the, 'plugin')
+  await the.clock.advance(120000)
+  expect(the.agentReads.count).toBe(before)
+
+  await band($, the, deskBand(true))
+  expect(the.agentReads.count).toBeGreaterThan(before)
+  expect(await runningRows(await $.ui.mount(DESK_PANE))).toEqual(['running Explore job b'])
+})
+
+test('a desktop that cannot dock from the start reads no agents', async ($, on) => {
+  const the = world(on, { version: RUNNING_BUILD })
+  listing(the, agentOf('a'))
+  the.surface.attached = ['desktop']
+  await start($, false)
+  await band($, the, deskBand(false))
+  const before = the.agentReads.count
+  await spawn($, the)
+  await submitFrom($, the, 'composer')
+
+  expect(the.agentReads.count).toBe(before)
+})
+
+test('a pane not placed reads no agents, and they are read once it is', async ($, on) => {
+  const the = world(on, { version: RUNNING_BUILD })
+  listing(the, agentOf('a'))
+  the.surface.attached = ['desktop']
+  the.surface.isPlacing = false
+  await start($)
+  await the.clock.settle()
+  await band($, the, deskBand(true))
+  await spawn($, the)
+  expect(the.opens.length).toBeGreaterThan(0)
+  expect(the.agentReads.count).toBe(0)
+
+  the.panes[0]!.isPlaced = true
+  const pane = await $.ui.mount(DESK_PANE)
+  await the.clock.settle()
+
+  expect(the.agentReads.count).toBe(1)
+  expect(await runningRows(pane)).toEqual(['running Explore job a'])
+})
+
+test('a desktop detaching makes a stretch; a terminal detaching does not', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  listing(the, agentOf('a', 'completed'))
+  await $.session.detach({ surface: 'terminal', clientId: 't', reason: 'detach' })
+  await submitFrom($, the, 'plugin')
+  expect(await runningRows(pane)).toEqual(['done Explore job a'])
+
+  listing(the, agentOf('a', 'completed'), agentOf('b', 'completed'))
+  the.surface.attached = []
+  await $.session.detach({ surface: 'desktop', clientId: 'd', reason: 'detach' })
+  the.surface.attached = ['desktop']
+  await submitFrom($, the, 'plugin')
+  expect(await runningRows(pane)).toBeNull()
+})
+
+test('one desktop detaching while another stays attached makes no stretch', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  listing(the, agentOf('a', 'completed'))
+  await $.session.detach({ surface: 'desktop', clientId: 'd', reason: 'detach' })
+  await submitFrom($, the, 'plugin')
+
+  expect(await runningRows(pane)).toEqual(['done Explore job a'])
+})
+
+test('a list that never answers is given up after ten seconds, and its late answer dropped', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  const held = holdRead(the)
+  await submitFrom($, the, 'plugin')
+  const out = the.agentReads.count
+  listing(the, agentOf('a'), agentOf('b'))
+  await spawn($, the)
+  await the.clock.advance(9000)
+  expect(the.agentReads.count).toBe(out)
+
+  // The five second timer is due at this moment too, so more than one read may follow.
+  await the.clock.advance(1000)
+  expect(the.agentReads.count).toBeGreaterThan(out)
+  await held.release()
+  expect(await runningRows(pane)).toEqual(['running Explore job a', 'running Explore job b'])
+})
+
+test('a timed-out list leaves the rows as they were', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  holdRead(the)
+  await submitFrom($, the, 'composer')
+  await the.clock.advance(10000)
+
+  expect(await runningRows(pane)).toEqual(['running Explore job a'])
+})
+
+test('after a clear an empty record is written over the emptied state', async ($, on) => {
+  const state = emptiableState(on)
+  const { the } = await running($, on, [agentOf('a')])
+  listing(the)
+  await end($, 'clear')
+  await the.clock.settle()
+  state()
+  await the.clock.advance(1000)
+
+  expect(state.valueOf('running')).toEqual({ agents: [], background: [] })
+})
+
+for (const reason of ['clear', 'resume']) {
+  test(`after a ${reason} the agents are read a second later, not inside the session's end`, async ($, on) => {
+    const { the } = await running($, on, [agentOf('a')])
+    const before = the.agentReads.count
+    await end($, reason)
+    await the.clock.settle()
+    expect(the.agentReads.count).toBe(before)
+
+    await the.clock.advance(1000)
+    expect(the.agentReads.count).toBe(before + 1)
+  })
+}

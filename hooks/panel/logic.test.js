@@ -1627,3 +1627,14 @@ test('barColor keeps its own colour to 50, then blends to yellow at 75 and red f
   ]) assert.equal(barColor('#5b8def', percent), color, String(percent));
   assert.equal(barColor('#000000', 62.5), '#705a21');
 });
+
+test('sidebarModel puts the running list directly above the tasks, and changes nothing without one', () => {
+  const tasks = [{ id: '1', status: 'pending', subject: 'a' }];
+  const pulls = [{ label: '#1 x', href: 'https://github.com/o/r/pull/1' }];
+  const model = { ...MODEL, tasks, pulls };
+  assert.deepEqual(sidebarModel({ ...model, running: null }), sidebarModel(model));
+  const running = { rows: ['running Explore a'], note: '1 running' };
+  assert.deepEqual(keys({ ...model, running }), ['session', 'memory', 'pulls', 'running', 'tasks']);
+  assert.deepEqual(section({ ...model, running }, 'running'),
+    { key: 'running', title: 'RUNNING', note: '1 running', rows: ['running Explore a'], button: null });
+});

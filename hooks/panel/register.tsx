@@ -2,9 +2,9 @@
 // above the prompt where it has not, and /total-recall-panel. The terminal and the desktop app's
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
-// hooks/hooks.json names it in `modules`. This file, now.ts (the Now view's state and calls) and
-// pane.ts touch the mod API; the rules are in logic.js and now-logic.js, and the sidebar is drawn by
-// draw.tsx and now-draw.tsx. A Claude Code build without mod support ignores it.
+// hooks/hooks.json names it in `modules`. This file, now.ts (the Now view's state and calls), agents.ts
+// (the RUNNING section's record and reads) and pane.ts touch the mod API; the rules are in logic.js,
+// now-logic.js and agents-logic.js, and the sidebar is drawn by draw.tsx and now-draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
@@ -12,6 +12,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
+import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, readIfUnread, resetRunning, runningModel, tickAgents } from './agents'
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
 import { act, askForget, dropConfirm, nowDrawing, owePins, pressRow, recordNow, refreshPins, resetNow, showView, viewOf } from './now'
@@ -21,6 +22,8 @@ import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
 import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall, usageBars } from './logic.js'
+// @ts-ignore: plain JavaScript without declarations, tested by agents-logic.test.js
+import { isPersonPrompt } from './agents-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
 import { changesPins } from './now-logic.js'
 import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask, PanelUsage } from '../../types'
@@ -56,6 +59,8 @@ const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'applicatio
 const ISSUES_TIMEOUT_MS = 5000
 const GIT_TIMEOUT_MS = 5000
 const GH_TIMEOUT_MS = 10000
+// The agents are read this long after a session's end, once the next session has taken its place.
+const NEXT_SESSION_MS = 1000
 // A missing engine is looked for again this often, for half an hour: longer than the server keeps
 // trying to download it.
 const ENGINE_RETRY_MS = 10000
@@ -454,9 +459,23 @@ function readSkipped($: EngineInterface) {
 async function choose($: EngineInterface, word: PanelChoice) {
   await $.store.set('choice', word)
   await update($, choice, () => word)
+  if (word !== 'sidebar') markStretch()
   if (word === 'off') return stopMinute()
   startMinute($)
   readSkipped($)
+  if (word === 'sidebar') void readAgents($, agentsShown($))
+}
+
+// The agents are read for a desktop's sidebar alone, on a build that draws the section, and only
+// while it is on show: not behind the line bar, nor while its pane waits to be placed.
+async function isAgentsShown($: EngineInterface) {
+  return isInteractive && isDrawingBars && seen.desktop?.isFullscreen !== false &&
+    (await chosen($)) === 'sidebar' && (await attached($)).includes('desktop') && (await isDocked($))
+}
+
+// Asked at each read, so that an `off` or a `line` picked elsewhere stops them.
+function agentsShown($: EngineInterface) {
+  return () => isAgentsShown($)
 }
 
 // Another plugin's `ui.close` hook may keep the pane: drawing again would only ask again, and again.
@@ -500,6 +519,7 @@ async function tickMinute($: EngineInterface) {
 
     // A pane only waiting for width reads nothing.
     if ((await ourPane($))?.isPlaced !== true) return
+    void tickAgents($, agentsShown($))
     $.ui.invalidate('ui.render')
     refreshLists($)
     void readPinned($)
@@ -563,6 +583,7 @@ function wake($: EngineInterface) {
   refreshLists($)
   if (isInteractive) void startUnlessOff($)
   if (isInteractive) void readUsage($)
+  void readAgents($, agentsShown($))
 }
 
 // Callers do not await it, so it never rejects.
@@ -679,6 +700,7 @@ async function openPane($: EngineInterface, surface: Docking) {
   refreshLists($)
   owePins()
   void readPinned($)
+  void readAgents($, agentsShown($))
 }
 
 // Opens the pane unasked where the last drawing left room for it. Callers do not await it, so it
@@ -789,6 +811,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await dropWarnings($)
     await resetNow($)
+    await resetRunning($)
     // Kept, not assigned: an app may have attached while this waited.
     const surfaces = await attached($)
     isInteractive ||= e.isInteractive || surfaces.some(isApp)
@@ -833,16 +856,58 @@ export const register: Register = (on, options) => {
   })
 
   // At a launch the desktop app attaches just after the start.
-  on('session.attach', ($, e, next) => {
+  on('session.attach', async ($, e, next) => {
     if (!isInteractive && isApp(e.surface)) {
       isInteractive = true
       wake($)
     }
+    const attach = await next(e)
+    // Every desktop attach, once the roster holds it.
+    if (e.surface === 'desktop') void readAgents($, agentsShown($))
+
+    return attach
+  })
+
+  on('session.detach', async ($, e, next) => {
+    const left = await next(e)
+    // Without a desktop nothing is read, so the next read hides what ended meanwhile. Another
+    // desktop may still be attached.
+    if (e.surface === 'desktop' && !(await attached($)).includes('desktop')) markStretch()
+
+    return left
+  })
+
+  // A spawn also wakes a finished agent; the list holds it once the spawn has gone through.
+  on('agent.spawn', async ($, e, next) => {
+    const spawned = await next(e)
+    void readAgents($, agentsShown($))
+
+    return spawned
+  })
+
+  // A woken or resumed agent reads as busy from here.
+  on('turn.start', ($, e, next) => {
+    void readAgents($, agentsShown($))
+
+    return next(e)
+  })
+
+  // The only events that carry the background tasks.
+  on('classic.Stop', ($, e, next) => {
+    if (isInteractive && isDrawingBars) void keepBackground($, e.background_tasks)
+
+    return next(e)
+  })
+  on('classic.SubagentStop', ($, e, next) => {
+    if (isInteractive && isDrawingBars) void keepBackground($, e.background_tasks)
 
     return next(e)
   })
 
   on('prompt.submit', ($, e, next) => {
+    // Only the person's own prompt hides the ended agents.
+    if (isPersonPrompt(e.origin?.kind)) void hideAtPrompt($, agentsShown($))
+    else void readAgents($, agentsShown($))
     void refresh($)
     refreshLists($)
     // Another session's `off`, taken back, leaves a docked sidebar with no drawing of the band to
@@ -859,6 +924,8 @@ export const register: Register = (on, options) => {
       isForcedDue = true
     }
     void refresh($, false, isMain)
+    if (e.agentId === undefined) void readAgents($, agentsShown($))
+    else void noteTurnEnd($, e.agentId, e.reason, agentsShown($))
     refreshLists($)
     if (isMain) void readPinned($)
 
@@ -881,8 +948,11 @@ export const register: Register = (on, options) => {
         logError($, error)
       }
       await resetNow($)
+      await resetRunning($)
 
       void refresh($, true)
+      // Not now: the engine may still answer for the session that is ending.
+      $.clock.after(NEXT_SESSION_MS, () => void readAgents($, agentsShown($)))
     }
 
     return next(e)
@@ -963,6 +1033,10 @@ export const register: Register = (on, options) => {
       }
       let isShowing = surface !== null && (await isDocked($))
       if (surface === 'desktop' && seen.desktop?.isFullscreen === false) isShowing = false
+      // The sidebar may have come to be shown with no event of its own.
+      if (surface === 'desktop' && isShowing && isDrawingBars) {
+        $.clock.after(0, () => void readIfUnread($, agentsShown($)))
+      }
       if (isTerminal && isShowing && (await attached($)).includes('desktop')) {
         isShowing = isDockedAtTerminal && e.viewport?.isFullscreen !== false
       }
@@ -1107,12 +1181,15 @@ export const register: Register = (on, options) => {
         pullsMore: shownPulls?.more ?? null,
         isStalled: stall?.isStalled === true,
         isSyncing,
+        running: isDesktop && isDrawingBars ? await runningModel($) : null,
       })
 
       // Only the desktop app has the second view. It reads what the terminal's drawing does not, so
       // that nothing there draws the terminal again.
       let views: SidebarViews | null = null
       if (isDesktop) {
+        // A pane placed late is first known of here.
+        if (isDrawingBars) $.clock.after(0, () => void readIfUnread($, agentsShown($)))
         // A call may outlive the press, so a timer starts it.
         const toView = (view: 'overview' | 'now') => () => {
           $.clock.after(0, () => void pressView($, view))

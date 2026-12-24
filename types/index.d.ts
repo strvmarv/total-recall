@@ -74,6 +74,27 @@ export type PanelIssues = { dir: string; issues: PanelIssue[] | null; more?: Pan
 /** The open issues (or pull requests) beyond the listed ones: how many, and the address of the repository's issues (or pulls) page, built by the mod. */
 export type PanelMore = { count: number; href: string }
 
+/**
+ * An agent of the session as the panel last knew it. `endedAs` is what its last turn end said, and
+ * `isInferred` that `status` was worked out from its absence from the agent list.
+ */
+export type PanelAgent = {
+  id: string
+  parentId: string | null
+  description: string
+  type: string
+  status: string
+  isHidden: boolean
+  endedAs: string | null
+  isInferred: boolean
+}
+
+/** What the RUNNING section is drawn from: the agents seen, and the background tasks of the last stop. */
+export type PanelRunning = {
+  agents: PanelAgent[]
+  background: { type: string; description: string; status: string }[]
+}
+
 export type PanelChoice = 'sidebar' | 'line' | 'off'
 
 export type PanelTask = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' }
@@ -123,6 +144,7 @@ declare module 'claude-code' {
       pulls: PanelIssues | null
       now: PanelNow
       usage: PanelUsage | null
+      running: PanelRunning | null
     }
   }
 }
