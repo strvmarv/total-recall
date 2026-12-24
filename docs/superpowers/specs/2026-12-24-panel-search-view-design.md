@@ -20,9 +20,9 @@ A result row is one line of its text, cut to the pane, with a dim line under it:
 
 - **A memory:** read whole with `memory_get`, as in the Now view, with `Pin` or `Unpin` and `Forget`, under Now's rules (confirm, one write at a time, no buttons until the whole text is shown).
 - **Knowledge:** read whole with `memory_get`; no buttons. A result from the remote Cortex knowledge base shows the text the search returned, and says `cut` when that text was shortened.
-- **A past session:** the matching passage the search returned (its row line skips the chunk's header line, which repeats the date and project), with its date and project; no buttons.
+- **A past session:** the matching passage the search returned (the returned `text` already has no chunk header, so the row line is its first line), with its date and project; no buttons.
 
-The query, the choice and the results are dropped on a reload of the mod, `/clear` and `/resume`, and kept while the person moves between views.
+The rows of the results are kept with the panel's state; the full texts of remote knowledge results are kept in the mod's memory, as the open row is, because a state value is limited in size. The query, the choice and the results are dropped on a reload of the mod, `/clear` and `/resume`, and kept while the person moves between views.
 
 The terminal draws exactly what it draws today.
 
@@ -33,7 +33,8 @@ A new MCP tool, `panel_search`: arguments `query` (required, not blank) and `kin
 - It runs the same hybrid search as `memory_search` over all tiers of that content type, with the same default scope, and returns at most 10 results.
 - It **only reads**: no access count or last-access time is changed, no retrieval event is recorded, nothing is queued for sync.
 - Each result carries id, content type, tier, project, source, score and a preview (the start of the content, at most 500 characters).
-- In `cortex` mode `kind: knowledge` asks the remote knowledge base, as `kb_search` does; those results are marked remote and carry their content, cut to 20,000 characters each (marked as cut when it was), so ten results stay a moderate answer. What the Cortex server itself records about such a query is outside this change.
+- In `cortex` mode `kind: knowledge` asks the remote knowledge base, as `kb_search` does; those results are marked remote and carry their content, cut to 20,000 characters each (marked as cut when it was), so ten results stay a moderate answer. When the remote cannot be reached the tool answers with `isError: true`, so the view says `search failed`, never `nothing found`. What the Cortex server itself records about such a query is outside this change.
+- It carries `_meta["anthropic/maxResultSizeChars"] = 500000`, as the other tools whose whole answers the panel reads.
 - It is listed with `_meta.ui.visibility: ["app"]`, so Claude Code keeps it from the model; the panel calls it with `asApp`. Another host may still show it to its model; that is harmless, as it only reads, and its description says it serves the panel.
 - It is registered in every storage mode, is in `catalog.json`, and is not on the web UI's allowlist.
 
@@ -53,12 +54,12 @@ Past sessions use `transcript_search` unchanged, with `scope: "all"` and `top_k:
 - Searches and results add nothing to what the model is given, submit no prompt and add to no Overview count.
 - Queries and result text are never written to the debug log, and are drawn as plain text with control characters other than newline and tab removed.
 - Searches run only from a press or Enter, never from drawing.
-- `docs/panel.md` describes the view, and the panel and tool rows of `AGENTS.md` change with it.
+- `docs/panel.md` describes the view. `docs/tools.md` and `AGENTS.md` list the new tool, and their tool and handler counts change with it, as do the tests that assert those counts and which tools carry `_meta`.
 
 ## Testing
 
-- Engine: `panel_search` returns what a search finds and leaves access counts, last-access times, the retrieval log and the sync queue as they were; the cortex knowledge path; the tool listing's `_meta`; the catalog drift guard.
-- Panel: pure logic (answers to rows, stale answers, availability) by the logic tests; drawing and calls by `claude plugin test`, including that the terminal tree is unchanged.
+- Engine: `panel_search` returns what a search finds and leaves access counts, last-access times, the retrieval log and the sync queue as they were; the cortex knowledge path, unreachable included; the tool listing's `_meta`; the catalog drift guard.
+- Panel: pure logic (answers to rows, stale answers, availability) by the logic tests, past-session hits shaped as the engine returns them included; drawing and calls by `claude plugin test`, including that the terminal tree is unchanged.
 - Live in the desktop app before the pull request: first that `panel_search` is callable from the panel and absent from the model's tools. If the model still sees it, it ships that way (it only reads) and the pull request says so. If the panel cannot call it while it is hidden, the `_meta` mark is dropped, the tool is listed normally and the pull request says so. Then a search finds a stored memory, and afterwards `eval_report` and that memory's access count are as before.
 
 ## Approaches
