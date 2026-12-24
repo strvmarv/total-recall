@@ -78,6 +78,33 @@ export type PanelChoice = 'sidebar' | 'line' | 'off'
 
 export type PanelTask = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' }
 
+/** One memory or knowledge entry in a list of the Now view. */
+export type PanelRow = { id: string; type: 'memory' | 'knowledge'; project: string | null; preview: string; isRemote: boolean }
+
+/** At most 20 rows, newest first, and the ids of the ones pushed out (rows and older together at most 200). */
+export type PanelRows = { rows: PanelRow[]; older: string[] }
+
+/** Null in `PanelNow` until it was read. `ids` holds every pin read, at most 200; `rows` the first 20. */
+export type PanelPins =
+  | { state: 'ready'; rows: PanelRow[]; ids: string[] }
+  | { state: 'failed' | 'unavailable' }
+
+export type PanelNow = { view: 'overview' | 'now'; recalled: PanelRows; stored: PanelRows; pins: PanelPins | null }
+
+export type ListKey = 'recalled' | 'stored' | 'pinned'
+
+/** The open row. `notice` is a line under its text or, in state 'message', in the text's place. */
+export type OpenRow = {
+  list: ListKey
+  id: string
+  state: 'reading' | 'shown' | 'message'
+  type: 'memory' | 'knowledge'
+  project: string | null
+  text: string
+  notice: string | null
+  isConfirming: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'total-recall': {
@@ -88,6 +115,7 @@ declare module 'claude-code' {
       server: PanelServer | null
       issues: PanelIssues | null
       pulls: PanelIssues | null
+      now: PanelNow
     }
   }
 }

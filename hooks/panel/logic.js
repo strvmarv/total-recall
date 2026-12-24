@@ -10,7 +10,7 @@ const DAY_MS = 86400000;
 // The least number of minutes a sync must be seen to stay overdue before the panel says so.
 const STALL_MINUTES = 15;
 
-const TOOL_PREFIXES = ['mcp__plugin_total-recall_total-recall__', 'mcp__total-recall__'];
+export const TOOL_PREFIXES = ['mcp__plugin_total-recall_total-recall__', 'mcp__total-recall__'];
 const TOOL_COUNTERS = new Map([
   ['memory_search', 'searches'],
   ['kb_search', 'searches'],
@@ -45,7 +45,7 @@ export function canScroll(version) {
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const VERSION_LENGTH = 64;
 
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+export const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
 // One value of a status with the named counts, or null unless every one of them is there.
@@ -85,7 +85,7 @@ const syncOf = (sync) => {
     : null;
 };
 
-const textOf = (value) => (typeof value === 'string' && value !== '' ? value : null);
+export const textOf = (value) => (typeof value === 'string' && value !== '' ? value : null);
 
 // The update's version goes into a row, so nothing but a short version number is taken.
 const versionOf = (value) => (typeof value === 'string' && value.length <= VERSION_LENGTH && VERSION.test(value)
@@ -103,7 +103,7 @@ const countsOf = (counts) => ({
   stored: counts?.stored ?? 0,
 });
 
-const jsonObject = (text) => {
+export const jsonObject = (text) => {
   try {
     const value = JSON.parse(text);
     return isObject(value) ? value : null;
@@ -167,7 +167,7 @@ export function counterOf(tool, input) {
   return counter === 'used' && input?.used === false ? null : counter;
 }
 
-const failed = (ran) => ran.deny !== undefined || Boolean(ran.isError);
+export const failed = (ran) => ran.deny !== undefined || Boolean(ran.isError);
 
 /** Whether a tool call, of any agent, succeeded and may have moved, pinned or removed memories. */
 export function movesMemories(tool, ran) {
@@ -658,7 +658,7 @@ export function cutToWidth(text, width) {
 
 // Format characters (direction, zero width, byte order mark) go; control characters, C1 included,
 // and the line and paragraph separators become a space, so a title is one line of plain text.
-const plainTitle = (title) => title
+export const plainTitle = (title) => title
   .replace(/\p{Cf}/gu, '')
   .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
   .replace(/\s+/gu, ' ')

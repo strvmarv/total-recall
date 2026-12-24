@@ -2,8 +2,9 @@
 // above the prompt where it has not, and /total-recall-panel. The terminal and the desktop app's
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
-// hooks/hooks.json names it in `modules`. Only this file touches the mod API; the rules are in
-// logic.js and the sidebar is drawn by draw.tsx. A Claude Code build without mod support ignores it.
+// hooks/hooks.json names it in `modules`. This file, now.ts (the Now view's state and calls) and
+// pane.ts touch the mod API; the rules are in logic.js and now-logic.js, and the sidebar is drawn by
+// draw.tsx and now-draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
@@ -12,9 +13,16 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { drawCard, drawSidebar } from './draw'
+import type { SidebarViews } from './draw'
+import { act, askForget, dropConfirm, nowDrawing, owePins, pressRow, recordNow, refreshPins, resetNow, showView, viewOf } from './now'
+import { drawNow } from './now-draw'
+import type { NowPress, RowButton } from './now-draw'
+import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
 import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+// @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
+import { changesPins } from './now-logic.js'
 import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -39,8 +47,7 @@ const NO_DOCK_DESKTOP = 'This app cannot dock the sidebar here.'
 // What a terminal too narrow for the sidebar says where the desktop app shows it: closing the pane
 // there would take the desktop's sidebar with it.
 const IN_DESKTOP = 'total-recall: the sidebar is shown in the desktop app'
-// The sidebar's pane, and the columns it asks for.
-const PANE = 'total-recall'
+// The columns the sidebar's pane asks for.
 const PANE_COLUMNS = 34
 // The issues are asked of GitHub without a login: a name and a time limit, nothing else.
 const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'application/vnd.github+json' }
@@ -104,10 +111,6 @@ let minute: Timer | null = null
 let ticks = 0
 // The watch on an overdue sync, as trackStall keeps it; `isTried` once its confirming read is asked for.
 let stall: { lastSuccess: number; since: number; wait: number; isStalled: boolean; isTried?: boolean } | null = null
-
-function logError($: EngineInterface, error: unknown) {
-  $.ui.log(`total-recall panel: ${(error as Error)?.name ?? 'Error'}`, { to: 'debug' })
-}
 
 // This plugin's provisioned engine, found by hooks/engine-path.js, and no other. It is run by
 // argument vector, so a path with spaces stays whole. Rejects when the lookup cannot run or finish.
@@ -280,6 +283,47 @@ async function lastServer($: EngineInterface) {
   return (await read($, server)) ?? latestServer
 }
 
+// The storage name the status line shows: the session's own word of it before the engine's.
+async function storageName($: EngineInterface): Promise<string | null> {
+  const told = await lastServer($)
+  if (told?.storage) return told.storage
+
+  return (await lastAnswer($, await $.session.root()))?.status?.storage ?? null
+}
+
+// Reads the Now view's pinned list where it is owed and on show. Callers do not await it, so it
+// never rejects.
+async function readPinned($: EngineInterface) {
+  try {
+    await refreshPins($, await storageName($))
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// A press on a view button. Now reads the pinned list anew, also when it is the view already: that is
+// how a read that failed is tried again.
+async function pressView($: EngineInterface, view: 'overview' | 'now') {
+  await showView($, view)
+  if (view !== 'now') return
+  owePins()
+  await readPinned($)
+}
+
+// A press on a button of the open row. It never rejects.
+async function pressAction($: EngineInterface, name: RowButton, id: string) {
+  try {
+    if (name === 'forget') await askForget($, id)
+    else {
+      // Read first: what else the press waits for must not count as time between two clicks.
+      const at = await $.clock.now()
+      if (await act($, name, id, await storageName($), at)) forceRead($)
+    }
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 // `session.start` is raised on a load and a reload, not on /clear or /resume. The warnings an earlier
 // load left in the state are dropped, and the storage name stays. It never rejects.
 async function dropWarnings($: EngineInterface) {
@@ -381,16 +425,6 @@ async function choose($: EngineInterface, word: PanelChoice) {
   readSkipped($)
 }
 
-async function ourPane($: EngineInterface) {
-  return (await $.ui.panes()).find(pane => pane.id === PANE)
-}
-
-// The engine's own record, so it holds after /clear and a reload. A sidebar behind another pane's
-// tab is placed, so it counts.
-async function isDocked($: EngineInterface) {
-  return (await ourPane($))?.isPlaced === true
-}
-
 // Another plugin's `ui.close` hook may keep the pane: drawing again would only ask again, and again.
 async function closePane($: EngineInterface) {
   if (!(await ourPane($))) return
@@ -434,6 +468,7 @@ async function tickMinute($: EngineInterface) {
     if ((await ourPane($))?.isPlaced !== true) return
     $.ui.invalidate('ui.render')
     refreshLists($)
+    void readPinned($)
     const last = (await read($, engine)) ?? latest
     if (last && isStale(last.at, await $.clock.now())) void refresh($)
   } catch (error) {
@@ -563,6 +598,8 @@ async function openPane($: EngineInterface, surface: Docking) {
   if ((await chosen($)) !== 'sidebar') await closePane($)
   $.ui.invalidate('ui.render')
   refreshLists($)
+  owePins()
+  void readPinned($)
 }
 
 // Opens the pane unasked where the last drawing left room for it. Callers do not await it, so it
@@ -672,6 +709,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await dropWarnings($)
+    await resetNow($)
     isInteractive = e.isInteractive
 
     try {
@@ -718,6 +756,7 @@ export const register: Register = (on, options) => {
     }
     void refresh($, false, isMain)
     refreshLists($)
+    if (isMain) void readPinned($)
 
     return next(e)
   })
@@ -734,6 +773,7 @@ export const register: Register = (on, options) => {
       } catch (error) {
         logError($, error)
       }
+      await resetNow($)
 
       void refresh($, true)
     }
@@ -757,11 +797,13 @@ export const register: Register = (on, options) => {
       }
       // Only noted: a compaction runs in a background agent, which ends after the turn that began it.
       if (movesMemories(tool, ran)) isReadDue = true
+      if (changesPins(tool, e, ran)) owePins()
       const told = sessionServer(tool, ran, isSubagent) as PanelServer | null
       if (told !== null) {
         latestServer = told
         await update($, server, () => told)
       }
+      await recordNow($, tool, e, ran)
     } catch (error) {
       logError($, error)
     }
@@ -960,6 +1002,40 @@ export const register: Register = (on, options) => {
         isSyncing,
       })
 
+      // Only the desktop app has the second view. It reads what the terminal's drawing does not, so
+      // that nothing there draws the terminal again.
+      let views: SidebarViews | null = null
+      if (isDesktop) {
+        // A call may outlive the press, so a timer starts it.
+        const toView = (view: 'overview' | 'now') => () => {
+          $.clock.after(0, () => void pressView($, view))
+        }
+        const pressNow: NowPress = {
+          row: (list, id) => {
+            $.clock.after(0, () => void pressRow($, list, id))
+          },
+          act: (name, id) => {
+            $.clock.after(0, () => void pressAction($, name, id))
+          },
+        }
+        const isNow = (await viewOf($)) === 'now'
+        const store = {
+          storage: told?.storage ?? known?.status?.storage ?? null,
+          hasStatus: known?.state === 'ready' && known.status !== null,
+          sync: known?.status?.sync ?? null,
+        }
+        views = {
+          current: isNow ? 'now' : 'overview',
+          width: e.props.bodyColumns,
+          press: { overview: toView('overview'), now: toView('now') },
+          body: isNow
+            ? drawNow({ Box, Button, Text }, await nowDrawing($, e.props.bodyColumns, store), pressNow,
+              // As the tabs: the styles go with the builds that take a box that scrolls.
+              { isScrolling, isStyled: isScrolling })
+            : null,
+        }
+      }
+
       return drawSidebar({ Box, Button, Link, Text }, model, {
         bar: toLine,
         hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
@@ -967,7 +1043,7 @@ export const register: Register = (on, options) => {
         clear: () => update($, tasks, () => []).catch(error => logError($, error)),
         sync: () => $.clock.after(0, () => void submitSync($)),
         review: () => submitReview($),
-      }, isScrolling)
+      }, isScrolling, views)
     } catch (error) {
       logError($, error)
 
@@ -981,6 +1057,7 @@ export const register: Register = (on, options) => {
     if (!isInteractive) return closed
     // A pane opened again later has not been drawn by the terminal yet.
     isDockedAtTerminal = false
+    dropConfirm()
 
     try {
       const word = choiceOnClose(e.origin.kind) as 'line' | null

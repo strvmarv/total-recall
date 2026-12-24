@@ -1,16 +1,27 @@
 // hooks/panel/draw.tsx — draws the sidebar pane from what logic.js says. It takes the surface's
 // elements and what each button does from register.tsx, and touches no mod API.
-import type { Elements } from 'claude-code'
+import type { Elements, RenderNode } from 'claude-code'
 
 type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link'>
 type Press = () => unknown
 
+/**
+ * The view tabs at the top, and what the Now view draws in the place of the sections, or null.
+ * `width` is the pane's columns.
+ */
+export type SidebarViews = {
+  current: 'overview' | 'now'
+  width: number
+  press: { overview: Press; now: Press }
+  body: RenderNode | null
+}
+
 type BarButton = 'bar' | 'compact' | 'hide' | 'review' | 'sync'
 
 export type SidebarModel = {
   statusLine: { text: string; checked: string | null }
-  // The top bar's buttons, in the order they are drawn.
+  // The command buttons, those that apply, in the terminal's order.
   buttons: BarButton[]
   sections: {
     key: string
@@ -24,14 +35,26 @@ export type SidebarModel = {
 }
 
 const LABELS = { bar: 'Bar', compact: 'Compact', hide: 'Hide', review: 'Review', sync: 'Sync', clear: 'Clear' }
+const VIEWS = [['overview', 'Overview'], ['now', 'Now']] as const
+// The desktop's Overview says what each does, the actions before the two that change what is shown.
+const DESKTOP_COMMANDS = [
+  ['sync', 'Sync now'],
+  ['compact', 'Compact hot tier'],
+  ['review', 'Review sync items'],
+  ['bar', 'Show as bar'],
+  ['hide', 'Hide panel'],
+] as const
 
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
-// says the build takes a box that scrolls.
+// says the build takes a box that scrolls. `views` is null where there is only this one view, and the
+// commands are then in the header. With views the header is their tabs, and the commands follow the
+// last section of the Overview.
 export function drawSidebar(
   { Box, Button, Link, Text }: Table,
   { statusLine, buttons, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
+  views: SidebarViews | null = null,
 ) {
   // A box of its own keeps a button to its label's width.
   const buttonRow = (key: 'clear') => (
@@ -40,16 +63,47 @@ export function drawSidebar(
     </Box>
   )
 
+  // `plain` and `variant` are kept to the builds that take a box that scrolls: whether an older one
+  // takes them is not known, and a refused prop leaves the pane empty.
+  const isStyled = views !== null && isScrolling
+
+  // A button keeps its width, so the row wraps rather than cutting or squeezing a label.
+  const commandRow = (commands: readonly (readonly [BarButton, string])[]) => (
+    <Box flexDirection="row" flexWrap="wrap" columnGap={views === null ? 1 : 2}>
+      {commands.map(([key, label]) => (
+        <Box key={key} flexShrink={0}>
+          <Button key={key} label={label} onPress={press[key]} {...(isStyled ? { plain: true as const } : {})} />
+        </Box>
+      ))}
+    </Box>
+  )
+  const viewButtons = views !== null && (
+    <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+      {VIEWS.map(([key, label]) => (
+        <Box key={`view-${key}`} flexShrink={0}>
+          <Button
+            key={`view-${key}`}
+            label={label}
+            onPress={views.press[key]}
+            {...(isStyled ? { variant: key === views.current ? ('primary' as const) : ('secondary' as const) } : {})}
+          />
+        </Box>
+      ))}
+    </Box>
+  )
+  if (views !== null && views.body !== null) {
+    return (
+      <Box flexDirection="column">
+        {viewButtons}
+        {views.body}
+      </Box>
+    )
+  }
+
   return (
     <Box flexDirection="column">
-      {/* A button keeps its width, so the row wraps rather than cutting or squeezing a label. */}
-      <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-        {buttons.map(key => (
-          <Box key={key} flexShrink={0}>
-            <Button key={key} label={LABELS[key]} onPress={press[key]} />
-          </Box>
-        ))}
-      </Box>
+      {viewButtons}
+      {views === null && commandRow(buttons.map(key => [key, LABELS[key]] as const))}
       <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1}>
         {/* It wraps: a long storage name must not cut the sync state that follows it. */}
         <Text wrap="wrap">{statusLine.text}</Text>
@@ -82,6 +136,12 @@ export function drawSidebar(
             {button !== null && buttonRow(button)}
           </Box>
         ))}
+        {views !== null && (
+          <Box flexDirection="column" marginTop={1}>
+            <Text dimColor wrap="truncate-end">{'─'.repeat(views.width)}</Text>
+            {commandRow(DESKTOP_COMMANDS.filter(([key]) => buttons.includes(key)))}
+          </Box>
+        )}
       </Box>
     </Box>
   )
