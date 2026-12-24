@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using Tomlyn.Model;
+using TotalRecall.Core;
 
 namespace TotalRecall.Infrastructure.Config;
 
@@ -10,15 +13,64 @@ public static class ConfigRedactor
 {
     private const string Mask = "***";
 
+    /// <summary>
+    /// The settings that can hold a secret, each with how a non-empty string of it is shown. An explicit list:
+    /// guessing from names would hide <c>tiers.hot.token_budget</c>. An address is shown the way
+    /// <c>sync status</c> shows one.
+    /// </summary>
+    private static readonly KeyValuePair<string, Func<string, string>>[] Secrets =
+    [
+        new("storage.connection_string", RedactConnectionString),
+        new("cortex.pat", _ => Mask),
+        new("embedding.api_key", _ => Mask),
+        new("cortex.url", SyncSetup.displayRemote),
+        new("embedding.endpoint", SyncSetup.displayRemote),
+        new("git_sync.remote", SyncSetup.displayRemote),
+    ];
+
+    /// <summary>A copy of <paramref name="table"/> as it may be shown.</summary>
+    public static TomlTable Redact(TomlTable table) => RedactTable(string.Empty, table);
+
     /// <summary>The value of <paramref name="dottedKey"/> as it may be shown.</summary>
-    public static object? RedactValue(string dottedKey, object? value)
+    public static object? RedactValue(string dottedKey, object? value) => Walk(Normalize(dottedKey), value);
+
+    private static object? Walk(string key, object? value)
     {
-        var key = Normalize(dottedKey);
-        return key switch
+        // A secret key, or anything found beneath one.
+        foreach (var secret in Secrets)
         {
-            "storage.connection_string" => value is string s ? RedactConnectionString(s) : Mask,
-            _ => value,
-        };
+            if (key == secret.Key)
+                return value is string s ? (s.Length == 0 ? s : secret.Value(s)) : Mask;
+            if (key.StartsWith(secret.Key + ".", StringComparison.Ordinal))
+                return Mask;
+        }
+
+        switch (value)
+        {
+            case TomlTable table:
+                return RedactTable(key, table);
+            case TomlArray array:
+                var copy = new TomlArray();
+                foreach (var item in array) copy.Add(Walk(key, item));
+                return copy;
+            case TomlTableArray tables:
+                var tablesCopy = new TomlTableArray();
+                foreach (var item in tables) tablesCopy.Add(RedactTable(key, item));
+                return tablesCopy;
+            default:
+                return value;
+        }
+    }
+
+    private static TomlTable RedactTable(string key, TomlTable table)
+    {
+        var copy = new TomlTable();
+        foreach (var pair in table)
+        {
+            var name = Normalize(pair.Key);
+            copy[pair.Key] = Walk(key.Length == 0 ? name : key + "." + name, pair.Value)!;
+        }
+        return copy;
     }
 
     private static string Normalize(string dottedKey) =>
@@ -26,8 +78,6 @@ public static class ConfigRedactor
 
     private static string RedactConnectionString(string value)
     {
-        if (value.Length == 0) return value;
-
         var parsed = PostgresConnectionString.TryParse(value);
         if (parsed is null) return Mask;
 
