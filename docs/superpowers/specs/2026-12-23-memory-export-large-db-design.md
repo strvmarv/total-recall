@@ -24,7 +24,8 @@ so that the exported file is a usable backup.
 - `memory export` succeeds on a database of any size, to `--out` and to stdout.
 - `memory import` reads a file of any size, into a database of any size.
 - The memory either command uses grows with the number of entries only by a small fixed amount per
-  entry (an id and a hash), never with the total size of the content.
+  entry (an id and a hash), never with the total size of the content. The measure: with the same number of
+  entries and ten times the content, peak memory rises by less than 200 MB plus five times the largest entry.
 - `memory export --help` and `memory import --help` show their options.
 
 ## Non-goals
@@ -76,7 +77,8 @@ enough. The two CLI commands use `SqliteStore` directly.
   renames it over the target on success. A failed or cancelled (Ctrl+C) export leaves no partial file and
   does not touch an existing one. A process that is killed outright can leave the temporary file.
 - With `--out` naming anything else that exists (a named pipe, `/dev/stdout`, `/dev/null`), it writes
-  to it directly.
+  to it directly. A path under `/dev/` or `/proc/` is always written directly, even when it resolves to
+  a regular file (a redirected `/dev/stdout`).
 - Without `--out`, it writes to stdout as it goes. A failure part way leaves truncated output, which
   import rejects; the exit code is 1 and the error goes to stderr.
 - The count message of `--out` is unchanged.
