@@ -1031,6 +1031,17 @@ public static class ServerComposition
             cacheFor: TranscriptTasksCache);
     }
 
+    /// <summary>What <c>status</c> reports as the location of a Postgres store.</summary>
+    /// <remarks>Host, port and database only: the connection string holds the password, and the answer of
+    /// <c>status</c> reaches the model and the web UI. A string that names no database gives <c>(default)</c>,
+    /// because the server then uses the user name, which is left out too.</remarks>
+    public static string PostgresLocation(string connectionString)
+    {
+        var parsed = new NpgsqlConnectionStringBuilder(connectionString);
+        var database = string.IsNullOrEmpty(parsed.Database) ? "(default)" : parsed.Database;
+        return parsed.Host + ":" + parsed.Port + "/" + database;
+    }
+
     private static ServerCompositionHandles OpenPostgres(Core.Config.TotalRecallConfig cfg, string storageMode = "postgres", string querySource = "assistant")
     {
         if (!FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage)
@@ -1097,7 +1108,7 @@ public static class ServerComposition
                 coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress: null));
 
             var statusOptions = new StatusOptions(
-                DbPath: connStr,
+                DbPath: PostgresLocation(connStr),
                 EmbeddingModel: cfg.Embedding.Model,
                 EmbeddingDimensions: dims,
                 StorageMode: storageMode);
