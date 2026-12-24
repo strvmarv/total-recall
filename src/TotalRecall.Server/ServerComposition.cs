@@ -1053,6 +1053,8 @@ public static class ServerComposition
         }
 
         var connStr = cfg.Storage.Value.ConnectionString.Value;
+        // Before Npgsql sees it: its error message can repeat the string, password included.
+        PostgresConnectionString.EnsureParses(connStr);
         var userId = ResolveUserId(cfg);
         var dims = cfg.Embedding.Dimensions;
 

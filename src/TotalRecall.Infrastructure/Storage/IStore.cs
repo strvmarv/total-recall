@@ -167,7 +167,12 @@ public sealed record InsertEntryOpts(
     /// throws <see cref="NotSupportedException"/> when it is set (git sync
     /// never runs on Postgres, and a caller must not be silently ignored).
     /// </summary>
-    long? CreatedAt = null);
+    long? CreatedAt = null,
+    /// <summary>
+    /// Pin the entry in the insert itself, so write-time eviction never sees it
+    /// unpinned. Only the hot tier has pins: ignored for warm and cold.
+    /// </summary>
+    bool Sticky = false);
 
 /// <summary>
 /// Options for <see cref="IStore.Update"/>. Each non-null field becomes

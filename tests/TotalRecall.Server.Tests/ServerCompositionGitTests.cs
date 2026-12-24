@@ -284,4 +284,14 @@ public sealed class ServerCompositionGitTests : IDisposable
             Assert.Equal(JsonValueKind.Null, root.GetProperty("sync").ValueKind);
         }
     }
+
+    [Fact]
+    public void Postgres_RejectedConnectionString_IsNotRepeatedOnStderr()
+    {
+        using var handles = Open("[storage]\nconnection_string = \"postgresql://me:hunter2@db/tr?sslmode=require\"\n");
+
+        Assert.Equal("sqlite (postgres failed)", handles.StorageMode);
+        Assert.Contains("postgres storage failed", _err.ToString());
+        Assert.DoesNotContain("hunter2", _err.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
 }

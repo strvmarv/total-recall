@@ -116,24 +116,24 @@ INSERT INTO {table}
   (id, tier, content, summary, source, source_tool, project, tags,
    created_at, updated_at, last_accessed_at, access_count,
    decay_score, parent_id, collection_id, metadata, owner_id, scope, entry_type,
-   times_injected)
+   times_injected, sticky)
 VALUES
   (@id, @tier, @content, @summary, @source, @source_tool, @project, @tags,
    @created_at, @updated_at, @last_accessed_at, @access_count,
    @decay_score, @parent_id, @collection_id, @metadata, @owner_id, @scope, @entry_type,
-   @times_injected)";
+   @times_injected, @sticky)";
 
     private static string BuildInsertWithEmbeddingSql(string table) => $@"
 INSERT INTO {table}
   (id, tier, content, summary, source, source_tool, project, tags,
    created_at, updated_at, last_accessed_at, access_count,
    decay_score, parent_id, collection_id, metadata, owner_id, scope, entry_type,
-   times_injected, embedding)
+   times_injected, sticky, embedding)
 VALUES
   (@id, @tier, @content, @summary, @source, @source_tool, @project, @tags,
    @created_at, @updated_at, @last_accessed_at, @access_count,
    @decay_score, @parent_id, @collection_id, @metadata, @owner_id, @scope, @entry_type,
-   @times_injected, @embedding)";
+   @times_injected, @sticky, @embedding)";
 
     private static void BindInsertParameters(
         NpgsqlCommand cmd,
@@ -179,6 +179,7 @@ VALUES
             "@entry_type",
             EntryTypeMapping.ToDbValue(opts.EntryType ?? EntryType.Preference));
         cmd.Parameters.AddWithValue("@times_injected", 0);
+        cmd.Parameters.AddWithValue("@sticky", opts.Sticky && tierStr == TierString(Tier.Hot));
     }
 
     public Entry? Get(Tier tier, ContentType type, string id)
@@ -645,18 +646,19 @@ VALUES
 
     private void EvictHotIfOverLimit(ContentType type)
     {
-        // I1 (tier model v2): count includes sticky; sticky-immune eviction is
-        // Task 7. Task 5 only owns injection sourcing — no sticky guard here yet.
-        if (Count(Tier.Hot, type) <= _hotMaxEntries) return;
-
+        // Pinned rows do not count against the limit and are never evicted,
+        // the same rule as SessionLifecycle's hot sweep over SQLite.
         var table = TableName(type);
         var tierStr = TierString(Tier.Hot);
         string? lowestId;
         using (var conn = _dataSource.OpenConnection())
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = $"SELECT id FROM {table} WHERE tier = @tier ORDER BY decay_score ASC LIMIT 1";
+            cmd.CommandText = $"SELECT COUNT(*) FROM {table} WHERE tier = @tier AND sticky = FALSE";
             cmd.Parameters.AddWithValue("@tier", tierStr);
+            if (Convert.ToInt64(cmd.ExecuteScalar()) <= _hotMaxEntries) return;
+
+            cmd.CommandText = $"SELECT id FROM {table} WHERE tier = @tier AND sticky = FALSE ORDER BY decay_score ASC LIMIT 1";
             lowestId = cmd.ExecuteScalar() as string;
         }
         if (lowestId is null) return;

@@ -372,8 +372,8 @@ public class MemoryStoreHandlerTests
         Assert.Single(store.InsertWithEmbeddingCalls);
         Assert.Equal(Tier.Hot, store.InsertWithEmbeddingCalls[0].Tier);
         Assert.True(store.IsSticky(ContentType.Memory, "pin-1"));
-        // decay_score normalized to 1.0 on pin.
-        Assert.Contains(store.UpdateCalls, u => u.Id == "pin-1" && u.Opts.DecayScore == 1.0);
+        // A new row starts at decay_score 1.0 in both stores, so no follow-up update.
+        Assert.Empty(store.UpdateCalls);
     }
 
     [Fact]
@@ -391,6 +391,19 @@ public class MemoryStoreHandlerTests
         var ex = await Assert.ThrowsAsync<ArgumentException>(() => handler.ExecuteAsync(
             ParseArgs("""{"content":"x","tier":"pinned"}"""), CancellationToken.None));
         Assert.Contains("pinned", ex.Message);
+    }
+
+    // #294: the pin is part of the insert, so write-time eviction never sees the
+    // new row unpinned.
+    [Fact]
+    public async Task Store_PinnedTrue_WritesThePinInTheInsert()
+    {
+        var (handler, store, _, _) = MakeHandler();
+
+        await handler.ExecuteAsync(
+            ParseArgs("""{"content":"never forget","pinned":true}"""), CancellationToken.None);
+
+        Assert.True(Assert.Single(store.InsertWithEmbeddingCalls).Opts.Sticky);
     }
 
     // Tier model v2 (Task 5): pinned:true now lands in hot, so the HOT cap

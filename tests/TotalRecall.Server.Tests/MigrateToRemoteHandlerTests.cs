@@ -7,6 +7,7 @@
 // Each test seeds FakeStore instances and asserts the handler's
 // observed side-effects and return payload.
 
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -259,5 +260,46 @@ public sealed class MigrateToRemoteHandlerTests
             c => c.Tier.IsHot && c.Opts.Id == "hot-migrate");
         Assert.Contains(target.InsertWithEmbeddingCalls,
             c => c.Tier.IsWarm && c.Opts.Id == "warm-migrate");
+    }
+
+    [Fact]
+    public async Task PinnedEntries_ArriveAsPins()
+    {
+        var source = new FakeStore();
+        var target = new FakeStore();
+        source.SeedList(Tier.Hot, ContentType.Memory, MakeEntry("pin"), MakeEntry("plain"));
+        source.SetSticky(ContentType.Memory, "pin", true);
+        var handler = MakeHandler(source, target, new RecordingFakeEmbedder(), new FakeVectorSearch());
+
+        await handler.ExecuteAsync(null, CancellationToken.None);
+
+        var pinned = target.InsertWithEmbeddingCalls.ToDictionary(c => c.Opts.Id!, c => c.Opts.Sticky);
+        Assert.True(pinned["pin"]);
+        Assert.False(pinned["plain"]);
+    }
+
+    [Fact]
+    public async Task SkipsAnEntryFoundInAnotherTierOfTheTarget()
+    {
+        var source = new FakeStore();
+        var target = new FakeStore();
+        source.SeedList(Tier.Hot, ContentType.Memory, MakeEntry("moved"));
+        target.Seed(Tier.Warm, ContentType.Memory, MakeEntry("moved"));
+        var handler = MakeHandler(source, target, new RecordingFakeEmbedder(), new FakeVectorSearch());
+
+        var result = await handler.ExecuteAsync(null, CancellationToken.None);
+
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.Equal(1, doc.RootElement.GetProperty("skipped").GetInt32());
+        Assert.Empty(target.InsertWithEmbeddingCalls);
+    }
+
+    [Fact]
+    public void CreateTargetDataSource_RejectedString_IsNotRepeatedInTheError()
+    {
+        var ex = Assert.Throws<ArgumentException>(() =>
+            MigrateToRemoteHandler.CreateTargetDataSource("postgresql://me:hunter2@db/tr?sslmode=require"));
+
+        Assert.DoesNotContain("hunter2", ex.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 }
