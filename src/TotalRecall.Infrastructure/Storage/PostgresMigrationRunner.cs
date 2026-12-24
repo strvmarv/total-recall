@@ -20,7 +20,7 @@ namespace TotalRecall.Infrastructure.Storage;
 /// </summary>
 public static class PostgresMigrationRunner
 {
-    private const int SchemaVersion = 6;
+    private const int SchemaVersion = 7;
 
     private const string SchemaVersionDdl = """
         CREATE TABLE IF NOT EXISTS _schema_version (
@@ -345,6 +345,20 @@ public static class PostgresMigrationRunner
             }
 
             RecordSchemaVersion(conn, tx, 6, now);
+        }
+
+        if (currentVersion < 7)
+        {
+            // v7 (#262): PostgresStore wrote, filtered and read a scope column that no step created.
+            // Rows kept from earlier releases get '', which reads count as the default scope.
+            // Same shape as the SQLite migration 8 (Schema.cs).
+            foreach (var name in ContentTableNames)
+            {
+                Exec(conn, tx, $"ALTER TABLE {name} ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT ''");
+                Exec(conn, tx, $"CREATE INDEX IF NOT EXISTS idx_{name}_scope ON {name}(scope)");
+            }
+
+            RecordSchemaVersion(conn, tx, 7, now);
         }
 
         tx.Commit();
