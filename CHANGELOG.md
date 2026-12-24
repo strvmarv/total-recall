@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.17.2](https://github.com/strvmarv/total-recall/compare/v4.17.1...v4.17.2) (2026-12-24)
+
+
+### Changed
+
+* Draw the desktop panel's lines full width and underline its view tabs ([#311](https://github.com/strvmarv/total-recall/issues/311)) ([fe3f247](https://github.com/strvmarv/total-recall/commit/fe3f2478b31561309ec745d6c078efe53ec67f0a))
+
 ## [4.17.1](https://github.com/strvmarv/total-recall/compare/v4.17.0...v4.17.1) (2026-12-24)
 
 
