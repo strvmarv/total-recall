@@ -295,7 +295,7 @@ test('the three lists, each with what it says when empty', () => {
   assert.equal(listOf(model({ now: recalled(['a']) }), 'recalled').notice, null);
 });
 
-test('a row has a key and a label cut to the pane, a pin named by its project', () => {
+test('a row is one line marked ›, cut to the pane, and a pin of a project names it apart', () => {
   const now = {
     ...recalled(['a']),
     pins: pinsOf([readPinsPage(reply(JSON.stringify({ entries: [
@@ -304,12 +304,45 @@ test('a row has a key and a label cut to the pane, a pin named by its project', 
     ] })))]),
   };
   const made = model({ now, width: 24 });
-  assert.deepEqual(listOf(made, 'recalled').rows[0], { key: 'row:recalled:a', id: 'a', label: 'text of a', open: null });
-  assert.deepEqual(listOf(made, 'pinned').rows.map((one) => [one.key, one.label]), [
-    ['row:pinned:p', `o/r · ${'x'.repeat(13)}…`], ['row:pinned:g', 'global · text of g'],
+  assert.deepEqual(listOf(made, 'recalled').rows[0],
+    { key: 'row:recalled:a', id: 'a', label: '› text of a', project: null, open: null });
+  assert.deepEqual(listOf(made, 'pinned').rows.map((one) => [one.key, one.label, one.project]), [
+    ['row:pinned:p', `› ${'x'.repeat(21)}…`, 'o/r'], ['row:pinned:g', '› text of g', null],
   ]);
-  assert.equal(listOf(model({ now, width: 4 }), 'recalled').rows[0].label, 'text of a');
-  assert.equal(listOf(model({ now, width: 4 }), 'pinned').rows[1].label, 'global · …');
+  // A very narrow pane still says something.
+  assert.equal(listOf(model({ now, width: 4 }), 'pinned').rows[0].label, `› ${'x'.repeat(7)}…`);
+});
+
+test('a project is named under a pinned row alone', () => {
+  const now = recordCall(EMPTY_NOW, `${PLUGIN}memory_get`, { id: 'a' }, answered(got('a', { project: 'o/r' })));
+  assert.equal(listOf(model({ now }), 'recalled').rows[0].project, null);
+});
+
+test('the pinned heading counts the pins it knows of', () => {
+  const title = (pins) => listOf(model({ now: { ...EMPTY_NOW, pins } }), 'pinned').title;
+  assert.equal(title(null), 'PINNED');
+  assert.equal(title({ state: 'failed' }), 'PINNED');
+  assert.equal(title(ready([])), 'PINNED (0)');
+  assert.equal(title(ready(['a', 'b', 'c', 'd'])), 'PINNED (4)');
+  assert.equal(title(pinsOf([range(21).map((id) => ({ id }))])), 'PINNED (21)');
+  assert.equal(title(pinsOf([range(200).map((id) => ({ id }))])), 'PINNED (200+)');
+});
+
+test('the fullest view in the widest pane fits in what Claude Code draws', () => {
+  const full = (id) => ({ ...entry(id, { project: 'p'.repeat(200), content: 'x'.repeat(2000) }), content_type: 'memory' });
+  let now = { ...EMPTY_NOW, pins: pinsOf([readPinsPage(reply(JSON.stringify({ entries: range(200).map(full) })))]) };
+  for (const tool of ['memory_search', 'memory_extract']) {
+    const answer = tool === 'memory_search'
+      ? { results: range(200).map((id) => ({ entry: full(id), content_type: 'memory' })) }
+      : { entries: range(200).map(full) };
+    now = recordCall(now, `${PLUGIN}${tool}`, {}, answered(JSON.stringify(answer)));
+  }
+  const made = model({ now, width: 500, open: opened({ id: 'm0', text: 'y'.repeat(90000), project: 'p'.repeat(60) }) });
+  const drawn = made.lists.flatMap((list) => [list.title, list.notice, list.more, ...list.rows.flatMap((row) => [
+    row.label, row.project, ...(row.open ? [row.open.meta, row.open.text, row.open.notice] : []),
+  ])]);
+  assert.equal(made.lists.every((list) => list.rows.length === 20), true);
+  assert.equal(drawn.join('').length < 99000, true);
 });
 
 test('a fallback store has no pinned rows and says why', () => {

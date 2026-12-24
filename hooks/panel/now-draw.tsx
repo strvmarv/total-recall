@@ -17,6 +17,8 @@ export type NowModel = {
       key: string
       id: string
       label: string
+      // Named under the line, where the list spans projects.
+      project: string | null
       open: {
         meta: string
         text: string | null
@@ -37,19 +39,35 @@ export type NowPress = {
 
 const LABELS = { pin: 'Pin', unpin: 'Unpin', forget: 'Forget' }
 
-export function drawNow({ Box, Button, Text }: Table, { lists }: NowModel, press: NowPress, isScrolling: boolean) {
+// `isStyled` says the build takes a `plain` button: an older one draws each row framed.
+export function drawNow(
+  { Box, Button, Text }: Table,
+  { lists }: NowModel,
+  press: NowPress,
+  { isScrolling, isStyled }: { isScrolling: boolean; isStyled: boolean },
+) {
   return (
     <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
       {lists.map(({ key: list, title, notice, rows, more }) => (
         <Box key={list} flexDirection="column" marginTop={1}>
           <Text bold>{title}</Text>
           {notice !== null && <Text dimColor>{notice}</Text>}
-          {rows.map(({ key, id, label, open }) => (
+          {rows.map(({ key, id, label, project, open }) => (
             <Box key={key} flexDirection="column">
               {/* A box of its own keeps a button to its label's width. */}
               <Box flexDirection="row">
-                <Button key={key} label={label} onPress={() => press.row(list, id)} />
+                <Button
+                  key={key}
+                  label={label}
+                  onPress={() => press.row(list, id)}
+                  {...(isStyled ? { plain: true as const } : {})}
+                />
               </Box>
+              {project !== null && (
+                <Box marginLeft={2}>
+                  <Text dimColor wrap="truncate-end">{project}</Text>
+                </Box>
+              )}
               {open !== null && (
                 <Box flexDirection="column">
                   <Text dimColor>{open.meta}</Text>

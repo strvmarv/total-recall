@@ -1025,9 +1025,12 @@ export const register: Register = (on, options) => {
         }
         views = {
           current: isNow ? 'now' : 'overview',
+          width: e.props.bodyColumns,
           press: { overview: toView('overview'), now: toView('now') },
           body: isNow
-            ? drawNow({ Box, Button, Text }, await nowDrawing($, e.props.bodyColumns, store), pressNow, isScrolling)
+            ? drawNow({ Box, Button, Text }, await nowDrawing($, e.props.bodyColumns, store), pressNow,
+              // As the tabs: the styles go with the builds that take a box that scrolls.
+              { isScrolling, isStyled: isScrolling })
             : null,
         }
       }

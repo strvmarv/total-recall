@@ -343,3 +343,5 @@ These override anything above that disagrees. Each belongs to the task named.
 
 - The delete warning `Confirm forget on every machine` also covers `postgres` storage, which is a shared database. The spec does not list it.
 - Chosen at the live check: on the desktop the view tabs sit above the commands, the current one `primary`, and the commands are drawn `plain` (both styles only from 2.1.346).
+- Chosen at the live check: the desktop's commands are at the bottom of Overview only, below a dim rule, as `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`; Now has none. This replaces the earlier order under the tabs.
+- Chosen at the live check: a pinned memory's project is on its own dim line under the row, and a global one names none. Rows are `plain`, marked `›` and cut to the pane (at most 120 columns, so that sixty rows and an open text stay within what is drawn), and the PINNED heading counts the pins.

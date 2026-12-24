@@ -27,7 +27,7 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 
 | Section | What it shows |
 |---|---|
-| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS |
+| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS. The desktop app names and places them [differently](#buttons-on-the-desktop) |
 | Status line | `● ready`, the storage in use and when it was last read; on a machine joined to [git sync](configuration.md) also how the sync is doing, as `synced 12m` (the time since the last success), `not synced yet`, `last try failed` or `syncing…`; or `engine not installed yet`, or `status unavailable` |
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
@@ -37,6 +37,10 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 | TASKS | The session's [task list](#tasks), with `Clear` (which empties the panel's view only) |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the MEMORY section is absent.
+
+### Buttons on the desktop
+
+In the Claude desktop app's Code tab the top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
 ### Tokens used
 
@@ -81,16 +85,16 @@ To turn it off, set the plugin's `pullRequests` option to false (`claude plugin 
 
 ## The Now view (desktop)
 
-In the desktop app's Code tab the sidebar has two tabs above its buttons: `Overview`, the sidebar described above, which is shown first, and `Now`, which lists what this session worked with. The tab of the view you are on is highlighted, and the other buttons follow below the tabs, drawn without a button's frame. Claude Code before 2.1.346 gets the same order without either style. The terminal has no such view and no such tabs.
+In the desktop app's Code tab the sidebar has two tabs at its top: `Overview`, the sidebar described above, which is shown first, and `Now`, which lists what this session worked with. The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Now` has none of the [command buttons](#buttons-on-the-desktop). The terminal has no such view and no such tabs.
 
 | List | What it holds |
 |---|---|
 | RECALLED THIS SESSION | What memory and knowledge searches returned, and memories read by id |
 | STORED THIS SESSION | What was stored or extracted |
-| PINNED | Every pinned memory of every project, each named by its project (`global` for one without) |
+| PINNED | Every pinned memory of every project. The heading counts them (`PINNED (4)`, and `PINNED (200+)` at the most that is read). A memory of a project has the project's name on a dim line under it; a global one has none |
 
 - Calls of the assistant and of its subagents count, newest first. An entry recalled or stored again moves to the top, and a deleted one leaves the lists. An update of an entry's text rewrites its line where it stands, and opening a row brings its line up to date too.
-- Each list shows at most 20 entries, one line each, and says how many are not shown (`20 of 200 or more shown` from 200 on).
+- Each list shows at most 20 entries, each one line of its text marked `›` and cut to the pane's width (at most 120 columns), and says how many are not shown (`20 of 200 or more shown` from 200 on).
 - Press a row to read its whole text as it is stored now, and press it again to close it. One row is open at a time. It closes by itself when the assistant updates or deletes that memory. An entry that is gone says `no longer stored` and leaves the lists.
 - `/clear`, `/resume` and a reload of the panel empty the session's two lists and bring `Overview` back.
 - The pinned list is read from the server when you press `Now` (press it again to read it anew), when the sidebar opens, and at the end of a turn in which a memory was pinned, unpinned, moved, updated, deleted, imported or stored pinned, by the assistant or a subagent. It is read only while `Now` is shown and the sidebar is placed; a read that was left out is made within a minute of the sidebar being placed again. At most 200 pins are read.

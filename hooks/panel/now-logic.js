@@ -14,6 +14,8 @@ const PREVIEW_HEAD = 1000;
 const PREVIEW_WIDTH = 200;
 const PROJECT_HEAD = 200;
 const PROJECT_WIDTH = 60;
+// The most columns a row's label takes: sixty of them must fit, beside an open text, in what is drawn.
+const LABEL_MAX = 120;
 
 const emptyRows = () => ({ rows: [], older: [] });
 export const EMPTY_NOW = { view: 'overview', recalled: emptyRows(), stored: emptyRows(), pins: null };
@@ -269,7 +271,11 @@ const pinnedContent = (pins, isFallback, empty) => {
   const rest = pins.ids.length - pins.rows.length;
   const past = rest > 0 ? `+${rest} not shown` : null;
   return {
-    rows: pins.rows.map((row) => ({ ...row, preview: `${row.project ?? 'global'} · ${row.preview}` })),
+    // The heading says how many there are; at the most that is read there may be more.
+    title: `PINNED (${pins.ids.length}${pins.ids.length >= PINS_MAX ? '+' : ''})`,
+    rows: pins.rows,
+    // Only the pinned list spans projects; a global memory names none.
+    showsProject: true,
     notice: pins.ids.length === 0 ? empty : null,
     more: pins.ids.length >= PINS_MAX ? `${pins.rows.length} of ${PINS_MAX} or more shown` : past,
   };
@@ -285,7 +291,7 @@ const buttonsOf = (open, pins, isFallback) => {
 /** What the Now view draws. `open` is the open row or null; `gone` is the list whose opened entry was gone. */
 export function nowModel({ now, open, gone, width, storage, hasStatus, sync }) {
   const isFallback = isFallbackStore(storage);
-  const labelWidth = Math.max(10, width - 4);
+  const labelWidth = Math.min(LABEL_MAX, Math.max(10, width));
   const openPart = () => ({
     meta: open.project ? `${open.type} · ${open.project}` : open.type,
     text: open.state === 'shown' ? open.text : null,
@@ -295,18 +301,19 @@ export function nowModel({ now, open, gone, width, storage, hasStatus, sync }) {
   });
   return {
     lists: LISTS.map(([key, title, empty]) => {
-      const { rows, notice, more } = key === 'pinned'
+      const { rows, notice, more, title: counted = title, showsProject = false } = key === 'pinned'
         ? pinnedContent(now.pins, isFallback, empty)
         : sessionContent(now[key], empty);
       const said = [gone === key ? 'no longer stored' : null, notice].filter((one) => one !== null);
       return {
         key,
-        title,
+        title: counted,
         notice: said.length > 0 ? said.join(' · ') : null,
         rows: rows.map((row) => ({
           key: `row:${key}:${row.id}`,
           id: row.id,
-          label: cutToWidth(row.preview, labelWidth),
+          label: cutToWidth(`› ${row.preview}`, labelWidth),
+          project: showsProject ? row.project : null,
           open: open?.list === key && open.id === row.id ? openPart() : null,
         })),
         more,
