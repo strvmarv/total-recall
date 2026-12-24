@@ -97,6 +97,19 @@ In the desktop app's Code tab two more buttons follow the top ones: `Overview`, 
 - When the list cannot be read it says `the pinned list could not be read`, or `the pinned list is not available here` when the server cannot be reached; it never says `nothing pinned` for either.
 - When the storage fell back to another store at the start (`sqlite (cortex failed)`), the pinned list is not read, and the view says that it and the actions are not available.
 
+Under the whole text of a memory are its buttons. Knowledge entries have none, and neither has anything when the storage fell back.
+
+| Button | What it does |
+|---|---|
+| `Pin` | Pins the memory. One that belongs to a project stays with it and applies there; one without a project applies everywhere. `too long to pin` means that it is over the limit for hot entries |
+| `Unpin` | Takes the pin away. The memory stays, in the hot tier |
+| `Forget` | Asks first: the button becomes `Confirm forget`, and only pressing that deletes the memory, permanently. A press within half a second of the first counts as a double click and does nothing. Closing the row, opening another, leaving the view, closing the sidebar or pressing `Pin` or `Unpin` takes the question back |
+
+- `Confirm forget on every machine` is what the button says when the memory is, or may be, shared: on a machine joined to git sync, with a Cortex backend, and when the panel does not know. With git sync the delete reaches the other machines with the next syncs.
+- `Pin` and `Unpin` are there once the pinned list has been read. After one of them neither does anything until the list has been read again; if that read never ends, `/clear` gives it up.
+- One change is made at a time: until it has ended the buttons do nothing.
+- A change that did not happen leaves the row as it was and says `could not pin`, `could not unpin` or `could not forget`, with `(not available here)` when the server or the tool could not be reached.
+
 Limits: an answer so large that Claude Code sets it aside in a file is not listed. A text over 90,000 characters cannot be shown, and the row says `could not show this memory`. With a Cortex backend, knowledge results come from the remote server and cannot be opened here.
 
 ## The line bar
@@ -125,13 +138,13 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown.
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. In the [Now view](#the-now-view-desktop), `Pin`, `Unpin` and `Confirm forget` change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
 The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
 
-Pressing a row of the [Now view](#the-now-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
+Pressing a row of the [Now view](#the-now-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
 The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 

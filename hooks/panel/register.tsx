@@ -14,9 +14,9 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
-import { nowDrawing, owePins, pressRow, recordNow, refreshPins, resetNow, showView, viewOf } from './now'
+import { act, askForget, dropConfirm, nowDrawing, owePins, pressRow, recordNow, refreshPins, resetNow, showView, viewOf } from './now'
 import { drawNow } from './now-draw'
-import type { NowPress } from './now-draw'
+import type { NowPress, RowButton } from './now-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
@@ -308,6 +308,16 @@ async function pressView($: EngineInterface, view: 'overview' | 'now') {
   if (view !== 'now') return
   owePins()
   await readPinned($)
+}
+
+// A press on a button of the open row. It never rejects.
+async function pressAction($: EngineInterface, name: RowButton, id: string) {
+  try {
+    if (name === 'forget') await askForget($, id)
+    else if (await act($, name, id, await storageName($))) forceRead($)
+  } catch (error) {
+    logError($, error)
+  }
 }
 
 // `session.start` is raised on a load and a reload, not on /clear or /resume. The warnings an earlier
@@ -999,7 +1009,9 @@ export const register: Register = (on, options) => {
           row: (list, id) => {
             $.clock.after(0, () => void pressRow($, list, id))
           },
-          act: () => undefined,
+          act: (name, id) => {
+            $.clock.after(0, () => void pressAction($, name, id))
+          },
         }
         const isNow = (await viewOf($)) === 'now'
         const store = {
@@ -1036,6 +1048,7 @@ export const register: Register = (on, options) => {
     if (!isInteractive) return closed
     // A pane opened again later has not been drawn by the terminal yet.
     isDockedAtTerminal = false
+    dropConfirm()
 
     try {
       const word = choiceOnClose(e.origin.kind) as 'line' | null

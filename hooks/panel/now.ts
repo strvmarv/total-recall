@@ -9,8 +9,8 @@ import type { EngineInterface, McpToolResult } from 'claude-code'
 import { isDocked, logError } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
-import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isFallbackStore, nowModel, pinsOf, readEntry, readPinsPage, recordCall, serverNameOf, withoutId } from './now-logic.js'
-import type { NowModel } from './now-draw'
+import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, serverNameOf, withoutId } from './now-logic.js'
+import type { NowModel, RowButton } from './now-draw'
 import type { ListKey, OpenRow, PanelNow, PanelPins, PanelRow, PanelSync } from '../../types'
 
 /** What the panel knows of the store: the storage name the status line shows, and the engine's status. */
@@ -27,11 +27,20 @@ let gone: ListKey | null = null
 let serverName: string | null = null
 // The pinned list may have changed since it was last read.
 let isPinsOwed = false
-// The read of the pinned list that is out, and whether another was asked for since it last looked.
-let pinsRead: Promise<void> | null = null
-let isPinsAsked = false
+// The read of the pinned list that is out, and whether another was asked for since it last looked. A
+// reset gives it up, as an answer may never come, and the next read does not wait for it.
+type PinsRead = { isAsked: boolean; ended: Promise<void> }
+let pinsRead: PinsRead | null = null
 // Counts the resets: a read begun before one is dropped.
 let resets = 0
+// A write is out. It is not held while the pinned list is read again, which may never end.
+let isWriting = false
+// The panel pinned or unpinned, and no list read since says so: Pin and Unpin would act on an old one.
+let isPinsStale = false
+// When Forget last asked for its confirm, and how long a second press is still the first one's double
+// click: the confirm is drawn where Forget was.
+let askedAt = 0
+const DOUBLE_CLICK_MS = 500
 
 function closeRow() {
   open = null
@@ -45,11 +54,13 @@ function rowsOf(known: PanelNow, list: ListKey): PanelRow[] | null {
   return known.pins?.state === 'ready' ? known.pins.rows : null
 }
 
-// Closes the open row once its list no longer holds it, or it would come back open, with an old text.
+// Closes the open row once its list does not hold it, or is not known any more: it would come back
+// open, with an old text.
 async function closeLost($: EngineInterface) {
-  if (open === null) return
+  const shown = open
+  if (shown === null) return
   const known = await read($, now)
-  if (open !== null && rowsOf(known, open.list)?.some(one => one.id === open!.id) === false) open = null
+  if (open === shown && !rowsOf(known, shown.list)?.some(one => one.id === shown.id)) open = null
 }
 
 /** Records a tool call of any agent. */
@@ -70,6 +81,9 @@ export async function recordNow($: EngineInterface, tool: string, input: unknown
 export async function resetNow($: EngineInterface) {
   closeRow()
   resets += 1
+  pinsRead = null
+  // The list is not known now, and the next read of it begins after any write that has ended.
+  isPinsStale = false
   try {
     // An empty one is not written again: a write draws the desktop's pane again.
     if (JSON.stringify(await read($, now)) === JSON.stringify(EMPTY_NOW)) return
@@ -148,15 +162,17 @@ async function readPins($: EngineInterface, asked: number): Promise<PanelPins | 
   return pinsOf(pages) as PanelPins
 }
 
-// Reads until nothing is owed. The debt is taken as a read starts: one that arises meanwhile is
-// paid by another read.
-async function payPins($: EngineInterface) {
-  while ((await viewOf($)) === 'now' && (await isDocked($)) && isPinsOwed) {
+// Reads until nothing is owed, or a reset came. The debt is taken as a read starts: one that arises
+// meanwhile is paid by another read.
+async function payPins($: EngineInterface, asked: number) {
+  while ((await viewOf($)) === 'now' && (await isDocked($)) && isPinsOwed && resets === asked) {
     isPinsOwed = false
-    const asked = resets
     const pins = await readPins($, asked)
-    if (pins === null) continue
+    if (pins === null) return
     await update($, now, known => (resets === asked ? { ...known, pins } : known))
+    if (resets !== asked) return
+    // A read that began before a write leaves its debt, and does not show it.
+    if (!isPinsOwed) isPinsStale = false
     await closeLost($)
     $.ui.invalidate('ui.render')
   }
@@ -168,23 +184,31 @@ async function payPins($: EngineInterface) {
  */
 export async function refreshPins($: EngineInterface, storage: string | null): Promise<void> {
   // The tools answer from another store there, and the view says so.
-  if (!isPinsOwed || isFallbackStore(storage)) return pinsRead ?? undefined
+  if (!isPinsOwed || isFallbackStore(storage)) return pinsRead?.ended
 
-  isPinsAsked = true
-  pinsRead ??= (async () => {
-    // The view may have been opened just after the last look at it, so an ask is always looked at.
-    while (isPinsAsked) {
-      isPinsAsked = false
-      try {
-        await payPins($)
-      } catch (error) {
-        logError($, error)
-      }
+  if (pinsRead === null) {
+    pinsRead = { isAsked: true, ended: Promise.resolve() }
+    pinsRead.ended = runPins($, pinsRead)
+  } else {
+    pinsRead.isAsked = true
+  }
+
+  return pinsRead.ended
+}
+
+async function runPins($: EngineInterface, mine: PinsRead) {
+  const asked = resets
+  // The view may have been opened just after the last look at it, so an ask is always looked at.
+  while (mine.isAsked && pinsRead === mine) {
+    mine.isAsked = false
+    try {
+      await payPins($, asked)
+    } catch (error) {
+      logError($, error)
     }
-    pinsRead = null
-  })()
-
-  return pinsRead
+  }
+  // After a reset another may be out.
+  if (pinsRead === mine) pinsRead = null
 }
 
 // What an open row says once its entry was asked for; null when the entry is gone.
@@ -244,11 +268,116 @@ export async function pressRow($: EngineInterface, list: ListKey, id: string) {
   }
 }
 
+// The open row when it is the memory `id` with its whole text on show: nothing else can be changed.
+function actionable(id: string): OpenRow | null {
+  return open?.id === id && open.state === 'shown' && open.type === 'memory' ? open : null
+}
+
+/** Forget's press: asks for the confirm, and deletes nothing. True when it now asks. It never rejects. */
+export async function askForget($: EngineInterface, id: string): Promise<boolean> {
+  const row = actionable(id)
+  if (row === null || row.isConfirming || isWriting) return false
+
+  try {
+    const at = await $.clock.now()
+    if (open !== row || row.isConfirming || isWriting) return false
+    askedAt = at
+    row.isConfirming = true
+    row.notice = null
+    $.ui.invalidate('ui.render')
+
+    return true
+  } catch (error) {
+    logError($, error)
+
+    return false
+  }
+}
+
+/** Takes the confirm back: the sidebar it was asked in has closed. */
+export function dropConfirm() {
+  if (open !== null) open.isConfirming = false
+}
+
+type Action = Exclude<RowButton, 'forget'>
+const ACTIONS: Record<Action, { tool: string; failed: string }> = {
+  pin: { tool: 'memory_pin', failed: 'could not pin' },
+  unpin: { tool: 'memory_unpin', failed: 'could not unpin' },
+  confirm: { tool: 'memory_delete', failed: 'could not forget' },
+}
+
+// Whether the button pressed still applies: the drawing it was pressed in may be old.
+async function applies($: EngineInterface, name: Action, row: OpenRow) {
+  if (name === 'confirm') return row.isConfirming && (await $.clock.now()) - askedAt >= DOUBLE_CLICK_MS
+  const { pins } = await read($, now)
+
+  return !isPinsStale && pins?.state === 'ready' && pins.ids.includes(row.id) === (name === 'unpin')
+}
+
+// Sends the write. `notice` is null when it was done, else what to say under the row; `isGone` is a
+// delete that found nothing.
+async function send($: EngineInterface, name: Action, id: string): Promise<{ notice: string | null; isGone: boolean }> {
+  const { tool, failed } = ACTIONS[name]
+  let answer: McpToolResult
+  try {
+    answer = await callServer($, tool, { id })
+  } catch {
+    // A missing tool, a lost server and a hook that refuses cannot be told apart.
+    return { notice: `${failed} (not available here)`, isGone: false }
+  }
+
+  const wasThere = name === 'confirm' ? readDeleted(answer) as boolean | null : null
+  if (wasThere !== null || isDone(tool, answer)) return { notice: null, isGone: wasThere === false }
+  // An answer that is no error and says nothing was done, as while the engine is not ready.
+  if (!answer.isError) logCall($, tool)
+
+  return { notice: name === 'pin' ? pinNotice(answer) as string : failed, isGone: false }
+}
+
+/**
+ * Pins, unpins or, for the confirm, deletes the open memory `id`: one write at a time. True when the
+ * store changed; the pinned list is then read again, which this does not wait for. It never rejects.
+ */
+export async function act($: EngineInterface, name: Action, id: string, storage: string | null): Promise<boolean> {
+  const row = actionable(id)
+  if (row === null || isWriting || isFallbackStore(storage)) return false
+  // Taken before the first await: two presses send one write.
+  isWriting = true
+
+  let isChanged = false
+  try {
+    if (!(await applies($, name, row)) || open !== row) return false
+    if (name !== 'confirm') row.isConfirming = false
+
+    const { notice, isGone } = await send($, name, id)
+    isChanged = notice === null
+    if (open === row) {
+      row.notice = notice
+      row.isConfirming = false
+    }
+    if (isChanged) {
+      owePins()
+      if (name === 'confirm') {
+        if (open === row && isGone) gone = row.list
+        // Also when it was closed and opened again meanwhile: its text is not stored any more.
+        if (open?.id === id) open = null
+        await update($, now, known => withoutId(known, id) as PanelNow)
+      } else {
+        isPinsStale = true
+      }
+      void refreshPins($, storage)
+    }
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  } finally {
+    isWriting = false
+  }
+
+  return isChanged
+}
+
 /** What the view draws, in a pane of `width` columns. */
 export async function nowDrawing($: EngineInterface, width: number, store: Store): Promise<NowModel> {
-  const model = nowModel({ now: await read($, now), open, gone, width, ...store }) as NowModel
-  // The buttons do nothing yet, and nothing dead is drawn.
-  for (const { rows } of model.lists) for (const row of rows) if (row.open) row.open.buttons = []
-
-  return model
+  return nowModel({ now: await read($, now), open, gone, width, ...store }) as NowModel
 }

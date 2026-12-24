@@ -4524,18 +4524,29 @@ test('one read at a time: a list owed meanwhile is read when the first ends, the
 
 test('a read that lands after a clear is dropped', async ($, on) => {
   const { the, pane, press } = await onNow($, on)
-  const { answer, release } = withHeld()
-  the.surface.pinsAnswer = () => answer
+  const old = withHeld()
+  the.surface.pinsAnswer = () => old.answer
   await press('view-now')
   await end($, 'clear')
+  // The read after the clear does not wait for the one before it, which may never end.
+  const fresh = withHeld()
+  the.surface.pinsAnswer = () => fresh.answer
   await press('view-now')
+  expect(the.pinReads).toHaveLength(3)
   expect((await textsOf(pane)).slice(-2)).toEqual(['PINNED', 'reading…'])
 
-  the.surface.pinsAnswer = () => told('not a list')
-  release(pinned(1)({ limit: 20, offset: 0 }))
+  old.release(pinned(1)({ limit: 20, offset: 0 }))
   await the.clock.settle()
-  expect(await pinRows(pane)).toEqual([])
-  expect((await textsOf(pane)).slice(-2)).toEqual(['PINNED', 'the pinned list could not be read'])
+  expect((await textsOf(pane)).slice(-2)).toEqual(['PINNED', 'reading…'])
+  // The old read's end leaves the new one the only one: this is owed to it.
+  await press('view-now')
+  expect(the.pinReads).toHaveLength(3)
+
+  the.surface.pinsAnswer = pinned(2)
+  fresh.release(pinned(0)({ limit: 20, offset: 0 }))
+  await the.clock.settle()
+  expect(the.pinReads).toHaveLength(4)
+  expect(await pinRows(pane)).toHaveLength(2)
 })
 
 test('a pin unpinned while it is open is closed', async ($, on) => {
@@ -4554,4 +4565,478 @@ test('a pin unpinned while it is open is closed', async ($, on) => {
     expect(await pinRows(pane)).toHaveLength(count)
     expect(await textsOf(pane)).not.toContain('the whole pin')
   }
+})
+
+for (const [what, answer] of [
+  ['failed', () => told('pin', true)], ['unavailable', () => undefined],
+] as const) {
+  test(`an open pin is closed when the list is ${what}, and stays closed`, async ($, on) => {
+    const { the, pane, press } = await onNow($, on)
+    the.surface.pinsAnswer = pinned(1)
+    the.surface.mcpAnswer = () => stored('p0', 'the whole pin')
+    await press('view-now')
+    await press('row:pinned:p0')
+    expect(await textsOf(pane)).toContain('the whole pin')
+
+    for (const answers of [answer, pinned(1)]) {
+      the.surface.pinsAnswer = answers
+      await answered($, the, 'memory_pin', { success: true }, { id: 'x' })
+      await complete($)
+      await the.clock.settle()
+    }
+    expect(await pinRows(pane)).toEqual(['global · pin 0'])
+    expect(await textsOf(pane)).not.toContain('the whole pin')
+  })
+}
+
+// ---- Pin, Unpin and Forget ----
+
+const ACTIONS = ['Pin', 'Unpin', 'Forget', 'Confirm forget', 'Confirm forget on every machine']
+const actionsOf = async (pane: any) => (await buttonsOf(pane)).filter((one: string) => ACTIONS.includes(one))
+// The writes asked of the server, without the reads of an opened row.
+const writesOf = (the: any) => the.mcp.filter((one: any) => one.tool !== 'memory_get')
+  .map(({ tool, args }: any) => ({ tool, args }))
+// `memory_get` answers the memory asked for, and any other call `write`.
+const serving = (the: any, write: (e: any) => unknown, type = 'memory') => {
+  the.surface.mcpAnswer = (e: any) => (e.tool === 'memory_get' ? stored(e.args.id, `whole ${e.args.id}`, type) : write(e))
+}
+const done = () => told('{"id":"a","success":true}')
+const deleted = (isThere = true) => () => told(JSON.stringify({ deleted: isThere }))
+const DELETE_A = [{ tool: 'memory_delete', args: { id: 'a' } }]
+// The view with the recalled memory `a` open, `pins` pinned and the writes answered by `write`.
+const onOpen = async ($: any, on: any, write: (e: any) => unknown, pins: any = pinned(0)) => {
+  const shown = await onNow($, on)
+  shown.the.surface.pinsAnswer = pins
+  serving(shown.the, write)
+  await shown.press('view-now')
+  await shown.press(ROW_A)
+
+  return shown
+}
+const pinnedA = pinned(1, () => ({ id: 'a' }))
+// Past the time in which a second press counts as the first one's double click.
+const pause = (the: any) => the.clock.advance(500)
+
+for (const [name, tool, before, after, next] of [
+  ['Pin', 'memory_pin', pinned(0), pinnedA, 'Unpin'], ['Unpin', 'memory_unpin', pinnedA, pinned(0), 'Pin'],
+] as const) {
+  test(`${name} sends the id alone, then reads the pinned list and the status again, and becomes ${next}`, async ($, on) => {
+    const { the, pane, press } = await onOpen($, on, done, before)
+    expect(await actionsOf(pane)).toEqual([name, 'Forget'])
+    const reads = the.pinReads.length
+    const runs = the.engineRuns().length
+    the.surface.pinsAnswer = after
+    await press(name.toLowerCase())
+
+    expect(writesOf(the)).toEqual([{ tool, args: { id: 'a' } }])
+    expect(the.pinReads).toHaveLength(reads + 1)
+    expect(the.engineRuns()).toHaveLength(runs + 1)
+    expect(await actionsOf(pane)).toEqual([next, 'Forget'])
+    expect(await textsOf(pane)).toContain('whole a')
+  })
+}
+
+test('unpinning a memory open in the pinned list closes it', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done, pinnedA)
+  await press('row:pinned:a')
+  the.surface.pinsAnswer = pinned(0)
+  await press('unpin')
+
+  expect(writesOf(the)).toEqual([{ tool: 'memory_unpin', args: { id: 'a' } }])
+  expect(await textsOf(pane)).not.toContain('whole a')
+  expect(await actionsOf(pane)).toEqual([])
+})
+
+test('Pin and Unpin wait for the pinned list, Forget does not', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  await end($, 'clear')
+  await recall($, the, hit('a', FIRST))
+  const { answer, release } = withHeld()
+  the.surface.pinsAnswer = () => answer
+  serving(the, done)
+  await press('view-now')
+  await press(ROW_A)
+  expect(await actionsOf(pane)).toEqual(['Forget'])
+
+  release(pinned(0)({ limit: 20, offset: 0 }))
+  await the.clock.settle()
+  expect(await actionsOf(pane)).toEqual(['Pin', 'Forget'])
+})
+
+test('Pin cannot be pressed again until the list was read, while Forget can', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, e => (e.tool === 'memory_delete' ? deleted()() : done()))
+  await recall($, the, hit('b', 'of b'))
+  const { answer, release } = withHeld()
+  the.surface.pinsAnswer = () => answer
+  await press('pin')
+  await press('pin')
+  expect(writesOf(the)).toEqual([{ tool: 'memory_pin', args: { id: 'a' } }])
+
+  // The list may never come, which must not stop a delete.
+  await press('row:recalled:b')
+  await press('pin')
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+  expect(writesOf(the).slice(1)).toEqual([{ tool: 'memory_delete', args: { id: 'b' } }])
+
+  the.surface.pinsAnswer = pinnedA
+  release(pinnedA({ limit: 20, offset: 0 }))
+  await the.clock.settle()
+  await press(ROW_A)
+  expect(await actionsOf(pane)).toEqual(['Unpin', 'Forget'])
+  await press('unpin')
+  expect(writesOf(the).at(-1)).toEqual({ tool: 'memory_unpin', args: { id: 'a' } })
+})
+
+test('a list read that began before the pin does not make Pin pressable again', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done)
+  const first = withHeld()
+  const second = withHeld()
+  the.surface.pinsAnswer = () => first.answer
+  await press('view-now')
+  await press(ROW_A)
+  await press('pin')
+  the.surface.pinsAnswer = () => second.answer
+  first.release(pinned(0)({ limit: 20, offset: 0 }))
+  await the.clock.settle()
+  await press('pin')
+  expect(writesOf(the)).toHaveLength(1)
+
+  second.release(pinnedA({ limit: 20, offset: 0 }))
+  await the.clock.settle()
+  expect(await actionsOf(pane)).toEqual(['Unpin', 'Forget'])
+})
+
+test('a clear gives up a list that never comes, and Pin works again', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done)
+  the.surface.pinsAnswer = () => new Promise(() => {})
+  await press('pin')
+  await end($, 'clear')
+  await recall($, the, hit('a', FIRST))
+  the.surface.pinsAnswer = pinned(0)
+  await press('view-now')
+  await press(ROW_A)
+  expect(await actionsOf(pane)).toEqual(['Pin', 'Forget'])
+  await press('pin')
+
+  expect(writesOf(the)).toHaveLength(2)
+})
+
+test('the first press only asks', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, deleted())
+  await press('forget')
+
+  expect(await actionsOf(pane)).toEqual(['Pin', 'Confirm forget'])
+  expect(writesOf(the)).toEqual([])
+})
+
+test('two presses on Forget delete nothing', async ($, on) => {
+  const { the, pane } = await onOpen($, on, deleted())
+  // Both through the drawing made before the first took effect.
+  await Promise.all([pane.press({ key: 'forget' }), pane.press({ key: 'forget' })])
+  await the.clock.settle()
+  await pause(the)
+
+  expect(await actionsOf(pane)).toEqual(['Pin', 'Confirm forget'])
+  expect(writesOf(the)).toEqual([])
+})
+
+test('a quick second click deletes nothing', async ($, on) => {
+  const { the, press } = await onOpen($, on, deleted())
+  await press('forget')
+  await press('confirm-forget')
+  await the.clock.advance(499)
+  await press('confirm-forget')
+  expect(writesOf(the)).toEqual([])
+
+  await the.clock.advance(1)
+  await press('confirm-forget')
+  expect(writesOf(the)).toEqual(DELETE_A)
+})
+
+test('the confirm deletes, and the memory leaves every list', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, deleted(), pinnedA)
+  await answered($, the, 'memory_store', { id: 'a' }, { content: 'kept' })
+  const runs = the.engineRuns().length
+  the.surface.pinsAnswer = pinned(0)
+  await press('forget')
+  await pause(the)
+  // Two presses at once send one delete.
+  await Promise.all([pane.press({ key: 'confirm-forget' }), pane.press({ key: 'confirm-forget' })])
+  await the.clock.settle()
+
+  expect(writesOf(the)).toEqual(DELETE_A)
+  expect(the.engineRuns()).toHaveLength(runs + 1)
+  expect(await textsOf(pane)).toEqual([
+    'RECALLED THIS SESSION', 'nothing recalled yet', 'STORED THIS SESSION', 'nothing stored yet', ...NO_PINNED,
+  ])
+})
+
+for (const [what, leave] of [
+  ['closing the row', async ({ press }: any) => {
+    await press(ROW_A)
+    await press(ROW_A)
+  }],
+  ['opening another', async ({ press }: any) => {
+    await press('row:recalled:b')
+    await press(ROW_A)
+  }],
+  ['leaving the view', async ({ press }: any) => {
+    await press('view-overview')
+    await press('view-now')
+    await press(ROW_A)
+  }],
+  ['closing the sidebar', async ({ $, the }: any) => {
+    await command($, 'line')
+    await command($, 'sidebar')
+    await the.clock.settle()
+  }],
+  ['pinning', async ({ press }: any) => {
+    await press('pin')
+  }],
+] as const) {
+  test(`${what} drops the confirm`, async ($, on) => {
+    const shown = await onOpen($, on, done)
+    await recall($, shown.the, hit('b', 'of b'))
+    await shown.press('forget')
+    await leave({ $, ...shown })
+    await pause(shown.the)
+
+    expect(await actionsOf(shown.pane)).toEqual(['Pin', 'Forget'])
+    expect(writesOf(shown.the).filter((one: any) => one.tool === 'memory_delete')).toEqual([])
+  })
+}
+
+test('the assistant changing the memory drops the confirm with its text', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, deleted())
+  await press('forget')
+  await answered($, the, 'memory_update', { updated: true }, { id: 'a' })
+  await press(ROW_A)
+
+  expect(await actionsOf(pane)).toEqual(['Pin', 'Forget'])
+  expect(writesOf(the)).toEqual([])
+})
+
+const SYNCED = { joined: true, lastSuccess: 1, lastError: false, intervalSeconds: 0, review: 0, blocked: 0 }
+for (const [what, status, label] of [
+  ['plain sqlite', { storage: 'sqlite' }, 'Confirm forget'],
+  ['a joined sync', { storage: 'git', sync: SYNCED }, 'Confirm forget on every machine'],
+  ['cortex', { storage: 'cortex' }, 'Confirm forget on every machine'],
+  ['no status', null, 'Confirm forget on every machine'],
+] as const) {
+  test(`the confirm under ${what} reads ${label}`, async ($, on) => {
+    const run = (argv: readonly string[]) => (argv.includes('--json')
+      ? (status === null ? ran('', 1) : ran(JSON.stringify(status)))
+      : answers(argv))
+    const the = await onDesktop($, on, { run })
+    await band($, the, deskBand(true))
+    await recall($, the, hit('a', FIRST))
+    serving(the, deleted())
+    const pane = await $.ui.mount(DESK_PANE)
+    const press = presser(the, pane)
+    await press('view-now')
+    await press(ROW_A)
+    await press('forget')
+
+    expect(await actionsOf(pane)).toEqual(['Pin', label])
+  })
+}
+
+test('a delete of a memory already gone says no longer stored', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, deleted(false))
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+
+  expect(writesOf(the)).toEqual(DELETE_A)
+  expect(await textsOf(pane)).toEqual([
+    'RECALLED THIS SESSION', 'no longer stored · nothing recalled yet', 'STORED THIS SESSION', 'nothing stored yet',
+    ...NO_PINNED,
+  ])
+})
+
+const NOT_READY = '{"status":"not_ready","phase":"provisioning"}'
+for (const [name, tool, notice] of [
+  ['pin', 'memory_pin', 'could not pin'], ['unpin', 'memory_unpin', 'could not unpin'],
+  ['forget', 'memory_delete', 'could not forget'],
+] as const) {
+  for (const [what, answer, end] of [
+    ['refused', () => told('whole a', true), ''],
+    ['failed', () => Promise.reject(new Error('whole a')), ' (not available here)'],
+    ['not ready', () => told(NOT_READY), ''],
+    ['unreadable', () => told('whole a'), ''],
+  ] as const) {
+    test(`a ${what} ${name} leaves the row and says so`, async ($, on) => {
+      const { the, pane, press } = await onOpen($, on, answer, name === 'unpin' ? pinnedA : pinned(0))
+      const runs = the.engineRuns().length
+      const shown = await actionsOf(pane)
+      if (name === 'forget') {
+        await press('forget')
+        await pause(the)
+      }
+      await press(name === 'forget' ? 'confirm-forget' : name)
+
+      expect(writesOf(the)).toEqual([{ tool, args: { id: 'a' } }])
+      const texts = await textsOf(pane)
+      expect(texts).toContain(`${notice}${end}`)
+      expect(texts).toContain('whole a')
+      expect(await actionsOf(pane)).toEqual(shown)
+      expect(the.engineRuns()).toHaveLength(runs)
+      const logged = the.logs.map((one: any) => one.text)
+      expect(logged.filter((one: string) => one === `total-recall panel: ${tool} failed`)).toHaveLength(1)
+      expect(logged.join('\n')).not.toContain('whole a')
+    })
+  }
+}
+
+test('a memory over the hot limit is too long to pin', async ($, on) => {
+  const { pane, press } = await onOpen($, on, () => told('Error: hot entries are limited to 1000 characters', true))
+  await press('pin')
+
+  expect(await textsOf(pane)).toContain('too long to pin')
+})
+
+test('one write at a time', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done)
+  const { answer, release } = withHeld()
+  serving(the, () => answer)
+  await press('pin')
+  for (const key of ['pin', 'forget']) await press(key)
+  await pause(the)
+  expect(await actionsOf(pane)).toEqual(['Pin', 'Forget'])
+
+  // A pin and a confirm on another row, too.
+  await recall($, the, hit('b', 'of b'))
+  await press('row:recalled:b')
+  for (const key of ['pin', 'forget']) await press(key)
+  expect(writesOf(the)).toHaveLength(1)
+
+  the.surface.pinsAnswer = pinnedA
+  release(done())
+  await the.clock.settle()
+  expect(await actionsOf(pane)).toEqual(['Pin', 'Forget'])
+  await press(ROW_A)
+  expect(await actionsOf(pane)).toEqual(['Unpin', 'Forget'])
+})
+
+test('a confirm or an unpin pressed while a delete is out makes no call', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done, pinnedA)
+  const { answer, release } = withHeld()
+  serving(the, () => answer)
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+  for (const key of ['confirm-forget', 'unpin']) await press(key)
+  expect(writesOf(the)).toEqual(DELETE_A)
+
+  the.surface.pinsAnswer = pinned(0)
+  release(deleted()())
+  await the.clock.settle()
+  expect(await buttonsOf(pane)).not.toContain('first line second line')
+})
+
+test('a delete that ends after its row was closed takes the memory away and leaves the other row open', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done)
+  await recall($, the, hit('b', 'of b'))
+  const { answer, release } = withHeld()
+  serving(the, () => answer)
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+  await press('row:recalled:b')
+  release(deleted(false)())
+  await the.clock.settle()
+
+  expect(await buttonsOf(pane)).not.toContain('first line second line')
+  const texts = await textsOf(pane)
+  expect(texts).toContain('whole b')
+  expect(texts).not.toContain('no longer stored')
+})
+
+test('knowledge has no buttons, pinned or not', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done, pinnedA)
+  serving(the, done, 'knowledge')
+  for (const key of [ROW_A, ROW_A, 'row:pinned:a']) await press(key)
+
+  expect(await textsOf(pane)).toContain('whole a')
+  expect(await actionsOf(pane)).toEqual([])
+})
+
+test('a fallback store has no buttons, and a press on an old one calls nothing', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, deleted())
+  await press('forget')
+  await pause(the)
+  // Learned between the press and what it starts.
+  await pane.press({ key: 'confirm-forget' })
+  await answered($, the, 'session_start', { storage: 'sqlite (cortex failed)' })
+  await the.clock.settle()
+
+  expect(writesOf(the)).toEqual([])
+  expect(await textsOf(pane)).toContain('whole a')
+  expect(await actionsOf(pane)).toEqual([])
+})
+
+test("the panel's own calls add to no count and no list, and submit no prompt", async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, e => (e.tool === 'memory_delete' ? deleted()() : done()))
+  await recall($, the, hit('b', 'of b'))
+  the.surface.pinsAnswer = pinnedA
+  await press('pin')
+  await press('row:recalled:b')
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+
+  expect(writesOf(the)).toHaveLength(2)
+  const rows = (await buttonsOf(pane)).filter((one: string) => /line|of b|whole/.test(one))
+  expect(rows).toEqual(['first line second line'])
+  await press('view-overview')
+  const shown = (await textsOf(pane)).join('\n')
+  expect(shown).toMatch(/searches\s+2/)
+  expect(shown).toMatch(/stored\s+0/)
+  expect(the.submits).toEqual([])
+})
+
+test('a confirm pressed as the sidebar closes deletes nothing', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, deleted())
+  await press('forget')
+  await pause(the)
+  // Pressed, and taken back before what it starts has run.
+  await pane.press({ key: 'confirm-forget' })
+  await command($, 'line')
+  await the.clock.settle()
+
+  expect(writesOf(the)).toEqual([])
+})
+
+test('Pin pressed as a list lands that has the memory pinned makes no call', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done)
+  const { answer, release } = withHeld()
+  the.surface.pinsAnswer = () => answer
+  await press('view-now')
+  await press(ROW_A)
+  await pane.press({ key: 'pin' })
+  release(pinnedA({ limit: 20, offset: 0 }))
+  // No timer runs here, so the press has started nothing yet.
+  expect(await actionsOf(pane)).toEqual(['Unpin', 'Forget'])
+  await the.clock.settle()
+
+  expect(writesOf(the)).toEqual([])
+})
+
+test('a memory opened again while its delete is out is closed when it ends', async ($, on) => {
+  const { the, pane, press } = await onOpen($, on, done)
+  const { answer, release } = withHeld()
+  serving(the, () => answer)
+  await press('forget')
+  await pause(the)
+  for (const key of ['confirm-forget', ROW_A, ROW_A]) await press(key)
+  expect(await textsOf(pane)).toContain('whole a')
+  // Without the pinned list's read, which closes it as well.
+  the.surface.pinsAnswer = () => new Promise(() => {})
+  release(deleted()())
+  await the.clock.settle()
+
+  await recall($, the, hit('a', FIRST))
+  expect(await textsOf(pane)).not.toContain('whole a')
 })

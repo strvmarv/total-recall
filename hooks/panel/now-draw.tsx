@@ -5,7 +5,7 @@ import type { ListKey } from '../../types'
 
 type Table = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 
-type RowButton = 'pin' | 'unpin' | 'forget' | 'confirm'
+export type RowButton = 'pin' | 'unpin' | 'forget' | 'confirm'
 
 export type NowModel = {
   lists: {
