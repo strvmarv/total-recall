@@ -219,6 +219,7 @@ public sealed class ClineImporter : IImporter
                 var summaryLen = Math.Min(200, item.Task!.Length);
                 var summary = item.Task.Substring(0, summaryLen);
 
+                var embedding = _embedder.Embed(content);
                 var entryId = _store.Insert(Tier.Cold, ContentType.Knowledge, new InsertEntryOpts(
                     Content: content,
                     Summary: summary,
@@ -226,8 +227,6 @@ public sealed class ClineImporter : IImporter
                     SourceTool: SourceTool.Cline,
                     Tags: new[] { "cline-task" },
                     EntryType: EntryType.Imported));
-
-                var embedding = _embedder.Embed(content);
                 _vectorSearch.InsertEmbedding(Tier.Cold, ContentType.Knowledge, entryId, embedding);
                 _importLog.LogImport(
                     Name, $"task:{item.Id}", hash, entryId, Tier.Cold, ContentType.Knowledge);
