@@ -64,7 +64,9 @@ is live.
 
 Before the code that depends on them, the person runs a short probe in the desktop app (the builder
 writes it and the steps, and stops until it is run). It checks that `$.agent.list()` answers, that
-`classic.Stop` reaches the mod with `background_tasks`, which `type` strings it uses, which
+`agent.spawn` reaches the mod and the new agent is listed
+right after it, whether a teammate is dropped before its end can be read, `classic.Stop` reaches the mod
+with `background_tasks`, which `type` strings it uses, which
 `origin.kind` a prompt typed in the app carries, and how long ended agents stay listed. Record what was
 seen. If a source does not work there,
 this design does not hold and goes back for approval.
@@ -81,14 +83,17 @@ not known, so it is never shown as `done`.
   `pending`, `running`, `waiting`, `idle`, `done` (`completed`), `failed`, `stopped` (`killed`), and `ended` (above).
 - A child is drawn under its parent, indented two spaces per level. A child whose parent is not listed
   is drawn at the top level.
-- Background task: type, description, status, then `*`. One footnote line, `* as of the last turn's end`,
+- Background task: status with `*` after it, type, then description, so that cutting a long line can only
+  cut the description. Descriptions are model-written text and are made one plain line before the cut. One
+  footnote line, `* as of the last turn's end`,
   shown only when such a row is listed.
 - `background_tasks` entries of type `subagent` or `teammate` are left out: the agent list covers them.
 - Order: agents as a tree, then background tasks.
 - At most 8 rows, then `+<n> more`. Under the cap, live agents are kept first, then background tasks,
   then ended agents.
-- Heading note: the number of live agents plus background tasks, as `<n> running`; absent when 0.
-- Live means `pending`, `running`, `waiting` or `idle`.
+- Heading note: the number of busy agents plus background tasks, as `<n> running`; absent when 0.
+- Busy means `pending`, `running` or `waiting`. Live means busy or `idle`: an idle teammate stays listed
+  and is not dropped at a prompt, but is not counted as running.
 - With nothing to list the section is absent.
 - It sits directly above `TASKS`.
 
@@ -99,17 +104,19 @@ not known, so it is never shown as `done`.
   message or a plugin's prompt hides nothing.
 - A hidden agent that becomes live again is listed again.
 - `/clear`, `/resume` and a load of the mod empty the record and the background list, and the first read
-  after them hides the agents already ended. So does the first read after a stretch with no reads (panel
-  off, line bar, no desktop).
+  after them hides the agents already ended. So does the first read after the panel was off, in the line
+  bar, or without a desktop. A long quiet spell with the sidebar shown is not such a stretch.
 - The background list is replaced whole by each `classic.Stop` or `classic.SubagentStop` that carries
   one. A hook without the field leaves it as it was.
 
 ### Freshness
 
 - Agents are read at session start, on an agent spawn, on each turn's end (the main loop's and a
-  subagent's) and on each prompt.
-- While the sidebar is shown on the desktop and a recorded agent is live, they are also read every 5
-  seconds. With no live agent that timer does not run.
+  subagent's), on each prompt, and when the sidebar comes to be shown on the desktop: opened, chosen
+  again after `line` or `off`, or a desktop app attaching.
+- While the sidebar is shown on the desktop and a recorded agent is busy, they are also read every 5
+  seconds. With no busy agent that timer does not run.
+- A read that fails leaves the record as it was.
 - Nothing is read while the panel is off, in the line bar, or for the terminal.
 
 ## Docs
