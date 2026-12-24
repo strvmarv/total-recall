@@ -37,6 +37,8 @@
 **Files:**
 - Modify: `skills/develop/scripts/ghpin.js` (`runTool`, the CLI `dispatch`, `SUBCOMMANDS`, the header comment)
 - Test: `skills/develop/scripts/ghpin.test.js`
+- Modify: `skills/develop/SKILL.md` (preflight names `node <skill dir>/scripts/ghpin.js whoami`, which `skill.test.js` requires for every subcommand)
+- Test: `skills/develop/scripts/skill.test.js`
 
 **Interfaces:**
 - Produces: `export function whoami(deps): {ok:true, login:string} | {ok:false, status:null, httpStatus:null, error:'account-unknown', stderr:string}`; CLI `node ghpin.js whoami` printing it.
@@ -58,23 +60,24 @@ Tests and their assertions:
   - `runTool: every other call is checked`: for git `['fetch']`, `['push']`, `['ls-remote']`, `['worktree','add','x']`, `['frobnicate']`, `['-C','/r','push']`, `['-C','/r','-c','a=b','show']`, `[]`, and gh `['api','x']`, `['show']`: first call is the lookup.
   - `runTool: no token is read or set`: with `GH_TOKEN` unset in the parent, no call's args start with `auth`, and no call's `opts.env.GH_TOKEN` exists.
   - `whoami: prints the active login` and `whoami: a failed lookup is account-unknown`.
-  - Keep the `GH_HOST`, environment, stdin, out-bytes, maxBuffer and failure tests, updating their fake answers. Update the `SUBCOMMANDS` test to include `whoami`.
+  - Keep the `GH_HOST`, environment, stdin, out-bytes, maxBuffer and failure tests, updating their fake answers. Update the `SUBCOMMANDS` test to include `whoami`, but leave `whoami` out of its `cli([name])` loop (it would call the real `gh api user`), or run it with a `PATH` that holds no `gh` and assert only that the error is not `unknown subcommand`.
 
 - [ ] **Step 2: Run** `node --test skills/develop/scripts/ghpin.test.js`. Expected: the new tests FAIL.
 - [ ] **Step 3: Implement.** A shared `activeLogin(spawn)` used by `whoami` and `runTool`; validate the answer with `isLogin`; compare lowercased. The lookup is skipped only when `tool === 'git'` and, after removing one leading `-C <dir>` pair, `args[0]` is in `['show','rev-parse','ls-tree','merge-base']`. Remove the token fetch, `GH_TOKEN` and the `split(token)` masking.
-- [ ] **Step 4: Run the same command.** Expected: all PASS.
+- [ ] **Step 4: Run** `node --test skills/develop/scripts/*.test.js`. Expected: all PASS.
 - [ ] **Step 5: Commit** `feat(develop): check the active gh account instead of reading a token (#284)`.
 
 ### Task 2: Remove the picker and shell forms; rewrite preflight
 
 **Files:**
-- Modify: `skills/develop/scripts/ghpin.js`, `skills/develop/scripts/ghpin.test.js`, `skills/develop/SKILL.md`
+- Modify: `skills/develop/scripts/ghpin.js`, `skills/develop/scripts/ghpin.test.js`, `skills/develop/SKILL.md`, `skills/develop/scripts/skill.test.js`
 
 **Interfaces:**
 - Consumes: `whoami` and `runTool` from Task 1.
-- Produces: `SUBCOMMANDS = ['scratch','run','whoami','cleanup']`. `qualifies(perms)` stays exported. `pickAccount`, `command`, the quoting helpers and the `pinned-commands` golden are gone.
+- Produces: `SUBCOMMANDS = ['scratch','run','whoami','cleanup']`. `qualifies`, `pickAccount`, `command`, the quoting helpers and the `pinned-commands` golden are gone; the `admin`/`maintain`/`push` rule is stated in `SKILL.md` only.
+- `skill.test.js`: drop `'pinned-commands'` from the golden list (about line 34), set the ghpin row (about line 127) to `['scratch','cleanup','whoami','run']`, and in the test about line 434 drop only the golden assertion (keep the CLI-name, pi-term and `review=self` checks).
 
-- [ ] **Step 1: Failing test.** `SUBCOMMANDS` deep-equals `['scratch','run','whoami','cleanup']`, and `cli(['pick'])` and `cli(['command'])` give `{ok:false,error:'unknown subcommand'}`. Delete the `pickAccount`, `command` and PowerShell tests and the golden read.
+- [ ] **Step 1: Failing test.** `SUBCOMMANDS` deep-equals `['scratch','run','whoami','cleanup']`, and `cli(['pick'])` and `cli(['command'])` give `{ok:false,error:'unknown subcommand'}`. Delete the `qualifies`, `pickAccount`, `command` and PowerShell tests and the golden read, and make the `skill.test.js` edits above.
 - [ ] **Step 2: Run** `node --test skills/develop/scripts/ghpin.test.js`. Expected: FAIL.
 - [ ] **Step 3: Delete the code.** Update the file header comment.
 - [ ] **Step 4: Rewrite `SKILL.md`** per the spec's "The expected account", "Instructions" and Resume paragraphs: preflight check 4 (the expected account, `whoami`, the permission read with `qualifies` rules, the profile's `gh.account`, the stop message naming `GH_CONFIG_DIR`, switching, and that an exported `GH_TOKEN`/`GITHUB_TOKEN` overrides the stored account; reads before the expected account is known use the active one; the expected login is written in the progress notes and never re-learned mid-run); the resume rule (issue's `progress.fields.gh`, else pin `definedBy`, when the profile names no account: ask, stop with no one to ask); one retry for `account-unknown`, none for `account-mismatch`, both blocker 3 terminal-only; every GitHub and network `git` call through `ghpin.js run`, in subagent prompts too, with `out` to read and `-C <dir>` for worktrees; delete "Pinned command forms"; preflight check 8 advisory without `GH_TOKEN=$(...)`; the SSH note stays; the Files list and script list no longer mention `pick`.
@@ -91,16 +94,16 @@ Tests and their assertions:
 **Interfaces:**
 - Consumes: the wording and rules Task 2 put in `SKILL.md`; refer to them, do not restate them.
 
-- [ ] **Step 1: Failing test** `no-token.test.js`: walk every file under `skills/develop/`, skipping `*.test.js` and `scripts/fixtures/`, and assert no file matches any of `/gh auth token/`, `/GH_TOKEN="?\$/`, `/\$env:GH_TOKEN\s*=/`, `/env\.GH_TOKEN\s*=/`, `/GH_TOKEN:\s*token/`, `/pinned (gh|git|command) forms?/i`, `/four pinned forms/i`, `/ghpin\.js (command|pick)/`; the failure message lists `file:line`. A second test proves the scan sees offenders: the helper returns a hit for the string `GH_TOKEN="$t" gh api user`.
+- [ ] **Step 1: Failing test** `no-token.test.js`: walk every file under `skills/develop/`, skipping `*.test.js` and `scripts/fixtures/`, and assert no file matches any of `/gh auth token/`, `/['"]auth['"]\s*,\s*['"]token['"]/`, `/\bGH_TOKEN(['"]\])?\s*=(?!=)/`, `/[{,]\s*['"]?GH_TOKEN['"]?\s*:/`, `/pinned (gh |git |command )?forms?/i`, `/four pinned/i`, `/pinned (commands?|account)|pinned to (that|the chosen) account|, pinned(?= through|[.,)])/i`, `/account pin(ning)?\b|picked login/i`, `/ghpin\.js (command|pick)/`; the failure message lists `file:line`. "Pinned by `bodyHash`" and pinned directives must not match. A second test proves the scan sees offenders and ignores prose: hits for `GH_TOKEN="$t" gh`, `export GH_TOKEN=abc`, `env['GH_TOKEN'] = t`, `{ GH_TOKEN: t }` and `['auth', 'token']`; no hit for "an exported `GH_TOKEN` overrides the stored account" or "pinned by `bodyHash`".
 - [ ] **Step 2: Run** `node --test skills/develop/scripts/no-token.test.js`. Expected: FAIL, listing the remaining mentions.
-- [ ] **Step 3: Edit the files** the failure lists and the spec names: `define.md` Conventions and Rules, `deliver.md` conventions, implementer-prompt bullet (each prompt carries the `ghpin.js run` rule and the expected login) and Finish, `followup.md`, `handoff.md`; `blockers.md` adds `account-mismatch`/`account-unknown` to the terminal-only kinds (nothing posted, nothing pushed, work still committed locally by Saving work); `profile.md` says `gh.account` must be the active account; `tutorial.md` matches. `GH_TOKEN` may be named in prose that warns about an exported variable.
+- [ ] **Step 3: Edit the files** the failure lists and the spec names: `define.md` Conventions and Rules, `deliver.md` conventions, implementer-prompt bullet (each prompt carries the `ghpin.js run` rule and the expected login) and Finish, `followup.md`, `handoff.md`; Also the lines the guard may not list: `deliver.md` 94, 202, 290, 342 and 414, `define.md` 11, 25, 283 and 329, `followup.md` 21, `profile.md` 61 and 112. A push written as bare `git push` becomes `git -C <worktree> push origin <branch>` through `run`. `blockers.md` adds `account-mismatch`/`account-unknown` to the terminal-only kinds (nothing posted, nothing pushed, work still committed locally by Saving work); `profile.md` says `gh.account` must be the active account; `tutorial.md` matches. `GH_TOKEN` may be named in prose that warns about an exported variable.
 - [ ] **Step 4: Run** `npm run test:shim`. Expected: all PASS, and the output includes `no-token.test.js`.
 - [ ] **Step 5: Commit** `docs(develop): route every instruction through the account check (#284)`.
 
 ### Task 4: Repository documentation
 
 **Files:**
-- Modify: `docs/develop.md`, `AGENTS.md` (the `develop skill` section's "Pinned `gh`/`git`" bullet)
+- Modify: `docs/develop.md`, `README.md` (the docs table says "account pinning": say "the expected account"), `AGENTS.md` (the `develop skill` section's "Pinned `gh`/`git`" bullet)
 
 **Interfaces:**
 - Consumes: behaviour from Tasks 1 to 3.
