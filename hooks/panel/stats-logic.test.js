@@ -71,7 +71,7 @@ test('the memory line, and none without counts', () => {
 
 test('a scan answer is read into rows', () => {
   assert.deepEqual(found([['a', 'b']], { scannedMemories: 200, scannableMemories: 512 }), {
-    state: 'ready', at: AT, scanned: 200, scannable: 512,
+    state: 'ready', at: AT, scanned: 200, scannable: 512, found: 1,
     groups: [[
       { id: 'a', type: 'memory', project: null, preview: 'text of a', isRemote: false },
       { id: 'b', type: 'memory', project: null, preview: 'text of b', isRemote: false },
@@ -158,7 +158,11 @@ test('at most 10 groups and 5 members are drawn, and a group needs two', () => {
 test('forgetting one of two members leaves no group', () => {
   const made = model({ dups: withoutDup(found([['a', 'b']]), 'a') });
   assert.deepEqual(made.dups.groups, []);
-  assert.ok(made.dups.notices.includes('none found among those checked'));
+  assert.ok(made.dups.notices.includes('none left among those checked'));
+  assert.ok(!made.dups.notices.includes('none found among those checked'));
+
+  const rest = model({ dups: withoutDup(found([['a', 'b'], ['c', 'd']]), 'a') });
+  assert.ok(!rest.dups.notices.some((one) => one.startsWith('none')));
 });
 
 const opened = (over = {}) => ({

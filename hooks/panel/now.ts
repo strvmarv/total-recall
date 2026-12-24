@@ -45,6 +45,10 @@ let resets = 0
 // as it does the pinned list's: the answer of one that is not here any more is dropped.
 let scanOut: object | null = null
 let recallOut: object | null = null
+// A read of the recall figures is given up after this long, as its answer may never come. The server
+// answers one call at a time, so it is longer than a duplicate scan keeps it: at most 200 memories
+// embedded, over a second each where the embedder is a slow remote one.
+const RECALL_MS = 300_000
 // A write is out. It is not held while the pinned list is read again, which may never end.
 let isWriting = false
 // The panel pinned or unpinned, and no list read since says so: Pin and Unpin would act on an old one.
@@ -104,18 +108,37 @@ export async function recordNow($: EngineInterface, tool: string, input: unknown
   await closeLost($)
 }
 
+// The duplicates go, and with them their open row, its confirm and the word that one was gone.
+function closeDuplicate() {
+  if (open?.list === 'duplicates' || gone === 'duplicates') closeRow()
+}
+
+/**
+ * Drops the scan's result, and gives up a scan still out: at a reset, and once stored memories are
+ * known to wait for a re-embed, as unlike vectors were or may have been compared. It never rejects.
+ */
+export async function dropScan($: EngineInterface) {
+  closeDuplicate()
+  scanOut = null
+  try {
+    // A scan begun meanwhile keeps its own word.
+    if ((await read($, dups)) !== null) await update($, dups, known => (scanOut === null ? null : known))
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 /** Back to an empty Overview, dropping answers still out. It never rejects. */
 export async function resetNow($: EngineInterface) {
   closeRow()
   resets += 1
   pinsRead = null
-  scanOut = null
   recallOut = null
   // The list is not known now, and the next read of it begins after any write that has ended.
   isPinsStale = false
+  await dropScan($)
   try {
     // An empty one is not written again: a write draws the desktop's pane again.
-    if ((await read($, dups)) !== null) await update($, dups, () => null)
     if (JSON.stringify(await read($, now)) === JSON.stringify(EMPTY_NOW)) return
     await update($, now, () => EMPTY_NOW as PanelNow)
   } catch (error) {
@@ -259,9 +282,17 @@ async function askRecall($: EngineInterface): Promise<PanelRecall> {
   return readRecall(answer) as PanelRecall
 }
 
+// The recall figures, or null once they have taken too long; a later answer is then dropped.
+function recallInTime($: EngineInterface) {
+  return new Promise<PanelRecall | null>((resolve, reject) => {
+    const limit = $.clock.after(RECALL_MS, () => resolve(null))
+    askRecall($).then(resolve, reject).finally(() => limit.cancel())
+  })
+}
+
 /**
  * Reads the recall figures while Stats is on show, where the store has them: one read at a time. It
- * never rejects.
+ * never rejects, and one given up leaves the figures as they were.
  */
 export async function refreshRecall($: EngineInterface, storage: string | null): Promise<void> {
   if (recallOut !== null || !hasReports(storage)) return
@@ -271,7 +302,8 @@ export async function refreshRecall($: EngineInterface, storage: string | null):
 
   try {
     if ((await viewOf($)) !== 'stats' || !(await isDocked($)) || recallOut !== mine) return
-    const recall = await askRecall($)
+    const recall = await recallInTime($)
+    if (recall === null) return
     // The same figures again change nothing, and then nothing is drawn again.
     await update($, now, known =>
       (recallOut !== mine || JSON.stringify(known.recall) === JSON.stringify(recall) ? known : { ...known, recall }))
@@ -311,8 +343,7 @@ export async function scan($: EngineInterface, storage: string | null): Promise<
   scanOut = mine
 
   try {
-    // Its list goes, and with it the row, a confirm and the word that one was gone.
-    if (open?.list === 'duplicates' || gone === 'duplicates') closeRow()
+    closeDuplicate()
     await keepScan($, mine, { state: 'scanning' })
     const found = await askScan($)
     await keepScan($, mine, found)

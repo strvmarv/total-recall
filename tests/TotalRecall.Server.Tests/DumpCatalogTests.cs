@@ -37,9 +37,9 @@ public class DumpCatalogTests
         Assert.DoesNotContain("skill_delete", names); // cortex-only
     }
 
-    // Claude Code diverts a tool result above its default limit to a file, so the two tools that
-    // return the session context, and memory_get and insights (the panel shows one memory whole and reads the report), declare the
-    // largest limit it allows. No other tool carries _meta:
+    // Claude Code diverts a tool result above its default limit to a file, so four tools declare the
+    // largest limit it allows: session_start and session_refresh, which return the session context,
+    // and memory_get and insights, whose whole answers the panel reads. No other tool carries _meta:
     // a client that validates the tool list could reject "_meta": null.
     [Fact]
     public void LocalCatalog_DeclaresTheResultLimitOnTheLargeAnswerToolsOnly()

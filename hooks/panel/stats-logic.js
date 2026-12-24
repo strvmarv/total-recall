@@ -43,7 +43,10 @@ export function readScan(answer, at) {
     return { state: 'failed' };
   }
   const groups = nearDuplicates.map(groupOf);
-  return groups.includes(null) ? { state: 'failed' } : { state: 'ready', at, scanned, scannable, groups };
+  if (groups.includes(null)) return { state: 'failed' };
+  // Kept apart from the groups, which go as their members are forgotten.
+  const count = groups.filter((group) => group.length > 1).length;
+  return { state: 'ready', at, scanned, scannable, found: count, groups };
 }
 
 // A side nothing counted is left out, and so is a window with neither.
@@ -91,6 +94,7 @@ const dupsModel = ({ now, dups, open, gone, width, storage, hasStatus, sync, ree
   if (dups.state !== 'ready') return withoutResult(true, 'could not look for duplicates');
 
   const groups = dups.groups.filter((group) => group.length > 1);
+  const emptyText = dups.found > 0 ? 'none left among those checked' : 'none found among those checked';
   const isPinsKnown = now.pins?.state === 'ready';
   const labelWidth = labelWidthOf(width);
   const rowModel = (row) => ({
@@ -107,7 +111,7 @@ const dupsModel = ({ now, dups, open, gone, width, storage, hasStatus, sync, ree
     button: true,
     notices: [
       checkedText(dups, at),
-      groups.length === 0 ? 'none found among those checked' : null,
+      groups.length === 0 ? emptyText : null,
       'looked for within each tier: a hot copy and a warm copy are not grouped',
       isPinsKnown ? null : 'pins are not marked',
       gone === 'duplicates' ? 'no longer stored' : null,

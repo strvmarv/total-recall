@@ -126,12 +126,13 @@ export type PanelRecall =
 
 /**
  * The near-duplicate scan, null until it was asked for. `at` is when the result came (milliseconds),
- * `scanned` of `scannable` hot and warm memories were checked. A state value of its own: with `now`
+ * `scanned` of `scannable` hot and warm memories were checked, and `found` is how many groups there were
+ * before any was forgotten. A state value of its own: with `now`
  * it would be too large for one.
  */
 export type PanelDups =
   | { state: 'scanning' }
-  | { state: 'ready'; at: number; scanned: number; scannable: number; groups: PanelRow[][] }
+  | { state: 'ready'; at: number; scanned: number; scannable: number; found: number; groups: PanelRow[][] }
   | { state: 'failed' | 'unavailable' }
 
 export type ListKey = 'recalled' | 'stored' | 'pinned' | 'duplicates'

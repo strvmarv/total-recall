@@ -16,7 +16,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, readIfUnread, resetRunning, runningModel, tickAgents } from './agents'
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
-import { act, askForget, dropConfirm, nowDrawing, owePins, pressRow, recordNow, refreshPins, refreshRecall, resetNow, scan, showView, statsDrawing, viewOf } from './now'
+import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshPins, refreshRecall, resetNow, scan, showView, statsDrawing, viewOf } from './now'
 import { drawNow } from './now-draw'
 import type { NowPress, RowButton } from './now-draw'
 import { drawStats } from './stats-draw'
@@ -346,10 +346,14 @@ async function pressView($: EngineInterface, view: PanelNow['view']) {
   await readPinned($)
 }
 
-// A press on the duplicates' button. It never rejects.
+// A press on the duplicates' button, which may come from a drawing older than the last status: no scan
+// while stored memories wait for a re-embed. That is the store's, whatever directory was asked about,
+// and is looked at last. It never rejects.
 async function pressScan($: EngineInterface) {
   try {
-    await scan($, await storageName($))
+    const storage = await storageName($)
+    const last = (await read($, engine)) ?? latest
+    if (last?.status?.reembed !== true) await scan($, storage)
   } catch (error) {
     logError($, error)
   }
@@ -430,6 +434,7 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
     latest = answer
     isOwed = false
     await update($, engine, () => answer)
+    if (found.status?.reembed === true) await dropScan($)
   } catch (error) {
     if (isEnding) isOwed = true
     logError($, error)

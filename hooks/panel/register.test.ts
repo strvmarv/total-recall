@@ -6357,4 +6357,101 @@ test('while memories wait to be re-embedded there is no scan button and no earli
   expect((await textsOf(pane)).at(-1)).toBe('not available until stored memories are re-embedded')
   expect(await buttonsOf(pane)).toEqual(VIEWS)
   expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+
+  // Re-embedded, the result from before it does not come back.
+  reembed = false
+  await press('view-stats')
+  expect(await buttonsOf(pane)).toEqual([...VIEWS, SCAN])
+  expect((await textsOf(pane)).at(-1)).toBe('NEAR-DUPLICATES')
+})
+
+test('a scan that is out when memories are found to wait for a re-embed is dropped', async ($, on) => {
+  let reembed = false
+  const run = answering(() => JSON.stringify({ ...JSON.parse(FULL), reembed }))
+  const the = await onDesktop($, on, { run })
+  await band($, the, deskBand(true))
+  const { answer, release } = withHeld()
+  reporting(the, { insights: () => answer })
+  const pane = await $.ui.mount(DESK_PANE)
+  const press = presser(the, pane)
+  await press('view-stats')
+  await press('scan')
+  expect(callsOf(the, 'insights')).toHaveLength(1)
+
+  reembed = true
+  await press('view-stats')
+  release(insights([['a', 'b']]))
+  await the.clock.settle()
+  reembed = false
+  await press('view-stats')
+  expect(await buttonsOf(pane)).toEqual([...VIEWS, SCAN])
+  expect((await textsOf(pane)).at(-1)).toBe('NEAR-DUPLICATES')
+})
+
+test('a scan pressed just before the re-embed is known makes no call', async ($, on) => {
+  let reembed = false
+  let gate: Promise<unknown> | null = null
+  // The press reads this before it scans; only that one read is held, not a drawing's.
+  on('state.get', async ($$: any, e: any, next: any) => {
+    if (e.key === 'server' && gate !== null) {
+      const held = gate
+      gate = null
+      await held
+    }
+
+    return next(e)
+  })
+  const run = answering(() => JSON.stringify({ ...JSON.parse(FULL), reembed }))
+  const the = await onDesktop($, on, { run })
+  await band($, the, deskBand(true))
+  reporting(the)
+  const pane = await $.ui.mount(DESK_PANE)
+  await presser(the, pane)('view-stats')
+
+  const held = withHeld()
+  gate = held.answer
+  await pane.press({ key: 'scan' })
+  await the.clock.settle()
+  reembed = true
+  const runs = the.engineRuns().length
+  await pane.press({ key: 'view-stats' })
+  await the.clock.settle()
+  expect(the.engineRuns()).toHaveLength(runs + 1)
+  held.release(undefined)
+  await the.clock.settle()
+
+  expect(callsOf(the, 'insights')).toEqual([])
+  expect(await buttonsOf(pane)).toEqual(VIEWS)
+})
+
+test('a recall report that never comes is given up after five minutes, and its late answer dropped', async ($, on) => {
+  const { the, pane, press } = await onStats($, on)
+  const { answer, release } = withHeld()
+  reporting(the, { eval_report: () => answer })
+  await press('view-stats')
+  reporting(the, { eval_report: () => report(10, 0.5) })
+  await the.clock.advance(240_000)
+  await the.clock.settle()
+  expect(callsOf(the, 'eval_report')).toHaveLength(2)
+  // Given up, it leaves the figures as they were, and the next minute reads again.
+  await the.clock.advance(120_000)
+  await the.clock.settle()
+  expect(callsOf(the, 'eval_report').length).toBeGreaterThan(2)
+  expect(await textsOf(pane)).toContain('used in 50% of 10 searches')
+
+  release(report(99, 1))
+  await the.clock.settle()
+  expect(await textsOf(pane)).toContain('used in 50% of 10 searches')
+})
+
+test('the last group forgotten leaves none left, not none found', async ($, on) => {
+  const { the, pane, press } = await onScan($, on, { over: { insights: () => insights([['a', 'b']]) } })
+  await press(DUP_A)
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+
+  const texts = await textsOf(pane)
+  expect(texts).toContain('none left among those checked')
+  expect(texts).not.toContain('none found among those checked')
 })

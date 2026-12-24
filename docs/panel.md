@@ -181,7 +181,7 @@ The third tab, `Stats`, shows how total-recall is used and which memories look l
 | MEMORY | Hot, warm and cold memory counts, as on `Overview`. Absent when they cannot be read |
 | NEAR-DUPLICATES | The `Look for duplicates` button, and what the last look found |
 
-The recall figures are read when you press `Stats` (press it again to read them anew), at the end of each turn and once a minute, only while the view is shown and the sidebar is placed. `could not read the recall figures` means that the report failed.
+The recall figures are read when you press `Stats` (press it again to read them anew), at the end of each turn and once a minute, only while the view is shown and the sidebar is placed. `could not read the recall figures` means that the report failed. A read that has not answered in five minutes is given up: the view keeps what it had, and the next read tries again.
 
 **Looking for duplicates**
 
@@ -190,11 +190,11 @@ The recall figures are read when you press `Stats` (press it again to read them 
 - **With a remote embedding provider** (`openai`, `bedrock`) a press sends the texts of those memories to that service, and may take longer.
 - Duplicates are looked for within each tier: a hot copy and a warm copy of one text are not grouped.
 - At most 10 groups are listed, with 5 memories each, and the rest are counted (`+2 not shown`). A pinned memory has `pinned` on a dim line under it; `pins are not marked` means that the pinned list has not been, or could not be, read.
-- Press a memory to read its whole text as it is stored now, with its project. `Forget` works as in [`Now`](#the-now-view-desktop), with the same second press on `Confirm forget`. There is no `Pin` or `Unpin`. A forgotten memory leaves its group, and a group left with one memory goes.
+- Press a memory to read its whole text as it is stored now, with its project. `Forget` works as in [`Now`](#the-now-view-desktop), with the same second press on `Confirm forget`. There is no `Pin` or `Unpin`. A forgotten memory leaves its group, and a group left with one memory goes. When the last group has gone the view says `none left among those checked`; `none found among those checked` means that the look found none.
 - The result stays until you look again, or until `/clear`, `/resume` or a reload of the panel, which also give up a look that has not ended. What another session, the command line or a sync deleted meanwhile is still listed; opening it says `no longer stored`.
 - `could not look for duplicates` means that the look failed. Press the button to try again.
 
-**Where it is not available.** With the `postgres` storage, and when the storage fell back to another store at the start, RECALL and NEAR-DUPLICATES say `not available here`, as they do when the server cannot be reached or lacks the tool. While stored memories wait to be re-embedded after a change of the embedding model, NEAR-DUPLICATES says so and has no button.
+**Where it is not available.** With the `postgres` storage, and when the storage fell back to another store at the start, RECALL and NEAR-DUPLICATES say `not available here`, as they do when the server cannot be reached or lacks the tool. While stored memories wait to be re-embedded after a change of the embedding model, NEAR-DUPLICATES says so and has no button, and an earlier result is dropped: look again once they are re-embedded.
 
 ## The line bar
 
