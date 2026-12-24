@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY_SEARCH, KINDS, kindsFor, readPanelSearch, readTranscripts } from './search-logic.js';
+import { EMPTY_SEARCH, KINDS, kindsFor, searchModel, readPanelSearch, readTranscripts } from './search-logic.js';
 import { TEXT_MAX } from './now-logic.js';
 
 const reply = (text, isError = false) => ({ content: [{ type: 'text', text }], isError });
@@ -115,4 +115,13 @@ test('an answer that is no result list is failed, never nothing found', () => {
     for (const answer of answers) assert.deepEqual(read(answer), { state: 'failed' }, `${read.name} ${JSON.stringify(answer)}`);
   }
   assert.deepEqual(readPanelSearch(said({ results: [result('a', { remote: true })] })), { state: 'failed' });
+});
+
+test('nothing found is said of an empty answer, not of results all removed', () => {
+  const notice = (older) => searchModel({
+    search: { ...EMPTY_SEARCH, query: 'q', state: 'ready', older },
+    pins: null, open: null, gone: null, width: 32, storage: 'sqlite', hasStatus: true, sync: null,
+  }).notice;
+  assert.equal(notice([]), 'nothing found');
+  assert.equal(notice(['a']), null);
 });

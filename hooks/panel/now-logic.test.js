@@ -498,7 +498,7 @@ const searchOf = () => ({
 test('a result leaves the search results, and nothing else of the search changes', () => {
   const search = searchOf();
   const left = withoutResult(search, 'a');
-  assert.deepEqual(left, { ...search, rows: search.rows.slice(1) });
+  assert.deepEqual(left, { ...search, rows: search.rows.slice(1), older: ['a'] });
   assert.equal(withoutResult(search, 'none'), search);
   // A passage has an id of its own, which no memory's change means.
   assert.equal(withoutResult(search, '7'), search);
@@ -522,4 +522,13 @@ test('a delete or an update of any agent is applied to the results, other calls 
   assert.equal(recordResult(search, tool('memory_update'), { id: 'a', content: 'new' }, run({ updated: true })).rows[0].preview, 'new');
   assert.equal(recordResult(search, tool('memory_update'), { id: 'a', content: 'new' }, run({ updated: false })), search);
   assert.equal(recordResult(search, tool('memory_search'), {}, run({ results: [] })), search);
+});
+
+test('an update of the project alone rewrites a memory note and keeps its line', () => {
+  const search = searchOf();
+  const run = { result: 'x', text: JSON.stringify({ updated: true }) };
+  const update = (id) => recordResult(search, 'mcp__total-recall__memory_update', { id, project: 'o/r' }, run);
+  const memory = update('a').rows[0];
+  assert.deepEqual([memory.preview, memory.project, memory.note], ['of a', 'o/r', 'o/r']);
+  assert.equal(update('k').rows[1].note, 'docs/a.md');
 });

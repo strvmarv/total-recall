@@ -76,9 +76,10 @@ export function readTranscripts(answer) {
 
 const SAID = { searching: 'searching…', failed: 'search failed', unavailable: 'not available here' };
 
-const noticeOf = ({ state, notice, rows }) => {
+const noticeOf = ({ state, notice, rows, older }) => {
   if (state === 'message') return notice;
-  if (state === 'ready') return rows.length === 0 ? 'nothing found' : null;
+  // Results all removed since are not an answer that found nothing.
+  if (state === 'ready') return rows.length === 0 && older.length === 0 ? 'nothing found' : null;
   return SAID[state] ?? null;
 };
 

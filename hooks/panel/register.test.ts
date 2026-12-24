@@ -6843,3 +6843,21 @@ test('a memory forgotten in Now while a search is out stays out of its answer', 
 
   expect(await resultRows(pane)).toEqual(['› text of b'])
 })
+
+test('results all forgotten or deleted do not say nothing found', async ($, on) => {
+  const { the, pane, press, submit } = await onSearch($, on, {
+    panel_search: () => found(result('a')), memory_delete: deleted(),
+  })
+  await submit('cache')
+  await press('row:results:a')
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+
+  expect(await resultRows(pane)).toEqual([])
+  expect(await saidOf(pane)).toEqual([])
+
+  await submit('again')
+  await answered($, the, 'memory_delete', { deleted: true }, { id: 'a' })
+  expect(await saidOf(pane)).toEqual([])
+})

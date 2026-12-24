@@ -151,16 +151,20 @@ const inResults = (search, id, change) => {
     : { ...search, rows };
 };
 
-/** The search with the id gone from its results; `search` itself when it is not listed. */
+/**
+ * The search with the id gone from its results, and kept in `older`: an answer emptied this way is not
+ * one that found nothing. `search` itself when it is not listed.
+ */
 export function withoutResult(search, id) {
-  return inResults(search, id, (rows) => rows.filter((one) => one.id !== id));
+  const left = inResults(search, id, (rows) => rows.filter((one) => one.id !== id));
+  return left === search ? search : { ...left, older: [...search.older, id] };
 }
 
-/** The search with the preview of `content` for the id and, unless undefined, that project. */
+/** The search with the preview of `content` and that project for the id; an undefined one is kept. */
 export function withResultText(search, id, content, project) {
-  const preview = previewOf(content);
   return inResults(search, id, (rows) => rows.map((row) => {
     if (row.id !== id) return row;
+    const preview = content === undefined ? row.preview : previewOf(content);
     const next = project === undefined ? row.project : projectOf(project);
     if (row.preview === preview && row.project === next) return row;
     // A memory's note is its project; a knowledge entry's is its source.
@@ -172,9 +176,9 @@ export function withResultText(search, id, content, project) {
 export function recordResult(search, tool, input, ran) {
   if (!changesEntry(tool, input, ran, input?.id)) return search;
   if (nameOf(tool) === 'memory_delete') return withoutResult(search, input?.id);
-  return typeof input?.content === 'string'
-    ? withResultText(search, input.id, input.content, typeof input.project === 'string' ? input.project : undefined)
-    : search;
+  const content = typeof input?.content === 'string' ? input.content : undefined;
+  const project = typeof input?.project === 'string' ? input.project : undefined;
+  return content === undefined && project === undefined ? search : withResultText(search, input.id, content, project);
 }
 
 const searched = (answer, isKb) => (Array.isArray(answer?.results) ? answer.results : []).map((one) => {

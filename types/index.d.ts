@@ -142,8 +142,8 @@ export type SearchKind = 'memory' | 'knowledge' | 'session'
 export type PanelResult = PanelRow & { note: string }
 
 /**
- * The Search view's last search. `notice` is the engine's own line, in state 'message'. `older` is
- * always empty: the rows are a list like the Now view's. A state value of its own, as `dups` is.
+ * The Search view's last search. `notice` is the engine's own line, in state 'message'. `older` holds
+ * the ids of results forgotten or deleted since. A state value of its own, as `dups` is.
  */
 export type PanelSearch = {
   kind: SearchKind
