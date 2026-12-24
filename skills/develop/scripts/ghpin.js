@@ -1,8 +1,10 @@
-// skills/develop/scripts/ghpin.js — account selection, pinned `gh`/`git` command builders, the
-// no-shell `run` tool and the per-run scratch directory (spec section 6, check 4).
+// skills/develop/scripts/ghpin.js — the no-shell `run` tool, which acts only as the expected GitHub
+// account, the `whoami` lookup, account selection, pinned `gh`/`git` command builders and the per-run
+// scratch directory.
 // Zero dependencies, ESM.
 //
 //   node ghpin.js scratch
+//   node ghpin.js whoami
 //   node ghpin.js cleanup <jsonFile>   {dir}
 //   node ghpin.js run <jsonFile>       {tool, login, args, out?, stdin?}
 //   node ghpin.js pick <jsonFile>      {accounts: [{login, perms}], active, profileAccount?}
@@ -15,9 +17,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isLogin } from './checkpoints.js';
 
-export const SUBCOMMANDS = ['scratch', 'run', 'pick', 'command', 'cleanup'];
+export const SUBCOMMANDS = ['scratch', 'run', 'pick', 'command', 'cleanup', 'whoami'];
 
-// Every pinned call talks to github.com only: a GH_HOST for another host would redirect `gh auth token` and `gh api repos/...`.
+// Every call talks to github.com only: a GH_HOST for another host would redirect the account lookup and `gh api repos/...`.
 const GITHUB_HOST = 'github.com';
 const MAX_BUFFER = 512 * 1024 * 1024;
 const GIT_CRED_ARGS = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
@@ -116,9 +118,36 @@ function lastHttpStatus(stderr) {
   return last;
 }
 
+// `git` subcommands that only read the local repository, so they need no account check.
+const LOCAL_GIT_READS = ['show', 'rev-parse', 'ls-tree', 'merge-base'];
+
+function isLocalGitRead(tool, args) {
+  if (tool !== 'git') return false;
+  const rest = args[0] === '-C' ? args.slice(2) : args;
+  return LOCAL_GIT_READS.includes(rest[0]);
+}
+
 /**
- * Runs `gh` or `git` pinned to `login` with no shell: the token comes from `gh auth token`,
- * the arguments are passed as an array, stdout goes only to `out` (and only on success).
+ * The active github.com login as `{ok: true, login}`, or an `account-unknown` refusal. A refusal carries
+ * no status of the lookup: a caller reads an HTTP 404 as "no write access".
+ */
+function activeLogin(spawn) {
+  const r = spawn('gh', ['api', 'user', '--jq', '.login'], { env: { ...process.env, GH_HOST: GITHUB_HOST }, maxBuffer: MAX_BUFFER }) || {};
+  const login = text(r.stdout).trim();
+  if (r.status !== 0 || r.error || !isLogin(login)) {
+    return { ok: false, status: null, httpStatus: null, error: 'account-unknown', stderr: text(r.stderr) };
+  }
+  return { ok: true, login };
+}
+
+/** The active github.com account. */
+export function whoami(deps) {
+  return activeLogin((deps && deps.spawn) || spawnSync);
+}
+
+/**
+ * Runs `gh` or `git` with no shell, only while the active account is `login` (local git reads are not
+ * checked): the arguments are passed as an array, stdout goes only to `out` (and only on success).
  */
 export function runTool(deps, input) {
   const spawn = (deps && deps.spawn) || spawnSync;
@@ -129,11 +158,16 @@ export function runTool(deps, input) {
   if (out !== undefined && typeof out !== 'string') throw new Error('bad out');
   if (stdin !== undefined && typeof stdin !== 'string') throw new Error('bad stdin');
 
-  const tokenRun = spawn('gh', ['auth', 'token', '--user', login], { env: { ...process.env, GH_HOST: GITHUB_HOST }, maxBuffer: MAX_BUFFER });
-  const token = text(tokenRun && tokenRun.stdout).trim();
-  if (token === '') {
-    removeOut(out);
-    return { ok: false, status: null, httpStatus: null, error: 'no token', stderr: text(tokenRun && tokenRun.stderr) };
+  if (!isLocalGitRead(tool, args)) {
+    const active = activeLogin(spawn);
+    if (!active.ok) {
+      removeOut(out);
+      return active;
+    }
+    if (active.login.toLowerCase() !== login.toLowerCase()) {
+      removeOut(out);
+      return { ok: false, status: null, httpStatus: null, error: 'account-mismatch', active: active.login, stderr: '' };
+    }
   }
 
   let input_;
@@ -144,7 +178,7 @@ export function runTool(deps, input) {
     return { ok: false, status: null, httpStatus: null, error: `cannot read stdin file: ${err.code || err.message}`, stderr: '' };
   }
 
-  const env = { ...process.env, GH_HOST: GITHUB_HOST, GH_TOKEN: token };
+  const env = { ...process.env, GH_HOST: GITHUB_HOST };
   let argv = args;
   if (tool === 'git') {
     env.GIT_TERMINAL_PROMPT = '0';
@@ -154,7 +188,7 @@ export function runTool(deps, input) {
   if (input_ !== undefined) opts.input = input_;
 
   const r = spawn(tool, argv, opts) || {};
-  const stderr = text(r.stderr).split(token).join('***');
+  const stderr = text(r.stderr);
   const status = typeof r.status === 'number' ? r.status : null;
   const httpStatus = lastHttpStatus(stderr);
   const ok = status === 0 && !r.error;
@@ -162,7 +196,7 @@ export function runTool(deps, input) {
     removeOut(out);
     const result = { ok: false, status, httpStatus, stderr };
     const error = r.error ? (r.error.code ? `${r.error.code}: ${r.error.message}` : r.error.message) : (r.signal ? `signal ${r.signal}` : null);
-    if (error) result.error = String(error).split(token).join('***');
+    if (error) result.error = error;
     return result;
   }
   if (out) fs.writeFileSync(out, r.stdout === undefined || r.stdout === null ? Buffer.alloc(0) : r.stdout);
@@ -308,6 +342,7 @@ function dispatch(argv) {
   if (!SUBCOMMANDS.includes(cmd)) return { ok: false, error: 'unknown subcommand' };
   switch (cmd) {
     case 'scratch': return { dir: scratch() };
+    case 'whoami': return whoami({ spawn: spawnSync });
     case 'cleanup': return cleanup(readJson(file, 'usage: cleanup <jsonFile>').dir);
     case 'run': return runTool({ spawn: spawnSync }, readJson(file, 'usage: run <jsonFile>'));
     case 'pick': return pickAccount(readJson(file, 'usage: pick <jsonFile>'));

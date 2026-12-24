@@ -212,7 +212,8 @@ new pull request is opened.
    default branch (check 4 step 3), by the rule in [Loading](profile.md#loading), with
    `node <skill dir>/scripts/profile.js parse <markdownFile>`;
    `<base>` is its `base`, else that default branch.
-4. **GitHub account.** In this order:
+4. **GitHub account.** `node <skill dir>/scripts/ghpin.js whoami` prints the active github.com account;
+   `ghpin.js run` runs a call that reaches GitHub only while its `login` is that account. In this order:
    1. List the logged-in github.com accounts (`gh auth status --hostname github.com`: an Enterprise
       account is never a candidate). Test each one's permission on the repository:
       `gh api repos/<owner>/<repo> --jq .permissions` under that account's pin, through
