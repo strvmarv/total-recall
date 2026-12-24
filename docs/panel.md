@@ -106,7 +106,7 @@ What stays and what drops:
 
 - A finished, stopped or failed agent stays until your next prompt, even after Claude Code has dropped it from its own list. A prompt is one you type or send; a task notification, a scheduled trigger, a message from another agent or a plugin's prompt drops nothing.
 - A dropped agent that starts working again is listed again.
-- `/clear`, `/resume` and a reload of the panel empty the section. Agents that had already ended are not listed at the next read, nor are those that ended while the sidebar was not shown (off, the line bar, or no desktop app). An agent that started and ended between two reads is never listed.
+- `/clear`, `/resume` and a reload of the panel empty the section. Agents that had already ended are not listed at the next read, nor are those that ended while the sidebar was not shown (off, the line bar, or no desktop app). An agent that started and ended between two reads is missed only if Claude Code has already dropped it by the next read.
 - At most 8 rows. Running and idle agents are kept first, then background tasks, then ended agents (the newest of them); the rest are counted in `+<n> more`.
 
 ## Tasks

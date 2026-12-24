@@ -868,11 +868,13 @@ export const register: Register = (on, options) => {
     return attach
   })
 
-  on('session.detach', ($, e, next) => {
-    // Without a desktop nothing is read, so the next read hides what ended meanwhile.
-    if (e.surface === 'desktop') markStretch()
+  on('session.detach', async ($, e, next) => {
+    const left = await next(e)
+    // Without a desktop nothing is read, so the next read hides what ended meanwhile. Another
+    // desktop may still be attached.
+    if (e.surface === 'desktop' && !(await attached($)).includes('desktop')) markStretch()
 
-    return next(e)
+    return left
   })
 
   // A spawn also wakes a finished agent; the list holds it once the spawn has gone through.

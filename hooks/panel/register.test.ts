@@ -5934,9 +5934,20 @@ test('a desktop detaching makes a stretch; a terminal detaching does not', async
   expect(await runningRows(pane)).toEqual(['done Explore job a'])
 
   listing(the, agentOf('a', 'completed'), agentOf('b', 'completed'))
+  the.surface.attached = []
   await $.session.detach({ surface: 'desktop', clientId: 'd', reason: 'detach' })
+  the.surface.attached = ['desktop']
   await submitFrom($, the, 'plugin')
   expect(await runningRows(pane)).toBeNull()
+})
+
+test('one desktop detaching while another stays attached makes no stretch', async ($, on) => {
+  const { the, pane } = await running($, on, [agentOf('a')])
+  listing(the, agentOf('a', 'completed'))
+  await $.session.detach({ surface: 'desktop', clientId: 'd', reason: 'detach' })
+  await submitFrom($, the, 'plugin')
+
+  expect(await runningRows(pane)).toEqual(['done Explore job a'])
 })
 
 test('a list that never answers is given up after ten seconds, and its late answer dropped', async ($, on) => {
