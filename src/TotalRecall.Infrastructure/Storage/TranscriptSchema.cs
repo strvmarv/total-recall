@@ -38,6 +38,9 @@ internal static class TranscriptMigrationRunner
     /// <summary>Apply any pending archive migrations to <paramref name="conn"/> in one transaction.</summary>
     public static void Run(MsSqliteConnection conn) => Run(conn, Migrations.Length);
 
+    /// <summary>The schema version this build's archive is at once migrated.</summary>
+    public static int LatestVersion => Migrations.Length;
+
     /// <summary>Apply pending archive migrations up to and including <paramref name="targetVersion"/> (tests build an older archive with it).</summary>
     internal static void Run(MsSqliteConnection conn, int targetVersion)
     {

@@ -34,6 +34,12 @@ public enum TranscriptOpenStatus
 
     /// <summary>The file could not be inspected or opened; <see cref="TranscriptOpenResult.Message"/> says why.</summary>
     Failed,
+
+    /// <summary>
+    /// The archive is at an older schema version and the caller did not ask to migrate it: the file was not opened for
+    /// writing. <see cref="TranscriptOpenResult.Message"/> names both versions.
+    /// </summary>
+    Outdated,
 }
 
 /// <summary>The result of <see cref="TranscriptStore.Open"/>; the caller disposes <paramref name="Store"/>.</summary>
@@ -164,7 +170,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
     /// A shorter (or longer) SQLite lock wait than the 5 s default, for a caller that must not block (the sync-on-read
     /// uses about 500 ms); null keeps the default.
     /// </param>
-    public static TranscriptOpenResult Open(TranscriptLocation location, bool create, string? userHome = null, int? busyTimeoutMs = null)
+    public static TranscriptOpenResult Open(
+        TranscriptLocation location, bool create, string? userHome = null, int? busyTimeoutMs = null, bool migrate = false)
     {
         ArgumentNullException.ThrowIfNull(location);
         try
@@ -172,8 +179,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
             var path = Path.GetFullPath(location.Path);
             var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? string.Empty;
             return location.IsMainDatabase
-                ? OpenMain(path, create, home, busyTimeoutMs)
-                : OpenSeparate(path, create, home, busyTimeoutMs);
+                ? OpenMain(path, create, migrate, home, busyTimeoutMs)
+                : OpenSeparate(path, create, migrate, home, busyTimeoutMs);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -226,7 +233,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         }
     }
 
-    private static TranscriptOpenResult OpenMain(string path, bool create, string userHome, int? busyTimeoutMs)
+    private static TranscriptOpenResult OpenMain(string path, bool create, bool migrate, string userHome, int? busyTimeoutMs)
     {
         var (state, unknown) = Inspect(path);
         if (unknown is not null)
@@ -243,7 +250,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         if (!create)
         {
             return state == FileState.Archive
-                ? Opened(OpenStore(path, isMain: true, runMainSchema: false, userHome, busyTimeoutMs))
+                ? OpenForReading(path, isMain: true, migrate, userHome, busyTimeoutMs)
                 : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
         }
 
@@ -269,7 +276,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         }
     }
 
-    private static TranscriptOpenResult OpenSeparate(string path, bool create, string userHome, int? busyTimeoutMs)
+    private static TranscriptOpenResult OpenSeparate(string path, bool create, bool migrate, string userHome, int? busyTimeoutMs)
     {
         var (state, unknown) = Inspect(path);
         if (unknown is not null)
@@ -281,7 +288,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         if (!create)
         {
             return state is FileState.Archive or FileState.ArchiveOnly
-                ? Opened(OpenStore(path, isMain: false, runMainSchema: false, userHome, busyTimeoutMs))
+                ? OpenForReading(path, isMain: false, migrate, userHome, busyTimeoutMs)
                 : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null,
                     state is FileState.Missing or FileState.Empty ? null : notAnArchive);
         }
@@ -308,8 +315,39 @@ public sealed partial class TranscriptStore : ITranscriptStore
     private static TranscriptOpenResult Opened(TranscriptStore store) =>
         new(TranscriptOpenStatus.Opened, store, null);
 
+    /// <summary>
+    /// Opens an archive that exists without creating one. Unless <paramref name="migrate"/> is asked for, an older
+    /// schema version is found through a read-only connection and reported, and the runner never runs.
+    /// </summary>
+    private static TranscriptOpenResult OpenForReading(
+        string path, bool isMain, bool migrate, string userHome, int? busyTimeoutMs)
+    {
+        if (!migrate && OutdatedResult(path) is { } outdated)
+            return outdated;
+        return Opened(OpenStore(path, isMain, runMainSchema: false, userHome, busyTimeoutMs, migrate));
+    }
+
+    /// <summary>Null when the archive at <paramref name="path"/> is current (or gone, which the open then reports).</summary>
+    private static TranscriptOpenResult? OutdatedResult(string path)
+    {
+        var open = ReadOnlyDatabase.Open(path);
+        if (open.Unknown is not null)
+            return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, open.Unknown);
+        if (open.Connection is null)
+            return new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
+
+        using var conn = open.Connection;
+        var version = CountRo(conn, "SELECT coalesce(max(version), 0) FROM tx_schema_version");
+        var latest = TranscriptMigrationRunner.LatestVersion;
+        return version >= latest
+            ? null
+            : new TranscriptOpenResult(TranscriptOpenStatus.Outdated, null,
+                "the transcript archive is at schema version " + version.ToString(CultureInfo.InvariantCulture) +
+                " and this total-recall needs " + latest.ToString(CultureInfo.InvariantCulture));
+    }
+
     private static TranscriptStore OpenStore(
-        string path, bool isMain, bool runMainSchema, string userHome, int? busyTimeoutMs)
+        string path, bool isMain, bool runMainSchema, string userHome, int? busyTimeoutMs, bool migrate = true)
     {
         var conn = busyTimeoutMs is int ms
             ? SqliteOpener.Open(path, pooling: false, busyTimeoutMs: ms)
@@ -323,7 +361,9 @@ public sealed partial class TranscriptStore : ITranscriptStore
             }
             if (runMainSchema)
                 MigrationRunner.RunMigrations(conn);
-            TranscriptMigrationRunner.Run(conn);
+            // Not for a reader, so a file swapped after the version probe is not upgraded either.
+            if (migrate)
+                TranscriptMigrationRunner.Run(conn);
             return new TranscriptStore(conn, path, isMain, userHome);
         }
         catch
