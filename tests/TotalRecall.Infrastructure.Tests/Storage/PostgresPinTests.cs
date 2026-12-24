@@ -102,6 +102,22 @@ public sealed class PostgresPinTests : IDisposable
         Assert.Contains("\"errors\":0", second.Content[0].Text);
     }
 
+    // The path memory_import takes: Insert, with no embedding.
+    [PgFact]
+    public async Task PinnedImport_IntoAFullHotTier_StaysPinned()
+    {
+        var store = Store(hotMaxEntries: 1);
+        store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts("already here"));
+        var handler = new MemoryImportHandler(store, new PgvectorSearch(DataSource(), "pin-test"), new FakeEmbedder());
+
+        await handler.ExecuteAsync(
+            JsonDocument.Parse("""{"entries":[{"content":"pin one","sticky":true},{"content":"pin two","sticky":true}]}""").RootElement,
+            CancellationToken.None);
+
+        Assert.Equal(2, store.List(Tier.Hot, ContentType.Memory, new ListEntriesOpts { StickyOnly = true }).Count);
+        Assert.Equal(0, store.Count(Tier.Warm, ContentType.Memory));
+    }
+
     private readonly string _schema = $"tr_pin_{Guid.NewGuid():N}";
     private NpgsqlDataSource? _dataSource;
 
