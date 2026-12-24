@@ -918,7 +918,7 @@ function checkRtFinish(text) {
     const r = steps[iRelabel].text;
     if (!/gh label create "autorelease: tagged"[^\n]*\|\| true/.test(r)) problems.push('finish: the label is not created first with gh label create "autorelease: tagged" ... || true');
     const iAdd = r.search(/^ {10}gh api --silent "repos\/\$GH_REPO\/issues\/\$NUMBER\/labels" -f "labels\[\]=autorelease: tagged"$/m);
-    const iRemove = r.search(/^ {10}gh api --silent -X DELETE "repos\/\$GH_REPO\/issues\/\$NUMBER\/labels\/autorelease%3A%20pending"$/m);
+    const iRemove = r.search(/^ {10}(?:if ! )?gh api --silent -X DELETE "repos\/\$GH_REPO\/issues\/\$NUMBER\/labels\/autorelease%3A%20pending"(?:; then)?$/m);
     if (iAdd < 0) problems.push('finish: the relabel does not add "autorelease: tagged" through the labels API');
     if (iRemove < 0) problems.push('finish: the relabel does not remove "autorelease: pending" through the labels API');
     if (iAdd >= 0 && iRemove >= 0 && iRemove < iAdd) problems.push('finish: the relabel removes pending before it adds tagged');
@@ -1103,8 +1103,9 @@ test('mutation: a dispatch that is not last, a force push or --admin is caught',
 
 test('mutation: a relabel through gh pr edit, or one that removes pending first, is caught', () => {
   const add = '          gh api --silent "repos/$GH_REPO/issues/$NUMBER/labels" -f "labels[]=autorelease: tagged"\n';
-  const remove = '          gh api --silent -X DELETE "repos/$GH_REPO/issues/$NUMBER/labels/autorelease%3A%20pending"\n';
-  assert.ok(checkRtFinish(mutateRt(add + remove, remove + add)).some((p) => /removes pending before/.test(p)));
+  const note = '          # Two runs can finish one release, and the second finds pending already gone: that is done, not failed.\n';
+  const remove = '          if ! gh api --silent -X DELETE "repos/$GH_REPO/issues/$NUMBER/labels/autorelease%3A%20pending"; then\n';
+  assert.ok(checkRtFinish(mutateRt(add + note + remove, remove + note + add)).some((p) => /removes pending before/.test(p)));
   assert.ok(checkRtFinish(mutateRt(remove, remove + '          gh pr edit "$NUMBER" --add-label x\n')).some((p) => /needs read:org/.test(p)));
   assert.ok(checkRtFinish(mutateRt(remove, '')).some((p) => /does not remove/.test(p)));
 });
@@ -1342,4 +1343,36 @@ test('mutation: a lookup that reads the workflow\'s own commit, or filters by st
     const status = check(mutateJob(`--workflow ${workflow} --event push`, `--workflow ${workflow} --status success --event push`));
     assert.ok(status.some((p) => /lookup is not/.test(p)), `${job}: ${status.join('; ')}`);
   }
+});
+
+// The relabel runs for real too. Two runs can finish the same release, so pending may already be gone.
+function runRelabel({ removeStatus = 0, labels = ['autorelease: tagged'], listStatus = 0 } = {}) {
+  const step = stepsOf(RELEASE_TAG, 'finish').find((st) => st.name === 'Mark the release pull request as tagged');
+  const script = step.text.split('        run: |\n')[1].replace(/^ {10}/gm, '');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-relabel-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh
+case "$*" in
+  *"-X DELETE"*) exit ${removeStatus} ;;
+  *--jq*) printf '%s' '${labels.join('\n')}'; exit ${listStatus} ;;
+esac
+exit 0
+`, { mode: 0o755 });
+    return spawnSync('bash', ['-e', '-c', script], {
+      encoding: 'utf8',
+      env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, GH_REPO: 'o/r', NUMBER: '1' },
+    }).status;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('release-tag.yml: relabelling succeeds when pending is removed, or another run removed it already', { skip: noShell }, () => {
+  assert.equal(runRelabel(), 0);
+  assert.equal(runRelabel({ removeStatus: 1 }), 0);
+});
+
+test('release-tag.yml: relabelling fails when pending is still there, or the labels cannot be read', { skip: noShell }, () => {
+  assert.notEqual(runRelabel({ removeStatus: 1, labels: ['autorelease: tagged', 'autorelease: pending'] }), 0);
+  assert.notEqual(runRelabel({ removeStatus: 1, labels: [], listStatus: 1 }), 0);
 });

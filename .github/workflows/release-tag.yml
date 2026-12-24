@@ -276,7 +276,14 @@ jobs:
           # REST, not `gh pr edit`: its GraphQL query needs read:org, which the release credential does not have.
           # pending is removed last, so a failure in between leaves release-please paused and the job rerunnable.
           gh api --silent "repos/$GH_REPO/issues/$NUMBER/labels" -f "labels[]=autorelease: tagged"
-          gh api --silent -X DELETE "repos/$GH_REPO/issues/$NUMBER/labels/autorelease%3A%20pending"
+          # Two runs can finish one release, and the second finds pending already gone: that is done, not failed.
+          if ! gh api --silent -X DELETE "repos/$GH_REPO/issues/$NUMBER/labels/autorelease%3A%20pending"; then
+            labels=$(gh api "repos/$GH_REPO/issues/$NUMBER/labels" --jq '.[].name')
+            if grep -qx "autorelease: pending" <<< "$labels"; then
+              echo "::error::The label autorelease: pending could not be removed."
+              exit 1
+            fi
+          fi
 
       - name: Start release-please for the commits that landed meanwhile
         if: steps.tagged.outputs.proceed != 'false' && steps.published.outputs.proceed != 'false'
