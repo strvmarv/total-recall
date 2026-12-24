@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.14.1](https://github.com/strvmarv/total-recall/compare/v4.14.0...v4.14.1) (2026-12-24)
+
+
+### Changed
+
+* first pass at the plugin directory findings ([#286](https://github.com/strvmarv/total-recall/issues/286)) ([0bb0286](https://github.com/strvmarv/total-recall/commit/0bb0286205d04e05bea03ee65e7889c3f36fae78))
+
+
+### Fixed
+
+* `memory export` and `memory import` work on a database of any size ([#283](https://github.com/strvmarv/total-recall/issues/283)) ([9849e94](https://github.com/strvmarv/total-recall/commit/9849e94baeecf70446430feb101e79646decdd78))
+
 ## [4.14.0](https://github.com/strvmarv/total-recall/compare/v4.13.4...v4.14.0) (2026-12-24)
 
 
