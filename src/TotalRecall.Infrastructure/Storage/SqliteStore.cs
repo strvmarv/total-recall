@@ -298,7 +298,7 @@ public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposa
     /// <c>SELECT * ... ORDER BY created_at</c> would not do: no index gives that order, so SQLite sorts whole
     /// rows, content included, and merging its sorted runs holds a record of every run in memory, which grows
     /// with the size of the database. Without a read snapshot, a row deleted after the rowids were read is
-    /// skipped.
+    /// skipped. A caller that needs one consistent view must take <see cref="BeginReadSnapshot"/>.
     /// </summary>
     public IEnumerable<Entry> Enumerate(Tier tier, ContentType type)
     {

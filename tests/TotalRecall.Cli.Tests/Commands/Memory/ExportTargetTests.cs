@@ -254,6 +254,39 @@ public sealed class ExportTargetTests : IDisposable
         Assert.Equal(new[] { "one", "two" }, Names());
     }
 
+    [Fact]
+    public async Task LongFileName_CanBeExportedTo()
+    {
+        var name = new string('a', 245) + ".json";
+
+        Assert.Equal(0, await Export(In(name)));
+
+        AssertExport(File.ReadAllText(In(name)));
+        Assert.Equal(new[] { name }, Names());
+    }
+
+    // The probe judges the link as it is when it opens it, so a link changed since it was read is refused.
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("regular file")]
+    [InlineData("dangling")]
+    public void SymlinkChangedBeforeTheProbe_Fails_NothingReplaced(string change)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        File.WriteAllText(In("real.json"), Old);
+        File.CreateSymbolicLink(In("link.json"), "real.json");
+
+        Assert.Throws<IOException>(() => ExportTarget.Open(In("link.json"), beforeProbe: () =>
+        {
+            File.Delete(In("link.json"));
+            if (change == "regular file") File.WriteAllText(In("link.json"), "other");
+            if (change == "dangling") File.CreateSymbolicLink(In("link.json"), "gone.json");
+        }));
+
+        Assert.Equal(Old, File.ReadAllText(In("real.json")));
+        Assert.DoesNotContain(Names(), n => n.EndsWith(".tmp", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite)]
     [InlineData(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead)]

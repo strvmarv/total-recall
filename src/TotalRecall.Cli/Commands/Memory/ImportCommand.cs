@@ -153,12 +153,17 @@ public sealed class ImportCommand : ICliCommand
             // Build dedup sets from existing store contents: ids, and a hash of each content.
             var existingIds = new HashSet<string>(StringComparer.Ordinal);
             var seenContents = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var pair in TierNames.AllTablePairs)
+            // One view of all the tables: a running server may move a row between tiers meanwhile. The
+            // snapshot is closed before the first write.
+            using (store.BeginReadSnapshot())
             {
-                foreach (var e in store.Enumerate(pair.Tier, pair.Type))
+                foreach (var pair in TierNames.AllTablePairs)
                 {
-                    existingIds.Add(e.Id);
-                    seenContents.Add(HashContent(e.Content));
+                    foreach (var e in store.Enumerate(pair.Tier, pair.Type))
+                    {
+                        existingIds.Add(e.Id);
+                        seenContents.Add(HashContent(e.Content));
+                    }
                 }
             }
 

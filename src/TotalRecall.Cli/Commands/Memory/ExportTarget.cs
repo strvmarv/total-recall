@@ -38,7 +38,8 @@ internal sealed class ExportTarget : IDisposable
 
     public TextWriter Writer { get; }
 
-    public static ExportTarget Open(string path)
+    /// <param name="beforeProbe">Test seam: runs after a link at <paramref name="path"/> was read.</param>
+    public static ExportTarget Open(string path, Action? beforeProbe = null)
     {
         var full = Path.GetFullPath(path);
         var parent = Path.GetDirectoryName(full);
@@ -49,7 +50,15 @@ internal sealed class ExportTarget : IDisposable
         if (IsDevicePath(target)) return Direct(path);
         if (Directory.Exists(target)) throw new IOException($"'{path}' is a directory");
 
+        beforeProbe?.Invoke();
         var probe = Probe(full);
+        // The probe judged the link only if it is still there and still led to the file we would replace.
+        if (target != full
+            && (new FileInfo(full).LinkTarget is null || (probe is null && File.Exists(target))))
+        {
+            probe?.Dispose();
+            throw new IOException($"'{path}' changed while it was being opened");
+        }
         if (probe is not null)
         {
             // A FIFO blocks in the open until it is read, so keep this stream.
@@ -137,7 +146,9 @@ internal sealed class ExportTarget : IDisposable
         || path.StartsWith("/proc/", StringComparison.Ordinal)
         || path.StartsWith(@"\\.\", StringComparison.Ordinal);
 
-    private static string TempName(string target) => $"{target}.{Path.GetRandomFileName()}.tmp";
+    // Not built from the target's name, which may already be as long as a file name can be.
+    private static string TempName(string target) =>
+        Path.Combine(Path.GetDirectoryName(target)!, $".tr-export-{Path.GetRandomFileName()}.tmp");
 
     // What a file created here gets by default (the umask applied).
     private UnixFileMode NewFileMode()

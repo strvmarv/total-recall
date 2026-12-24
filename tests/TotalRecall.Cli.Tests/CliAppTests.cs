@@ -92,6 +92,16 @@ public class CliAppTests
         Assert.Contains("--dry-run", result.StdOut);
     }
 
+    [Theory]
+    [InlineData("export")]
+    [InlineData("import")]
+    public void MemoryHelp_PrintsOneUsageLine(string verb)
+    {
+        var result = Capture(() => CliApp.Run(new[] { "memory", verb, "--help" }));
+        var line = Assert.Single(result.StdOut.Split('\n'), l => l.StartsWith("Usage:", StringComparison.Ordinal));
+        Assert.StartsWith($"Usage: total-recall memory {verb} ", line, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Run_NoArgs_ReturnsZero_AndPrintsHelp()
     {

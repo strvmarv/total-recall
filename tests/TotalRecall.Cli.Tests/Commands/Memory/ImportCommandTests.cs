@@ -368,6 +368,44 @@ public sealed class ImportCommandTests : IDisposable
         finally { File.Delete(p); }
     }
 
+    // A running server moves rows between tiers. A row moved into a table already scanned, out of one
+    // not yet scanned, must still be seen as a duplicate.
+    [Fact]
+    public async Task RowMovedDuringDuplicateScan_IsStillSkipped()
+    {
+        var dir = Directory.CreateTempSubdirectory("tr-import-").FullName;
+        try
+        {
+            var db = Path.Combine(dir, "db.sqlite");
+            using var conn = SqliteConnection.Open(db);
+            MigrationRunner.RunMigrations(conn);
+            var store = new SqliteStore(conn);
+            store.Insert(Tier.Cold, ContentType.Memory, new InsertEntryOpts("one", Id: "a"));
+
+            using var serverConn = SqliteConnection.Open(db);
+            var server = new SqliteStore(serverConn);
+            var tables = 0;
+            var hook = new HookStore(store)
+            {
+                OnTable = (_, _) =>
+                {
+                    if (++tables == 2)
+                        server.Move(Tier.Cold, ContentType.Memory, Tier.Hot, ContentType.Memory, "a");
+                },
+            };
+            var sw = new StringWriter();
+            var cmd = new ImportCommand(hook, new FakeVectorSearch(), new RecordingEmbedder(), sw);
+            var p = Path.Combine(dir, "in.json");
+            File.WriteAllText(p, "{\"entries\":[{\"id\":\"a\",\"content\":\"one\"}]}");
+
+            // HookStore throws from Insert, so a missed row fails the run.
+            Assert.Equal(0, await cmd.RunAsync(new[] { p }));
+            Assert.Contains("imported 0, skipped 1", sw.ToString());
+            Assert.NotNull(server.Get(Tier.Hot, ContentType.Memory, "a"));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [Fact]
     public async Task EmbedsBeforeInsert()
     {

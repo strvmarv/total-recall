@@ -367,11 +367,14 @@ public static class CliApp
 
     private static void PrintCommandHelp(ICliCommand cmd)
     {
-        var header = cmd.Group is null
-            ? $"Usage: total-recall {cmd.Name} [options]"
-            : $"Usage: total-recall {cmd.Group} {cmd.Name} [options]";
-        Console.WriteLine(header);
-        Console.WriteLine("");
+        // A command with its own usage text gets no generated usage line beside it.
+        if (cmd.Usage is null)
+        {
+            Console.WriteLine(cmd.Group is null
+                ? $"Usage: total-recall {cmd.Name} [options]"
+                : $"Usage: total-recall {cmd.Group} {cmd.Name} [options]");
+            Console.WriteLine("");
+        }
         Console.WriteLine(cmd.Description);
         if (cmd.Usage is not null)
         {
