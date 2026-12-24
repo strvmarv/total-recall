@@ -234,8 +234,18 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ needs.pending.outputs.sha }}
+          VERSION: ${{ needs.pending.outputs.version }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          runs=$(gh run list --workflow release.yml --event push --commit "$SHA" --status success --json databaseId --jq length)
+          # The Release success that woke this run is the proof. Otherwise list the runs with no --status:
+          # GitHub's status filter can leave a successful run out (#272).
+          if [ "$RUN_NAME" = "Release" ] && [ "$RUN_SHA" = "$SHA" ] && [ "$RUN_BRANCH" = "v$VERSION" ]; then
+            runs=1
+          else
+            runs=$(gh run list --workflow release.yml --event push --commit "$SHA" --limit 100 --json conclusion --jq '[.[]|select(.conclusion=="success")]|length')
+          fi
           if [ "${runs:-0}" -gt 0 ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
           else

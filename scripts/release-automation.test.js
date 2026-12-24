@@ -8,6 +8,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compareVersions } from './release-notes.js';
 import { isValidVersion } from './sync-version.js';
@@ -875,6 +878,15 @@ function checkRtTag(text) {
   return problems;
 }
 
+// GitHub's status filter can leave a successful run out (#272), so the runs are listed without it and counted here.
+const RUN_LOOKUP = `--event push --commit "$SHA" --limit 100 --json conclusion --jq '[.[]|select(.conclusion=="success")]|length'`;
+const EVENT_ENV = { RUN_NAME: 'name', RUN_SHA: 'head_sha', RUN_BRANCH: 'head_branch' };
+
+/** A problem for each variable a step does not take, through env, from the run that woke the workflow. */
+const lackingEventEnv = (stepText, names, label) => names
+  .filter((n) => !stepText.split('\n').includes(`          ${n}: \${{ github.event.workflow_run.${EVENT_ENV[n]} }}`))
+  .map((n) => `${label} does not get ${n} from github.event.workflow_run.${EVENT_ENV[n]}`);
+
 function checkRtFinish(text) {
   const problems = checkRpStart(text, 'finish', { pushes: false });
   const steps = stepsOf(text, 'finish');
@@ -895,7 +907,8 @@ function checkRtFinish(text) {
   }
   if (iPublished >= 0) {
     const p = steps[iPublished].text;
-    if (!/gh run list --workflow release\.yml --event push --commit "\$SHA" --status success\b/.test(p)) problems.push('finish: the Release lookup is not gh run list --workflow release.yml --event push --commit "$SHA" --status success');
+    if (!p.includes(`gh run list --workflow release.yml ${RUN_LOOKUP}`)) problems.push(`finish: the Release lookup is not gh run list --workflow release.yml ${RUN_LOOKUP}`);
+    problems.push(...lackingEventEnv(p, ['RUN_NAME', 'RUN_SHA', 'RUN_BRANCH'], 'finish: the Release lookup'));
     if (!/proceed=false/.test(p)) problems.push('finish: the Release lookup never sets proceed=false');
     if (!/^ {10}GH_TOKEN: \$\{\{ secrets\.RELEASE_PLEASE_TOKEN \}\}$/m.test(p)) problems.push('finish: the Release lookup does not get GH_TOKEN from the release secret');
     if (!(stepIf(steps[iPublished]) ?? '').includes("steps.tagged.outputs.proceed != 'false'")) problems.push("finish: the Release lookup does not test steps.tagged.outputs.proceed != 'false'");
@@ -1250,4 +1263,73 @@ test('mutation: the old wording, a missing script name, a missing path or an unt
   assert.ok(run({ deliver: d.deliver.replaceAll('when the repository requires', 'for every repository') }).some((p) => /unconditional/.test(p)));
   assert.ok(run({ develop: d.develop.replaceAll('When the repository requires', 'for every repository') }).some((p) => /docs\/develop\.md/.test(p)));
   assert.ok(run({ develop: d.develop + '\nThis repository requires a title.\n' }).some((p) => /generic skill text/.test(p)));
+});
+
+// The two lookups run for real: each step's script under `bash -e` with a stub `gh` that records its arguments and
+// answers through the script's own --jq with the real jq.
+const noShell = process.platform === 'win32' || spawnSync('jq', ['--version']).status !== 0;
+const SHA = 'a'.repeat(40);
+const OTHER_SHA = 'b'.repeat(40);
+
+function runLookup(job, id, { env = {}, runs = [] } = {}) {
+  const step = stepsOf(RELEASE_TAG, job).find((st) => st.text.split('\n').includes(`        id: ${id}`));
+  const script = step.text.split('        run: |\n')[1].replace(/^ {10}/gm, '');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-lookup-'));
+  try {
+    const args = path.join(dir, 'args');
+    const output = path.join(dir, 'output');
+    fs.writeFileSync(path.join(dir, 'runs.json'), JSON.stringify(runs));
+    fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh
+printf '%s\\n' "$*" >> '${args}'
+while [ $# -gt 1 ]; do [ "$1" = --jq ] && exec jq -r "$2" '${path.join(dir, 'runs.json')}'; shift; done
+exit 2
+`, { mode: 0o755 });
+    fs.writeFileSync(output, '');
+    const r = spawnSync('bash', ['-e', '-c', script], {
+      encoding: 'utf8',
+      env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, GITHUB_OUTPUT: output, SHA, VERSION: '1.2.3', RUN_NAME: '', RUN_SHA: '', RUN_BRANCH: '', ...env },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return { output: fs.readFileSync(output, 'utf8').trim(), calls: fs.existsSync(args) ? fs.readFileSync(args, 'utf8').trim().split('\n') : [] };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The behaviour both lookups share. `own` is the env of the run that proves success; `others` are events that do not. */
+function lookupBehaviour(job, id, workflow, own, others) {
+  const opts = { skip: noShell };
+  test(`release-tag.yml ${id}: the successful run that woke the job is proof, with no query`, opts, () => {
+    assert.deepEqual(runLookup(job, id, { env: own }), { output: 'proceed=true', calls: [] });
+  });
+  test(`release-tag.yml ${id}: otherwise a success among the commit's runs is found, without a status filter`, opts, () => {
+    const r = runLookup(job, id, { runs: [{ conclusion: 'failure' }, { conclusion: 'success' }] });
+    assert.equal(r.output, 'proceed=true');
+    assert.equal(r.calls.length, 1);
+    assert.match(r.calls[0], new RegExp(`^run list --workflow ${workflow} --event push --commit ${SHA} --limit 100 `));
+    assert.doesNotMatch(r.calls[0], /--status/);
+  });
+  test(`release-tag.yml ${id}: with no successful run it does not proceed`, opts, () => {
+    for (const runs of [[], [{ conclusion: 'failure' }, { conclusion: '' }, { conclusion: 'cancelled' }]]) {
+      assert.match(runLookup(job, id, { runs }).output, /^proceed=false$/);
+    }
+  });
+  test(`release-tag.yml ${id}: another run's event is not proof`, opts, () => {
+    for (const env of others) {
+      const r = runLookup(job, id, { env, runs: [] });
+      assert.equal(r.output, 'proceed=false', JSON.stringify(env));
+      assert.equal(r.calls.length, 1, JSON.stringify(env));
+    }
+  });
+}
+
+const RELEASE_EVENT = { RUN_NAME: 'Release', RUN_SHA: SHA, RUN_BRANCH: 'v1.2.3' };
+const CI_EVENT = { RUN_NAME: '.NET CI', RUN_SHA: SHA, RUN_BRANCH: 'main' };
+lookupBehaviour('finish', 'published', 'release.yml', RELEASE_EVENT, [CI_EVENT, { ...RELEASE_EVENT, RUN_SHA: OTHER_SHA }, { ...RELEASE_EVENT, RUN_BRANCH: 'v1.2.3-beta.1' }]);
+
+test('mutation: a lookup that reads the workflow\'s own commit, or filters by status, is caught', () => {
+  const sha = mutateRt('RUN_SHA: ${{ github.event.workflow_run.head_sha }}', 'RUN_SHA: ${{ github.sha }}');
+  assert.ok(checkRtFinish(sha).some((p) => /does not get RUN_SHA/.test(p)), checkRtFinish(sha).join('; '));
+  const status = mutateRt('--workflow release.yml --event push', '--workflow release.yml --status success --event push');
+  assert.ok(checkRtFinish(status).some((p) => /the Release lookup is not/.test(p)));
 });
