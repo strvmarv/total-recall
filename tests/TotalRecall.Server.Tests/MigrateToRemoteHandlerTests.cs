@@ -260,4 +260,13 @@ public sealed class MigrateToRemoteHandlerTests
         Assert.Contains(target.InsertWithEmbeddingCalls,
             c => c.Tier.IsWarm && c.Opts.Id == "warm-migrate");
     }
+
+    [Fact]
+    public void CreateTargetDataSource_RejectedString_IsNotRepeatedInTheError()
+    {
+        var ex = Assert.Throws<ArgumentException>(() =>
+            MigrateToRemoteHandler.CreateTargetDataSource("postgresql://me:hunter2@db/tr?sslmode=require"));
+
+        Assert.DoesNotContain("hunter2", ex.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
 }
