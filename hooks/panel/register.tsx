@@ -101,6 +101,8 @@ let latest: PanelEngine | null = null
 let latestServer: PanelServer | null = null
 // The account's limits, which also outlive one. The context fill does not.
 let latestLimits: PanelUsage['rateLimits'] = []
+// Moved on by whatever makes a reading older than it: a read still out is then dropped.
+let usageTurn = 0
 let isDrawingBars = false
 // A drawing may write no state, so what one learns is kept here; a reload draws again. `seen` is
 // the layout and width each surface that docks a pane last drew at, a desktop app's perhaps unsaid,
@@ -522,7 +524,6 @@ function stopMinute() {
 // app's surface in the roster says so. A terminal there says nothing more than the session does.
 const isApp = (surface: string) => surface !== 'terminal'
 
-// What waits on a person being there. Run at a start, and when an app attaches after one.
 async function keepUsage($: EngineInterface, reading: PanelUsage) {
   latestLimits = reading.rateLimits
   try {
@@ -534,14 +535,26 @@ async function keepUsage($: EngineInterface, reading: PanelUsage) {
 
 // The first reading; `session.measure` tells of each change after it.
 async function readUsage($: EngineInterface) {
+  const turn = usageTurn
   try {
     const { context, rateLimits } = await $.session.usage()
-    await keepUsage($, { context, rateLimits })
+    if (turn === usageTurn) await keepUsage($, { context, rateLimits })
   } catch (error) {
     logError($, error)
   }
 }
 
+// The fill that was measured is no longer the conversation's.
+async function dropContext($: EngineInterface) {
+  usageTurn += 1
+  try {
+    await update($, usage, known => known && { ...known, context: null })
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// What waits on a person being there. Run at a start, and when an app attaches after one.
 function wake($: EngineInterface) {
   // The band may have been drawn already, without the bar and without reading any state, so no
   // write would draw it again. After a reload nothing may be written at all.
@@ -804,9 +817,19 @@ export const register: Register = (on, options) => {
   })
 
   on('session.measure', async ($, e, next) => {
+    usageTurn += 1
     await keepUsage($, { context: e.context, rateLimits: e.rateLimits })
 
     return next(e)
+  })
+
+  // Nothing is measured until the next response. A precompute changes nothing, nor does a veto, and a
+  // subagent's compaction is its own.
+  on('session.compact', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && result.skip === undefined) await dropContext($)
+
+    return result
   })
 
   // At a launch the desktop app attaches just after the start.
@@ -845,6 +868,7 @@ export const register: Register = (on, options) => {
   // Neither is followed by a `session.start`, so the status is asked for here.
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
+      usageTurn += 1
       // A card that was drawn goes with its session; one still waiting for its pane stays due.
       if (isCardSeen) dismissCard($)
 

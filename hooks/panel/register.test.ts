@@ -72,6 +72,7 @@ function world(
   {
     run = answers as (argv: readonly string[]) => any, stored = {}, isNew = false, now = 1_000_000,
     version = '2.1.346', usage = { context: { window: 200000 }, rateLimits: [] } as any,
+    usageGate = undefined as Promise<void> | undefined,
   } = {},
 ) {
   const clock = mock.clock(on, { now })
@@ -119,12 +120,14 @@ function world(
   on('session.cwd', () => ({ value: cwd }))
   on('session.version', () => ({ value: { version, base: version } }))
   const usageReads = { count: 0 }
-  on('session.usage', () => {
+  on('session.usage', async () => {
     usageReads.count += 1
+    await usageGate
 
     return { value: { startedAt: 0, ...usage } }
   })
   on('session.measure', (_: any, e: any) => ({ changed: e.changed }))
+  on('session.compact', (_: any, e: any) => (e.instructions === 'veto' ? { skip: 'vetoed' } : { messages: e.messages }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('prompt.submit', async (_: any, e: any) => {
@@ -5351,4 +5354,45 @@ test('a failed read draws no bars and leaves the panel', async ($, on) => {
 
   expect(await barsOf(pane)).toEqual([])
   expect(await buttonsOf(pane)).toContain('Hide panel')
+})
+
+const MESSAGES = [{ role: 'user', text: 'hi', toolUses: [] }]
+const compact = async ($: any, the: any, more: object = {}) => {
+  await $.session.compact({ trigger: 'manual', messages: MESSAGES, ...more })
+  await the.clock.settle()
+}
+
+test('a compaction empties the context bar until the next measurement, the limits staying', async ($, on) => {
+  const { the } = await withUsage($, on)
+  const pane = await $.ui.mount(DESK_PANE)
+  await compact($, the)
+
+  expect(await barsOf(pane)).toEqual(BARS.slice(1))
+
+  await measured($, the, usageReading())
+
+  expect(await barsOf(pane)).toEqual(BARS)
+})
+
+test("a vetoed, precomputed or subagent's compaction leaves the context bar", async ($, on) => {
+  const { the } = await withUsage($, on)
+  const pane = await $.ui.mount(DESK_PANE)
+  await compact($, the, { instructions: 'veto' })
+  await compact($, the, { trigger: 'precompute' })
+  await compact($, the, { agentId: 'sub' })
+
+  expect(await barsOf(pane)).toEqual(BARS)
+})
+
+test('a first read that answers after a measurement is dropped', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const the = await onDesktop($, on, { version: BARS_BUILD, usage: usageReading(), usageGate: gate })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+  await measured($, the, usageReading({ tokens: 750000, window: 1000000, percent: 75 }))
+  release()
+  await the.clock.settle()
+
+  expect((await barsOf(pane))[0]).toContain('context 75%')
 })
