@@ -602,6 +602,69 @@ public sealed class StatusCommandTests : IDisposable
         Assert.Equal("", stderr.ToString());
     }
 
+    // ---- the other location (#320) ---------------------------------------------------------------------------------
+
+    private const string OtherNote = "note: an archive also exists in the main database (";
+
+    private string UseSeparateArchive(bool create)
+    {
+        var path = create ? _h.CreateSeparateArchive() : Path.Combine(_h.DataDir, "archive.db");
+        _h.WriteConfig($"[transcripts]\nenabled = true\ndb_path = \"{path.Replace("\\", "\\\\")}\"\n");
+        return path;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SeparateArchive_WithOneInTheMainDatabase_NamesIt_AndLeavesTheFileAlone(bool separateExists)
+    {
+        _h.CreateArchive();
+        UseSeparateArchive(separateExists);
+        var before = File.ReadAllBytes(_h.DbPath);
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        Assert.Contains(OtherNote + _h.DbPath + ")", _h.Out.ToString());
+        Assert.Equal(before, File.ReadAllBytes(_h.DbPath));
+    }
+
+    [Fact]
+    public void SeparateArchive_WithNoneInTheMainDatabase_SaysNothingAboutIt()
+    {
+        UseSeparateArchive(create: true);
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        Assert.DoesNotContain(OtherNote, _h.Out.ToString());
+        Assert.False(File.Exists(_h.DbPath));
+    }
+
+    [Fact]
+    public void ArchiveInTheMainDatabase_SaysNothingAboutAnotherLocation()
+    {
+        _h.CreateArchive();
+        EnableArchive();
+
+        Status();
+
+        Assert.DoesNotContain(OtherNote, _h.Out.ToString());
+    }
+
+    [Fact]
+    public void SeparateArchive_WithAnUnreadableMainDatabase_SaysItCouldNotCheck()
+    {
+        UseSeparateArchive(create: true);
+        File.WriteAllText(_h.DbPath, new string('x', 4096));
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        Assert.Contains("note: could not check the main database (" + _h.DbPath + ") for an archive: ", _h.Out.ToString());
+        Assert.DoesNotContain(OtherNote, _h.Out.ToString());
+    }
+
     // ---- the archive's re-embed after a model change (sub-spec section 7) -------------------------------------------
 
     private static readonly EmbedderDescriptor OtherModel = new("local", "other-model", "r", 384);

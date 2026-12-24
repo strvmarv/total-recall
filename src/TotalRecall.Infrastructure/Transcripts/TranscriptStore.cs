@@ -206,6 +206,23 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return (FileState.Other, null);
     }
 
+    /// <summary>
+    /// Whether the database at <paramref name="path"/> holds archive tables, read without writing anything (no
+    /// migration, unlike <see cref="Open"/>). <c>Unknown</c> says why it could not be told; <c>Present</c> is then false.
+    /// </summary>
+    public static (bool Present, string? Unknown) ProbeArchive(string path)
+    {
+        try
+        {
+            var (state, unknown) = Inspect(Path.GetFullPath(path));
+            return (state is FileState.Archive or FileState.ArchiveOnly, unknown);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return (false, ex.Message);
+        }
+    }
+
     private static TranscriptOpenResult OpenMain(string path, bool create, string userHome, int? busyTimeoutMs)
     {
         var (state, unknown) = Inspect(path);

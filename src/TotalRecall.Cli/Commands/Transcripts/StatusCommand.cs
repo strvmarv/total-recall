@@ -105,6 +105,8 @@ public sealed class StatusCommand : TranscriptsCommandBase
             return 1;
         }
         Out.WriteLine($"location: {Describe(location)}");
+        if (!location.IsMainDatabase)
+            PrintArchiveInMainDatabase();
 
         var opened = TranscriptStore.Open(location, create: false);
         switch (opened.Status)
@@ -139,6 +141,20 @@ public sealed class StatusCommand : TranscriptsCommandBase
 
         Print(status, embedding, settings, skippedAutomated);
         return exit;
+    }
+
+    /// <summary>
+    /// With the archive in a separate file, says so when the main database holds one too (the only other location the
+    /// configuration can still name), or that this could not be checked.
+    /// </summary>
+    private void PrintArchiveInMainDatabase()
+    {
+        var main = Path.GetFullPath(MainDbPath());
+        var (present, unknown) = TranscriptStore.ProbeArchive(main);
+        if (unknown is not null)
+            Out.WriteLine($"note: could not check the main database ({main}) for an archive: {unknown}");
+        else if (present)
+            Out.WriteLine($"note: an archive also exists in the main database ({main}); it is not used while db_path names another file");
     }
 
     /// <summary>
