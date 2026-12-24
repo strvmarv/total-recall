@@ -182,14 +182,14 @@ public sealed class McpServerTests
     }
 
     [Fact]
-    public async Task ToolsList_DeclaresTheResultLimitOnTheSessionContextToolsOnly()
+    public async Task ToolsList_DeclaresTheResultLimitOnTheLargeAnswerToolsOnly()
     {
         var input = new System.IO.StringReader(
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n");
         var output = new System.IO.StringWriter();
 
         var registry = new ToolRegistry();
-        foreach (var name in new[] { "session_start", "session_refresh", "session_end" })
+        foreach (var name in new[] { "session_start", "session_refresh", "memory_get", "session_end" })
         {
             registry.Register(new InlineHandler(
                 name, "x", EmptyObjectSchema(),
@@ -200,11 +200,11 @@ public sealed class McpServerTests
         await server.RunAsync();
 
         var tools = ParseResponse(Lines(output.ToString())[0]).GetProperty("result").GetProperty("tools");
-        Assert.Equal(3, tools.GetArrayLength());
+        Assert.Equal(4, tools.GetArrayLength());
         foreach (var tool in tools.EnumerateArray())
         {
             var name = tool.GetProperty("name").GetString();
-            if (name is "session_start" or "session_refresh")
+            if (name is "session_start" or "session_refresh" or "memory_get")
                 Assert.Equal(500000, tool.GetProperty("_meta").GetProperty("anthropic/maxResultSizeChars").GetInt32());
             else
                 Assert.False(tool.TryGetProperty("_meta", out _), $"{name} must not carry _meta");

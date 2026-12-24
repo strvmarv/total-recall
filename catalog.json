@@ -173,6 +173,9 @@
         "required": [
           "id"
         ]
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000
       }
     },
     {
