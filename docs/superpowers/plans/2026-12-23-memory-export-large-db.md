@@ -33,7 +33,7 @@
 ### Task 1: Row-at-a-time reads and a read snapshot
 
 **Files:**
-- Modify: `src/TotalRecall.Infrastructure/Storage/IStore.cs`, `src/TotalRecall.Infrastructure/Storage/SqliteStore.cs`
+- Modify: `src/TotalRecall.Infrastructure/Storage/IStore.cs`, `src/TotalRecall.Infrastructure/Storage/SqliteStore.cs`, `src/TotalRecall.Infrastructure/Storage/SqlRows.cs`
 - Test: `tests/TotalRecall.Infrastructure.Tests/Storage/SqliteStoreStreamingTests.cs` (no `Integration` trait)
 
 **Interfaces:**
@@ -42,10 +42,10 @@
 
 - [ ] **Step 1: Write failing tests**, each on a temp database file:
   - `Enumerate_YieldsSameRowsInSameOrderAsList`: three rows; `Assert.Equal(store.List(t, c).Select(e => e.Id), store.Enumerate(t, c).Select(e => e.Id))`.
-  - `Enumerate_IsLazy`: after taking the first row, `IsSticky` on the same store works and the enumeration then continues.
+  - `IsSticky_WorksDuringEnumerationInsideASnapshot`: begin the snapshot, take the first row, call `IsSticky`; no exception, and the enumeration then continues.
   - `ReadSnapshot_HidesAWriteFromAnotherConnection_AndDoesNotBlockIt`: begin snapshot, read `hot_memory`; a second connection moves a `hot_memory` row to `warm_memory` with `Move` (must not throw); inside the snapshot the row is still in hot and absent from warm; after dispose it is in warm.
 - [ ] **Step 2: Run, expect compile failure.**
-- [ ] **Step 3: Implement.**
+- [ ] **Step 3: Implement.** `SqlRows.IsStickyRow` must set `cmd.Transaction` only when `tx` is not null: assigning null clears the pending transaction that `CreateCommand` picked up, and Microsoft.Data.Sqlite then throws. `Enumerate` leaves `cmd.Transaction` as `CreateCommand` set it.
 - [ ] **Step 4: Run, expect PASS.**
 - [ ] **Step 5: Commit** `feat: read store rows one at a time inside a snapshot (#258)`.
 
@@ -64,8 +64,8 @@
 - [ ] **Step 2: Write failing tests:**
   - `WritesEachEntrySeparately`: a `TextWriter` recording each write; three 10,000-character entries; no single write is over 11,000 characters.
   - `NeverCallsList`: a `SqliteStore` wrapper implementing `IStore` whose `List` throws and that forwards `Enumerate`, `BeginReadSnapshot`, `IsSticky`; exit 0, three entries.
-  - `RowMovedDuringExport_AppearsExactlyOnce`: file database with a `hot_memory` and a `warm_memory` row; the writer's first entry write moves the warm row to cold from a second connection; every id appears exactly once.
-- [ ] **Step 3: Implement.** Take the snapshot before the first table and hold it to the end. One `StringBuilder` per entry. Stdout path writes straight to `_out ?? Console.Out` and ends with `WriteLine()` as today. `--out` temporarily writes through a `StreamWriter(path, false, new UTF8Encoding(false))` with no trailing newline (Task 3 replaces the target).
+  - `RowsMovedDuringExport_AppearExactlyOnce`: file database with a `hot_memory` row and a `cold_memory` row; on the first entry write (the hot row), a second connection moves that row to warm and the cold row to hot. Each id appears exactly once (without a snapshot the first is written twice and the second is lost).
+- [ ] **Step 3: Implement.** The `--out` message keeps its text and uses `EnvelopeWriter.Count`. Add `<InternalsVisibleTo Include="TotalRecall.Cli.Tests" />` to `src/TotalRecall.Cli/TotalRecall.Cli.csproj` (the new types are internal and Task 4 tests one directly). Take the snapshot before the first table and hold it to the end. One `StringBuilder` per entry. Stdout path writes straight to `_out ?? Console.Out` and ends with `WriteLine()` as today. `--out` temporarily writes through a `StreamWriter(path, false, new UTF8Encoding(false))` with no trailing newline (Task 3 replaces the target).
 - [ ] **Step 4: Run all export tests, expect PASS.**
 - [ ] **Step 5: Commit** `fix: stream memory export instead of building it in memory (#258)`.
 
@@ -81,12 +81,13 @@
 - `public Task<int> RunAsync(string[] args, CancellationToken ct)` on `ExportCommand`; `RunAsync(args)` wraps it in `CancelKeyScope.RunAsync`. The token is checked before each entry; cancel prints `memory export: cancelled` to stderr, exit 1.
 
 Rules, in order:
-1. Create missing parent directories. Resolve links with `File.ResolveLinkTarget(full, returnFinalTarget: true)`; the resolved path is the target (it may not exist).
-2. Direct write (no temp file, `Commit` only flushes) when the given or resolved full path starts with `/dev/`, `/proc/` or `\\.\`, or when the target exists and opening it for writing without truncating gives a stream with `CanSeek == false` (reuse that stream: a FIFO blocks on open until read).
+1. Create missing parent directories. When the given full path starts with `/dev/`, `/proc/` or `\\.\`, it is a direct write; do not resolve links (`/dev/stdout` on a pipe resolves to a name that cannot be opened). Otherwise, only when `new FileInfo(full).LinkTarget` is not null (`ResolveLinkTarget` throws for a missing path), resolve with `File.ResolveLinkTarget(full, returnFinalTarget: true)`; the resolved path is the target (it may not exist).
+2. Direct write (no temp file, `Commit` only flushes) also when the resolved path starts with one of those prefixes, or when the target exists and opening it for writing without truncating gives a stream with `CanSeek == false` (reuse that stream: a FIFO blocks on open until read). A direct write opens the path as given, and truncates when the stream is seekable, as `File.WriteAllText` does today.
 3. Otherwise temp file `<target>.<Path.GetRandomFileName()>.tmp`, created with `FileStreamOptions.UnixCreateMode = UserRead | UserWrite` (not set on Windows).
-4. `Commit`: flush and close; on Unix set the temp's mode to the existing target's mode, or for a new target to the mode of a probe file created with default options and then deleted; then `File.Move(temp, target, overwrite: true)`.
+4. Cancellation: `ExportTarget` has `void Abandon()`, which deletes the temp file (safe to call twice; the temp is opened with `FileShare.Delete`). The export registers it on the token (`ct.Register`), so it runs synchronously inside the first Ctrl+C. This matters because through the npm launcher one Ctrl+C arrives twice (`bin/shim/direct.js`) and the second press ends the process before any `Dispose`.
+5. `Commit`: flush and close; on Unix set the temp's mode to the existing target's mode, or for a new target to the mode of a probe file created with default options and then deleted; then `File.Move(temp, target, overwrite: true)`.
 
-- [ ] **Step 1: Write failing tests** (Unix-only ones return early on Windows): `FailedExport_LeavesExistingFileUnchanged_AndNoTempFile` (store whose `IsSticky` throws on the second hot row), `CancelledExport_LeavesExistingFileUnchanged` (token cancelled), `Symlink_StaysASymlink_AndTargetIsReplaced`, `ExistingMode_IsKept` (0600 and 0640), `NewFile_GetsTheDefaultMode` (equals a `File.WriteAllText` file's mode), `Fifo_IsWrittenDirectly` (`mkfifo` via `Process`, a reader task; the path is still a FIFO), `DevNull_Succeeds`, `MissingDirectory_IsCreated`, `BareFileName_Works`, `DirectoryAsTarget_Exit1_NothingLeft`.
+- [ ] **Step 1: Write failing tests** (Unix-only ones return early on Windows): `FailedExport_LeavesExistingFileUnchanged_AndNoTempFile` (store whose `IsSticky` throws on the second hot row), `CancelledExport_LeavesExistingFileUnchanged` (token cancelled), `Cancel_DeletesTheTempFileImmediately` (on an open `ExportTarget` with the export's registration, `Cancel()` then assert no temp file before any `Dispose`), `SymlinkIntoDev_IsWrittenDirectly` (a symlink to `/dev/null` stays a symlink, exit 0), `DevPathToAFile_IsTruncated` (where `/dev/fd/<n>` of an open longer file can be opened: no trailing bytes), `Symlink_StaysASymlink_AndTargetIsReplaced`, `ExistingMode_IsKept` (0600 and 0640), `NewFile_GetsTheDefaultMode` (equals a `File.WriteAllText` file's mode), `Fifo_IsWrittenDirectly` (`mkfifo` via `Process`, a reader task; the path is still a FIFO), `DevNull_Succeeds`, `MissingDirectory_IsCreated`, `BareFileName_Works`, `DirectoryAsTarget_Exit1_NothingLeft`.
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run all export tests, expect PASS.**
@@ -129,7 +130,7 @@ Behaviour:
 - Output messages and exit codes are unchanged.
 
 - [ ] **Step 1: Write failing tests:** `LateInvalidJson_ImportsNothing` (two good entries then truncation: `InsertCalls` empty, exit 1), `LateLoneSurrogate_ImportsNothing`, `EmptyFile_ReturnsExit1`, `NeverCallsList` (store wrapper whose `List` throws), `EmbedsBeforeInsert` (embedder that throws: `InsertCalls` empty), `Utf16File_Imports`.
-- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 2: Run.** `NeverCallsList`, `EmbedsBeforeInsert` and `LateLoneSurrogate_ImportsNothing` FAIL. `LateInvalidJson_ImportsNothing`, `EmptyFile_ReturnsExit1` and `Utf16File_Imports` are characterization tests: they pass before and after.
 - [ ] **Step 3: Implement.** Give `FakeStore` an `Enumerate` only if the wrapper needs it.
 - [ ] **Step 4: Run all import and export tests, expect PASS** (the round-trip test included).
 - [ ] **Step 5: Commit** `fix: stream memory import and compare content by hash (#258)`.
