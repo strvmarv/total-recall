@@ -201,6 +201,26 @@ public sealed class TranscriptReadServiceSessionsTests : IDisposable
     }
 
     [Fact]
+    public void GetAndSessions_DbPathNamesAnotherDatabase_SayWhy()
+    {
+        var other = Path.Combine(_db.Dir, "other.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={other};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE recipes (id INTEGER)";
+            cmd.ExecuteNonQuery();
+        }
+
+        var note = $"nothing is archived yet: {other} is an existing database that does not hold the transcript archive; " +
+                   "choose another transcripts.db_path";
+
+        Assert.Equal(note, Service(other).Sessions(Req(), default).Note);
+        Assert.EndsWith(" (" + note + ")",
+            Service(other).Get(new TranscriptGetRequest(7, null, null, null, 1, 2000), default).Error);
+    }
+
+    [Fact]
     public void Sessions_AbsentFile_SameAndCreatesNothing()
     {
         var path = Path.Combine(_db.Dir, "missing", "archive.db");
@@ -210,7 +230,7 @@ public sealed class TranscriptReadServiceSessionsTests : IDisposable
         Assert.Null(r.Error);
         Assert.Equal(0, r.Total);
         Assert.Empty(r.Sessions);
-        Assert.Equal(NothingArchived, r.Note);
+        Assert.Equal(TranscriptSearchService.NoTablesNote, r.Note);
         Assert.False(File.Exists(path));
         Assert.False(File.Exists(path + "-wal"));
         Assert.False(Directory.Exists(Path.GetDirectoryName(path)));

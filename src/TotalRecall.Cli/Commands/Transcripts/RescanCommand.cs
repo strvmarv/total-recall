@@ -9,7 +9,7 @@ namespace TotalRecall.Cli.Commands.Transcripts;
 /// <c>total-recall transcripts rescan</c> (sub-spec section 4): applies the current redaction to the stored chunks
 /// written under an older redaction version and to every session title, then truncates the write-ahead log. Needs no
 /// terminal (it only ever removes secrets). With no archive it creates nothing and says nothing is stored. When the
-/// write-ahead log could not be truncated it prints the warning and exits 1.
+/// write-ahead log could not be truncated it prints its lines, then the warning, and exits 1.
 /// </summary>
 public sealed class RescanCommand : TranscriptsCommandBase
 {
@@ -54,17 +54,18 @@ public sealed class RescanCommand : TranscriptsCommandBase
                 // Raw numbers, not Plural, so the pinned output holds for any count.
                 var summary =
                     $"rescanned {N(result.Chunks)} chunks ({N(result.Changed)} changed), {N(result.TitlesChanged)} titles changed";
-                if (!result.WalTruncated)
-                {
-                    return Fail($"{summary}, but the write-ahead log could not be truncated: " +
-                                (result.Warning ?? "run the command again"));
-                }
-
+                // Every line the run owes comes before a truncation failure: a repeat finds nothing left to report.
                 Out.WriteLine(summary);
                 if (result.Changed > 0)
                     Out.WriteLine($"{N(result.Changed)} chunks will be embedded again in the background");
                 if (result.Unparsed > 0)
                     Out.WriteLine($"{N(result.Unparsed)} chunks could not be read and were left as they are");
+
+                if (!result.WalTruncated)
+                {
+                    return Fail($"{summary}, but the write-ahead log could not be truncated: " +
+                                (result.Warning ?? "run the command again"));
+                }
                 return 0;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)

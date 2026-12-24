@@ -195,7 +195,7 @@ public sealed class TranscriptReadHandlerTests : IDisposable
     {
         var text = await ErrorText(new TranscriptGetHandler(() => true, Service()), "{\"session\":\"pi:x\",\"from_exchange\":0}");
         Assert.Equal(
-            "no archived session pi:x; use transcript_sessions to list sessions (nothing is archived yet; run total-recall transcripts backfill)",
+            "no archived session pi:x; use transcript_sessions to list sessions (nothing is archived yet: the archive tables do not exist; run total-recall transcripts enable in a terminal)",
             text);
         Assert.False(System.IO.File.Exists(File));
     }
@@ -333,7 +333,7 @@ public sealed class TranscriptReadHandlerTests : IDisposable
         var json = await Data(new TranscriptSessionsHandler(() => true, Service()), null);
         Assert.Equal(0, json.GetProperty("total").GetInt64());
         Assert.Empty(json.GetProperty("sessions").EnumerateArray());
-        Assert.Equal("nothing is archived yet; run total-recall transcripts backfill", json.GetProperty("note").GetString());
+        Assert.Equal("nothing is archived yet: the archive tables do not exist; run total-recall transcripts enable in a terminal", json.GetProperty("note").GetString());
         Assert.False(System.IO.File.Exists(File));
     }
 

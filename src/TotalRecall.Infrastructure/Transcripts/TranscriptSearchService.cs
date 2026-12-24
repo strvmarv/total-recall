@@ -101,8 +101,16 @@ public sealed record TranscriptSearchContext(
 /// </summary>
 public sealed class TranscriptSearchService
 {
-    /// <summary>The note of an absent or empty archive.</summary>
+    /// <summary>The note of an archive that exists and holds nothing.</summary>
     public const string NothingArchivedNote = "nothing is archived yet; run total-recall transcripts backfill";
+
+    /// <summary>The note of an archive with no tables yet, where <c>backfill</c> would refuse.</summary>
+    public const string NoTablesNote =
+        "nothing is archived yet: the archive tables do not exist; run total-recall transcripts enable in a terminal";
+
+    /// <summary>The note of an absent archive; <paramref name="refusal"/> is why <c>enable</c> would not create it.</summary>
+    public static string AbsentNote(string? refusal) =>
+        refusal is null ? NoTablesNote : "nothing is archived yet: " + refusal;
 
     /// <summary>
     /// The note of a session-scoped search of the current session when the sync-on-read skipped it as automated
@@ -230,7 +238,7 @@ public sealed class TranscriptSearchService
         switch (open.Status)
         {
             case TranscriptOpenStatus.Absent:
-                return Empty(request, plan, Gate(context, null, null), NothingArchivedNote);
+                return Empty(request, plan, Gate(context, null, null), AbsentNote(open.Message));
             case TranscriptOpenStatus.Refused:
             case TranscriptOpenStatus.Failed:
             case TranscriptOpenStatus.Opened when open.Store is null:

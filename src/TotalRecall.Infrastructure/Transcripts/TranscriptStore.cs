@@ -23,7 +23,10 @@ public enum TranscriptOpenStatus
     /// <summary>The archive is open; <see cref="TranscriptOpenResult.Store"/> is set.</summary>
     Opened,
 
-    /// <summary>No archive tables (or no file) and <c>create</c> was false: nothing is stored. Nothing was created.</summary>
+    /// <summary>
+    /// No archive tables (or no file) and <c>create</c> was false: nothing is stored. Nothing was created.
+    /// <see cref="TranscriptOpenResult.Message"/> is null, or why a later create would refuse the file.
+    /// </summary>
     Absent,
 
     /// <summary>The file is in a state the archive must not touch; <see cref="TranscriptOpenResult.Message"/> says why. Nothing was changed.</summary>
@@ -272,11 +275,15 @@ public sealed partial class TranscriptStore : ITranscriptStore
         if (unknown is not null)
             return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, unknown);
 
+        // What enable refuses, and what a read says about the same file instead of pointing at enable.
+        var notAnArchive = $"{path} is an existing database that does not hold the transcript archive; " +
+                           "choose another transcripts.db_path";
         if (!create)
         {
             return state is FileState.Archive or FileState.ArchiveOnly
                 ? Opened(OpenStore(path, isMain: false, runMainSchema: false, userHome, busyTimeoutMs))
-                : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
+                : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null,
+                    state is FileState.Missing or FileState.Empty ? null : notAnArchive);
         }
 
         switch (state)
@@ -294,9 +301,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
             case FileState.ArchiveOnly:
                 return Opened(OpenStore(path, isMain: false, runMainSchema: false, userHome, busyTimeoutMs));
             default:
-                return new TranscriptOpenResult(TranscriptOpenStatus.Refused, null,
-                    $"{path} is an existing database that does not hold the transcript archive; " +
-                    "choose another transcripts.db_path");
+                return new TranscriptOpenResult(TranscriptOpenStatus.Refused, null, notAnArchive);
         }
     }
 
@@ -567,8 +572,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return new ForgetResult(removed.Sessions, removed.Chunks, truncated, truncated ? null : WalWarning());
     }
 
-    private string WalWarning(string done = "the rows are deleted") =>
-        done + ", but the write-ahead log (" + _path + "-wal) may still hold their text until it is " +
+    private string WalWarning(string done = "the rows are deleted", string held = "their text") =>
+        done + ", but the write-ahead log (" + _path + "-wal) may still hold " + held + " until it is " +
         "checkpointed: another process has the database open; close it (or stop total-recall) and run the command again";
 
     /// <summary>
@@ -836,7 +841,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         var truncated = CheckpointTruncate();
         return new RescanResult(chunks, changed, unparsed, titles, truncated,
-            truncated ? null : WalWarning("the text is replaced"));
+            truncated ? null : WalWarning("the text is replaced", "the text that was replaced"));
     }
 
     // ------------------------------------------------------------------
@@ -859,7 +864,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         ArgumentNullException.ThrowIfNull(derive);
         ArgumentNullException.ThrowIfNull(adapterFor);
 
-        long sessions = 0, moved = 0, left = 0, skipped = 0, unparsed = 0, reembed = 0, added = 0;
+        long sessions = 0, moved = 0, left = 0, skipped = 0, lineBreak = 0, unparsed = 0, reembed = 0, added = 0;
         var wrote = false;
 
         try
@@ -932,7 +937,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
                     if (keyChanged && (key.Contains('\n') || key.Contains('\r')))
                     {
                         // No one-line header can carry such a key (ChunkLayout.TryReplaceProject refuses it).
-                        skipped++;
+                        lineBreak++;
                         continue;
                     }
 
@@ -984,8 +989,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         }
 
         var truncated = CheckpointTruncate();
-        return new ReprojectResult(sessions, moved, left, skipped, unparsed, reembed, added, truncated,
-            truncated ? null : WalWarning("the headers are rewritten"));
+        return new ReprojectResult(sessions, moved, left, skipped, lineBreak, unparsed, reembed, added, truncated,
+            truncated ? null : WalWarning("the headers are rewritten", "the old headers"));
     }
 
     private sealed record ReprojectRow(

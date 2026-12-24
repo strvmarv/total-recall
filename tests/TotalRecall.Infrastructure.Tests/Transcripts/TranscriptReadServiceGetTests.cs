@@ -553,9 +553,10 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         var path = Path.Combine(_db.Dir, "missing", "archive.db");
         var svc = Service(path);
 
-        Assert.Equal(TranscriptReadService.UnknownSession("claude-code:s1", anyChunk: false),
+        var hint = " (" + TranscriptSearchService.NoTablesNote + ")";
+        Assert.Equal(TranscriptReadService.UnknownSession("claude-code:s1", anyChunk: true) + hint,
             svc.Get(Range("claude-code:s1", 0), default).Error);
-        Assert.Equal(TranscriptReadService.UnknownChunk(7, anyChunk: false), svc.Get(ById(7), default).Error);
+        Assert.Equal(TranscriptReadService.UnknownChunk(7, anyChunk: true) + hint, svc.Get(ById(7), default).Error);
 
         Assert.False(File.Exists(path));
         Assert.False(File.Exists(path + "-wal"));
