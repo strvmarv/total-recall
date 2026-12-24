@@ -4110,6 +4110,32 @@ test('the desktop sidebar has the two views, Overview first and unchanged', asyn
   expect(await textsOf(desktop)).toEqual(await textsOf(terminal))
 })
 
+// Every button of a drawing as `label:how it is drawn`, in the order they are drawn.
+const styledButtons = async (ui: any) => (await ui.findAll({ type: 'Button' })).map((one: any) =>
+  `${one.text}:${one.props.plain ? 'plain' : one.props.variant ?? 'as-is'}`)
+
+test('the desktop puts the view tabs first, the current one primary, and draws the commands plain', async ($, on) => {
+  const the = await withDesk($, on, ['terminal', 'desktop'])
+  const terminal = await $.ui.mount(PANE)
+  const commands = (await buttonsOf(terminal)).map((one: string) => `${one}:plain`)
+  const pane = await $.ui.mount(DESK_PANE)
+
+  expect(await styledButtons(pane)).toEqual(['Overview:primary', 'Now:secondary', ...commands])
+  await presser(the, pane)('view-now')
+  expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Now:primary', ...commands])
+  expect((await styledButtons(terminal)).every((one: string) => one.endsWith(':as-is'))).toBe(true)
+})
+
+test('a desktop on a build before 2.1.346 gets the order but neither style', async ($, on) => {
+  const the = await onDesktop($, on, { version: '2.1.326' })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+
+  const drawn = await styledButtons(pane)
+  expect(drawn.slice(0, 2)).toEqual(['Overview:as-is', 'Now:as-is'])
+  expect(drawn.every((one: string) => one.endsWith(':as-is'))).toBe(true)
+})
+
 test('the terminal tree is the same whatever the session recalled, also with a desktop attached', async ($, on) => {
   const { the, pane, press } = await onNow($, on, ['terminal', 'desktop'])
   await press('view-overview')

@@ -81,7 +81,7 @@ To turn it off, set the plugin's `pullRequests` option to false (`claude plugin 
 
 ## The Now view (desktop)
 
-In the desktop app's Code tab two more buttons follow the top ones: `Overview`, the sidebar described above, which is shown first, and `Now`, which lists what this session worked with. The terminal has no such view and no such buttons.
+In the desktop app's Code tab the sidebar has two tabs above its buttons: `Overview`, the sidebar described above, which is shown first, and `Now`, which lists what this session worked with. The tab of the view you are on is highlighted, and the other buttons follow below the tabs, drawn without a button's frame. Claude Code before 2.1.346 gets the same order without either style. The terminal has no such view and no such tabs.
 
 | List | What it holds |
 |---|---|

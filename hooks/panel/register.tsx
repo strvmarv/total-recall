@@ -1024,6 +1024,7 @@ export const register: Register = (on, options) => {
           sync: known?.status?.sync ?? null,
         }
         views = {
+          current: isNow ? 'now' : 'overview',
           press: { overview: toView('overview'), now: toView('now') },
           body: isNow
             ? drawNow({ Box, Button, Text }, await nowDrawing($, e.props.bodyColumns, store), pressNow, isScrolling)

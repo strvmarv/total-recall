@@ -342,3 +342,4 @@ These override anything above that disagrees. Each belongs to the task named.
 ## Deviations
 
 - The delete warning `Confirm forget on every machine` also covers `postgres` storage, which is a shared database. The spec does not list it.
+- Chosen at the live check: on the desktop the view tabs sit above the commands, the current one `primary`, and the commands are drawn `plain` (both styles only from 2.1.346).

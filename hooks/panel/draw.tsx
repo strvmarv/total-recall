@@ -6,8 +6,12 @@ type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link'>
 type Press = () => unknown
 
-/** The view buttons under the top bar, and what the Now view draws in the place of the sections, or null. */
-export type SidebarViews = { press: { overview: Press; now: Press }; body: RenderNode | null }
+/** The view tabs above the top bar, and what the Now view draws in the place of the sections, or null. */
+export type SidebarViews = {
+  current: 'overview' | 'now'
+  press: { overview: Press; now: Press }
+  body: RenderNode | null
+}
 
 type BarButton = 'bar' | 'compact' | 'hide' | 'review' | 'sync'
 
@@ -45,12 +49,17 @@ export function drawSidebar(
     </Box>
   )
 
+  // With view tabs above it the command row is drawn quiet, so that the two do not read as one.
+  // `plain` and `variant` are kept to the builds that take a box that scrolls: whether an older one
+  // takes them is not known, and a refused prop leaves the pane empty.
+  const isStyled = views !== null && isScrolling
+
   // A button keeps its width, so the row wraps rather than cutting or squeezing a label.
   const topButtons = (
-    <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+    <Box flexDirection="row" flexWrap="wrap" columnGap={views === null ? 1 : 2}>
       {buttons.map(key => (
         <Box key={key} flexShrink={0}>
-          <Button key={key} label={LABELS[key]} onPress={press[key]} />
+          <Button key={key} label={LABELS[key]} onPress={press[key]} {...(isStyled ? { plain: true as const } : {})} />
         </Box>
       ))}
     </Box>
@@ -59,7 +68,12 @@ export function drawSidebar(
     <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
       {VIEWS.map(([key, label]) => (
         <Box key={`view-${key}`} flexShrink={0}>
-          <Button key={`view-${key}`} label={label} onPress={views.press[key]} />
+          <Button
+            key={`view-${key}`}
+            label={label}
+            onPress={views.press[key]}
+            {...(isStyled ? { variant: key === views.current ? ('primary' as const) : ('secondary' as const) } : {})}
+          />
         </Box>
       ))}
     </Box>
@@ -67,8 +81,8 @@ export function drawSidebar(
   if (views !== null && views.body !== null) {
     return (
       <Box flexDirection="column">
-        {topButtons}
         {viewButtons}
+        {topButtons}
         {views.body}
       </Box>
     )
@@ -76,8 +90,8 @@ export function drawSidebar(
 
   return (
     <Box flexDirection="column">
-      {topButtons}
       {viewButtons}
+      {topButtons}
       <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1}>
         {/* It wraps: a long storage name must not cut the sync state that follows it. */}
         <Text wrap="wrap">{statusLine.text}</Text>
