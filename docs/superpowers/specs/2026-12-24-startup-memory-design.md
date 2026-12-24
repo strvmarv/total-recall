@@ -10,7 +10,7 @@ This is a first, small step to find out whether the direction is worth following
 
 Success, measured by the evaluation in Part 4 with Haiku 5.5 and Sonnet 5.6, 10 runs of every scenario per model:
 
-- A pinned rule that the task never mentions is followed in at least 9 of 10 runs, in a new session and after `/clear`, a compaction and a resume.
+- A pinned rule that the task never mentions is followed in at least 9 of 10 runs, in a new session and after `/clear`, a compaction, a resume and a fork.
 - Every pin and hot memory that fits is in context before the first turn in every run, and none is there twice when the model follows the hook's text.
 - When the model calls `session_start`, a session uses at most 10% more input tokens than today.
 
@@ -21,13 +21,14 @@ How often a model acts on a notice (pins left out, memory not loaded) is measure
 - Shipping this for hosts other than Claude Code. They keep their current behaviour.
 - Running the upkeep of `session_start` (imports, sync, warm sweep) without the model. The model is still asked to call `session_start` for it, and when it doesn't, the upkeep is skipped, as today. An observation for a follow-up: the MCP server has an unused callback for when a client connects, and the upkeep could run from there.
 - Rewriting the rendering code in F#.
+- Moving the server's opening of the store into `TotalRecall.Infrastructure`, where it belongs. A comment on the new class says so, so that the two can be merged later.
 - One shared function for gathering and rendering the startup memory. `session_start`, `session_refresh` and the new command each keep their own copy of those steps; merging them is a later refactoring.
 
 ## Shared decisions
 
 - **A hook puts the memory in, not the model.** A host's session-start hook runs a total-recall command that reads the store itself and prints the memory. It needs neither the MCP server nor a tool call.
 - **The hook only reads.** It never migrates, imports, counts an injection or changes anything else.
-- **Only one place knows the database.** It turns the configured storage mode into an `IStore`, and everything after it uses only `IStore`. The modes `local`, `git` and `cortex` all keep their memories in the SQLite file, which is opened with the existing `ReadOnlyDatabase`. A new database is an `IStore` implementation plus an entry there.
+- **The database is chosen by the code the server uses.** `SyncSetup.effectiveMode` in `TotalRecall.Core` decides the storage mode for the server, git sync and the panel already, and the command calls it too. Only opening the store is new: a small class in `TotalRecall.Infrastructure` that returns an `IStore` for the mode, and everything after it uses only `IStore`. The server's own opening code can't be reused, because it also migrates, starts the embedder and builds the importers. The modes `local`, `git` and `cortex` all keep their memories in the SQLite file, which is opened with the existing `ReadOnlyDatabase`. A new database is an `IStore` implementation plus an entry there.
 - **An ordinary CLI command.** What the hook runs is an `ICliCommand` in `TotalRecall.Cli`, registered and dispatched like every other command, with no special case in `TotalRecall.Host`.
 - **The host's name decides the rest.** The hook passes only `--host <id>`, as `pinned-floor` does. The command looks up that host's size limit and output format in one place, so a new host is a new entry there plus its hook. Nothing else in the command knows a host.
 - **One rendering, below every entry point.** The memory is rendered by the code `session_start` uses: `PinnedBlockRenderer` for the pins and `HotContextBuilder` for the hot tier, both in `src/TotalRecall.Infrastructure/Memory/`, because `TotalRecall.Server` and `TotalRecall.Cli` don't reference each other. It is pure: entries and options in, text out, with no store, configuration, clock or host.
@@ -48,11 +49,11 @@ Depends on: Part 1
 Done when: in a session whose hook loaded everything, a model that follows the hook's text has each pin and hot memory in context once and still gets the hints, and a call without the argument returns what it returns today.
 
 ### Part 3: The same with Postgres storage
-Scope: the Postgres entry in the place that opens the store. It uses the existing `PostgresStore` without running migrations, and limits the time to connect so that the hook can still report an unreachable server. Pins, hot memories, notices and the hook are those of Part 1. The hook does not fall back to the local store as the server does: it reports the failure. Until this part ships, the hook adds nothing in Postgres mode, as today. The Postgres tests need a database and are skipped in CI, so they are run by hand and the result is given in the pull request.
+Scope: the Postgres entry in the class that opens the store. It uses the existing `PostgresStore` without running migrations, and limits the time to connect so that the hook can still report an unreachable server. Pins, hot memories, notices and the hook are those of Part 1. The hook does not fall back to the local store as the server does: it reports the failure. Until this part ships, the hook adds nothing in Postgres mode, as today. The Postgres tests need a database and are skipped in CI, so they are run by hand and the result is given in the pull request.
 Depends on: Part 1
 Done when: with Postgres storage a session starts with the same memory text as a SQLite store holding the same entries, and with the server unreachable or not migrated the session starts and the model and the person are told that memory was not loaded.
 
 ### Part 4: An evaluation shows whether the direction is worth following
-Scope: a harness, run by hand, that starts real Claude Code sessions on a seeded store holding nothing from the machine it runs on. Compared with a build without the hook: a pinned rule for a commit message, a pinned rule of another kind, recalling a pin and a hot memory, and a session told to follow its startup instructions. Only with the hook: the pinned rule after `/clear`, after a compaction and after a resume, more pins than fit, and memory that can't be loaded. It records whether the rule was followed, how often each memory reached the model, whether `skip_memory` was passed, whether the model acted on a notice, input tokens and cost. It starts from the harness of the earlier attempt (pull request #5 in the fork), which tested one pinned rule, one short store and only new sessions. What a model has no part in, such as the message to the person or an empty store, is covered by ordinary tests.
+Scope: a harness, run by hand, that starts real Claude Code sessions on a seeded store holding nothing from the machine it runs on. Compared with a build without the hook: a pinned rule for a commit message, a pinned rule of another kind, recalling a pin and a hot memory, and a session told to follow its startup instructions. Only with the hook: the pinned rule after `/clear`, after a compaction, after a resume and in a fork, more pins than fit, and memory that can't be loaded. It records whether the rule was followed, how often each memory reached the model, whether `skip_memory` was passed, whether the model acted on a notice, input tokens and cost. It starts from the harness of the earlier attempt (pull request #5 in the fork), which tested one pinned rule, one short store and only new sessions. What a model has no part in, such as the message to the person or an empty store, is covered by ordinary tests.
 Depends on: Part 2
 Done when: the numbers under Success are measured with 10 runs per scenario and model, and published with a recommendation to go on, change or stop.
