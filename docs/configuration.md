@@ -2,6 +2,10 @@
 
 The config file lives at `~/.total-recall/config.toml`. All fields have defaults — you only need to override what you want to change.
 
+## Secrets in output
+
+`config_get`, `config_set`, `total-recall config get`, `total-recall config set` and the web UI Config page hide secrets. `cortex.pat` and `embedding.api_key` show as `***`. A Postgres `storage.connection_string` keeps its host and database and shows its passwords as `***`; one that Npgsql cannot read is hidden whole, and no error repeats it. A password inside `cortex.url`, `embedding.endpoint` or `git_sync.remote` is hidden too, as are their query strings. `config.toml` itself keeps the real values.
+
 ```toml
 # total-recall configuration
 
