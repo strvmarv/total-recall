@@ -52,6 +52,11 @@ test('a text too long to draw is cut and says so', () => {
   assert.equal(found.texts.get('12'), `${'x'.repeat(TEXT_MAX)}\ncut`);
 });
 
+test('a cut never leaves half of a surrogate pair', () => {
+  const found = readTranscripts(said({ results: [hit({ text: `${'x'.repeat(TEXT_MAX - 1)}\u{1f600}` })] }));
+  assert.equal(found.texts.get('12'), `${'x'.repeat(TEXT_MAX - 1)}\ncut`);
+});
+
 test('a transcript hit is a row with its first line, project and date, and its passage', () => {
   const found = readTranscripts(said({ enabled: true, results: [hit()] }));
   assert.deepEqual(found, {

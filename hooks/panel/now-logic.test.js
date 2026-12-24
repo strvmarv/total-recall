@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import { recordResult, withoutResult, withResultText,
   EMPTY_NOW, PAGE, PINS_MAX, TEXT_MAX, serverNameOf, recordCall, withoutId, changesPins, changesEntry, textOfAnswer,
   readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, nowModel,
   withoutDup, withDupText, recordDup, rowOf, labelWidthOf,
@@ -484,4 +484,42 @@ test("an agent's delete or update of a duplicate changes the scan's result, and 
 
 test('the label width follows the pane, within its bounds', () => {
   assert.deepEqual([4, 24, 40, 500].map(labelWidthOf), [10, 30, 50, 70]);
+});
+
+const searchOf = () => ({
+  kind: 'memory', query: 'q', state: 'ready', notice: null, older: [],
+  rows: [
+    { id: 'a', type: 'memory', project: null, preview: 'of a', isRemote: false, note: 'global' },
+    { id: 'k', type: 'knowledge', project: 'o/r', preview: 'of k', isRemote: false, note: 'docs/a.md' },
+    { id: '7', type: 'session', project: null, preview: 'of 7', isRemote: false, note: '2026-12-01' },
+  ],
+});
+
+test('a result leaves the search results, and nothing else of the search changes', () => {
+  const search = searchOf();
+  const left = withoutResult(search, 'a');
+  assert.deepEqual(left, { ...search, rows: search.rows.slice(1) });
+  assert.equal(withoutResult(search, 'none'), search);
+  // A passage has an id of its own, which no memory's change means.
+  assert.equal(withoutResult(search, '7'), search);
+});
+
+test('a new text rewrites a result line, and a memory note follows its project', () => {
+  const search = searchOf();
+  const memory = withResultText(search, 'a', 'new\ntext', 'o/r').rows[0];
+  assert.deepEqual([memory.preview, memory.project, memory.note], ['new text', 'o/r', 'o/r']);
+  const knowledge = withResultText(search, 'k', 'new', null).rows[1];
+  assert.deepEqual([knowledge.preview, knowledge.note], ['new', 'docs/a.md']);
+  assert.equal(withResultText(search, 'a', 'of a', undefined), search);
+  assert.equal(withResultText(search, '7', 'new', undefined), search);
+});
+
+test('a delete or an update of any agent is applied to the results, other calls are not', () => {
+  const search = searchOf();
+  const run = (answer) => ({ result: 'x', text: JSON.stringify(answer) });
+  const tool = (name) => `mcp__total-recall__${name}`;
+  assert.deepEqual(recordResult(search, tool('memory_delete'), { id: 'a' }, run({ deleted: true })).rows.map((row) => row.id), ['k', '7']);
+  assert.equal(recordResult(search, tool('memory_update'), { id: 'a', content: 'new' }, run({ updated: true })).rows[0].preview, 'new');
+  assert.equal(recordResult(search, tool('memory_update'), { id: 'a', content: 'new' }, run({ updated: false })), search);
+  assert.equal(recordResult(search, tool('memory_search'), {}, run({ results: [] })), search);
 });

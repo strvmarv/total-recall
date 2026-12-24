@@ -100,7 +100,7 @@ export type PanelChoice = 'sidebar' | 'line' | 'off'
 export type PanelTask = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' }
 
 /** One memory or knowledge entry in a list of the Now view. */
-export type PanelRow = { id: string; type: 'memory' | 'knowledge'; project: string | null; preview: string; isRemote: boolean }
+export type PanelRow = { id: string; type: 'memory' | 'knowledge' | 'session'; project: string | null; preview: string; isRemote: boolean }
 
 /** At most 20 rows, newest first, and the ids of the ones pushed out (rows and older together at most 200). */
 export type PanelRows = { rows: PanelRow[]; older: string[] }
@@ -112,7 +112,7 @@ export type PanelPins =
 
 /** `recall` is null until the eval report was read. */
 export type PanelNow = {
-  view: 'overview' | 'now' | 'stats'
+  view: 'overview' | 'now' | 'search' | 'stats'
   recalled: PanelRows
   stored: PanelRows
   pins: PanelPins | null
@@ -135,14 +135,33 @@ export type PanelDups =
   | { state: 'ready'; at: number; scanned: number; scannable: number; found: number; groups: PanelRow[][] }
   | { state: 'failed' | 'unavailable' }
 
-export type ListKey = 'recalled' | 'stored' | 'pinned' | 'duplicates'
+/** What the Search view can search: memories, knowledge, or past sessions. */
+export type SearchKind = 'memory' | 'knowledge' | 'session'
+
+/** A search result's row; `note` is the dim line under it. */
+export type PanelResult = PanelRow & { note: string }
+
+/**
+ * The Search view's last search. `notice` is the engine's own line, in state 'message'. `older` is
+ * always empty: the rows are a list like the Now view's. A state value of its own, as `dups` is.
+ */
+export type PanelSearch = {
+  kind: SearchKind
+  query: string
+  state: 'idle' | 'searching' | 'ready' | 'failed' | 'unavailable' | 'message'
+  notice: string | null
+  rows: PanelResult[]
+  older: string[]
+}
+
+export type ListKey = 'recalled' | 'stored' | 'pinned' | 'duplicates' | 'results'
 
 /** The open row. `notice` is a line under its text or, in state 'message', in the text's place. */
 export type OpenRow = {
   list: ListKey
   id: string
   state: 'reading' | 'shown' | 'message'
-  type: 'memory' | 'knowledge'
+  type: 'memory' | 'knowledge' | 'session'
   project: string | null
   text: string
   notice: string | null
@@ -198,6 +217,7 @@ declare module 'claude-code' {
       pulls: PanelIssues | null
       now: PanelNow
       dups: PanelDups | null
+      search: PanelSearch
       usage: PanelUsage | null
       running: PanelRunning | null
     }

@@ -140,6 +140,43 @@ export function withDupText(dups, id, content) {
   return inGroups(dups, (row) => (row.id !== id || row.preview === preview ? row : { ...row, preview }));
 }
 
+// The search's results with `change` applied to the rows as a list of the Now view. A passage of a past
+// session has an id of its own, so a change of a memory never means it. `search` itself when
+// nothing changed.
+const inResults = (search, id, change) => {
+  if (!search.rows.some((one) => one.id === id && one.type !== 'session')) return search;
+  const rows = change(search.rows);
+  return rows.length === search.rows.length && rows.every((row, i) => row === search.rows[i])
+    ? search
+    : { ...search, rows };
+};
+
+/** The search with the id gone from its results; `search` itself when it is not listed. */
+export function withoutResult(search, id) {
+  return inResults(search, id, (rows) => rows.filter((one) => one.id !== id));
+}
+
+/** The search with the preview of `content` for the id and, unless undefined, that project. */
+export function withResultText(search, id, content, project) {
+  const preview = previewOf(content);
+  return inResults(search, id, (rows) => rows.map((row) => {
+    if (row.id !== id) return row;
+    const next = project === undefined ? row.project : projectOf(project);
+    if (row.preview === preview && row.project === next) return row;
+    // A memory's note is its project; a knowledge entry's is its source.
+    return { ...row, preview, project: next, note: row.type === 'memory' ? next ?? 'global' : row.note };
+  }));
+}
+
+/** The search after a tool call of any agent; `search` itself when the call changed no result. */
+export function recordResult(search, tool, input, ran) {
+  if (!changesEntry(tool, input, ran, input?.id)) return search;
+  if (nameOf(tool) === 'memory_delete') return withoutResult(search, input?.id);
+  return typeof input?.content === 'string'
+    ? withResultText(search, input.id, input.content, typeof input.project === 'string' ? input.project : undefined)
+    : search;
+}
+
 const searched = (answer, isKb) => (Array.isArray(answer?.results) ? answer.results : []).map((one) => {
   const entry = one?.entry;
   // Only the engine's cortex path writes a time of 0, and the local store cannot read such a row.
