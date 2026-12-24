@@ -130,6 +130,8 @@ public sealed class ReprojectCommandTests : IDisposable
             cmd.CommandText = "SELECT count(*) FROM tx_chunk";
             cmd.ExecuteScalar();
         }
+        // A frame written after the snapshot keeps the log from being truncated, though reproject moves nothing.
+        Exec("UPDATE tx_session SET title = 'later'");
 
         Assert.Equal(1, Reproject());
         Assert.Contains("1 sessions belong to a forgotten project and were left", _h.Out.ToString());
