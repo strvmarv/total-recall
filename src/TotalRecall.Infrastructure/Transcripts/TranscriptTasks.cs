@@ -58,6 +58,7 @@ public sealed class TranscriptTasks : ITranscriptTasks
     private readonly Core.Config.EmbeddingConfig _loaded;
     private readonly Func<bool> _configCurrent;
     private readonly Func<EmbedderDescriptor?> _memoryStamp;
+    private readonly Func<bool> _isEnabled;
     private readonly Func<Core.Config.EmbeddingConfig, EmbedderInspectionResult>? _inspect;
     private readonly TimeSpan _cacheFor;
     private readonly TimeProvider _time;
@@ -78,6 +79,7 @@ public sealed class TranscriptTasks : ITranscriptTasks
         Core.Config.EmbeddingConfig loaded,
         Func<bool> configCurrent,
         Func<EmbedderDescriptor?> memoryStamp,
+        Func<bool> isEnabled,
         Func<Core.Config.EmbeddingConfig, EmbedderInspectionResult>? inspect = null,
         TimeSpan cacheFor = default,
         TimeProvider? time = null)
@@ -88,6 +90,7 @@ public sealed class TranscriptTasks : ITranscriptTasks
         _loaded = loaded ?? throw new ArgumentNullException(nameof(loaded));
         _configCurrent = configCurrent ?? throw new ArgumentNullException(nameof(configCurrent));
         _memoryStamp = memoryStamp ?? throw new ArgumentNullException(nameof(memoryStamp));
+        _isEnabled = isEnabled ?? throw new ArgumentNullException(nameof(isEnabled));
         _inspect = inspect;
         _cacheFor = cacheFor;
         _time = time ?? TimeProvider.System;
@@ -142,6 +145,11 @@ public sealed class TranscriptTasks : ITranscriptTasks
     /// <inheritdoc />
     public TranscriptTaskState? Read()
     {
+        // The pass runs only while the marker file is there, whatever the setting now says. Checked before the cache:
+        // turning the archive off takes effect at once.
+        if (!_isEnabled())
+            return null;
+
         if (_cacheFor <= TimeSpan.Zero)
             return ReadUncached();
 

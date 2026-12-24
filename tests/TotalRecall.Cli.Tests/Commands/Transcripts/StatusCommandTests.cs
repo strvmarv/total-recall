@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using TotalRecall.Cli.Commands.Transcripts;
+using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Transcripts;
 using Xunit;
@@ -247,7 +248,7 @@ public sealed class StatusCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.DoesNotContain("nothing stored", Output);
-        Assert.Contains("could not read the archive", _h.Err.ToString());
+        Assert.Contains("could not read the archive at main database (" + _h.DbPath + "): ", _h.Err.ToString());
         Assert.DoesNotContain(OldSearchLine, Output);
         Assert.DoesNotContain("embedding:", Output);
     }
@@ -602,6 +603,141 @@ public sealed class StatusCommandTests : IDisposable
         Assert.Equal("", stderr.ToString());
     }
 
+    // ---- one configuration load (#320) -----------------------------------------------------------------------------
+
+    [Fact]
+    public void Status_ReadsEachPartOfTheConfigurationOnce()
+    {
+        EnableArchive();
+        _h.SeedChunks(1);
+        int settings = 0, modes = 0, embeddings = 0;
+        var command = new StatusCommand(
+            () => { settings++; return _h.ReadSettings(); }, _h.DbPath,
+            () => { modes++; return _h.ReadStorageMode(); }, _h.Sentinel, () => false, _ => false, _h.Out, _h.Err,
+            _h.ConfigPath, () => { embeddings++; return _h.ReadEmbeddingConfig(); }, _ => FakeInspection());
+
+        var code = command.RunAsync([]).GetAwaiter().GetResult();
+
+        Assert.Equal(0, code);
+        Assert.Equal((1, 1, 1), (settings, modes, embeddings));
+    }
+
+    [Fact]
+    public void Status_InProduction_LoadsTheConfigurationFileOnce()
+    {
+        EnableArchive();
+        _h.SeedChunks(1);
+        var loads = 0;
+        var command = new StatusCommand
+        {
+            LoadTable = () => { loads++; return new ConfigLoader().LoadEffectiveTable(); },
+        };
+        var original = Console.Out;
+        var output = new StringWriter();
+        int code;
+        try
+        {
+            Console.SetOut(output);
+            code = command.RunAsync([]).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        Assert.Equal(0, code);
+        Assert.Contains("enabled = true", output.ToString());
+        Assert.Equal(1, loads);
+    }
+
+    private EmbedderInspectionResult FakeInspection()
+    {
+        var d = _h.Embedder.Descriptor;
+        return new EmbedderInspectionResult(
+            _h.Embedder, new ArchiveFingerprint(d.Provider, d.Model, d.Revision, d.Dimensions), _h.Readiness, null);
+    }
+
+    [Fact]
+    public void UnreadableArchive_IsNamedByItsLocation()
+    {
+        EnableArchive();
+        using (var conn = _h.Connect())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "DROP TABLE tx_chunk";
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        var code = Status();
+
+        Assert.Equal(1, code);
+        Assert.Contains("could not read the archive at main database (" + _h.DbPath + "): ", _h.Err.ToString());
+    }
+
+    // ---- the other location (#320) ---------------------------------------------------------------------------------
+
+    private const string OtherNote = "note: an archive also exists in the main database (";
+
+    private string UseSeparateArchive(bool create)
+    {
+        var path = create ? _h.CreateSeparateArchive() : Path.Combine(_h.DataDir, "archive.db");
+        _h.WriteConfig($"[transcripts]\nenabled = true\ndb_path = \"{path.Replace("\\", "\\\\")}\"\n");
+        return path;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SeparateArchive_WithOneInTheMainDatabase_NamesIt_AndLeavesTheFileAlone(bool separateExists)
+    {
+        _h.CreateArchive();
+        UseSeparateArchive(separateExists);
+        var before = File.ReadAllBytes(_h.DbPath);
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        Assert.Contains(OtherNote + _h.DbPath + ")", _h.Out.ToString());
+        Assert.Equal(before, File.ReadAllBytes(_h.DbPath));
+    }
+
+    [Fact]
+    public void SeparateArchive_WithNoneInTheMainDatabase_SaysNothingAboutIt()
+    {
+        UseSeparateArchive(create: true);
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        Assert.DoesNotContain(OtherNote, _h.Out.ToString());
+        Assert.False(File.Exists(_h.DbPath));
+    }
+
+    [Fact]
+    public void ArchiveInTheMainDatabase_SaysNothingAboutAnotherLocation()
+    {
+        _h.CreateArchive();
+        EnableArchive();
+
+        Status();
+
+        Assert.DoesNotContain(OtherNote, _h.Out.ToString());
+    }
+
+    [Fact]
+    public void SeparateArchive_WithAnUnreadableMainDatabase_SaysItCouldNotCheck()
+    {
+        UseSeparateArchive(create: true);
+        File.WriteAllText(_h.DbPath, new string('x', 4096));
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        Assert.Contains("note: could not check the main database (" + _h.DbPath + ") for an archive: ", _h.Out.ToString());
+        Assert.DoesNotContain(OtherNote, _h.Out.ToString());
+    }
+
     // ---- the archive's re-embed after a model change (sub-spec section 7) -------------------------------------------
 
     private static readonly EmbedderDescriptor OtherModel = new("local", "other-model", "r", 384);
@@ -681,6 +817,20 @@ public sealed class StatusCommandTests : IDisposable
 
         Assert.Equal(0, Status());
         Assert.Equal("waiting for the memories to finish re-embedding", TaskLine());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Status_WithTheMarkerOff_ShowsNoWaitingOrReembeddingLine(bool memoriesMigrated)
+    {
+        EmbeddedThenModelChanged();
+        if (memoriesMigrated)
+            StampMemories(OtherModel);
+        _h.Sentinel.Remove();
+
+        Assert.Equal(0, Status());
+        Assert.Null(TaskLine());
     }
 
     [Fact]
