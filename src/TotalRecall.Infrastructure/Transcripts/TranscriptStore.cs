@@ -23,7 +23,10 @@ public enum TranscriptOpenStatus
     /// <summary>The archive is open; <see cref="TranscriptOpenResult.Store"/> is set.</summary>
     Opened,
 
-    /// <summary>No archive tables (or no file) and <c>create</c> was false: nothing is stored. Nothing was created.</summary>
+    /// <summary>
+    /// No archive tables (or no file) and <c>create</c> was false: nothing is stored. Nothing was created.
+    /// <see cref="TranscriptOpenResult.Message"/> is null, or why a later create would refuse the file.
+    /// </summary>
     Absent,
 
     /// <summary>The file is in a state the archive must not touch; <see cref="TranscriptOpenResult.Message"/> says why. Nothing was changed.</summary>

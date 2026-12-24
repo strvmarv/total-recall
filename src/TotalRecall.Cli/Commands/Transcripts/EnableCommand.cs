@@ -129,10 +129,10 @@ public sealed class EnableCommand : TranscriptsCommandBase
         Out.WriteLine("the transcript archive is enabled");
         Out.WriteLine($"location: {where}");
         Out.WriteLine(keepAutomated
-            ? "From now on each session start archives your Claude Code and pi sessions in the background, " +
+            ? $"From now on each session start archives your {hosts} sessions in the background, " +
               "automated sessions included ([transcripts] automated = \"keep\"). " +
               "Run 'total-recall transcripts backfill' to archive the existing ones now."
-            : "From now on each session start archives your interactive Claude Code and pi sessions in the background; " +
+            : $"From now on each session start archives your interactive {hosts} sessions in the background; " +
               "automated sessions are skipped (see [transcripts] automated). " +
               "Run 'total-recall transcripts backfill' to archive the existing ones now.");
         return 0;

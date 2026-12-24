@@ -59,7 +59,7 @@ public sealed class ReprojectCommand : TranscriptsCommandBase
                     $"reprojected {N(result.Sessions)} sessions ({N(result.Moved)} moved, {N(result.Left)} left), " +
                     $"{N(result.ChunksReembed)} chunks will be embedded again in the background, " +
                     $"{N(result.ExclusionsAdded)} exclusions added";
-                // Every line the run owes comes before a truncation failure: a repeat finds nothing left to report.
+                // Every line the run owes comes before a truncation failure: a repeat no longer counts what this run moved.
                 Out.WriteLine(summary);
                 if (result.Left > 0)
                 {
