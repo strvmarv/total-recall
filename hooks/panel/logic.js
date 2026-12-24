@@ -268,8 +268,12 @@ export function parseChoice(args) {
   return CHOICES.includes(word) ? word : null;
 }
 
-/** Whether a pane can dock where the last drawing was seen; `seen` is null before the first. */
+/**
+ * Whether a pane can dock where the last drawing was seen; `seen` is null before the first. The
+ * desktop app docks unless it says it cannot, and places a pane by its own width rule.
+ */
 export function canDock(seen) {
+  if (seen?.surface === 'desktop') return seen.isFullscreen !== false;
   return seen?.isFullscreen === true && seen.columns >= SIDEBAR_MIN_COLUMNS;
 }
 
@@ -291,6 +295,7 @@ export function isBarShown(choice, isPaneShowing) {
 
 /** Whether the bar offers the sidebar; asked only while the bar shows. */
 export function hasSidebarButton(choice, seen) {
+  if (seen?.surface === 'desktop') return choice !== 'off' && canDock(seen);
   return choice === 'line' || paneWanted(choice, seen);
 }
 
