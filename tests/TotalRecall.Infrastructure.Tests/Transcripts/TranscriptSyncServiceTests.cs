@@ -657,6 +657,22 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     }
 
     [Fact]
+    public void Sync_OlderArchive_SyncsNothing_WithoutANote_AndLeavesItAlone()
+    {
+        var s = Home.Place("decision", _h.Cwd, "older-1");
+        Marker(s);
+        Db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+
+        var result = Sync(Service(Adapter()));
+
+        Assert.Equal(CurrentKind.Marker, result.Current.Kind);
+        Assert.True(result.Complete);
+        Assert.Null(result.Note);
+        Assert.Equal(0, Sessions());
+        Assert.Equal(4, Db.Scalar("SELECT max(version) FROM tx_schema_version"));
+    }
+
+    [Fact]
     public void Sync_ArchiveAbsent_ReturnsCurrentAndComplete()
     {
         var s = Home.Place("decision", _h.Cwd, "absent-1");

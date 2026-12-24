@@ -221,7 +221,8 @@ public sealed class TranscriptSyncService : ITranscriptSync
                 open.Store?.Dispose();
                 return new SyncResult(current, true, null, KeyOf(current, adapter, null, null, archiveAbsent: true, deadline));
             case TranscriptOpenStatus.Refused:
-                // Nothing to sync; the read answers as it does today.
+            case TranscriptOpenStatus.Outdated:
+                // Nothing to sync (a sync never upgrades the archive); the read says why it has nothing.
                 open.Store?.Dispose();
                 return new SyncResult(current, true, null, null);
             case TranscriptOpenStatus.Failed:
