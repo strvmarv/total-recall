@@ -91,8 +91,8 @@ public sealed class RoutingStore : IStore
     public void UpdateInjectionCounts(IReadOnlyList<(Tier tier, ContentType type, string id)> entries)
         => _local.UpdateInjectionCounts(entries);
 
-    // Tier model v2 (Task 5) — sticky is a local-only hot-tier concept; pins are
-    // never synced to the remote backend (matching pinned-tier local-only policy).
+    // The sticky flag stays on this machine: the sync payload does not carry it.
+    // The pinned entry itself syncs like any other hot entry, content included.
     public void SetSticky(ContentType type, string id, bool sticky)
         => _local.SetSticky(type, id, sticky);
 

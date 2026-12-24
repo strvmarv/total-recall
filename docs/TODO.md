@@ -114,7 +114,7 @@ Before committing to the schema migration, verify whether `KnowledgeChunk.Label`
 
 ### Cortex Sticky-Pin Support
 
-The Cortex server must add sticky-pin support; until then the pin itself is not synced. `migrate_to_remote` (to Postgres, not Cortex) copies pinned entries as pinned.
+The Cortex server must add sticky-pin support; until then a pinned entry syncs like any other hot entry and only the pin flag stays local, so a remote change or delete applies to a pin too. `migrate_to_remote` (to Postgres, not Cortex) copies pinned entries as pinned.
 
 **Files:** `src/TotalRecall.Infrastructure/Sync/RoutingStore.cs`, `src/TotalRecall.Infrastructure/Sync/SyncService.cs` (plugin); the Cortex server (sticky-pin support)
 
