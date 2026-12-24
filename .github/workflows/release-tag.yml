@@ -23,6 +23,11 @@ name: Release tag
 # step fails, use "Re-run failed jobs", not "Re-run all jobs": a full re-run finds no pending pull request,
 # because the relabel already happened; any push to main also restarts release pull requests.
 #
+# Both jobs take a success as proven by the run that woke them, when it is that workflow's run of M (for
+# Release, of the tag v<version>); the pending job's `if` already let only successful push runs through.
+# Woken any other way, they list M's runs and read each conclusion: GitHub's status filter can leave a
+# successful run out, so it is not used.
+#
 # The pause is on purpose: release.yml has no concurrency control, so a second release must not start
 # while the first is publishing. The release credential (RELEASE_PLEASE_TOKEN, an admin's token)
 # reaches steps only as GH_TOKEN or `token:`, and scripts/check-release-token.js checks it first.
@@ -118,8 +123,15 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ needs.pending.outputs.sha }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          runs=$(gh run list --workflow dotnet-ci.yml --event push --commit "$SHA" --status success --json databaseId --jq length)
+          # As in the finish job: the CI success that woke this run is the proof, else list with no --status (#272).
+          if [ "$RUN_NAME" = ".NET CI" ] && [ "$RUN_SHA" = "$SHA" ]; then
+            runs=1
+          else
+            runs=$(gh run list --workflow dotnet-ci.yml --event push --commit "$SHA" --limit 100 --json conclusion --jq '[.[]|select(.conclusion=="success")]|length')
+          fi
           if [ "${runs:-0}" -gt 0 ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
           else
@@ -234,8 +246,18 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ needs.pending.outputs.sha }}
+          VERSION: ${{ needs.pending.outputs.version }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          runs=$(gh run list --workflow release.yml --event push --commit "$SHA" --status success --json databaseId --jq length)
+          # The Release success that woke this run is the proof. Otherwise list the runs with no --status:
+          # GitHub's status filter can leave a successful run out (#272).
+          if [ "$RUN_NAME" = "Release" ] && [ "$RUN_SHA" = "$SHA" ] && [ "$RUN_BRANCH" = "v$VERSION" ]; then
+            runs=1
+          else
+            runs=$(gh run list --workflow release.yml --event push --commit "$SHA" --limit 100 --json conclusion --jq '[.[]|select(.conclusion=="success")]|length')
+          fi
           if [ "${runs:-0}" -gt 0 ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
           else
