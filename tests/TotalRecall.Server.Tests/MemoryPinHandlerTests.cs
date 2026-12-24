@@ -246,7 +246,7 @@ public class MemoryPinHandlerTests
         Assert.True(store.IsSticky(ContentType.Knowledge, "k1"));
     }
 
-    // ---- Local-only / sync-queue tests (pinned/sticky is local-only) ----
+    // ---- The handler queues nothing itself; in Cortex mode the RoutingStore does ----
 
     [Fact]
     public async Task Pin_WithSyncQueue_DoesNotEnqueueToSyncQueue()
