@@ -116,24 +116,24 @@ INSERT INTO {table}
   (id, tier, content, summary, source, source_tool, project, tags,
    created_at, updated_at, last_accessed_at, access_count,
    decay_score, parent_id, collection_id, metadata, owner_id, scope, entry_type,
-   times_injected)
+   times_injected, sticky)
 VALUES
   (@id, @tier, @content, @summary, @source, @source_tool, @project, @tags,
    @created_at, @updated_at, @last_accessed_at, @access_count,
    @decay_score, @parent_id, @collection_id, @metadata, @owner_id, @scope, @entry_type,
-   @times_injected)";
+   @times_injected, @sticky)";
 
     private static string BuildInsertWithEmbeddingSql(string table) => $@"
 INSERT INTO {table}
   (id, tier, content, summary, source, source_tool, project, tags,
    created_at, updated_at, last_accessed_at, access_count,
    decay_score, parent_id, collection_id, metadata, owner_id, scope, entry_type,
-   times_injected, embedding)
+   times_injected, sticky, embedding)
 VALUES
   (@id, @tier, @content, @summary, @source, @source_tool, @project, @tags,
    @created_at, @updated_at, @last_accessed_at, @access_count,
    @decay_score, @parent_id, @collection_id, @metadata, @owner_id, @scope, @entry_type,
-   @times_injected, @embedding)";
+   @times_injected, @sticky, @embedding)";
 
     private static void BindInsertParameters(
         NpgsqlCommand cmd,
@@ -179,6 +179,7 @@ VALUES
             "@entry_type",
             EntryTypeMapping.ToDbValue(opts.EntryType ?? EntryType.Preference));
         cmd.Parameters.AddWithValue("@times_injected", 0);
+        cmd.Parameters.AddWithValue("@sticky", opts.Sticky && tierStr == TierString(Tier.Hot));
     }
 
     public Entry? Get(Tier tier, ContentType type, string id)

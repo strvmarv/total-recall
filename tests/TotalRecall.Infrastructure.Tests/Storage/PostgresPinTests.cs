@@ -3,10 +3,16 @@
 
 using System;
 using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Npgsql;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Tests.EndToEnd;
+using TotalRecall.Infrastructure.Tests.TestSupport;
+using TotalRecall.Server.Handlers;
 using Xunit;
 
 namespace TotalRecall.Infrastructure.Tests.Storage;
@@ -34,6 +40,23 @@ public sealed class PostgresPinTests : IDisposable
         Assert.NotNull(store.Get(Tier.Hot, ContentType.Memory, pin));
         Assert.Equal(3, store.Count(Tier.Hot, ContentType.Memory));
         Assert.Equal(1, store.Count(Tier.Warm, ContentType.Memory));
+    }
+
+    [PgFact]
+    public async Task PinnedStore_IntoAFullHotTier_StaysPinned()
+    {
+        var store = Store(hotMaxEntries: 1);
+        store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts("already here"));
+        var handler = new MemoryStoreHandler(store, new FakeEmbedder(), new PgvectorSearch(DataSource(), "pin-test"));
+
+        foreach (var content in new[] { "pin one", "pin two", "pin three" })
+            await handler.ExecuteAsync(
+                JsonDocument.Parse($$"""{"content":"{{content}}","pinned":true}""").RootElement,
+                CancellationToken.None);
+
+        var pinned = store.List(Tier.Hot, ContentType.Memory, new ListEntriesOpts { StickyOnly = true });
+        Assert.Equal(3, pinned.Count);
+        Assert.Equal(0, store.Count(Tier.Warm, ContentType.Memory));
     }
 
     private readonly string _schema = $"tr_pin_{Guid.NewGuid():N}";

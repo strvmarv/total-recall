@@ -75,7 +75,18 @@ VALUES
         using var rowidCmd = conn.CreateCommand();
         rowidCmd.Transaction = tx;
         rowidCmd.CommandText = "SELECT last_insert_rowid()";
-        return (long)rowidCmd.ExecuteScalar()!;
+        var rowid = (long)rowidCmd.ExecuteScalar()!;
+
+        // Only the hot tables have the column.
+        if (opts.Sticky && table.StartsWith("hot_", StringComparison.Ordinal))
+        {
+            using var pinCmd = conn.CreateCommand();
+            pinCmd.Transaction = tx;
+            pinCmd.CommandText = $"UPDATE {table} SET sticky = 1 WHERE rowid = $rowid";
+            pinCmd.Parameters.AddWithValue("$rowid", rowid);
+            pinCmd.ExecuteNonQuery();
+        }
+        return rowid;
     }
 
     /// <summary>Apply an <see cref="UpdateEntryOpts"/> to one content row.</summary>

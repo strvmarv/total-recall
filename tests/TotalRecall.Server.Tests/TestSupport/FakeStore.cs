@@ -91,6 +91,7 @@ public sealed class FakeStore : IStore
         InsertCalls.Add(new InsertCall(tier, type, opts));
         var id = AutoIncrementInsertIds ? $"{NextInsertId}-{++_insertCounter}" : NextInsertId;
         Rowids[(tier, type, id)] = _nextRowid++;
+        if (opts.Sticky && tier.IsHot) SetSticky(type, id, true);
         return id;
     }
 
@@ -107,6 +108,7 @@ public sealed class FakeStore : IStore
         // path use the real SqliteStore against :memory:.
         var id = AutoIncrementInsertIds ? $"{NextInsertId}-{++_insertCounter}" : NextInsertId;
         Rowids[(tier, type, id)] = _nextRowid++;
+        if (opts.Sticky && tier.IsHot) SetSticky(type, id, true);
         return id;
     }
 
