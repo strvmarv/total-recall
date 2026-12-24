@@ -70,7 +70,11 @@ public sealed partial class TranscriptStore : ITranscriptStore
     /// spelling (after <c>~/</c> expansion and full-path normalisation), is the main database; any other valid path
     /// is a separate file. Null with <paramref name="error"/> set when the setting is invalid.
     /// </summary>
-    public static TranscriptLocation? ResolveLocation(TranscriptsSettings s, string mainDbPath, out string? error)
+    public static TranscriptLocation? ResolveLocation(TranscriptsSettings s, string mainDbPath, out string? error) =>
+        ResolveLocation(s, mainDbPath, out error, DiskView.Real);
+
+    internal static TranscriptLocation? ResolveLocation(
+        TranscriptsSettings s, string mainDbPath, out string? error, DiskView disk)
     {
         ArgumentNullException.ThrowIfNull(s);
         ArgumentException.ThrowIfNullOrWhiteSpace(mainDbPath);
@@ -100,11 +104,45 @@ public sealed partial class TranscriptStore : ITranscriptStore
             return null;
         }
 
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         error = null;
-        return string.Equals(configured, main, comparison)
+        return NamesMainDatabase(configured, main, disk)
             ? new TranscriptLocation(main, IsMainDatabase: true)
             : new TranscriptLocation(configured, IsMainDatabase: false);
+    }
+
+    /// <summary>
+    /// Whether two full paths name one file. Paths that differ only by case are decided by the disk when both exist:
+    /// one file when every folder level that differs holds a single entry of that name ignoring case. When either is
+    /// missing there is nothing to ask, and the platform's usual rule stands.
+    /// </summary>
+    private static bool NamesMainDatabase(string configured, string main, DiskView disk)
+    {
+        if (string.Equals(configured, main, StringComparison.Ordinal))
+            return true;
+        if (!string.Equals(configured, main, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!disk.FileExists(configured) || !disk.FileExists(main))
+            return OperatingSystem.IsWindows();
+
+        try
+        {
+            // Walk up from the file; the root itself (a drive letter) is not an entry of any folder.
+            for (string a = configured, b = main; Path.GetDirectoryName(b) is { } folder;
+                 a = Path.GetDirectoryName(a)!, b = folder)
+            {
+                var name = Path.GetFileName(b);
+                if (!string.Equals(Path.GetFileName(a), name, StringComparison.Ordinal)
+                    && disk.EntryNames(folder).Count(e => string.Equals(e, name, StringComparison.OrdinalIgnoreCase)) != 1)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
