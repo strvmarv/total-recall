@@ -1140,7 +1140,7 @@ export const register: Register = (on, options) => {
           body: isNow
             ? drawNow({ Box, Button, Text }, await nowDrawing($, e.props.bodyColumns, store), pressNow,
               // As the tabs: the styles go with the builds that take a box that scrolls.
-              { isScrolling, isStyled: isScrolling })
+              { isScrolling, isStyled: isScrolling, width: e.props.bodyColumns })
             : null,
         }
       }

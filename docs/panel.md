@@ -40,7 +40,7 @@ A value that cannot be read is left out, never shown as 0. In `postgres` mode th
 
 ### Buttons on the desktop
 
-In the Claude desktop app's Code tab the top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues) and above TASKS, and in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`. The top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
 ### Usage bars (desktop)
 
