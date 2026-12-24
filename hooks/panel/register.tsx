@@ -58,6 +58,7 @@ const GH_TIMEOUT_MS = 10000
 const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:commands compact.'
 
 // All are lost on a reload, which raises `session.start` again.
+// A person is there: at a terminal prompt, or at an app attached to draw.
 let isInteractive = false
 // A run was left out because the panel was off.
 let isSkipped = false
@@ -486,6 +487,20 @@ function stopMinute() {
   minute = null
 }
 
+// The desktop app drives Claude Code over the SDK, so its session does not say it is interactive: the
+// app's surface in the roster says so. A terminal there says nothing more than the session does.
+const isApp = (surface: string) => surface !== 'terminal'
+
+// What waits on a person being there. Run at a start, and when an app attaches after one.
+function wake($: EngineInterface) {
+  // The band may have been drawn already, without the bar and without reading any state, so no
+  // write would draw it again. After a reload nothing may be written at all.
+  if (isInteractive) $.ui.invalidate('ui.render')
+  void refresh($)
+  refreshLists($)
+  if (isInteractive) void startUnlessOff($)
+}
+
 // Callers do not await it, so it never rejects.
 async function startUnlessOff($: EngineInterface) {
   try {
@@ -710,7 +725,9 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await dropWarnings($)
     await resetNow($)
-    isInteractive = e.isInteractive
+    // Kept, not assigned: an app may have attached while this waited.
+    const surfaces = await attached($)
+    isInteractive ||= e.isInteractive || surfaces.some(isApp)
 
     try {
       isScrolling = canScroll((await $.session.version()).version)
@@ -728,12 +745,17 @@ export const register: Register = (on, options) => {
       logError($, error)
     }
 
-    // The band may have been drawn already, without the bar and without reading any state, so no
-    // write would draw it again. After a reload nothing may be written at all.
-    if (isInteractive) $.ui.invalidate('ui.render')
-    void refresh($)
-    refreshLists($)
-    if (isInteractive) void startUnlessOff($)
+    wake($)
+
+    return next(e)
+  })
+
+  // At a launch the desktop app attaches just after the start.
+  on('session.attach', ($, e, next) => {
+    if (!isInteractive && isApp(e.surface)) {
+      isInteractive = true
+      wake($)
+    }
 
     return next(e)
   })
