@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.17.3](https://github.com/strvmarv/total-recall/compare/v4.17.2...v4.17.3) (2026-12-24)
+
+
+### Fixed
+
+* Config outputs show the Postgres password, Cortex token and API key ([#313](https://github.com/strvmarv/total-recall/issues/313)) ([d719b20](https://github.com/strvmarv/total-recall/commit/d719b20670e6417063630d42831ac927786fa903))
+* migrate_to_remote keeps pins and honors the configured hot-tier limit ([#314](https://github.com/strvmarv/total-recall/issues/314)) ([f373fcf](https://github.com/strvmarv/total-recall/commit/f373fcf1dab5888f0682e4bb22225f61e8e524a0))
+
 ## [4.17.2](https://github.com/strvmarv/total-recall/compare/v4.17.1...v4.17.2) (2026-12-24)
 
 
