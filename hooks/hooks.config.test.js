@@ -55,8 +55,8 @@ test('hooks.json registers the live-marker wrapper second in SessionStart and Us
   };
   for (const event of ['SessionStart', 'UserPromptSubmit']) {
     const groups = config.hooks[event];
-    // SessionStart also has the compact-only group of the compaction breadcrumb (next test), after this one.
-    assert.equal(groups.length, event === 'SessionStart' ? 2 : 1, `${event} groups`);
+    // SessionStart also has the groups of the compaction breadcrumb and the startup memory (below), after this one.
+    assert.equal(groups.length, event === 'SessionStart' ? 3 : 1, `${event} groups`);
     const entries = groups[0].hooks;
     // SessionStart also has the task-tools line (#229), a short output of its own, after these two.
     assert.equal(entries.length, event === 'SessionStart' ? 3 : 2, `${event} entries`);
@@ -83,7 +83,6 @@ test('hooks.json registers the task-tools line as its own SessionStart entry, fo
 test('hooks.json registers the compaction breadcrumb in its own compact-only SessionStart group', () => {
   const config = loadHooksConfig();
   const groups = config.hooks.SessionStart;
-  assert.equal(groups.length, 2, 'SessionStart holds the original group and the breadcrumb group');
   assert.deepEqual(groups[1], {
     matcher: 'compact',
     hooks: [{
@@ -102,4 +101,16 @@ test('hooks.json registers the compaction breadcrumb in its own compact-only Ses
       assert.equal(holds, event === 'SessionStart' && i === 1, `${event}[${i}]`);
     }
   }
+});
+
+test('hooks.json registers the startup memory in a SessionStart group of its own, not on resume or fork', () => {
+  const groups = loadHooksConfig().hooks.SessionStart;
+  assert.deepEqual(groups[2], {
+    matcher: 'startup|clear|compact',
+    hooks: [{
+      type: 'command',
+      command: 'bash "$CLAUDE_PLUGIN_ROOT/hooks/startup-context/run.sh"',
+      timeout: 15,
+    }],
+  });
 });
