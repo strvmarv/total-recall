@@ -17,6 +17,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Storage;
 
@@ -131,7 +132,7 @@ public sealed class MemoryExtractHandler : IToolHandler
             }
 
             var entryType = MapEntryType(factType)!;
-            var entryTypeStr = SessionLifecycle.EntryTypeToString(entryType);
+            var entryTypeStr = HotContextBuilder.EntryTypeToString(entryType);
             var metadataJson = $"{{\"entry_type\":\"{entryTypeStr}\"}}";
             var vector = _embedder.Embed(content);
             var id = _store.InsertWithEmbedding(

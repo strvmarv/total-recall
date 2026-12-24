@@ -1,6 +1,7 @@
 using System;
 using System.Security.Cryptography;
 using System.Text;
+using TotalRecall.Infrastructure.Memory;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
 namespace TotalRecall.Infrastructure.Storage;
@@ -213,16 +214,7 @@ public sealed class ToolCacheStore
     }
 
     /// <summary>
-    /// Word-count heuristic (words × 0.75). Duplicated from
-    /// SessionLifecycle.HeuristicEstimateTokens because Infrastructure
-    /// cannot reference Server; ±20% error is fine for savings reporting.
-    /// If the multiplier changes, update SessionLifecycle.HeuristicEstimateTokens
-    /// in TotalRecall.Server to match.
+    /// The shared word-count heuristic; its ±20% error is fine for savings reporting.
     /// </summary>
-    internal static int EstimateTokens(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return 0;
-        return (int)Math.Ceiling(
-            text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length * 0.75);
-    }
+    internal static int EstimateTokens(string text) => HotContextBuilder.HeuristicEstimateTokens(text);
 }

@@ -342,7 +342,7 @@ public sealed class SessionLifecycleTests
             MakeEntry("b", "high", decayScore: 0.9),
             MakeEntry("c", "mid",  decayScore: 0.5),
         };
-        var result = SessionLifecycle.BuildContext(entries,
+        var result = HotContextBuilder.BuildContext(entries,
             new BuildContextOptions { TokenBudget = 4000 });
         var lines = result.Context.Split('\n');
         Assert.Equal("- high", lines[0]);
@@ -361,7 +361,7 @@ public sealed class SessionLifecycleTests
             MakeEntry("b", "bbbbbbbbbb", decayScore: 0.8),
             MakeEntry("c", "cccccccccc", decayScore: 0.7),
         };
-        var result = SessionLifecycle.BuildContext(entries,
+        var result = HotContextBuilder.BuildContext(entries,
             new BuildContextOptions { TokenBudget = 2 });
         Assert.True(result.Truncated);
         var lines = result.Context.Split('\n');
@@ -378,7 +378,7 @@ public sealed class SessionLifecycleTests
             MakeEntry("a", "hello", decayScore: 0.9),
             MakeEntry("b", "world", decayScore: 0.5),
         };
-        var result = SessionLifecycle.BuildContext(entries,
+        var result = HotContextBuilder.BuildContext(entries,
             new BuildContextOptions { TokenBudget = 4000 });
         Assert.False(result.Truncated);
         Assert.Equal("- hello\n- world", result.Context);
@@ -387,7 +387,7 @@ public sealed class SessionLifecycleTests
     [Fact]
     public void BuildContext_Empty_ReturnsFalseAndEmptyString()
     {
-        var result = SessionLifecycle.BuildContext(
+        var result = HotContextBuilder.BuildContext(
             Array.Empty<Entry>(), new BuildContextOptions { TokenBudget = 4000 });
         Assert.Equal(string.Empty, result.Context);
         Assert.False(result.Truncated);
@@ -398,7 +398,7 @@ public sealed class SessionLifecycleTests
     {
         // tokenBudget=0 → nothing fits. Returns empty context with truncated=true.
         var entries = new[] { MakeEntry("a", "hello", decayScore: 1.0) };
-        var result = SessionLifecycle.BuildContext(entries,
+        var result = HotContextBuilder.BuildContext(entries,
             new BuildContextOptions { TokenBudget = 0 });
         Assert.Equal(string.Empty, result.Context);
         Assert.True(result.Truncated);
@@ -559,7 +559,7 @@ public sealed class SessionLifecycleTests
     [Fact]
     public void BuildContext_EmptyHotTier_ReturnsEmptyString()
     {
-        var result = SessionLifecycle.BuildContext(Array.Empty<Entry>(),
+        var result = HotContextBuilder.BuildContext(Array.Empty<Entry>(),
             new BuildContextOptions { TokenBudget = 4000 });
         Assert.Equal(string.Empty, result.Context);
     }
@@ -1417,7 +1417,7 @@ public sealed class SessionLifecycleTests
         // Full pinned content must appear in the refresh context (never truncated).
         Assert.Contains("PINNED", result.Context);
         // TokenCount must be >= estimated pinned tokens (header + content words * 0.75).
-        var pinnedBlockEstimate = SessionLifecycle.HeuristicEstimateTokens(
+        var pinnedBlockEstimate = HotContextBuilder.HeuristicEstimateTokens(
             "## Pinned directives (always follow)\n- " + bigContent);
         Assert.True(result.TokenCount >= pinnedBlockEstimate,
             $"TokenCount {result.TokenCount} should be >= pinnedBlockEstimate {pinnedBlockEstimate}");
