@@ -9,8 +9,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
+using TotalRecall.Cli.Commands.Sync;
 using TotalRecall.Cli.Internal;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
@@ -40,9 +41,11 @@ public sealed class ExportCommand : ICliCommand
     public string? Group => "memory";
     public string Description => "Export memory/knowledge entries as JSON";
 
-    public Task<int> RunAsync(string[] args) => Task.FromResult(Execute(args));
+    public Task<int> RunAsync(string[] args) => CancelKeyScope.RunAsync(ct => RunAsync(args, ct));
 
-    private int Execute(string[] args)
+    public Task<int> RunAsync(string[] args, CancellationToken ct) => Task.FromResult(Execute(args, ct));
+
+    private int Execute(string[] args, CancellationToken ct)
     {
         HashSet<Tier>? tierFilter = null;
         HashSet<ContentType>? typeFilter = null;
@@ -138,29 +141,29 @@ public sealed class ExportCommand : ICliCommand
 
             if (outPath is not null)
             {
-                var parent = Path.GetDirectoryName(outPath);
-                if (!string.IsNullOrEmpty(parent))
-                {
-                    Directory.CreateDirectory(parent);
-                }
                 int count;
-                using (var file = new StreamWriter(outPath, false, new UTF8Encoding(false)))
+                using (var target = ExportTarget.Open(outPath))
+                using (ct.Register(target.Abandon))
                 {
-                    count = WriteEnvelope(file, store, tierFilter, typeFilter, pretty);
+                    count = WriteEnvelope(target.Writer, store, tierFilter, typeFilter, pretty, ct);
+                    target.Commit();
                 }
                 Console.Out.WriteLine($"exported {count} entries to {outPath}");
             }
             else
             {
                 var output = _out ?? Console.Out;
-                WriteEnvelope(output, store, tierFilter, typeFilter, pretty);
+                WriteEnvelope(output, store, tierFilter, typeFilter, pretty, ct);
                 output.WriteLine();
             }
             return 0;
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"memory export: failed: {ex.Message}");
+            // A cancel can also surface as the error from the temp file it deleted.
+            Console.Error.WriteLine(ct.IsCancellationRequested
+                ? "memory export: cancelled"
+                : $"memory export: failed: {ex.Message}");
             return 1;
         }
         finally
@@ -171,7 +174,8 @@ public sealed class ExportCommand : ICliCommand
 
     // Writes each entry as it is read; returns how many were written.
     private static int WriteEnvelope(
-        TextWriter output, IStore store, HashSet<Tier>? tierFilter, HashSet<ContentType>? typeFilter, bool pretty)
+        TextWriter output, IStore store, HashSet<Tier>? tierFilter, HashSet<ContentType>? typeFilter, bool pretty,
+        CancellationToken ct)
     {
         var envelope = new EnvelopeWriter(output, pretty);
         envelope.Start(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -181,11 +185,13 @@ public sealed class ExportCommand : ICliCommand
             if (typeFilter is not null && !typeFilter.Contains(pair.Type)) continue;
             foreach (var e in store.Enumerate(pair.Tier, pair.Type))
             {
+                ct.ThrowIfCancellationRequested();
                 // Sticky is hot-only; carries a v2 pin across export/import.
                 var sticky = pair.Tier.IsHot && store.IsSticky(pair.Type, e.Id);
                 envelope.Write(pair.Tier, pair.Type, e, sticky);
             }
         }
+        ct.ThrowIfCancellationRequested();
         envelope.End();
         return envelope.Count;
     }
