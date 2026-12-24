@@ -32,6 +32,8 @@ const listedAgent = (before, { id, parentId, description, type, status }) => {
     status: Object.hasOwn(WORDS, status) ? WORDS[status] : status,
     isHidden: before?.isHidden ?? false,
     endedAs: before?.endedAs ?? null,
+    // Whether the status was worked out from the agent's absence, not read from the list.
+    isInferred: false,
   };
   if (isLive(agent)) agent.isHidden = false;
   if (isAgentBusy(agent)) agent.endedAs = null;
@@ -40,7 +42,9 @@ const listedAgent = (before, { id, parentId, description, type, status }) => {
 };
 
 // A final status the list gave stands; otherwise the last turn end says how the agent finished.
-const goneAgent = (one) => (FINAL.has(one.status) ? one : { ...one, status: one.endedAs ?? 'ended' });
+const goneAgent = (one) => (FINAL.has(one.status) && !one.isInferred
+  ? one
+  : { ...one, status: one.endedAs ?? 'ended', isInferred: true });
 
 /** The record after a read of the agent list. A hidden agent the list no longer holds is dropped. */
 export function recordAgents(record, listed) {
@@ -62,7 +66,7 @@ export function recordTurnEnd(record, agentId, reason) {
   const endedAs = OUTCOMES[reason];
 
   return record.map((one) => (one.id === agentId
-    ? { ...one, endedAs, status: one.status === 'ended' ? endedAs : one.status }
+    ? { ...one, endedAs, status: one.isInferred ? endedAs : one.status }
     : one));
 }
 
@@ -119,7 +123,9 @@ export function runningOf(record, background) {
   // Under the cap: live agents, then background tasks, then ended agents.
   const live = shown.filter(isLive).slice(0, ROWS_SHOWN);
   const tasks = background.slice(0, ROWS_SHOWN - live.length);
-  const ended = shown.filter(isEnded).slice(0, ROWS_SHOWN - live.length - tasks.length);
+  // Of the ended agents the newest, last in the record, are kept.
+  const free = ROWS_SHOWN - live.length - tasks.length;
+  const ended = free > 0 ? shown.filter(isEnded).slice(-free) : [];
   const picked = new Set([...live, ...ended]);
 
   const busy = shown.filter(isAgentBusy).length + background.length;

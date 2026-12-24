@@ -6,7 +6,7 @@ import {
 
 const info = (id, status, more = {}) => ({ id, status, type: 'Explore', description: `agent ${id}`, ...more });
 const agent = (id, status, more = {}) => ({
-  id, parentId: null, description: `agent ${id}`, type: 'Explore', status, isHidden: false, endedAs: null, ...more,
+  id, parentId: null, description: `agent ${id}`, type: 'Explore', status, isHidden: false, endedAs: null, isInferred: false, ...more,
 });
 const statuses = (record) => record.map((one) => one.status);
 const task = (description, more = {}) => ({ type: 'shell', status: 'running', description, ...more });
@@ -158,7 +158,7 @@ test('runningOf keeps 8 rows: live agents first, then background tasks, then end
   ];
   const { rows, note } = runningOf(record, [task('one'), task('two')]);
   assert.deepEqual(rows, [
-    'done Explore agent e1',
+    'failed Explore agent e3',
     'running Explore agent l1', 'idle Explore agent l2', 'pending Explore agent l3', 'waiting Explore agent l4',
     'running Explore agent l5',
     'running* shell one', 'running* shell two',
@@ -179,4 +179,26 @@ test('runningOf puts a live child at the top level when the cap leaves its ended
   const { rows } = runningOf(record, []);
   assert.equal(rows[0], 'running Explore agent l0');
   assert.deepEqual(rows.slice(8), ['+1 more']);
+});
+
+test('runningOf keeps the newest ended agents that fit, and none with no row free', () => {
+  const live = (count) => Array.from({ length: count }, (_, i) => agent(`l${i}`, 'running'));
+  const record = [agent('e1', 'done'), agent('e2', 'done'), agent('e3', 'done'), ...live(6)];
+  assert.deepEqual(runningOf(record, []).rows.slice(0, 2), ['done Explore agent e2', 'done Explore agent e3']);
+  const full = runningOf([agent('e1', 'done'), ...live(8)], []);
+  assert.deepEqual(full.rows.slice(8), ['+1 more']);
+  assert.equal(full.rows.includes('done Explore agent e1'), false);
+});
+
+test('a later turn end rewrites a status an earlier one gave, but not one the list gave', () => {
+  const running = recordAgents([], [info('a', 'running')]);
+  const answered = recordAgents(recordTurnEnd(running, 'a', 'answer'), []);
+  assert.deepEqual(statuses(recordTurnEnd(answered, 'a', 'error')), ['failed']);
+  assert.deepEqual(statuses(recordAgents(recordTurnEnd(answered, 'a', 'error'), [])), ['failed']);
+  const late = recordTurnEnd(recordAgents(running, []), 'a', 'answer');
+  assert.deepEqual(statuses(recordTurnEnd(late, 'a', 'aborted')), ['stopped']);
+  const listed = recordAgents([], [info('a', 'completed')]);
+  for (const record of [listed, recordAgents(listed, [])]) {
+    assert.deepEqual(statuses(recordTurnEnd(record, 'a', 'error')), ['done']);
+  }
 });
