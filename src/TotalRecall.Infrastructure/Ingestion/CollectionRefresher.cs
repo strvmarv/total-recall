@@ -22,8 +22,7 @@ public static class CollectionRefresher
 {
     /// <summary>
     /// Replace <paramref name="collectionId"/> with a fresh ingest of <paramref name="sourcePath"/>. An exception
-    /// from the ingest (a failing embedder, an unreadable single file) passes through with the old collection
-    /// untouched.
+    /// from the ingest (a failing embedder) passes through with the old collection untouched.
     /// </summary>
     public static CollectionRefreshResult Refresh(
         IStore store, IVectorSearch vectorSearch, IFileIngester ingester,
@@ -54,8 +53,17 @@ public static class CollectionRefresher
         }
         else if (File.Exists(sourcePath))
         {
-            var ingest = ingester.IngestFile(sourcePath, null, scope);
-            result = new CollectionRefreshResult(1, ingest.ChunkCount);
+            try
+            {
+                var ingest = ingester.IngestFile(sourcePath, null, scope);
+                result = new CollectionRefreshResult(1, ingest.ChunkCount);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A source that cannot be read is named, as a folder's files are. An embedder failure passes
+                // through to the caller's own error handling.
+                return new CollectionRefreshResult(0, 0, $"{sourcePath}: {ex.Message}");
+            }
         }
         else
         {

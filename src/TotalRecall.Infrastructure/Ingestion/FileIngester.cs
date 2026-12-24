@@ -278,12 +278,21 @@ public sealed class FileIngester : IFileIngester
         }
     }
 
+    // The system follows the link: .NET's Exists and ResolveLinkTarget answer "not there" for a target that
+    // may not be read, and resolve a relative ".." from the wrong folder under a linked directory. Any failure
+    // other than "not found" reaches the walker's errors.
     private static bool IsDanglingLink(string path)
     {
-        var info = new FileInfo(path);
-        if (info.LinkTarget is null) return false;
-        var target = info.ResolveLinkTarget(returnFinalTarget: true);
-        return target is null || (!target.Exists && !Directory.Exists(target.FullName));
+        if (new FileInfo(path).LinkTarget is null || Directory.Exists(path)) return false;
+        try
+        {
+            using var handle = File.OpenHandle(path);
+            return false;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
     }
 
     internal static bool MatchesGlob(string filename, string glob)

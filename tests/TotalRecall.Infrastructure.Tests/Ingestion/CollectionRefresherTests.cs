@@ -91,6 +91,19 @@ public sealed class CollectionRefresherTests : IngestFailureTestBase
     }
 
     [Fact]
+    public void AnUnreadableSingleFileSource_KeepsTheCollection_AndIsNamed()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        var file = Path.Combine(_source, "a.md");
+        File.SetUnixFileMode(file, UnixFileMode.None);
+
+        var result = CollectionRefresher.Refresh(Store, Vec, Ingester, _collection, file, scope: null);
+
+        Assert.Contains("a.md", result.Error, StringComparison.Ordinal);
+        Assert.Equal(_before, Ids());
+    }
+
+    [Fact]
     public void ASingleFileSource_IsReplaced()
     {
         var file = Path.Combine(_source, "a.md");

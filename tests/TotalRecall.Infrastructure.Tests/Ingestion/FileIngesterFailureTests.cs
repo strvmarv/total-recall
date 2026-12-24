@@ -89,6 +89,43 @@ public sealed class FileIngesterFailureTests : IngestFailureTestBase
     }
 
     [Fact]
+    public void IngestDirectory_ReportsALinkIntoAFolderItCannotEnter()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        var target = Markdown(".hidden/b.md");
+        var closed = Path.GetDirectoryName(target)!;
+        File.CreateSymbolicLink(Path.Combine(Dir, "linked.md"), target);
+        File.SetUnixFileMode(closed, UnixFileMode.None);
+        try
+        {
+            var result = Ingester.IngestDirectory(Dir);
+
+            Assert.Contains(result.Errors, e => e.Contains("linked.md", StringComparison.Ordinal));
+        }
+        finally
+        {
+            File.SetUnixFileMode(closed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    public void IngestDirectory_FollowsARelativeLinkAsTheSystemDoes()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        // source/sub -> ../real/deep, which holds a link to ../note.md, that is real/note.md.
+        Markdown("real/note.md");
+        Directory.CreateDirectory(Path.Combine(Dir, "real", "deep"));
+        File.CreateSymbolicLink(Path.Combine(Dir, "real", "deep", "up.md"), "../note.md");
+        var source = Directory.CreateDirectory(Path.Combine(Dir, "source")).FullName;
+        Directory.CreateSymbolicLink(Path.Combine(source, "sub"), "../real/deep");
+
+        var result = Ingester.IngestDirectory(source);
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(1, result.DocumentCount);
+    }
+
+    [Fact]
     public void ProjectDocsImport_RetriedUntilItSucceeds_StoresTheFileOnce()
     {
         Markdown();
