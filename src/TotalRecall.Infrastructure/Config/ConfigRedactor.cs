@@ -90,8 +90,9 @@ public static class ConfigRedactor
         if (schemeEnd < 0)
         {
             var colon = address.IndexOf(':');
-            // A colon after a lone letter is a drive, not the end of a user name.
-            var isDrive = colon == 1 && char.IsAsciiLetter(address[0]);
+            // "C:\..." is a drive path. A one-letter user name ("x:password@host") has no separator after the colon.
+            var isDrive = colon == 1 && char.IsAsciiLetter(address[0])
+                && address.Length > 2 && (address[2] is '\\' or '/');
             return !isDrive && colon >= 0 && colon < at ? Mask : value;
         }
 

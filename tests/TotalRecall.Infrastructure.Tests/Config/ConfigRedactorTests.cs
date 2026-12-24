@@ -95,6 +95,7 @@ public sealed class ConfigRedactorTests
     [InlineData("cortex.url", " https://cortex.example.com:8443/a ", " https://cortex.example.com:8443/a ")]
     [InlineData("cortex.url", "https://me:p@ss/hunter2@host", "https://***")]
     [InlineData("git_sync.remote", @"C:\Users\me@corp\sync.git", @"C:\Users\me@corp\sync.git")]
+    [InlineData("embedding.endpoint", "x:hunter2@host/v1", "***")]
     public void Address_HidesItsCredential(string key, string value, string shown) =>
         Assert.Equal(shown, Redact(key, value));
 
