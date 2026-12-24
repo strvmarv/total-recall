@@ -224,7 +224,7 @@ new pull request is opened.
       give write access when `admin`, `maintain` or `push` is true. `httpStatus` 404 means no access. A
       refused call follows [A refused call](#a-refused-call); any other failure of this read is a preflight
       stop that reports the call's `stderr`.
-   3. Make the first fetch (`git`, `args` `["fetch", "origin", "--prune"]`) and read the profile from the
+   3. Make the first fetch (`git`, `args` `["-C", "<main>", "fetch", "origin", "--prune"]`) and read the profile from the
       default branch (the response's `default_branch`), by [Loading](profile.md#loading). When the active
       account cannot see the repository, skip this: the profile cannot be read.
    4. The run goes on only when the active account equals the expected one (in any letter case) **and** has

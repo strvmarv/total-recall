@@ -17,6 +17,9 @@ const TOKEN_PATTERNS = [
   /[{,]\s*['"]?GH_TOKEN['"]?\s*:/,
 ];
 
+// Apply to code only: the `{ GH_TOKEN }` object shorthand.
+const CODE_PATTERNS = [/[{,]\s*GH_TOKEN\s*[,}]/];
+
 // Apply to `.md` files only: `history.js` has an unrelated variable `pinned`.
 const WORDING_PATTERNS = [
   /pinned (gh |git |command )?forms?/i,
@@ -27,7 +30,7 @@ const WORDING_PATTERNS = [
 ];
 
 function offends(file, line) {
-  const patterns = file.endsWith('.md') ? [...TOKEN_PATTERNS, ...WORDING_PATTERNS] : TOKEN_PATTERNS;
+  const patterns = file.endsWith('.md') ? [...TOKEN_PATTERNS, ...WORDING_PATTERNS] : [...TOKEN_PATTERNS, ...CODE_PATTERNS];
   return patterns.some((p) => p.test(line));
 }
 
@@ -62,8 +65,20 @@ test('the scan sees offenders and ignores prose', () => {
     "env['GH_TOKEN'] = t",
     'const env = { GH_TOKEN: t };',
     "spawn('gh', ['auth', 'token'])",
+    'const env = { GH_TOKEN };',
+    'const env = { ...process.env, GH_TOKEN, GH_HOST };',
   ]) {
     assert.equal(offends('scripts/x.js', line), true, line);
+  }
+  // one sample for each wording pattern, in their order
+  for (const line of [
+    'Run it in the pinned git form.',
+    'Allow the four pinned calls.',
+    'Post it with the pinned account.',
+    'The run uses account pinning.',
+    'Run `node ghpin.js command <jsonFile>`.',
+  ]) {
+    assert.equal(offends('x.md', line), true, line);
   }
   for (const line of ['an exported `GH_TOKEN` overrides the stored account', 'the issue title is pinned by `bodyHash`', 'pinned directives']) {
     assert.equal(offends('x.md', line), false, line);

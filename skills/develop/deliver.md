@@ -69,10 +69,10 @@ Conventions for every step:
     `<dir>/pr-list.json`. The result is an array. A PR in it counts only when its `head.ref` is
     `<branch>` and its `head.repo.full_name` equals `<owner>/<repo>` (case-insensitively; a fork, or a
     `head.repo` of null, never counts). Its `number` is `<pr>`.
-  - **Create** (`pr-create`): the pinned `pr-create` arguments of [Trust](handoff.md#trust), with
+  - **Create** (`pr-create`): the `pr-create` arguments of [Trust](handoff.md#trust), with
     `out` = `<dir>/pr-create.json`. Take `number` (`<pr>`) and `html_url` from that file; `html_url`
     must be `https://github.com/<owner>/<repo>/pull/<pr>` and is the `pr` field of `pr-open`.
-  - **Edit** (`pr-edit`): the pinned `pr-edit` arguments, and `out` = `<dir>/pr-edit.json`.
+  - **Edit** (`pr-edit`): the `pr-edit` arguments, and `out` = `<dir>/pr-edit.json`.
   - **Read one PR:** `args` = `["api", "repos/<owner>/<repo>/pulls/<pr>"]`, `out` = `<dir>/pr.json`.
     The fields checked are `state` (`open` or `closed`), `merged` (boolean), `merged_at`,
     `head.repo.full_name` (must equal `<owner>/<repo>`) and `html_url`; a [follow-up pass](followup.md) also

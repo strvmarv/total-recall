@@ -689,7 +689,7 @@ written). Its three outcomes:
   and without a yes the run stops. Opening a new PR is a Deliver write, so on a yes first run the concurrency
   check ([Common steps](deliver.md#common-steps), step 2) and preflight checks 1 and 5. That one yes also
   covers recreating the branch from the latest checkpoint's `head` when it is gone
-  from `origin` (fetch `refs/pull/<pr>/head` through `ghpin.js run` if that commit is not local); pushing a feature branch is already
+  from `origin` (`git -C <main> fetch origin refs/pull/<pr>/head` through `ghpin.js run` if that commit is not local); pushing a feature branch is already
   allowed by blocker 4. Then run pin validation and integrity like any other Deliver start.
   - No mismatch: merge a moved `origin/<base>` as Deliver step 5 does, then go to Finish (a parent: Parent track step 1).
   - A mismatch goes to Re-approval. Its `reapproved` drops `pr`; the run re-enters Deliver, runs the loops it
