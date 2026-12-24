@@ -539,11 +539,11 @@ async function submitSync($: EngineInterface) {
   }
 }
 
-// Opens the pane, on the person's behalf where the caller is their command or press. A failure is
-// not tried again at this width.
 // The width an open is latched by: a desktop app may give none.
 const widthOf = (surface: Docking) => seen[surface]?.columns ?? 0
 
+// Opens the pane, on the person's behalf where the caller is their command or press. A failure is
+// not tried again at this width.
 async function openPane($: EngineInterface, surface: Docking) {
   const columns = widthOf(surface)
   await readCard($)
@@ -892,7 +892,8 @@ export const register: Register = (on, options) => {
       // Above the terminal's prompt the bar belongs, not the sidebar: the pane is closed, the choice
       // kept, unless the desktop app is showing it. Another surface may seat it where it likes.
       if (isTerminal && e.props.placement === 'inline') {
-        if ((await attached($)).includes('desktop')) return <Text>{IN_DESKTOP}</Text>
+        const isInDesktop = seen.desktop?.isFullscreen !== false && (await attached($)).includes('desktop')
+        if (isInDesktop) return <Text>{IN_DESKTOP}</Text>
         $.clock.after(0, () => void closePane($).catch(error => logError($, error)))
 
         return <Box />
@@ -977,6 +978,8 @@ export const register: Register = (on, options) => {
   on('ui.close', { id: PANE }, async ($, e, next) => {
     const closed = await next(e)
     if (!isInteractive) return closed
+    // A pane opened again later has not been drawn by the terminal yet.
+    isDockedAtTerminal = false
 
     try {
       const word = choiceOnClose(e.origin.kind) as 'line' | null

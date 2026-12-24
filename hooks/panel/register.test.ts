@@ -4006,3 +4006,26 @@ test('a minimized pane is one status line, and does not count the card as seen',
   expect(await buttonsOf(pane)).toEqual([])
   expect(the.store.has('cardSeen')).toBe(false)
 })
+
+test('a pane closed since the terminal docked it does not hide the bar of a narrow terminal', async ($, on) => {
+  const the = await onDesktop($, on, undefined, ['terminal', 'desktop'])
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(PANE)
+  await the.clock.settle()
+  await pane.unmount()
+
+  await command($, 'line')
+  await command($, 'sidebar')
+  await the.clock.settle()
+
+  expect((await band($, the, bandAt(80))).text).toBe(FRESH)
+})
+
+test('a terminal does not point at a desktop that cannot dock', async ($, on) => {
+  const the = await onDesktop($, on, undefined, ['terminal', 'desktop'])
+  await band($, the, deskBand(false))
+  const pane = await $.ui.mount(INLINE)
+  await the.clock.settle()
+
+  expect(await textsOf(pane)).toEqual([])
+})
