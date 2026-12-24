@@ -79,6 +79,22 @@ The panel reads the pull requests the same way as the issues and on a clock of i
 
 To turn it off, set the plugin's `pullRequests` option to false (`claude plugin configure total-recall`, or the plugin's options in Claude Code's settings); the `issues` option does not affect it, and it does not affect the issues. `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set to a value that is not empty, `0` or `false` turns off both lists. The `updates.check` setting does not apply, because the engine does not make these requests. What is sent, and to whom: [PRIVACY.md](../PRIVACY.md).
 
+## The Now view (desktop)
+
+In the desktop app's Code tab two more buttons follow the top ones: `Overview`, the sidebar described above, which is shown first, and `Now`, which lists what this session worked with. The terminal has no such view and no such buttons.
+
+| List | What it holds |
+|---|---|
+| RECALLED THIS SESSION | What memory and knowledge searches returned, and memories read by id |
+| STORED THIS SESSION | What was stored or extracted |
+
+- Calls of the assistant and of its subagents count, newest first. An entry recalled or stored again moves to the top, and a deleted one leaves the lists.
+- Each list shows at most 20 entries, one line each, and says how many are not shown (`20 of 200 or more shown` from 200 on).
+- Press a row to read its whole text as it is stored now, and press it again to close it. One row is open at a time. It closes by itself when the assistant updates or deletes that memory. An entry that is gone says `no longer stored` and leaves the lists.
+- `/clear`, `/resume` and a reload of the panel empty both lists and bring `Overview` back.
+
+Limits: an answer so large that Claude Code sets it aside in a file is not listed. A text over 90,000 characters cannot be shown, and the row says `could not show this memory`. With a Cortex backend, knowledge results come from the remote server and cannot be opened here.
+
 ## The line bar
 
 ```
@@ -110,6 +126,8 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 ## What it runs
 
 The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
+
+Pressing a row of the [Now view](#the-now-view-desktop) calls the `memory_get` tool of the session's own total-recall server. The panel makes that call itself: the model does not see it, and it adds nothing to the counts or the lists.
 
 The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 

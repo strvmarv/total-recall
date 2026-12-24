@@ -6,6 +6,9 @@ type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link'>
 type Press = () => unknown
 
+/** The view buttons under the top bar, and what the Now view draws in the place of the sections, or null. */
+export type SidebarViews = { press: { overview: Press; now: Press }; body: unknown }
+
 type BarButton = 'bar' | 'compact' | 'hide' | 'review' | 'sync'
 
 export type SidebarModel = {
@@ -24,14 +27,16 @@ export type SidebarModel = {
 }
 
 const LABELS = { bar: 'Bar', compact: 'Compact', hide: 'Hide', review: 'Review', sync: 'Sync', clear: 'Clear' }
+const VIEWS = [['overview', 'Overview'], ['now', 'Now']] as const
 
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
-// says the build takes a box that scrolls.
+// says the build takes a box that scrolls. `views` is null where there is only this one view.
 export function drawSidebar(
   { Box, Button, Link, Text }: Table,
   { statusLine, buttons, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
+  views: SidebarViews | null = null,
 ) {
   // A box of its own keeps a button to its label's width.
   const buttonRow = (key: 'clear') => (
@@ -40,16 +45,39 @@ export function drawSidebar(
     </Box>
   )
 
+  // A button keeps its width, so the row wraps rather than cutting or squeezing a label.
+  const topButtons = (
+    <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+      {buttons.map(key => (
+        <Box key={key} flexShrink={0}>
+          <Button key={key} label={LABELS[key]} onPress={press[key]} />
+        </Box>
+      ))}
+    </Box>
+  )
+  const viewButtons = views !== null && (
+    <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+      {VIEWS.map(([key, label]) => (
+        <Box key={`view-${key}`} flexShrink={0}>
+          <Button key={`view-${key}`} label={label} onPress={views.press[key]} />
+        </Box>
+      ))}
+    </Box>
+  )
+  if (views !== null && views.body !== null) {
+    return (
+      <Box flexDirection="column">
+        {topButtons}
+        {viewButtons}
+        {views.body}
+      </Box>
+    )
+  }
+
   return (
     <Box flexDirection="column">
-      {/* A button keeps its width, so the row wraps rather than cutting or squeezing a label. */}
-      <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-        {buttons.map(key => (
-          <Box key={key} flexShrink={0}>
-            <Button key={key} label={LABELS[key]} onPress={press[key]} />
-          </Box>
-        ))}
-      </Box>
+      {topButtons}
+      {viewButtons}
       <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1}>
         {/* It wraps: a long storage name must not cut the sync state that follows it. */}
         <Text wrap="wrap">{statusLine.text}</Text>

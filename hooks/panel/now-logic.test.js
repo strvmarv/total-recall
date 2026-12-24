@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  EMPTY_NOW, PAGE, PINS_MAX, TEXT_MAX, serverNameOf, recordCall, withoutId, changesPins, textOfAnswer, readEntry,
-  readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, nowModel,
+  EMPTY_NOW, PAGE, PINS_MAX, TEXT_MAX, serverNameOf, recordCall, withoutId, changesPins, changesEntry, textOfAnswer,
+  readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, nowModel,
 } from './now-logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -344,4 +344,30 @@ test('the buttons of an open memory', () => {
   assert.deepEqual(openOf({ type: 'knowledge' }, pinsIn(ready(['a']))).buttons, []);
   assert.deepEqual(openOf({}, { storage: 'sqlite (git failed)' }).buttons, []);
   assert.equal(openOf({}, { storage: 'cortex' }).confirmLabel, 'Confirm forget on every machine');
+});
+
+test('a project of combining marks is cut before it is measured', () => {
+  const projectIn = (project) => recordCall(EMPTY_NOW, `${PLUGIN}memory_get`, { id: 'a' }, answered(got('a', { project })))
+    .recalled.rows[0].project;
+  assert.equal(projectIn(`a${'\u0301'.repeat(5000)}`).length, 200);
+  // The cut leaves no half of a surrogate pair.
+  assert.equal(projectIn(`a${'\u0301'.repeat(198)}\u{1f600}`), `a${'\u0301'.repeat(198)}`);
+});
+
+test('a list is called empty only when nothing is left unshown', () => {
+  const session = { rows: [], older: ['x'] };
+  const made = model({ now: { ...EMPTY_NOW, recalled: session, stored: session, pins: { state: 'ready', rows: [], ids: ['x'] } } });
+  assert.deepEqual(made.lists.map((one) => [one.notice, one.more]), Array(3).fill([null, '+1 not shown']));
+});
+
+test('an entry was changed by a successful update or delete of its id', () => {
+  const changed = (tool, text, input = { id: 'a' }, extra = {}) => changesEntry(`${PLUGIN}${tool}`, input, { ...answered(text), ...extra }, 'a');
+  assert.equal(changed('memory_update', '{"updated":true}'), true);
+  assert.equal(changed('memory_delete', '{"deleted":true}'), true);
+  assert.equal(changed('memory_delete', '{"deleted":false}'), true);
+  assert.equal(changed('memory_update', '{"updated":true}', { id: 'b' }), false);
+  assert.equal(changed('memory_update', '{"status":"not_ready"}'), false);
+  assert.equal(changed('memory_update', '{"updated":true}', { id: 'a' }, { isError: true }), false);
+  assert.equal(changed('memory_pin', '{"updated":true}'), false);
+  assert.equal(changesEntry('mcp__other__memory_update', { id: 'a' }, answered('{"updated":true}'), 'a'), false);
 });

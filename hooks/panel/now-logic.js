@@ -12,6 +12,7 @@ const IDS_MAX = 200;
 const ID_LENGTH = 128;
 const PREVIEW_HEAD = 1000;
 const PREVIEW_WIDTH = 200;
+const PROJECT_HEAD = 200;
 const PROJECT_WIDTH = 60;
 
 const emptyRows = () => ({ rows: [], older: [] });
@@ -33,14 +34,15 @@ export function serverNameOf(tool) {
 const isId = (id) => typeof id === 'string' && id.length >= 1 && id.length <= ID_LENGTH && !/\p{Cc}/u.test(id);
 const isType = (type) => type === 'memory' || type === 'knowledge';
 
-// A project is free text and is drawn.
-const projectOf = (project) => (typeof project === 'string' ? textOf(cutToWidth(plainTitle(project), PROJECT_WIDTH)) : null);
+// The start of a text as one plain line. Marks have no width, so the length is cut as well, and that
+// cut must not leave half of a surrogate pair.
+const lineOf = (text, length, width) =>
+  cutToWidth(plainTitle(text.slice(0, length).replace(/[\ud800-\udbff]$/, '')), width);
 
-const previewOf = (content) => {
-  // The cut must not leave half of a surrogate pair.
-  const head = content.slice(0, PREVIEW_HEAD).replace(/[\ud800-\udbff]$/, '');
-  return cutToWidth(plainTitle(head), PREVIEW_WIDTH) || '(no text)';
-};
+// A project is free text and is drawn.
+const projectOf = (project) => (typeof project === 'string' ? textOf(lineOf(project, PROJECT_HEAD, PROJECT_WIDTH)) : null);
+
+const previewOf = (content) => lineOf(content, PREVIEW_HEAD, PREVIEW_WIDTH) || '(no text)';
 
 /** One row, or null when the id, type or text is not one. */
 const rowOf = (id, type, content, project, isRemote = false) => (isId(id) && isType(type) && typeof content === 'string'
@@ -122,6 +124,15 @@ export function changesPins(tool, input, ran) {
   if (failed(ran)) return false;
   const name = nameOf(tool);
   return name === 'memory_update' || (name === 'memory_store' && input?.pinned === true);
+}
+
+/** Whether a call of any agent changed or deleted the entry `id`, so that a text read before is old. */
+export function changesEntry(tool, input, ran, id) {
+  if (failed(ran) || input?.id !== id) return false;
+  const answer = jsonObject(ran.text);
+  const name = nameOf(tool);
+  return (name === 'memory_update' && answer?.updated === true) ||
+    (name === 'memory_delete' && typeof answer?.deleted === 'boolean');
 }
 
 const joinedText = (answer) => (Array.isArray(answer?.content)
@@ -210,7 +221,7 @@ const sessionContent = (list, empty) => {
   const past = list.older.length > 0 ? `+${list.older.length} not shown` : null;
   return {
     rows: list.rows,
-    notice: list.rows.length === 0 ? empty : null,
+    notice: list.rows.length === 0 && list.older.length === 0 ? empty : null,
     more: isCapped ? `${list.rows.length} of ${IDS_MAX} or more shown` : past,
   };
 };
@@ -226,7 +237,7 @@ const pinnedContent = (pins, isFallback, empty) => {
   const past = rest > 0 ? `+${rest} not shown` : null;
   return {
     rows: pins.rows.map((row) => ({ ...row, preview: `${row.project ?? 'global'} · ${row.preview}` })),
-    notice: pins.rows.length === 0 ? empty : null,
+    notice: pins.ids.length === 0 ? empty : null,
     more: pins.ids.length >= PINS_MAX ? `${pins.rows.length} of ${PINS_MAX} or more shown` : past,
   };
 };

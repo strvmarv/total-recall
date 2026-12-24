@@ -136,6 +136,14 @@ function world(
     return { result: `ran ${e.query}`, ...(e.query === 'errored' ? { isError: true } : {}) }
   })
 
+  // The panel's own calls of the server's tools.
+  const mcp: { server: string; tool: string; args: any }[] = []
+  on('mcp.call', async (_: any, e: any) => {
+    mcp.push({ server: e.server, tool: e.tool, args: e.args })
+
+    return (await surface.mcpAnswer?.(e)) ?? { deny: 'no such server' }
+  })
+
   // The environment the module reads, and the network: nothing is reachable unless a test says so.
   const env: Record<string, string | undefined> = {}
   on('env.get', (_: any, e: any) => ({ value: env[e.name] }))
@@ -194,6 +202,7 @@ function world(
     attached: ['terminal'] as string[],
     submitWait: 0,
     toolAnswer: null as null | ((e: any) => unknown),
+    mcpAnswer: null as null | ((e: any) => unknown),
   }
   const opens: any[] = []
   const closes: string[] = []
@@ -232,7 +241,7 @@ function world(
     return { value: undefined }
   })
 
-  return { submits, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
+  return { submits, mcp, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
 }
 
 // Every `$.state` write; the kit takes one `state.set` hook from a test.
@@ -4028,4 +4037,301 @@ test('a terminal does not point at a desktop that cannot dock', async ($, on) =>
   await the.clock.settle()
 
   expect(await textsOf(pane)).toEqual([])
+})
+
+// ---- The Now view (desktop) ----
+
+const hit = (id: string, content: string, extra = {}) =>
+  ({ entry: { id, content, project: null, created_at: 5, ...extra }, content_type: 'memory', score: 1 })
+const FIRST = 'first line\nsecond line'
+// A total-recall tool of the session's that answers `body`.
+const answered = async ($: any, the: any, tool: string, body: unknown, input = {}, prefix = PLUGIN_TOOL) => {
+  const text = JSON.stringify(body)
+  the.surface.toolAnswer = () => ({ result: text, text })
+  await $.tool.call({ tool: `${prefix}${tool}`, ...input })
+  the.surface.toolAnswer = null
+}
+const recall = ($: any, the: any, ...results: unknown[]) =>
+  answered($, the, 'memory_search', { retrievalId: 'r', results }, { query: 'q' })
+// What the server answers the panel.
+const told = (text: string, isError = false) => ({ value: { content: [{ type: 'text', text }], isError } })
+const stored = (id: string, content: string, type = 'memory') =>
+  told(JSON.stringify({ entry: { id, content, project: null }, content_type: type }))
+const withHeld = () => {
+  let release = (_: unknown) => {}
+  const answer = new Promise<unknown>(resolve => {
+    release = resolve
+  })
+
+  return { answer, release }
+}
+const VIEWS = ['Overview', 'Now']
+const withoutViews = (labels: string[]) => labels.filter(one => !VIEWS.includes(one))
+const ROW_A = 'row:recalled:a'
+
+const presser = (the: any, pane: any) => async (key: string) => {
+  await pane.press({ key })
+  await the.clock.settle()
+}
+// A desktop with the sidebar placed and nothing recalled.
+const withDesk = async ($: any, on: any, attached = ['desktop']) => {
+  const the = await onDesktop($, on, undefined, attached)
+  await band($, the, deskBand(true))
+
+  return the
+}
+const onNow = async ($: any, on: any, attached?: string[]) => {
+  const the = await withDesk($, on, attached)
+  await recall($, the, hit('a', FIRST))
+  const pane = await $.ui.mount(DESK_PANE)
+  const press = presser(the, pane)
+  await press('view-now')
+
+  return { the, pane, press }
+}
+
+test('the desktop sidebar has the two views, Overview first and unchanged', async ($, on) => {
+  const the = await withDesk($, on, ['terminal', 'desktop'])
+  await recall($, the, hit('a', FIRST))
+  const terminal = await $.ui.mount(PANE)
+  const desktop = await $.ui.mount(DESK_PANE)
+
+  expect((await buttonsOf(desktop)).filter((one: string) => VIEWS.includes(one))).toEqual(VIEWS)
+  expect(withoutViews(await buttonsOf(desktop))).toEqual(await buttonsOf(terminal))
+  expect(await textsOf(desktop)).toEqual(await textsOf(terminal))
+})
+
+test('the terminal tree is the same whatever the session recalled, also with a desktop attached', async ($, on) => {
+  const { the, pane, press } = await onNow($, on, ['terminal', 'desktop'])
+  await press('view-overview')
+  const terminal = await $.ui.mount(PANE)
+  const before = JSON.stringify(await terminal.drawn())
+  expect(await buttonsOf(terminal)).not.toContain('Now')
+
+  the.surface.mcpAnswer = () => stored('a', FIRST)
+  await press('view-now')
+  await press(ROW_A)
+
+  expect(await textsOf(pane)).toContain(FIRST)
+  expect(JSON.stringify(await terminal.drawn())).toBe(before)
+})
+
+test('a minimized pane has no view buttons', async ($, on) => {
+  const shown = await onNow($, on)
+  await shown.pane.unmount()
+  const pane = await $.ui.mount({ ...DESK_PANE, props: { ...PANE.props, placement: 'widget' } })
+
+  expect(await buttonsOf(pane)).toEqual([])
+})
+
+test('Now lists what was recalled and stored, of subagents too, newest first', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  await recall($, the, hit('b', 'of b'), hit('c', 'of c'))
+  await answered($, the, 'memory_get', hit('d', 'of d'), { id: 'd', agentId: 'sub' })
+  await answered($, the, 'memory_store', { id: 's' }, { content: 'kept' })
+
+  const rows = withoutViews(await buttonsOf(pane)).slice(-5)
+  expect(rows).toEqual(['of d', 'of b', 'of c', 'first line second line', 'kept'])
+  const texts = await textsOf(pane)
+  expect(texts).toEqual(['RECALLED THIS SESSION', 'STORED THIS SESSION'])
+  // The buttons of the top bar stay, and Overview is a press away.
+  expect(await buttonsOf(pane)).toContain('Hide')
+  await press('view-overview')
+  expect(await textsOf(pane)).toContain('THIS SESSION')
+})
+
+test('both lists say when nothing is there yet', async ($, on) => {
+  const the = await withDesk($, on)
+  const pane = await $.ui.mount(DESK_PANE)
+  await presser(the, pane)('view-now')
+
+  expect(await textsOf(pane)).toEqual([
+    'RECALLED THIS SESSION', 'nothing recalled yet', 'STORED THIS SESSION', 'nothing stored yet',
+  ])
+})
+
+test('pressing a row shows the text the store has now, and pressing it again closes it', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  the.surface.mcpAnswer = () => stored('a', 'as it is now\nin full')
+  await press(ROW_A)
+
+  expect(await textsOf(pane)).toContain('as it is now\nin full')
+  expect(the.mcp).toEqual([{ server: 'plugin:total-recall:total-recall', tool: 'memory_get', args: { id: 'a' } }])
+
+  await press(ROW_A)
+  expect(await textsOf(pane)).not.toContain('as it is now\nin full')
+  expect(the.mcp).toHaveLength(1)
+  await press('view-overview')
+  expect((await textsOf(pane)).join('\n')).toMatch(/searches\s+1/)
+})
+
+test('opening a second row closes the first', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  await recall($, the, hit('b', 'of b'))
+  the.surface.mcpAnswer = (e: any) => stored(e.args.id, `whole ${e.args.id}`)
+  await press(ROW_A)
+  await press('row:recalled:b')
+
+  expect((await textsOf(pane)).filter((one: string) => one.startsWith('whole'))).toEqual(['whole b'])
+})
+
+test('an answer for a row no longer open changes nothing', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  await recall($, the, hit('b', 'of b'))
+  const first = withHeld()
+  the.surface.mcpAnswer = (e: any) => (e.args.id === 'a' ? first.answer : stored('b', 'whole b'))
+  await press(ROW_A)
+  expect(await textsOf(pane)).toContain('reading…')
+  await press('row:recalled:b')
+  const shown = await textsOf(pane)
+
+  // Were it taken, the row would leave the list.
+  first.release(told('null'))
+  await the.clock.settle()
+  expect(await textsOf(pane)).toEqual(shown)
+  expect(await buttonsOf(pane)).toContain('first line second line')
+})
+
+test('a memory that is gone says so and leaves the lists', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  await answered($, the, 'memory_store', { id: 'a' }, { content: 'kept' })
+  the.surface.mcpAnswer = () => told('null')
+  await press(ROW_A)
+
+  expect(await textsOf(pane)).toEqual([
+    'RECALLED THIS SESSION', 'no longer stored · nothing recalled yet', 'STORED THIS SESSION', 'nothing stored yet',
+  ])
+  await press('view-now')
+  expect(await textsOf(pane)).toContain('nothing recalled yet')
+})
+
+for (const [what, answer] of [
+  ['is no entry', () => told('Error: result set aside in a file')],
+  ['is an error', () => told('first line', true)],
+  ['is of another memory', () => stored('z', 'other')],
+] as const) {
+  test(`an answer that ${what} keeps the row`, async ($, on) => {
+    const { the, pane, press } = await onNow($, on)
+    the.surface.mcpAnswer = answer
+    await press(ROW_A)
+
+    expect(await textsOf(pane)).toContain('could not show this memory')
+    expect(await buttonsOf(pane)).toContain('first line second line')
+  })
+}
+
+test('a server that cannot be reached says so under the row', async ($, on) => {
+  const { pane, press } = await onNow($, on)
+  await press(ROW_A)
+
+  expect(await textsOf(pane)).toContain('not available here')
+  expect(await buttonsOf(pane)).toContain('first line second line')
+})
+
+test('a remote knowledge row makes no call', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  await answered($, the, 'kb_search', {
+    results: [{ ...hit('k', 'remote text', { created_at: 0 }), content_type: 'knowledge' }],
+  })
+  await press('row:recalled:k')
+
+  const texts = await textsOf(pane)
+  expect(texts).toContain('from the remote knowledge base; it cannot be opened here')
+  expect(texts).toContain('knowledge')
+  expect(the.mcp).toEqual([])
+})
+
+const SERVERS = ['plugin:total-recall:total-recall', 'total-recall']
+// Rows in the state that this load of the mod saw no tool bring.
+test("with no tool seen the plugin's server is tried first, then the standalone one", async ($, on) => {
+  const rows = ['a', 'b'].map(id => ({ id, type: 'memory', project: null, preview: `of ${id}`, isRemote: false }))
+  const held = { view: 'now', recalled: { rows, older: [] }, stored: { rows: [], older: [] }, pins: null }
+  let isHeld = false
+  on('state.get', ($$: any, e: any, next: any) =>
+    isHeld && e.key === 'now' ? { value: { value: held, version: 1 } } : next(e),
+  )
+  const the = await withDesk($, on)
+  isHeld = true
+  const pane = await $.ui.mount(DESK_PANE)
+  const press = presser(the, pane)
+  the.surface.mcpAnswer = (e: any) => (e.server === 'total-recall' ? stored(e.args.id, 'whole') : undefined)
+  await press(ROW_A)
+  expect(await textsOf(pane)).toContain('whole')
+  expect(the.mcp.map((one: any) => one.server)).toEqual(SERVERS)
+
+  // The one that answered is kept.
+  await press('row:recalled:b')
+  expect(the.mcp.map((one: any) => one.server)).toEqual([...SERVERS, 'total-recall'])
+})
+
+test('the prefix seen decides the server', async ($, on) => {
+  const the = await withDesk($, on)
+  await answered($, the, 'memory_search', { results: [hit('a', FIRST)] }, {}, STANDALONE_TOOL)
+  const pane = await $.ui.mount(DESK_PANE)
+  const press = presser(the, pane)
+  await press('view-now')
+  await press(ROW_A)
+
+  expect(the.mcp.map((one: any) => one.server)).toEqual(['total-recall'])
+})
+
+for (const [tool, body] of [['memory_update', { updated: true }], ['memory_delete', { deleted: true }]] as const) {
+  test(`the assistant changing the open memory closes it: ${tool}`, async ($, on) => {
+    const { the, pane, press } = await onNow($, on)
+    the.surface.mcpAnswer = () => stored('a', FIRST)
+    await press(ROW_A)
+
+    await answered($, the, tool, body, { id: 'other' })
+    expect(await textsOf(pane)).toContain(FIRST)
+    await answered($, the, tool, body, { id: 'a' })
+    expect(await textsOf(pane)).not.toContain(FIRST)
+    expect((await buttonsOf(pane)).includes('first line second line')).toBe(tool === 'memory_update')
+  })
+}
+
+const again = (reason: string) => ($: any) => (reason === 'start' ? start($) : end($, reason))
+for (const reason of ['clear', 'resume', 'start']) {
+  test(`the view, its lists and the open row are emptied at ${reason}`, async ($, on) => {
+    const { the, pane, press } = await onNow($, on)
+    the.surface.mcpAnswer = () => stored('a', FIRST)
+    await press(ROW_A)
+    await again(reason)($)
+    await the.clock.settle()
+
+    expect(await textsOf(pane)).toContain('THIS SESSION')
+    // Recalled anew, it is not open.
+    await recall($, the, hit('a', FIRST))
+    await press('view-now')
+    expect(await textsOf(pane)).toEqual(['RECALLED THIS SESSION', 'STORED THIS SESSION', 'nothing stored yet'])
+  })
+}
+
+test('an answer that lands after a clear is dropped', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  const { answer, release } = withHeld()
+  the.surface.mcpAnswer = () => answer
+  await press(ROW_A)
+  await end($, 'clear')
+  await recall($, the, hit('a', FIRST))
+  await press('view-now')
+  release(told('null'))
+  await the.clock.settle()
+
+  expect(await buttonsOf(pane)).toContain('first line second line')
+  expect(await textsOf(pane)).toEqual(['RECALLED THIS SESSION', 'STORED THIS SESSION', 'nothing stored yet'])
+})
+
+test('no memory text is ever logged', async ($, on) => {
+  const { the, press } = await onNow($, on)
+  for (const answer of [
+    () => told(FIRST, true), () => told(FIRST), () => ({ deny: FIRST }), () => Promise.reject(new Error(FIRST)),
+  ]) {
+    the.surface.mcpAnswer = answer
+    await press(ROW_A)
+    await press(ROW_A)
+  }
+
+  const logged = the.logs.map((one: any) => one.text)
+  expect(logged).toContain('total-recall panel: memory_get failed')
+  expect(logged.join('\n')).not.toContain('first line')
 })

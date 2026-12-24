@@ -2,8 +2,9 @@
 // above the prompt where it has not, and /total-recall-panel. The terminal and the desktop app's
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
-// hooks/hooks.json names it in `modules`. Only this file touches the mod API; the rules are in
-// logic.js and the sidebar is drawn by draw.tsx. A Claude Code build without mod support ignores it.
+// hooks/hooks.json names it in `modules`. This file, now.ts (the Now view's state and calls) and
+// pane.ts touch the mod API; the rules are in logic.js and now-logic.js, and the sidebar is drawn by
+// draw.tsx and now-draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
@@ -12,6 +13,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { drawCard, drawSidebar } from './draw'
+import type { SidebarViews } from './draw'
+import { nowDrawing, pressRow, recordNow, resetNow, showView, viewOf } from './now'
+import { drawNow } from './now-draw'
+import type { NowPress } from './now-draw'
+import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
 import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
@@ -39,8 +45,7 @@ const NO_DOCK_DESKTOP = 'This app cannot dock the sidebar here.'
 // What a terminal too narrow for the sidebar says where the desktop app shows it: closing the pane
 // there would take the desktop's sidebar with it.
 const IN_DESKTOP = 'total-recall: the sidebar is shown in the desktop app'
-// The sidebar's pane, and the columns it asks for.
-const PANE = 'total-recall'
+// The columns the sidebar's pane asks for.
 const PANE_COLUMNS = 34
 // The issues are asked of GitHub without a login: a name and a time limit, nothing else.
 const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'application/vnd.github+json' }
@@ -104,10 +109,6 @@ let minute: Timer | null = null
 let ticks = 0
 // The watch on an overdue sync, as trackStall keeps it; `isTried` once its confirming read is asked for.
 let stall: { lastSuccess: number; since: number; wait: number; isStalled: boolean; isTried?: boolean } | null = null
-
-function logError($: EngineInterface, error: unknown) {
-  $.ui.log(`total-recall panel: ${(error as Error)?.name ?? 'Error'}`, { to: 'debug' })
-}
 
 // This plugin's provisioned engine, found by hooks/engine-path.js, and no other. It is run by
 // argument vector, so a path with spaces stays whole. Rejects when the lookup cannot run or finish.
@@ -379,16 +380,6 @@ async function choose($: EngineInterface, word: PanelChoice) {
   if (word === 'off') return stopMinute()
   startMinute($)
   readSkipped($)
-}
-
-async function ourPane($: EngineInterface) {
-  return (await $.ui.panes()).find(pane => pane.id === PANE)
-}
-
-// The engine's own record, so it holds after /clear and a reload. A sidebar behind another pane's
-// tab is placed, so it counts.
-async function isDocked($: EngineInterface) {
-  return (await ourPane($))?.isPlaced === true
 }
 
 // Another plugin's `ui.close` hook may keep the pane: drawing again would only ask again, and again.
@@ -671,6 +662,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await dropWarnings($)
+    await resetNow($)
     isInteractive = e.isInteractive
 
     try {
@@ -733,6 +725,7 @@ export const register: Register = (on, options) => {
       } catch (error) {
         logError($, error)
       }
+      await resetNow($)
 
       void refresh($, true)
     }
@@ -761,6 +754,7 @@ export const register: Register = (on, options) => {
         latestServer = told
         await update($, server, () => told)
       }
+      await recordNow($, tool, e, ran)
     } catch (error) {
       logError($, error)
     }
@@ -959,6 +953,34 @@ export const register: Register = (on, options) => {
         isSyncing,
       })
 
+      // Only the desktop app has the second view. It reads what the terminal's drawing does not, so
+      // that nothing there draws the terminal again.
+      let views: SidebarViews | null = null
+      if (isDesktop) {
+        // A call may outlive the press, so a timer starts it.
+        const pressView = (view: 'overview' | 'now') => () => {
+          $.clock.after(0, () => void showView($, view))
+        }
+        const pressNow: NowPress = {
+          row: (list, id) => {
+            $.clock.after(0, () => void pressRow($, list, id))
+          },
+          act: () => undefined,
+        }
+        const isNow = (await viewOf($)) === 'now'
+        const store = {
+          storage: told?.storage ?? known?.status?.storage ?? null,
+          hasStatus: known?.state === 'ready' && known.status !== null,
+          sync: known?.status?.sync ?? null,
+        }
+        views = {
+          press: { overview: pressView('overview'), now: pressView('now') },
+          body: isNow
+            ? drawNow({ Box, Button, Text }, await nowDrawing($, e.props.bodyColumns, store), pressNow, isScrolling)
+            : null,
+        }
+      }
+
       return drawSidebar({ Box, Button, Link, Text }, model, {
         bar: toLine,
         hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
@@ -966,7 +988,7 @@ export const register: Register = (on, options) => {
         clear: () => update($, tasks, () => []).catch(error => logError($, error)),
         sync: () => $.clock.after(0, () => void submitSync($)),
         review: () => submitReview($),
-      }, isScrolling)
+      }, isScrolling, views)
     } catch (error) {
       logError($, error)
 
