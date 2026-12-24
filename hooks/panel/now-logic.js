@@ -1,5 +1,6 @@
 // hooks/panel/now-logic.js — the pure rules of the panel's Now view: no I/O, no mod API.
-// What a tool's answer says, what the three lists hold and what the view draws.
+// What a tool's answer says, what the three lists hold and what the view draws. The Stats view
+// (stats-logic.js) opens its duplicates by the same rules.
 
 import { TOOL_PREFIXES, failed, isObject, jsonObject, textOf, plainTitle, cutToWidth, movesMemories } from './logic.js';
 
@@ -21,7 +22,7 @@ const LABEL_MAX = 70;
 const LABEL_STRETCH = 1.25;
 
 const emptyRows = () => ({ rows: [], older: [] });
-export const EMPTY_NOW = { view: 'overview', recalled: emptyRows(), stored: emptyRows(), pins: null };
+export const EMPTY_NOW = { view: 'overview', recalled: emptyRows(), stored: emptyRows(), pins: null, recall: null };
 
 // The server each tool-name prefix belongs to, in the order of TOOL_PREFIXES.
 const SERVERS = ['plugin:total-recall:total-recall', 'total-recall'];
@@ -50,7 +51,7 @@ const projectOf = (project) => (typeof project === 'string' ? textOf(lineOf(proj
 const previewOf = (content) => lineOf(content, PREVIEW_HEAD, PREVIEW_WIDTH) || '(no text)';
 
 /** One row, or null when the id, type or text is not one. */
-const rowOf = (id, type, content, project, isRemote = false) => (isId(id) && isType(type) && typeof content === 'string'
+export const rowOf = (id, type, content, project, isRemote = false) => (isId(id) && isType(type) && typeof content === 'string'
   ? { id, type, project: projectOf(project), preview: previewOf(content), isRemote }
   : null);
 
@@ -113,6 +114,32 @@ export function withText(now, id, content, project) {
     : { ...now, recalled, stored, pins };
 }
 
+// The duplicate groups with each row passed through `fix`, which gives null to drop one. A group left
+// with fewer than two goes. `dups` itself when no row changed.
+const inGroups = (dups, fix) => {
+  if (dups?.state !== 'ready') return dups;
+  let isChanged = false;
+  const groups = dups.groups.map((group) => group.map((row) => {
+    const next = fix(row);
+    isChanged ||= next !== row;
+    return next;
+  }));
+  return isChanged
+    ? { ...dups, groups: groups.map((group) => group.filter((row) => row !== null)).filter((group) => group.length > 1) }
+    : dups;
+};
+
+/** The scan's result with the id gone; `dups` itself when it is not listed. */
+export function withoutDup(dups, id) {
+  return inGroups(dups, (row) => (row.id === id ? null : row));
+}
+
+/** The scan's result with the preview of `content` for the id; `dups` itself when nothing changed. */
+export function withDupText(dups, id, content) {
+  const preview = previewOf(content);
+  return inGroups(dups, (row) => (row.id !== id || row.preview === preview ? row : { ...row, preview }));
+}
+
 const searched = (answer, isKb) => (Array.isArray(answer?.results) ? answer.results : []).map((one) => {
   const entry = one?.entry;
   // Only the engine's cortex path writes a time of 0, and the local store cannot read such a row.
@@ -167,6 +194,13 @@ export function changesEntry(tool, input, ran, id) {
   const name = nameOf(tool);
   return (name === 'memory_update' && answer?.updated === true) ||
     (name === 'memory_delete' && typeof answer?.deleted === 'boolean');
+}
+
+/** The scan's result after a tool call of any agent; `dups` itself when the call changed no duplicate. */
+export function recordDup(dups, tool, input, ran) {
+  if (!changesEntry(tool, input, ran, input?.id)) return dups;
+  if (nameOf(tool) === 'memory_delete') return withoutDup(dups, input?.id);
+  return typeof input?.content === 'string' ? withDupText(dups, input.id, input.content) : dups;
 }
 
 const joinedText = (answer) => (Array.isArray(answer?.content)
@@ -286,22 +320,33 @@ const pinnedContent = (pins, isFallback, empty) => {
 
 const buttonsOf = (open, pins, isFallback) => {
   if (open.state !== 'shown' || open.type !== 'memory' || isFallback) return [];
-  // Which of the two applies is known only from the pinned list.
-  const pin = pins?.state === 'ready' ? [pins.ids.includes(open.id) ? 'unpin' : 'pin'] : [];
+  // Which of the two applies is known only from the pinned list. A duplicate has neither.
+  const pin = open.list !== 'duplicates' && pins?.state === 'ready'
+    ? [pins.ids.includes(open.id) ? 'unpin' : 'pin']
+    : [];
   return [...pin, open.isConfirming ? 'confirm' : 'forget'];
 };
+
+/** The columns a row's label takes in a pane of `width`. */
+export function labelWidthOf(width) {
+  return Math.min(LABEL_MAX, Math.max(10, Math.floor(width * LABEL_STRETCH)));
+}
+
+/** What is drawn under the open row; `store` is `{ storage, hasStatus, sync }`. */
+export function openModel(open, pins, store) {
+  return {
+    meta: open.project ? `${open.type} · ${open.project}` : open.type,
+    text: open.state === 'shown' ? open.text : null,
+    notice: open.state === 'reading' ? 'reading…' : open.notice,
+    buttons: buttonsOf(open, pins, isFallbackStore(store.storage)),
+    confirmLabel: confirmLabel(store),
+  };
+}
 
 /** What the Now view draws. `open` is the open row or null; `gone` is the list whose opened entry was gone. */
 export function nowModel({ now, open, gone, width, storage, hasStatus, sync }) {
   const isFallback = isFallbackStore(storage);
-  const labelWidth = Math.min(LABEL_MAX, Math.max(10, Math.floor(width * LABEL_STRETCH)));
-  const openPart = () => ({
-    meta: open.project ? `${open.type} · ${open.project}` : open.type,
-    text: open.state === 'shown' ? open.text : null,
-    notice: open.state === 'reading' ? 'reading…' : open.notice,
-    buttons: buttonsOf(open, now.pins, isFallback),
-    confirmLabel: confirmLabel({ hasStatus, storage, sync }),
-  });
+  const labelWidth = labelWidthOf(width);
   return {
     lists: LISTS.map(([key, title, empty]) => {
       const { rows, notice, more, title: counted = title, showsProject = false } = key === 'pinned'
@@ -317,7 +362,7 @@ export function nowModel({ now, open, gone, width, storage, hasStatus, sync }) {
           id: row.id,
           label: cutToWidth(`› ${row.preview}`, labelWidth),
           project: showsProject ? row.project : null,
-          open: open?.list === key && open.id === row.id ? openPart() : null,
+          open: open?.list === key && open.id === row.id ? openModel(open, now.pins, { storage, hasStatus, sync }) : null,
         })),
         more,
       };

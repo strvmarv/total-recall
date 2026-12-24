@@ -72,7 +72,7 @@ const memoryOf = (memory) => numbersOf(memory, ['hot', 'warm', 'cold']);
 const isFigure = (value) => value === null || isCount(value);
 
 // The token windows, in the order of their rows, each with its row's label.
-const TOKEN_WINDOWS = [['today', 'today'], ['week', '7 days'], ['month', '30 days']];
+export const TOKEN_WINDOWS = [['today', 'today'], ['week', '7 days'], ['month', '30 days']];
 
 const windowOf = (value) => (isObject(value) && isFigure(value.in) && isFigure(value.out)
   ? { in: value.in, out: value.out }

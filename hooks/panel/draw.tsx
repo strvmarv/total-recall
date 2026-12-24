@@ -1,6 +1,7 @@
 // hooks/panel/draw.tsx — draws the sidebar pane from what logic.js says. It takes the surface's
 // elements and what each button does from register.tsx, and touches no mod API.
 import type { Elements, RenderNode } from 'claude-code'
+import type { PanelNow } from '../../types'
 
 type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link' | 'Progress'>
@@ -17,16 +18,16 @@ export function drawRule({ Box, Text }: Pick<CardTable, 'Box' | 'Text'>, isLined
 export const insetOf = (isLined: boolean) => (isLined ? { paddingRight: 2 } : {})
 
 /**
- * The view tabs at the top, and what the Now view draws in the place of the sections, or null.
+ * The view tabs at the top, and what the Now or Stats view draws in the place of the sections, or null.
  * `width` is the pane's columns, `isLined` says the build is 2.1.355 or later, which also
  * underlines the view tabs and puts Clear in the tasks' heading, and `bars` are the usage
  * bars over the commands.
  */
 export type SidebarViews = {
-  current: 'overview' | 'now'
+  current: PanelNow['view']
   width: number
   isLined: boolean
-  press: { overview: Press; now: Press }
+  press: Record<PanelNow['view'], Press>
   body: RenderNode | null
   bars: { label: string; percent: number; text: string; color: string }[]
 }
@@ -49,7 +50,7 @@ export type SidebarModel = {
 }
 
 const LABELS = { bar: 'Bar', compact: 'Compact', hide: 'Hide', review: 'Review', sync: 'Sync', clear: 'Clear' }
-const VIEWS = [['overview', 'Overview'], ['now', 'Now']] as const
+const VIEWS = [['overview', 'Overview'], ['now', 'Now'], ['stats', 'Stats']] as const
 // The desktop's Overview says what each does, the actions before the two that change what is shown.
 const DESKTOP_COMMANDS = [
   ['sync', 'Sync now'],

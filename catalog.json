@@ -1089,6 +1089,9 @@
             "description": "Cap on live-set memories scanned for near-duplicates (default 200)"
           }
         }
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000
       }
     },
     {

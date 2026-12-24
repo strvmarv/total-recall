@@ -158,7 +158,9 @@ public sealed class InsightsHandler : IToolHandler
 
         using var context = (_provider ?? BuildProductionProvider())();
 
-        var nearDuplicates = ComputeNearDuplicates(context, nearDupThreshold, limit, ct);
+        var nearDuplicates = ComputeNearDuplicates(context, nearDupThreshold, limit, ct, out var scanned);
+        var scannable = context.Store.Count(Tier.Hot, ContentType.Memory)
+            + context.Store.Count(Tier.Warm, ContentType.Memory);
         var pinCandidates = ComputePinCandidates(context, pinAccessThreshold);
         // Gap detection spans ALL sources (a weak query is a gap regardless of who
         // issued it). Retrieval-quality metrics (threshold curve + health) are
@@ -179,7 +181,9 @@ public sealed class InsightsHandler : IToolHandler
             NearDuplicates: nearDuplicates,
             PinCandidates: pinCandidates,
             RetrievalGaps: retrievalGaps,
-            ThresholdCurve: thresholdCurve);
+            ThresholdCurve: thresholdCurve,
+            ScannedMemories: scanned,
+            ScannableMemories: scannable);
 
         var jsonText = JsonSerializer.Serialize(dto, JsonContext.Default.InsightsResultDto);
         return Task.FromResult(new ToolCallResult
@@ -191,7 +195,7 @@ public sealed class InsightsHandler : IToolHandler
     // ---- near-duplicates ---------------------------------------------------
 
     private static NearDuplicateGroupDto[] ComputeNearDuplicates(
-        IInsightsContext ctx, double threshold, int limit, CancellationToken ct)
+        IInsightsContext ctx, double threshold, int limit, CancellationToken ct, out int scanned)
     {
         // Live set = hot + warm memory tiers (skip cold archive), capped at
         // `limit` total entries scanned. Push the cap down to SQL via a running
@@ -212,6 +216,7 @@ public sealed class InsightsHandler : IToolHandler
             }
         }
 
+        scanned = entries.Count;
         if (entries.Count < 2) return Array.Empty<NearDuplicateGroupDto>();
 
         // Index for union-find + per-entry lookup.

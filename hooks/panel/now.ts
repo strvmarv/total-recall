@@ -1,7 +1,9 @@
-// hooks/panel/now.ts — the desktop sidebar's Now view: what the session recalled and stored, the open
-// row, and the panel's own calls of the total-recall server. Its rules are in now-logic.js.
+// hooks/panel/now.ts — the desktop sidebar's Now and Stats views: what the session recalled and stored,
+// the recall figures and the near-duplicates, the open row, and the panel's own calls of the
+// total-recall server. The rules are in now-logic.js and stats-logic.js.
 //
-// The `now` atom is read and written in this file alone: the mod loader refuses an imported one.
+// The `now` and `dups` atoms are read and written in this file alone: the mod loader refuses an
+// imported one.
 // Memory text is never logged, and nothing here reaches the model.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult } from 'claude-code'
@@ -9,14 +11,20 @@ import type { EngineInterface, McpToolResult } from 'claude-code'
 import { isDocked, logError } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
-import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, serverNameOf, withText, withoutId } from './now-logic.js'
+import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, recordDup, serverNameOf, withDupText, withText, withoutDup, withoutId } from './now-logic.js'
+// @ts-ignore: plain JavaScript without declarations, tested by stats-logic.test.js
+import { hasReports, readRecall, readScan, statsModel } from './stats-logic.js'
 import type { NowModel, RowButton } from './now-draw'
-import type { ListKey, OpenRow, PanelNow, PanelPins, PanelRow, PanelSync } from '../../types'
+import type { ListKey, OpenRow, PanelDups, PanelEngine, PanelNow, PanelPins, PanelRecall, PanelRow, PanelSync, StatsModel } from '../../types'
 
 /** What the panel knows of the store: the storage name the status line shows, and the engine's status. */
 export type Store = { storage: string | null; hasStatus: boolean; sync: PanelSync | null }
+/** What the Stats view draws of the engine's status besides. */
+export type StatsStore = Store & Pick<NonNullable<PanelEngine['status']>, 'tokens' | 'memory' | 'reembed'>
 
 const now = atom({ plugin: 'total-recall', key: 'now' } as const, EMPTY_NOW as PanelNow)
+// The near-duplicate scan's result, apart from `now`: together they would be too large for one value.
+const dups = atom({ plugin: 'total-recall', key: 'dups' } as const, null)
 
 // Not in `$.state`: a value there is limited in size, and a reload must drop these. A call's answer is
 // taken only while the object that asked for it is still the open row, so replacing it drops the answer.
@@ -33,6 +41,14 @@ type PinsRead = { isAsked: boolean; ended: Promise<void> }
 let pinsRead: PinsRead | null = null
 // Counts the resets: a read begun before one is dropped.
 let resets = 0
+// The scan and the read of the recall figures that are out, at most one of each. A reset gives them up
+// as it does the pinned list's: the answer of one that is not here any more is dropped.
+let scanOut: object | null = null
+let recallOut: object | null = null
+// A read of the recall figures is given up after this long, as its answer may never come. The server
+// answers one call at a time, so it is longer than a duplicate scan keeps it: at most 200 memories
+// embedded, over a second each where the embedder is a slow remote one.
+const RECALL_MS = 300_000
 // A write is out. It is not held while the pinned list is read again, which may never end.
 let isWriting = false
 // The panel pinned or unpinned, and no list read since says so: Pin and Unpin would act on an old one.
@@ -47,8 +63,14 @@ function closeRow() {
   gone = null
 }
 
-// The rows a list draws; null for the pinned list while it is not known.
-function rowsOf(known: PanelNow, list: ListKey): PanelRow[] | null {
+// The rows a list holds; null for the pinned list and the duplicates while they are not known.
+async function rowsOf($: EngineInterface, list: ListKey): Promise<PanelRow[] | null> {
+  if (list === 'duplicates') {
+    const found = await read($, dups)
+
+    return found?.state === 'ready' ? found.groups.flat() : null
+  }
+  const known = await read($, now)
   if (list !== 'pinned') return known[list].rows
 
   return known.pins?.state === 'ready' ? known.pins.rows : null
@@ -59,8 +81,16 @@ function rowsOf(known: PanelNow, list: ListKey): PanelRow[] | null {
 async function closeLost($: EngineInterface) {
   const shown = open
   if (shown === null) return
-  const known = await read($, now)
-  if (open === shown && !rowsOf(known, shown.list)?.some(one => one.id === shown.id)) open = null
+  const rows = await rowsOf($, shown.list)
+  if (open === shown && !rows?.some(one => one.id === shown.id)) open = null
+}
+
+// Takes an entry that is not stored any more out of every list. A group of two goes with it, and so
+// does the other one's open row.
+async function dropEntry($: EngineInterface, id: string) {
+  await update($, now, known => withoutId(known, id) as PanelNow)
+  await update($, dups, known => withoutDup(known, id) as PanelDups | null)
+  await closeLost($)
 }
 
 /** Records a tool call of any agent. */
@@ -74,7 +104,28 @@ export async function recordNow($: EngineInterface, tool: string, input: unknown
     $.ui.invalidate('ui.render')
   }
   await update($, now, known => recordCall(known, tool, input, ran) as PanelNow)
+  await update($, dups, known => recordDup(known, tool, input, ran) as PanelDups | null)
   await closeLost($)
+}
+
+// The duplicates go, and with them their open row, its confirm and the word that one was gone.
+function closeDuplicate() {
+  if (open?.list === 'duplicates' || gone === 'duplicates') closeRow()
+}
+
+/**
+ * Drops the scan's result, and gives up a scan still out: at a reset, and once stored memories are
+ * known to wait for a re-embed, as unlike vectors were or may have been compared. It never rejects.
+ */
+export async function dropScan($: EngineInterface) {
+  closeDuplicate()
+  scanOut = null
+  try {
+    // A scan begun meanwhile keeps its own word.
+    if ((await read($, dups)) !== null) await update($, dups, known => (scanOut === null ? null : known))
+  } catch (error) {
+    logError($, error)
+  }
 }
 
 /** Back to an empty Overview, dropping answers still out. It never rejects. */
@@ -82,8 +133,10 @@ export async function resetNow($: EngineInterface) {
   closeRow()
   resets += 1
   pinsRead = null
+  recallOut = null
   // The list is not known now, and the next read of it begins after any write that has ended.
   isPinsStale = false
+  await dropScan($)
   try {
     // An empty one is not written again: a write draws the desktop's pane again.
     if (JSON.stringify(await read($, now)) === JSON.stringify(EMPTY_NOW)) return
@@ -162,10 +215,17 @@ async function readPins($: EngineInterface, asked: number): Promise<PanelPins | 
   return pinsOf(pages) as PanelPins
 }
 
+// Whether the view on show draws from the pinned list: Stats marks the pinned ones of a scan's result.
+async function showsPins($: EngineInterface) {
+  const view = await viewOf($)
+
+  return view === 'now' || (view === 'stats' && (await read($, dups))?.state === 'ready')
+}
+
 // Reads until nothing is owed, or a reset came. The debt is taken as a read starts: one that arises
 // meanwhile is paid by another read.
 async function payPins($: EngineInterface, asked: number) {
-  while ((await viewOf($)) === 'now' && (await isDocked($)) && isPinsOwed && resets === asked) {
+  while ((await showsPins($)) && (await isDocked($)) && isPinsOwed && resets === asked) {
     isPinsOwed = false
     const pins = await readPins($, asked)
     if (pins === null) return
@@ -211,6 +271,94 @@ async function runPins($: EngineInterface, mine: PinsRead) {
   if (pinsRead === mine) pinsRead = null
 }
 
+async function askRecall($: EngineInterface): Promise<PanelRecall> {
+  let answer: McpToolResult
+  try {
+    answer = await callServer($, 'eval_report', { days: 7 })
+  } catch {
+    return { state: 'unavailable' }
+  }
+
+  return readRecall(answer) as PanelRecall
+}
+
+// The recall figures, or null once they have taken too long; a later answer is then dropped.
+function recallInTime($: EngineInterface) {
+  return new Promise<PanelRecall | null>((resolve, reject) => {
+    const limit = $.clock.after(RECALL_MS, () => resolve(null))
+    askRecall($).then(resolve, reject).finally(() => limit.cancel())
+  })
+}
+
+/**
+ * Reads the recall figures while Stats is on show, where the store has them: one read at a time. It
+ * never rejects, and one given up leaves the figures as they were.
+ */
+export async function refreshRecall($: EngineInterface, storage: string | null): Promise<void> {
+  if (recallOut !== null || !hasReports(storage)) return
+  // Taken before the first await: two triggers start one read.
+  const mine = {}
+  recallOut = mine
+
+  try {
+    if ((await viewOf($)) !== 'stats' || !(await isDocked($)) || recallOut !== mine) return
+    const recall = await recallInTime($)
+    if (recall === null) return
+    // The same figures again change nothing, and then nothing is drawn again.
+    await update($, now, known =>
+      (recallOut !== mine || JSON.stringify(known.recall) === JSON.stringify(recall) ? known : { ...known, recall }))
+  } catch (error) {
+    logError($, error)
+  } finally {
+    // After a reset another may be out.
+    if (recallOut === mine) recallOut = null
+  }
+}
+
+async function askScan($: EngineInterface): Promise<PanelDups> {
+  let answer: McpToolResult
+  try {
+    answer = await callServer($, 'insights', {})
+  } catch {
+    return { state: 'unavailable' }
+  }
+
+  return readScan(answer, await $.clock.now()) as PanelDups
+}
+
+// Stores what the scan `mine` came to, unless a reset gave it up.
+async function keepScan($: EngineInterface, mine: object, found: PanelDups) {
+  await update($, dups, known => (scanOut === mine ? found : known))
+  $.ui.invalidate('ui.render')
+}
+
+/**
+ * Looks for near-duplicates, one scan at a time. The server embeds the memories anew and answers
+ * nothing else meanwhile, so only a press starts one. It never rejects.
+ */
+export async function scan($: EngineInterface, storage: string | null): Promise<void> {
+  if (scanOut !== null || !hasReports(storage)) return
+  // Taken before the first await: two presses start one scan.
+  const mine = {}
+  scanOut = mine
+
+  try {
+    closeDuplicate()
+    await keepScan($, mine, { state: 'scanning' })
+    const found = await askScan($)
+    await keepScan($, mine, found)
+    if (scanOut !== mine || found.state !== 'ready') return
+    owePins()
+    void refreshPins($, storage)
+  } catch (error) {
+    logError($, error)
+    // A result that could not be stored must not leave the view looking for ever.
+    await keepScan($, mine, { state: 'failed' }).catch(again => logError($, again))
+  } finally {
+    if (scanOut === mine) scanOut = null
+  }
+}
+
 // What an open row says once its entry was asked for; null when the entry is gone.
 async function readRow($: EngineInterface, asked: OpenRow): Promise<OpenRow | null> {
   const message = (notice: string): OpenRow => ({ ...asked, state: 'message', notice })
@@ -241,8 +389,7 @@ export async function pressRow($: EngineInterface, list: ListKey, id: string) {
   open = asked
 
   try {
-    const known = await read($, now)
-    const row = rowsOf(known, list)?.find(one => one.id === id)
+    const row = (await rowsOf($, list))?.find(one => one.id === id)
     if (open !== asked) return
     if (row) {
       asked.type = row.type
@@ -260,11 +407,13 @@ export async function pressRow($: EngineInterface, list: ListKey, id: string) {
     open = answered
     if (answered === null) {
       gone = list
-      await update($, now, held => withoutId(held, id) as PanelNow)
+      await dropEntry($, id)
     } else if (answered.state === 'shown') {
       // The list may hold an older text. A row closed or changed meanwhile takes nothing from this one.
       await update($, now, held =>
         (open === answered ? withText(held, id, answered.text, answered.project) : held) as PanelNow)
+      await update($, dups, held =>
+        (open === answered ? withDupText(held, id, answered.text) : held) as PanelDups | null)
     }
     $.ui.invalidate('ui.render')
   } catch (error) {
@@ -375,7 +524,7 @@ export async function act(
         if (open === row && isGone) gone = row.list
         // Also when it was closed and opened again meanwhile: its text is not stored any more.
         if (open?.id === id) open = null
-        await update($, now, known => withoutId(known, id) as PanelNow)
+        await dropEntry($, id)
       } else {
         isPinsStale = true
       }
@@ -391,7 +540,14 @@ export async function act(
   return isChanged
 }
 
-/** What the view draws, in a pane of `width` columns. */
+/** What the Now view draws, in a pane of `width` columns. */
 export async function nowDrawing($: EngineInterface, width: number, store: Store): Promise<NowModel> {
   return nowModel({ now: await read($, now), open, gone, width, ...store }) as NowModel
+}
+
+/** What the Stats view draws, in a pane of `width` columns. */
+export async function statsDrawing($: EngineInterface, width: number, store: StatsStore): Promise<StatsModel> {
+  return statsModel({
+    now: await read($, now), dups: await read($, dups), open, gone, width, at: await $.clock.now(), ...store,
+  }) as StatsModel
 }

@@ -686,6 +686,8 @@ public sealed record EvalReportResultDto(
     [property: JsonPropertyName("mrr")] double Mrr,
     [property: JsonPropertyName("avgLatencyMs")] double AvgLatencyMs,
     [property: JsonPropertyName("totalEvents")] int TotalEvents,
+    // The events with a resolved outcome: the ones the rates are computed over.
+    [property: JsonPropertyName("scoredEvents")] int ScoredEvents,
     [property: JsonPropertyName("byTier")] System.Collections.Generic.Dictionary<string, EvalReportTierDto> ByTier,
     [property: JsonPropertyName("byContentType")] System.Collections.Generic.Dictionary<string, EvalReportContentTypeDto> ByContentType,
     [property: JsonPropertyName("topMisses")] EvalReportMissDto[] TopMisses,
@@ -962,7 +964,10 @@ public sealed record InsightsResultDto(
     [property: JsonPropertyName("nearDuplicates")] NearDuplicateGroupDto[] NearDuplicates,
     [property: JsonPropertyName("pinCandidates")] PinCandidateDto[] PinCandidates,
     [property: JsonPropertyName("retrievalGaps")] RetrievalGapDto[] RetrievalGaps,
-    [property: JsonPropertyName("thresholdCurve")] ThresholdCurveDto ThresholdCurve);
+    [property: JsonPropertyName("thresholdCurve")] ThresholdCurveDto ThresholdCurve,
+    // The hot and warm memories the near-duplicate search read, and how many there are.
+    [property: JsonPropertyName("scannedMemories")] int ScannedMemories,
+    [property: JsonPropertyName("scannableMemories")] int ScannableMemories);
 
 // ---------- source-gen context ----------
 

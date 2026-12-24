@@ -159,6 +159,7 @@ public sealed class EvalReportHandler : IToolHandler
             Mrr: report.Mrr,
             AvgLatencyMs: report.AvgLatencyMs,
             TotalEvents: report.TotalEvents,
+            ScoredEvents: report.ScoredEvents,
             ByTier: tierMap,
             ByContentType: ctMap,
             TopMisses: topMisses,

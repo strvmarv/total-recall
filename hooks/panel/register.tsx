@@ -2,9 +2,10 @@
 // above the prompt where it has not, and /total-recall-panel. The terminal and the desktop app's
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
-// hooks/hooks.json names it in `modules`. This file, now.ts (the Now view's state and calls), agents.ts
-// (the RUNNING section's record and reads) and pane.ts touch the mod API; the rules are in logic.js,
-// now-logic.js and agents-logic.js, and the sidebar is drawn by draw.tsx and now-draw.tsx. A Claude Code build without mod support ignores it.
+// hooks/hooks.json names it in `modules`. This file, now.ts (the Now and Stats views' state and calls),
+// agents.ts (the RUNNING section's record and reads) and pane.ts touch the mod API; the rules are in
+// logic.js, now-logic.js, stats-logic.js and agents-logic.js, and the sidebar is drawn by draw.tsx,
+// now-draw.tsx and stats-draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
@@ -15,9 +16,10 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, readIfUnread, resetRunning, runningModel, tickAgents } from './agents'
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
-import { act, askForget, dropConfirm, nowDrawing, owePins, pressRow, recordNow, refreshPins, resetNow, showView, viewOf } from './now'
+import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshPins, refreshRecall, resetNow, scan, showView, statsDrawing, viewOf } from './now'
 import { drawNow } from './now-draw'
 import type { NowPress, RowButton } from './now-draw'
+import { drawStats } from './stats-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
@@ -26,7 +28,7 @@ import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, c
 import { isPersonPrompt } from './agents-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
 import { changesPins } from './now-logic.js'
-import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask, PanelUsage } from '../../types'
+import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelNow, PanelServer, PanelTask, PanelUsage } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
@@ -311,7 +313,7 @@ async function storageName($: EngineInterface): Promise<string | null> {
   return (await lastAnswer($, await $.session.root()))?.status?.storage ?? null
 }
 
-// Reads the Now view's pinned list where it is owed and on show. Callers do not await it, so it
+// Reads the pinned list where it is owed and on show. Callers do not await it, so it
 // never rejects.
 async function readPinned($: EngineInterface) {
   try {
@@ -321,13 +323,40 @@ async function readPinned($: EngineInterface) {
   }
 }
 
+// Reads the recall figures where Stats is on show. As readPinned, it never rejects.
+async function readRecalled($: EngineInterface) {
+  try {
+    await refreshRecall($, await storageName($))
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 // A press on a view button. Now reads the pinned list anew, also when it is the view already: that is
-// how a read that failed is tried again.
-async function pressView($: EngineInterface, view: 'overview' | 'now') {
+// how a read that failed is tried again. Stats does the same with all it shows but the duplicates,
+// which are looked for on their own button; the pinned list is read there once they have a result.
+async function pressView($: EngineInterface, view: PanelNow['view']) {
   await showView($, view)
-  if (view !== 'now') return
+  if (view === 'overview') return
+  if (view === 'stats') {
+    forceRead($)
+    void readRecalled($)
+  }
   owePins()
   await readPinned($)
+}
+
+// A press on the duplicates' button, which may come from a drawing older than the last status: no scan
+// while stored memories wait for a re-embed. That is the store's, whatever directory was asked about,
+// and is looked at last. It never rejects.
+async function pressScan($: EngineInterface) {
+  try {
+    const storage = await storageName($)
+    const last = (await read($, engine)) ?? latest
+    if (last?.status?.reembed !== true) await scan($, storage)
+  } catch (error) {
+    logError($, error)
+  }
 }
 
 // A press on a button of the open row. It never rejects.
@@ -405,6 +434,7 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
     latest = answer
     isOwed = false
     await update($, engine, () => answer)
+    if (found.status?.reembed === true) await dropScan($)
   } catch (error) {
     if (isEnding) isOwed = true
     logError($, error)
@@ -523,6 +553,7 @@ async function tickMinute($: EngineInterface) {
     $.ui.invalidate('ui.render')
     refreshLists($)
     void readPinned($)
+    void readRecalled($)
     const last = (await read($, engine)) ?? latest
     if (last && isStale(last.at, await $.clock.now())) void refresh($)
   } catch (error) {
@@ -927,7 +958,10 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) void readAgents($, agentsShown($))
     else void noteTurnEnd($, e.agentId, e.reason, agentsShown($))
     refreshLists($)
-    if (isMain) void readPinned($)
+    if (isMain) {
+      void readPinned($)
+      void readRecalled($)
+    }
 
     return next(e)
   })
@@ -1184,17 +1218,17 @@ export const register: Register = (on, options) => {
         running: isDesktop && isDrawingBars ? await runningModel($) : null,
       })
 
-      // Only the desktop app has the second view. It reads what the terminal's drawing does not, so
+      // Only the desktop app has the other views. They read what the terminal's drawing does not, so
       // that nothing there draws the terminal again.
       let views: SidebarViews | null = null
       if (isDesktop) {
         // A pane placed late is first known of here.
         if (isDrawingBars) $.clock.after(0, () => void readIfUnread($, agentsShown($)))
         // A call may outlive the press, so a timer starts it.
-        const toView = (view: 'overview' | 'now') => () => {
+        const toView = (view: PanelNow['view']) => () => {
           $.clock.after(0, () => void pressView($, view))
         }
-        const pressNow: NowPress = {
+        const pressRows: NowPress = {
           row: (list, id) => {
             $.clock.after(0, () => void pressRow($, list, id))
           },
@@ -1202,24 +1236,34 @@ export const register: Register = (on, options) => {
             $.clock.after(0, () => void pressAction($, name, id))
           },
         }
-        const isNow = (await viewOf($)) === 'now'
+        const view = await viewOf($)
         const store = {
           storage: told?.storage ?? known?.status?.storage ?? null,
           hasStatus: known?.state === 'ready' && known.status !== null,
           sync: known?.status?.sync ?? null,
         }
+        const width = e.props.bodyColumns
         const kept = (await read($, usage)) ?? { context: null, rateLimits: latestLimits }
         views = {
           bars: isDrawingBars ? usageBars(kept, await $.clock.now()) : [],
-          current: isNow ? 'now' : 'overview',
-          width: e.props.bodyColumns,
+          current: view,
+          width,
           isLined: isDrawingBars,
-          press: { overview: toView('overview'), now: toView('now') },
-          body: isNow
-            ? drawNow({ Box, Button, Text }, await nowDrawing($, e.props.bodyColumns, store), pressNow,
-              // As the tabs: the styles go with the builds that take a box that scrolls.
-              { isScrolling, isStyled: isScrolling, isLined: isDrawingBars, width: e.props.bodyColumns })
-            : null,
+          press: { overview: toView('overview'), now: toView('now'), stats: toView('stats') },
+          body: null,
+        }
+        // As the tabs: the styles go with the builds that take a box that scrolls.
+        const style = { isScrolling, isStyled: isScrolling, isLined: isDrawingBars, width }
+        if (view === 'now') {
+          views.body = drawNow({ Box, Button, Text }, await nowDrawing($, width, store), pressRows, style)
+        } else if (view === 'stats') {
+          const { tokens = null, memory = null, reembed = null } = known?.status ?? {}
+          views.body = drawStats(
+            { Box, Button, Text },
+            await statsDrawing($, width, { ...store, tokens, memory, reembed }),
+            { ...pressRows, scan: () => { $.clock.after(0, () => void pressScan($)) } },
+            style,
+          )
         }
       }
 
