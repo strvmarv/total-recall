@@ -160,11 +160,32 @@ test('what makes the pinned list be read again', () => {
   assert.equal(is('memory_delete', {}), true);
   assert.equal(is('memory_update', {}), true);
   assert.equal(is('memory_store', { pinned: true }), true);
+  assert.equal(is('memory_import', {}), true);
+  assert.equal(is('memory_import', {}, { isError: true }), false);
+  assert.equal(is('memory_import', {}, { deny: 'no' }), false);
   assert.equal(is('memory_store', {}), false);
   assert.equal(is('memory_search', {}), false);
   assert.equal(is('memory_update', {}, { isError: true }), false);
   assert.equal(is('memory_store', { pinned: true }, { deny: 'no' }), false);
   assert.equal(changesPins('mcp__other__memory_update', {}, ok), false);
+});
+
+test('an update rewrites the preview of a listed id where it stands', () => {
+  let now = recalled(['a', 'b']);
+  now = recordCall(now, `${PLUGIN}memory_store`, { content: 'old', project: 'o/r' }, answered('{"id":"b"}'));
+  const update = (input, text = '{"updated":true}') => recordCall(now, `${PLUGIN}memory_update`, input, answered(text));
+  const after = update({ id: 'b', content: 'new\nwords \u001b' });
+  assert.deepEqual(idsOf(after.recalled), ['a', 'b']);
+  assert.deepEqual([after.recalled.rows[1].preview, after.stored.rows[0].preview], ['new words', 'new words']);
+  // Without a new project the one a row has stays.
+  assert.equal(after.stored.rows[0].project, 'o/r');
+  assert.equal(update({ id: 'b', content: 'n', project: ' p/\u001bq ' }).stored.rows[0].project, 'p/ q');
+  assert.equal(update({ id: 'b', content: 'x'.repeat(5000) }).recalled.rows[1].preview.length <= 200, true);
+  assert.equal(update({ id: 'b', content: ' ' }).recalled.rows[1].preview, '(no text)');
+  for (const input of [{ id: 'z', content: 'c' }, { id: 'b', tags: [] }, { id: 'b', content: 5 }]) {
+    assert.equal(update(input), now);
+  }
+  assert.equal(update({ id: 'b', content: 'c' }, '{"updated":false}'), now);
 });
 
 test('the text of an answer is its text blocks, and none of an error', () => {

@@ -5004,7 +5004,7 @@ test("the panel's own calls add to no count and no list, and submit no prompt", 
 
   expect(writesOf(the)).toHaveLength(2)
   const rows = (await buttonsOf(pane)).filter((one: string) => /line|of b|whole/.test(one))
-  expect(rows).toEqual(['first line second line'])
+  expect(rows).toEqual(['whole a'])
   await press('view-overview')
   const shown = (await textsOf(pane)).join('\n')
   expect(shown).toMatch(/searches\s+2/)
@@ -5054,4 +5054,35 @@ test('a memory opened again while its delete is out is closed when it ends', asy
 
   await recall($, the, hit('a', FIRST))
   expect(await textsOf(pane)).not.toContain('whole a')
+})
+
+test('an update rewrites the label of a recalled row and leaves its place', async ($, on) => {
+  const { the, pane } = await onNow($, on)
+  await recall($, the, hit('b', 'of b'))
+  await answered($, the, 'memory_update', { updated: true }, { id: 'a', content: 'rewritten' })
+
+  expect(withoutViews(await buttonsOf(pane)).slice(-2)).toEqual(['of b', 'rewritten'])
+})
+
+test('opening a row gives it the preview and project the store has now', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  the.surface.mcpAnswer = () =>
+    told(JSON.stringify({ entry: { id: 'a', content: 'as it is now', project: 'o/r' }, content_type: 'memory' }))
+  await press(ROW_A)
+  await press(ROW_A)
+
+  expect(await buttonsOf(pane)).toContain('as it is now')
+  expect(await buttonsOf(pane)).not.toContain('first line second line')
+})
+
+test('an answer that comes after its row was closed changes no label', async ($, on) => {
+  const { the, pane, press } = await onNow($, on)
+  const { answer, release } = withHeld()
+  the.surface.mcpAnswer = () => answer
+  await press(ROW_A)
+  await press(ROW_A)
+  release(stored('a', 'late'))
+  await the.clock.settle()
+
+  expect(await buttonsOf(pane)).toContain('first line second line')
 })

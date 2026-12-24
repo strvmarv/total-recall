@@ -9,7 +9,7 @@ import type { EngineInterface, McpToolResult } from 'claude-code'
 import { isDocked, logError } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
-import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, serverNameOf, withoutId } from './now-logic.js'
+import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, serverNameOf, withText, withoutId } from './now-logic.js'
 import type { NowModel, RowButton } from './now-draw'
 import type { ListKey, OpenRow, PanelNow, PanelPins, PanelRow, PanelSync } from '../../types'
 
@@ -261,6 +261,10 @@ export async function pressRow($: EngineInterface, list: ListKey, id: string) {
     if (answered === null) {
       gone = list
       await update($, now, held => withoutId(held, id) as PanelNow)
+    } else if (answered.state === 'shown') {
+      // The list may hold an older text. A row closed or changed meanwhile takes nothing from this one.
+      await update($, now, held =>
+        (open === answered ? withText(held, id, answered.text, answered.project) : held) as PanelNow)
     }
     $.ui.invalidate('ui.render')
   } catch (error) {

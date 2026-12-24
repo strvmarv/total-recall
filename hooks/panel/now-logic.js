@@ -85,6 +85,29 @@ export function withoutId(now, id) {
     : { ...now, recalled, stored, pins };
 }
 
+/**
+ * The rows of the id, wherever they are listed, with the preview of `content` and, unless `project` is
+ * undefined, that project. No row moves; `now` itself when none changed.
+ */
+export function withText(now, id, content, project) {
+  const preview = previewOf(content);
+  const fix = (row) => {
+    if (row.id !== id) return row;
+    const next = project === undefined ? row.project : projectOf(project);
+    return row.preview === preview && row.project === next ? row : { ...row, preview, project: next };
+  };
+  const fixed = (list) => {
+    const rows = list.rows.map(fix);
+    return rows.some((row, i) => row !== list.rows[i]) ? { ...list, rows } : list;
+  };
+  const recalled = fixed(now.recalled);
+  const stored = fixed(now.stored);
+  const pins = now.pins?.state === 'ready' ? fixed(now.pins) : now.pins;
+  return recalled === now.recalled && stored === now.stored && pins === now.pins
+    ? now
+    : { ...now, recalled, stored, pins };
+}
+
 const searched = (answer, isKb) => (Array.isArray(answer?.results) ? answer.results : []).map((one) => {
   const entry = one?.entry;
   // Only the engine's cortex path writes a time of 0, and the local store cannot read such a row.
@@ -112,6 +135,12 @@ export function recordCall(now, tool, input, ran) {
   if (name === 'memory_delete') {
     return typeof answer.deleted === 'boolean' ? withoutId(now, input?.id) : now;
   }
+  if (name === 'memory_update') {
+    // An update that names no project keeps the one the entry has.
+    return answer.updated === true && typeof input?.content === 'string'
+      ? withText(now, input.id, input.content, typeof input.project === 'string' ? input.project : undefined)
+      : now;
+  }
   const adds = ADDS.get(name);
   if (adds === undefined) return now;
   const [key, rowsOf] = adds;
@@ -123,7 +152,7 @@ export function changesPins(tool, input, ran) {
   if (movesMemories(tool, ran)) return true;
   if (failed(ran)) return false;
   const name = nameOf(tool);
-  return name === 'memory_update' || (name === 'memory_store' && input?.pinned === true);
+  return name === 'memory_update' || name === 'memory_import' || (name === 'memory_store' && input?.pinned === true);
 }
 
 /** Whether a call of any agent changed or deleted the entry `id`, so that a text read before is old. */
