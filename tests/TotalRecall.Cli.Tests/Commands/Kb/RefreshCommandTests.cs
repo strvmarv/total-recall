@@ -76,6 +76,7 @@ public sealed class RefreshCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Contains("does not exist", _errWriter.ToString());
+        Assert.Empty(store.DeleteCalls);
     }
 
     [Fact]

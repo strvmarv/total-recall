@@ -266,7 +266,7 @@ Call `kb_list_collections`. Show all collections with document and chunk counts.
 
 ### kb refresh <collection>
 
-Call `kb_refresh` with the collection ID. Report re-ingestion results.
+Call `kb_refresh` with the collection ID. Report re-ingestion results. When it fails, the collection is left as it was: report the reason.
 
 ### kb remove <id>
 
