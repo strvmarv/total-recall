@@ -525,7 +525,7 @@ const issueRowsOf = (issues, kind = 'issue') => (Array.isArray(issues)
  * What the sidebar draws: the status line, then the sections that have something to say. The storage
  * `server` names is the session's own, which wins over the configured one; `session` is always there.
  */
-export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, pulls, pullsMore, isStalled, isSyncing }) {
+export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, pulls, pullsMore, running, isStalled, isSyncing }) {
   const known = engine === 'ready' ? status : null;
   const { searches, used, stored } = countsOf(counts);
   const sections = [];
@@ -556,6 +556,9 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
   if (issueRows.length > 0) sections.push(sectionOf('issues', 'ISSUES', [...issueRows, ...moreRowOf(issuesMore)]));
   const pullRows = issueRowsOf(pulls, 'pull');
   if (pullRows.length > 0) sections.push(sectionOf('pulls', 'PRS', [...pullRows, ...moreRowOf(pullsMore, 'pull')]));
+
+  // agents-logic.js words it; without one there is nothing to list.
+  if (running) sections.push(sectionOf('running', 'RUNNING', running.rows, { note: running.note }));
 
   const open = openTasks(tasks);
   if (open.length > 0) {
