@@ -1549,3 +1549,20 @@ test('a list of the wrong kind in state draws nothing in either section', () => 
   const seven = Array.from({ length: 7 }, (_, n) => ({ number: n + 1, label: `#${n + 1} x`, href: `https://github.com/a/b/pull/${n + 1}` }));
   assert.equal(section({ ...MODEL, pulls: seven }, 'pulls').rows.length, 5);
 });
+
+// What a desktop drawing tells: whether the app docks panes, which it may leave unsaid.
+const desktop = (isFullscreen, columns) => ({ surface: 'desktop', isFullscreen, columns });
+
+test('the desktop docks unless it says it cannot, at any width', () => {
+  for (const seen of [desktop(true, 40), desktop(undefined, undefined), desktop(true, 300)]) {
+    assert.equal(canDock(seen), true, JSON.stringify(seen));
+  }
+  assert.equal(canDock(desktop(false, 300)), false);
+});
+
+test('a desktop that cannot dock is offered no Sidebar button, whatever the choice', () => {
+  for (const choice of ['line', 'sidebar']) assert.equal(hasSidebarButton(choice, desktop(false, 300)), false);
+  assert.equal(hasSidebarButton('line', desktop(undefined)), true);
+  assert.equal(hasSidebarButton('sidebar', desktop(true, 40)), true);
+  assert.equal(hasSidebarButton('off', desktop(true, 40)), false);
+});

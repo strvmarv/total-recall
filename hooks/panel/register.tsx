@@ -1,5 +1,6 @@
 // hooks/panel/register.tsx — the panel mod: a docked sidebar where the terminal has room, one line
-// above the prompt where it has not, and /total-recall-panel.
+// above the prompt where it has not, and /total-recall-panel. The terminal and the desktop app's
+// Code tab dock the sidebar; another surface is drawn the bar.
 //
 // hooks/hooks.json names it in `modules`. Only this file touches the mod API; the rules are in
 // logic.js and the sidebar is drawn by draw.tsx. A Claude Code build without mod support ignores it.
@@ -34,6 +35,10 @@ const SHOWN = {
   off: 'The panel is off.',
 }
 const NO_DOCK = 'The sidebar needs the fullscreen layout and at least 110 columns.'
+const NO_DOCK_DESKTOP = 'This app cannot dock the sidebar here.'
+// What a terminal too narrow for the sidebar says where the desktop app shows it: closing the pane
+// there would take the desktop's sidebar with it.
+const IN_DESKTOP = 'total-recall: the sidebar is shown in the desktop app'
 // The sidebar's pane, and the columns it asks for.
 const PANE = 'total-recall'
 const PANE_COLUMNS = 34
@@ -78,9 +83,15 @@ let latest: PanelEngine | null = null
 // process outlives a /clear or a /resume.
 let latestServer: PanelServer | null = null
 // A drawing may write no state, so what one learns is kept here; a reload draws again. `seen` is
-// the layout and width of the terminal, `failedAt` the width an open came to nothing at.
-let seen: { isFullscreen: boolean; columns: number } | null = null
-let failedAt: number | null = null
+// the layout and width each surface that docks a pane last drew at, a desktop app's perhaps unsaid,
+// and `failedAt` the width an open came to nothing at.
+type Docking = 'terminal' | 'desktop'
+type Seen = { surface?: 'desktop'; isFullscreen?: boolean; columns?: number }
+const seen: Record<Docking, Seen | null> = { terminal: null, desktop: null }
+const failedAt: Record<Docking, number | null> = { terminal: null, desktop: null }
+// Whether the terminal has drawn the pane docked itself. With a desktop attached as well, a pane
+// that is placed may be the desktop's alone, so the terminal's bar goes by this.
+let isDockedAtTerminal = false
 let isOpening = false
 // The first-time card is up from the first open ever until `Got it`, `Bar` or the session's end;
 // `isCardSeen` once it has been drawn in the dock.
@@ -528,22 +539,25 @@ async function submitSync($: EngineInterface) {
   }
 }
 
+// The width an open is latched by: a desktop app may give none.
+const widthOf = (surface: Docking) => seen[surface]?.columns ?? 0
+
 // Opens the pane, on the person's behalf where the caller is their command or press. A failure is
 // not tried again at this width.
-async function openPane($: EngineInterface) {
-  const columns = seen?.columns ?? null
+async function openPane($: EngineInterface, surface: Docking) {
+  const columns = widthOf(surface)
   await readCard($)
   try {
     await $.ui.open({ id: PANE, title: PANE, columns: PANE_COLUMNS })
   } catch (error) {
-    failedAt = columns
+    failedAt[surface] = columns
     $.ui.invalidate('ui.render')
     throw error
   }
 
   // Another plugin's `ui.open` hook may answer in the engine's place, saying placed or not: with no
   // pane listed, every drawing would ask again.
-  if (!(await ourPane($))) failedAt = columns
+  if (!(await ourPane($))) failedAt[surface] = columns
 
   // A Hide or a command may have landed while the open was pending.
   if ((await chosen($)) !== 'sidebar') await closePane($)
@@ -553,21 +567,40 @@ async function openPane($: EngineInterface) {
 
 // Opens the pane unasked where the last drawing left room for it. Callers do not await it, so it
 // never rejects.
-async function autoOpen($: EngineInterface) {
+async function autoOpen($: EngineInterface, surface: Docking) {
   // Taken before the first await: two drawings open one pane.
   if (!isInteractive || isOpening) return
   isOpening = true
 
   try {
-    if (!paneWanted(await chosen($), seen) || failedAt === seen?.columns) return
+    if (!paneWanted(await chosen($), seen[surface]) || failedAt[surface] === widthOf(surface)) return
     // A listed pane that is not placed waits for width, and the engine places it by itself.
     if (await ourPane($)) return
-    await openPane($)
+    await openPane($, surface)
   } catch (error) {
     logError($, error)
   } finally {
     isOpening = false
   }
+}
+
+// What the session draws on. Where that cannot be asked, it is taken for a terminal alone.
+async function attached($: EngineInterface): Promise<readonly string[]> {
+  try {
+    return await $.session.surfaces()
+  } catch (error) {
+    logError($, error)
+
+    return []
+  }
+}
+
+// Where an asked-for sidebar would dock: the desktop app where it is attached and can, else the
+// terminal.
+function dockFor(surfaces: readonly string[]): Docking {
+  const isDesktop = surfaces.includes('desktop') && seen.desktop?.isFullscreen !== false
+
+  return isDesktop || (surfaces.includes('desktop') && !surfaces.includes('terminal')) ? 'desktop' : 'terminal'
 }
 
 // The person asked for the sidebar: their open is placed at any width, and places a waiting pane.
@@ -579,11 +612,17 @@ async function askedOpen($: EngineInterface, hasWidth = false) {
 
   try {
     await choose($, 'sidebar')
-    failedAt = null
-    // With no width just told, a docked one needs no room found for it: after a reload none is
-    // known. A pane hidden behind a tab stays listed as placed when the terminal narrows.
-    if (!canDock(seen)) return !hasWidth && (await isDocked($))
-    await openPane($)
+    const surface = dockFor(await attached($))
+    failedAt[surface] = null
+    // The desktop app places an asked-for pane at any width; only its own word refuses it.
+    if (surface === 'desktop') {
+      if (seen.desktop?.isFullscreen === false) return isDocked($)
+    } else if (!canDock(seen.terminal)) {
+      // With no width just told, a docked one needs no room found for it: after a reload none is
+      // known. A pane hidden behind a tab stays listed as placed when the terminal narrows.
+      return !hasWidth && (await isDocked($))
+    }
+    await openPane($, surface)
 
     return true
   } finally {
@@ -591,9 +630,12 @@ async function askedOpen($: EngineInterface, hasWidth = false) {
   }
 }
 
+const refusal = async ($: EngineInterface) =>
+  dockFor(await attached($)) === 'desktop' ? NO_DOCK_DESKTOP : NO_DOCK
+
 async function pressSidebar($: EngineInterface) {
   try {
-    if (!(await askedOpen($))) $.ui.toast(NO_DOCK)
+    if (!(await askedOpen($))) $.ui.toast(await refusal($))
   } catch (error) {
     logError($, error)
   }
@@ -603,7 +645,7 @@ async function answerCommand($: EngineInterface, args: string, hasWidth: boolean
   const word = parseChoice(args) as PanelChoice | 'status' | null
   if (word === null) return USAGE
 
-  if (word === 'sidebar') return (await askedOpen($, hasWidth)) ? SHOWN.sidebar : NO_DOCK
+  if (word === 'sidebar') return (await askedOpen($, hasWidth)) ? SHOWN.sidebar : refusal($)
 
   if (word !== 'status') {
     await leaveSidebar($, word)
@@ -731,10 +773,13 @@ export const register: Register = (on, options) => {
     if (!isInteractive) return { isTextDisplayOnly: true }
 
     // The terminal's own width, pane or no pane. A command names no surface, so only the person's
-    // Enter at the terminal tells of it, not one from a phone or an SDK host.
-    const hasWidth = e.origin?.kind === 'composer' && e.presentation !== undefined
+    // Enter at the terminal tells of it, not one from a phone or an SDK host, and not where no
+    // terminal is attached.
+    const surfaces = await attached($)
+    const hasWidth = e.origin?.kind === 'composer' && e.presentation !== undefined &&
+      (surfaces.length === 0 || surfaces.includes('terminal'))
     if (hasWidth) {
-      seen = { isFullscreen: e.presentation.isFullscreen, columns: e.presentation.columns }
+      seen.terminal = { isFullscreen: e.presentation.isFullscreen, columns: e.presentation.columns }
     }
 
     let text
@@ -755,23 +800,35 @@ export const register: Register = (on, options) => {
 
     try {
       const view = await chosen($)
-      // The sidebar and its rules are the terminal's. Another surface, say a phone beside a docked
-      // terminal, is drawn the bar and decides nothing.
+      // The terminal and the desktop app dock the sidebar. Another surface, say a phone beside a
+      // docked terminal, is drawn the bar and decides nothing.
       const isTerminal = e.surface === 'terminal'
-      const isShowing = isTerminal && (await isDocked($))
+      const surface: Docking | null = e.surface === 'terminal' || e.surface === 'desktop' ? e.surface : null
+      if (surface === 'desktop') {
+        seen.desktop = {
+          surface: 'desktop',
+          isFullscreen: e.viewport?.isFullscreen,
+          columns: e.viewport?.columns,
+        }
+      }
+      let isShowing = surface !== null && (await isDocked($))
+      if (surface === 'desktop' && seen.desktop?.isFullscreen === false) isShowing = false
+      if (isTerminal && isShowing && (await attached($)).includes('desktop')) {
+        isShowing = isDockedAtTerminal && e.viewport?.isFullscreen !== false
+      }
       // An `off` of another session's may have stopped the timer, and since been taken back.
       if (view !== 'off') {
         startMinute($)
         // Another session may have turned it on. Outside the drawing, which may write nothing.
         if (isSkipped) $.clock.after(0, () => readSkipped($))
       }
-      if (isTerminal) {
+      if (surface !== null) {
         // With the pane beside it a drawing may report the transcript's width, so none is taken then.
-        if (!isShowing && e.viewport) {
-          seen = { isFullscreen: e.viewport.isFullscreen === true, columns: e.viewport.columns }
+        if (isTerminal && !isShowing && e.viewport) {
+          seen.terminal = { isFullscreen: e.viewport.isFullscreen === true, columns: e.viewport.columns }
         }
         // Both run outside the drawing, which may write nothing and does not wait for them.
-        if (!isShowing && paneWanted(view, seen)) $.clock.after(0, () => void autoOpen($))
+        if (!isShowing && paneWanted(view, seen[surface])) $.clock.after(0, () => void autoOpen($, surface))
         // A `line` or `off` picked in another session, read here once the state holds no pick.
         if (view !== 'sidebar' && (await ourPane($))) $.clock.after(0, () => void closeUnwanted($))
       }
@@ -797,7 +854,7 @@ export const register: Register = (on, options) => {
               <Text wrap="truncate-end">{line}</Text>
             </Box>
             <Box flexDirection="row" columnGap={2} flexShrink={0}>
-              {isTerminal && hasSidebarButton(view, seen) && (
+              {surface !== null && hasSidebarButton(view, seen[surface]) && (
                 <Button key="sidebar" label="Sidebar" onPress={() => pressSidebar($)} />
               )}
               <Button
@@ -822,19 +879,47 @@ export const register: Register = (on, options) => {
     try {
       const { Box, Button, Link, Text } = $.ui.resolve(e)
       const isTerminal = e.surface === 'terminal'
+      const isDesktop = e.surface === 'desktop'
+      if (isTerminal) {
+        // Told to the bar outside the drawing, and only when it changes, or each drawing would ask
+        // for another.
+        const isHere = e.props.placement !== 'inline'
+        if (isHere !== isDockedAtTerminal) {
+          isDockedAtTerminal = isHere
+          $.clock.after(0, () => $.ui.invalidate('ui.render'))
+        }
+      }
       // Above the terminal's prompt the bar belongs, not the sidebar: the pane is closed, the choice
-      // kept. Another surface may seat it where it likes.
+      // kept, unless the desktop app is showing it. Another surface may seat it where it likes.
       if (isTerminal && e.props.placement === 'inline') {
+        const isInDesktop = seen.desktop?.isFullscreen !== false && (await attached($)).includes('desktop')
+        if (isInDesktop) return <Text>{IN_DESKTOP}</Text>
         $.clock.after(0, () => void closePane($).catch(error => logError($, error)))
 
         return <Box />
+      }
+      // A minimized pane takes a glance, and clicks may not reach it: the bar's line, no buttons.
+      // Before the card, which it must not count as seen.
+      if (e.props.placement === 'widget') {
+        const last = await lastAnswer($, await $.session.root())
+        const line = barText({
+          engine: last?.state ?? 'pending',
+          status: last?.status ?? null,
+          server: await lastServer($),
+          counts: await read($, counts),
+          tasks: await read($, tasks),
+          now: await $.clock.now(),
+          isStalled: stall?.isStalled === true,
+        })
+
+        return <Text>{line}</Text>
       }
       const known = await lastAnswer($, await $.session.root())
       const told = await lastServer($)
       const toLine = () => leaveSidebar($, 'line').catch(error => logError($, error))
 
-      // The card is the terminal's, as the rules of the dock are.
-      if (isTerminal && isCardUp) {
+      // The card is for a surface that docks the sidebar.
+      if ((isTerminal || isDesktop) && isCardUp) {
         if (!isCardSeen) {
           isCardSeen = true
           // Outside the drawing, which may write nothing.
@@ -893,6 +978,8 @@ export const register: Register = (on, options) => {
   on('ui.close', { id: PANE }, async ($, e, next) => {
     const closed = await next(e)
     if (!isInteractive) return closed
+    // A pane opened again later has not been drawn by the terminal yet.
+    isDockedAtTerminal = false
 
     try {
       const word = choiceOnClose(e.origin.kind) as 'line' | null

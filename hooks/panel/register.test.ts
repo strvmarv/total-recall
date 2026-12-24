@@ -190,12 +190,15 @@ function world(
     // How often the panes were asked for: what a tick of the mod's timer does.
     paneAsks: 0,
     redraws: 0,
+    // What the session draws on.
+    attached: ['terminal'] as string[],
     submitWait: 0,
     toolAnswer: null as null | ((e: any) => unknown),
   }
   const opens: any[] = []
   const closes: string[] = []
   const toasts: string[] = []
+  on('session.surfaces', () => ({ value: surface.attached }))
   on('ui.panes', () => {
     surface.paneAsks += 1
 
@@ -1356,9 +1359,9 @@ const gate = () => {
 test('another surface closes nothing, opens nothing, and is drawn the bar', async ($, on) => {
   const { clock, store, opens, closes, panes } = await docked($, on)
 
-  for (const surface of ['mobile', 'desktop'] as const) {
-    // A phone says it docks nothing; a desktop may say it does, at a width of its own.
-    const viewport = { columns: 50, rows: 30, isFullscreen: surface === 'desktop' }
+  for (const surface of ['mobile', 'vscode'] as const) {
+    // A phone says it docks nothing; an editor may say it does, at a width of its own.
+    const viewport = { columns: 50, rows: 30, isFullscreen: surface === 'vscode' }
     const band = await $.ui.mount({ ...BAND, surface, viewport })
     const pane = await $.ui.mount({ ...INLINE, surface, viewport })
     await clock.settle()
@@ -1391,7 +1394,7 @@ test('a wide drawing on another surface opens no pane', async ($, on) => {
   await start($)
   await clock.settle()
 
-  const band = await $.ui.mount({ ...bandAt(200), surface: 'desktop' })
+  const band = await $.ui.mount({ ...bandAt(200), surface: 'vscode' })
   await clock.settle()
 
   expect(await barOf(band)).toBe(FRESH)
@@ -3869,4 +3872,160 @@ test('a move to another repository while a pull request read is out reads the ne
   expect(pullFetches(the)).toHaveLength(2)
   expect(pullFetches(the)[1]!.url).toContain('repo:strvmarv/other+is:pr')
   expect(await linksOf(await $.ui.mount(PANE))).toEqual(['https://github.com/strvmarv/other/pull/3'])
+})
+
+// ---- The desktop app's Code tab ----
+
+const NO_DOCK_DESKTOP = 'This app cannot dock the sidebar here.'
+// The band as the desktop app draws it: a width of its own, and whether it docks a pane, which it may
+// not say.
+const deskBand = (isFullscreen?: boolean) => ({
+  ...BAND,
+  surface: 'desktop',
+  viewport: { columns: 60, rows: 30, ...(isFullscreen === undefined ? {} : { isFullscreen }) },
+} as const)
+const DESK_PANE = { ...PANE, surface: 'desktop' } as const
+
+const onDesktop = async ($: any, on: any, options?: Parameters<typeof world>[1], attached = ['desktop']) => {
+  const the = world(on, options)
+  the.surface.attached = attached
+  await start($)
+  await the.clock.settle()
+
+  return the
+}
+// A drawing of the band, left up so that what it says now can be asked for.
+const band = async ($: any, the: any, props: any) => {
+  const ui = await $.ui.mount(props)
+  await the.clock.settle()
+  const seen = {
+    text: await barOf(ui),
+    buttons: (await ui.findAll({ type: 'Button' })).map((one: any) => one.text),
+  }
+  await ui.unmount()
+
+  return seen
+}
+
+for (const [said, isFullscreen] of [['says it docks', true], ['says nothing of docking', undefined]] as const) {
+  test(`a desktop that ${said} opens the sidebar by itself, once`, async ($, on) => {
+    const the = await onDesktop($, on)
+    await band($, the, deskBand(isFullscreen))
+
+    expect(await band($, the, deskBand(isFullscreen))).toEqual(NO_BAR)
+    expect(the.opens).toHaveLength(1)
+    expect(the.closes).toEqual([])
+  })
+}
+
+test('a desktop that has not placed the sidebar shows the bar with a Sidebar button', async ($, on) => {
+  const the = await onDesktop($, on)
+  the.surface.isPlacing = false
+  await band($, the, deskBand(true))
+
+  expect(await band($, the, deskBand(true))).toEqual(WAITING_BAR)
+  expect(the.opens).toHaveLength(1)
+})
+
+test('a desktop that cannot dock gets the bar alone, and the command says so in its own words', async ($, on) => {
+  const the = await onDesktop($, on)
+
+  expect(await band($, the, deskBand(false))).toEqual(BAR)
+  expect((await command($, 'sidebar')).text).toBe(NO_DOCK_DESKTOP)
+  expect(the.opens).toHaveLength(0)
+})
+
+test('a desktop drawing inline closes nothing', async ($, on) => {
+  const the = await onDesktop($, on)
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount({ ...INLINE, surface: 'desktop' })
+  await the.clock.settle()
+
+  expect((await pane.find({ type: 'Text', text: /ready/ }))?.text).toBe('● ready · sqlite')
+  expect(the.closes).toEqual([])
+})
+
+test('the command typed on the desktop opens the sidebar whatever width it reports', async ($, on) => {
+  const the = await onDesktop($, on)
+  await command($, 'line')
+
+  expect((await command($, 'sidebar')).text).toBe('Showing the sidebar.')
+  expect(the.opens).toHaveLength(1)
+})
+
+test('with a desktop attached, a narrow terminal keeps its bar though it never draws the pane', async ($, on) => {
+  const the = await onDesktop($, on, undefined, ['terminal', 'desktop'])
+  await band($, the, deskBand(true))
+
+  expect((await band($, the, bandAt(80))).text).toBe(FRESH)
+  expect(the.opens).toHaveLength(1)
+  expect(the.closes).toEqual([])
+})
+
+test('with a desktop attached, the terminal bar follows how the terminal seats the pane', async ($, on) => {
+  const the = await onDesktop($, on, undefined, ['terminal', 'desktop'])
+  await band($, the, deskBand(true))
+
+  const seat = async (props: any) => {
+    const pane = await $.ui.mount(props)
+    await the.clock.settle()
+    const first = (await textsOf(pane))[0]
+    await pane.unmount()
+
+    return first
+  }
+
+  await seat(PANE)
+  expect(await band($, the, bandAt(160))).toEqual(NO_BAR)
+
+  expect(await seat(INLINE)).toBe('total-recall: the sidebar is shown in the desktop app')
+  expect((await band($, the, bandAt(80))).text).toBe(FRESH)
+
+  await seat(PANE)
+  expect(await band($, the, bandAt(160))).toEqual(NO_BAR)
+  expect(the.closes).toEqual([])
+  expect(the.opens).toHaveLength(1)
+})
+
+test('the first open on a desktop shows the first-time card', async ($, on) => {
+  const the = await onDesktop($, on, { isNew: true })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+  await the.clock.settle()
+
+  expect(await buttonsOf(pane)).toEqual(['Got it', 'Bar'])
+})
+
+test('a minimized pane is one status line, and does not count the card as seen', async ($, on) => {
+  const the = await onDesktop($, on, { isNew: true })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount({ ...DESK_PANE, props: { ...PANE.props, placement: 'widget' } })
+  await the.clock.settle()
+
+  expect(await textsOf(pane)).toEqual([FRESH])
+  expect(await buttonsOf(pane)).toEqual([])
+  expect(the.store.has('cardSeen')).toBe(false)
+})
+
+test('a pane closed since the terminal docked it does not hide the bar of a narrow terminal', async ($, on) => {
+  const the = await onDesktop($, on, undefined, ['terminal', 'desktop'])
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(PANE)
+  await the.clock.settle()
+  await pane.unmount()
+
+  await command($, 'line')
+  await command($, 'sidebar')
+  await the.clock.settle()
+
+  expect((await band($, the, bandAt(80))).text).toBe(FRESH)
+})
+
+test('a terminal does not point at a desktop that cannot dock', async ($, on) => {
+  const the = await onDesktop($, on, undefined, ['terminal', 'desktop'])
+  await band($, the, deskBand(false))
+  const pane = await $.ui.mount(INLINE)
+  await the.clock.settle()
+
+  expect(await textsOf(pane)).toEqual([])
 })
