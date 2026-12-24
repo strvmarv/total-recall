@@ -12,7 +12,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, resetRunning, runningModel, tickAgents } from './agents'
+import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, readIfUnread, resetRunning, runningModel, tickAgents } from './agents'
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
 import { act, askForget, dropConfirm, nowDrawing, owePins, pressRow, recordNow, refreshPins, resetNow, showView, viewOf } from './now'
@@ -59,6 +59,8 @@ const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'applicatio
 const ISSUES_TIMEOUT_MS = 5000
 const GIT_TIMEOUT_MS = 5000
 const GH_TIMEOUT_MS = 10000
+// The agents are read this long after a session's end, once the next session has taken its place.
+const NEXT_SESSION_MS = 1000
 // A missing engine is looked for again this often, for half an hour: longer than the server keeps
 // trying to download it.
 const ENGINE_RETRY_MS = 10000
@@ -464,9 +466,11 @@ async function choose($: EngineInterface, word: PanelChoice) {
   if (word === 'sidebar') void readAgents($, agentsShown($))
 }
 
-// The agents are read for a desktop's sidebar alone, on a build that draws the section.
+// The agents are read for a desktop's sidebar alone, on a build that draws the section, and only
+// while it is on show: not behind the line bar, nor while its pane waits to be placed.
 async function isAgentsShown($: EngineInterface) {
-  return isInteractive && isDrawingBars && (await chosen($)) === 'sidebar' && (await attached($)).includes('desktop')
+  return isInteractive && isDrawingBars && seen.desktop?.isFullscreen !== false &&
+    (await chosen($)) === 'sidebar' && (await attached($)).includes('desktop') && (await isDocked($))
 }
 
 // Asked at each read, so that an `off` or a `line` picked elsewhere stops them.
@@ -864,6 +868,13 @@ export const register: Register = (on, options) => {
     return attach
   })
 
+  on('session.detach', ($, e, next) => {
+    // Without a desktop nothing is read, so the next read hides what ended meanwhile.
+    if (e.surface === 'desktop') markStretch()
+
+    return next(e)
+  })
+
   // A spawn also wakes a finished agent; the list holds it once the spawn has gone through.
   on('agent.spawn', async ($, e, next) => {
     const spawned = await next(e)
@@ -938,7 +949,8 @@ export const register: Register = (on, options) => {
       await resetRunning($)
 
       void refresh($, true)
-      void readAgents($, agentsShown($))
+      // Not now: the engine may still answer for the session that is ending.
+      $.clock.after(NEXT_SESSION_MS, () => void readAgents($, agentsShown($)))
     }
 
     return next(e)
@@ -1019,6 +1031,10 @@ export const register: Register = (on, options) => {
       }
       let isShowing = surface !== null && (await isDocked($))
       if (surface === 'desktop' && seen.desktop?.isFullscreen === false) isShowing = false
+      // The sidebar may have come to be shown with no event of its own.
+      if (surface === 'desktop' && isShowing && isDrawingBars) {
+        $.clock.after(0, () => void readIfUnread($, agentsShown($)))
+      }
       if (isTerminal && isShowing && (await attached($)).includes('desktop')) {
         isShowing = isDockedAtTerminal && e.viewport?.isFullscreen !== false
       }
@@ -1170,6 +1186,8 @@ export const register: Register = (on, options) => {
       // that nothing there draws the terminal again.
       let views: SidebarViews | null = null
       if (isDesktop) {
+        // A pane placed late is first known of here.
+        if (isDrawingBars) $.clock.after(0, () => void readIfUnread($, agentsShown($)))
         // A call may outlive the press, so a timer starts it.
         const toView = (view: 'overview' | 'now') => () => {
           $.clock.after(0, () => void pressView($, view))

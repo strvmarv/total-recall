@@ -19,6 +19,8 @@ const running = atom({ plugin: 'total-recall', key: 'running' } as const, null a
 
 const EMPTY: PanelRunning = { agents: [], background: [] }
 const READ_MS = 5000
+// A list that has not answered by now is given up: the reads behind it must not wait for ever.
+const LIST_MS = 10000
 
 // All are lost on a reload, which drops the record too.
 let held: PanelRunning = EMPTY
@@ -29,6 +31,10 @@ let resets = 0
 let stretches = 1
 let hidden = 0
 let timer: Timer | null = null
+// A stretch has begun that no read has followed, so a drawing of the sidebar asks for one.
+let isUnread = false
+// Rows have been written to the state, so a drawing may still show them.
+let hasWritten = false
 
 // One job for each read asked for, run one after another, so that an older list is never applied
 // after a newer one, and a turn end or a hide keeps its place among them.
@@ -40,6 +46,7 @@ let draining: Promise<void> | null = null
 /** Stops the short timer; the next read hides the agents already ended. */
 export function markStretch() {
   stretches += 1
+  isUnread = true
   stopTimer()
 }
 
@@ -48,18 +55,40 @@ function stopTimer() {
   timer = null
 }
 
-// An unchanged record is not written again: a write draws the desktop's pane again.
+// An unchanged record is not written again: a write draws the desktop's pane again. Once rows were
+// written, an emptied state is written even with an empty record, so that they go from the drawing.
 async function publish($: EngineInterface) {
-  if (JSON.stringify((await read($, running)) ?? EMPTY) === JSON.stringify(held)) return
+  const kept = await read($, running)
+  const isEmpty = held.agents.length === 0 && held.background.length === 0
+  const isSame = kept === null ? isEmpty && !hasWritten : JSON.stringify(kept) === JSON.stringify(held)
+  if (isSame) return
   await update($, running, () => held)
+  hasWritten ||= !isEmpty
 }
 
-// A read that fails leaves the record as it was.
+// The agent list, or null once it has taken too long; a later answer is then dropped.
+function listAgents($: EngineInterface) {
+  return new Promise<Awaited<ReturnType<EngineInterface['agent']['list']>> | null>((resolve, reject) => {
+    const limit = $.clock.after(LIST_MS, () => resolve(null))
+    $.agent.list().then(
+      listed => {
+        limit.cancel()
+        resolve(listed)
+      },
+      error => {
+        limit.cancel()
+        reject(error)
+      },
+    )
+  })
+}
+
+// A read that fails or times out leaves the record as it was.
 async function readList($: EngineInterface, asked: number) {
   try {
     const stretch = stretches
-    const listed = await $.agent.list()
-    if (asked !== resets) return
+    const listed = await listAgents($)
+    if (listed === null || asked !== resets) return
     const agents = recordAgents(held.agents, listed)
     held = { ...held, agents: hidden === stretch ? agents : hideEnded(agents) }
     hidden = stretch
@@ -72,8 +101,12 @@ async function runJob($: EngineInterface, { isShown, end, isHide }: Job, asked: 
   try {
     const isRead = await isShown()
     if (asked !== resets) return
-    if (isRead) await readList($, asked)
-    else markStretch()
+    if (isRead) {
+      isUnread = false
+      await readList($, asked)
+    } else {
+      markStretch()
+    }
     if (asked !== resets) return
 
     // After the list, which may still show the agent running or no longer hold it.
@@ -110,6 +143,14 @@ export function readAgents($: EngineInterface, isShown: IsShown) {
   return queue($, { isShown })
 }
 
+/** For a drawing of the shown sidebar: reads if none has followed the last stretch. It never rejects. */
+export async function readIfUnread($: EngineInterface, isShown: IsShown) {
+  if (!isUnread) return
+  // Taken before the read: two drawings ask for one.
+  isUnread = false
+  await readAgents($, isShown)
+}
+
 /** A person's prompt: reads, then hides every agent ended by now. It never rejects. */
 export function hideAtPrompt($: EngineInterface, isShown: IsShown) {
   return queue($, { isShown, isHide: true })
@@ -144,6 +185,8 @@ export async function resetRunning($: EngineInterface) {
   jobs = []
   draining = null
   markStretch()
+  // The caller reads when the session is ready; the drawing this write brings must not before it.
+  isUnread = false
   try {
     await publish($)
   } catch (error) {
