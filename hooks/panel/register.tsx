@@ -253,10 +253,10 @@ async function refreshList($: EngineInterface, kind: ListKind) {
     } catch (error) {
       logError($, error)
     }
-    const read: PanelIssues = { dir, issues: found.issues, more: found.more, at: await $.clock.now() }
-    latestList[kind] = read
-    if (kind === 'pull') await update($, pulls, () => read)
-    else await update($, issues, () => read)
+    const listRead: PanelIssues = { dir, issues: found.issues, more: found.more, at: await $.clock.now() }
+    latestList[kind] = listRead
+    if (kind === 'pull') await update($, pulls, () => listRead)
+    else await update($, issues, () => listRead)
     $.ui.invalidate('ui.render')
   } catch (error) {
     logError($, error)
@@ -667,8 +667,9 @@ async function askedOpen($: EngineInterface, hasWidth = false) {
   }
 }
 
-const refusal = async ($: EngineInterface) =>
-  dockFor(await attached($)) === 'desktop' ? NO_DOCK_DESKTOP : NO_DOCK
+async function refusal($: EngineInterface) {
+  return dockFor(await attached($)) === 'desktop' ? NO_DOCK_DESKTOP : NO_DOCK
+}
 
 async function pressSidebar($: EngineInterface) {
   try {

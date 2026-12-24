@@ -56,6 +56,21 @@ public interface IStore
     /// <summary>List entries, optionally filtered and ordered.</summary>
     IReadOnlyList<Entry> List(Tier tier, ContentType type, ListEntriesOpts? opts = null);
 
+    /// <summary>
+    /// Every entry of a (tier, type) pair, in <see cref="List"/>'s default order. A store that can reads one row
+    /// at a time as the caller moves on, so the whole table is never held in memory; the default reads them all
+    /// with <see cref="List"/>.
+    /// </summary>
+    IEnumerable<Entry> Enumerate(Tier tier, ContentType type) => List(tier, type);
+
+    /// <summary>
+    /// Begin a read snapshot: until it is disposed, this store's reads see the data as of the first read,
+    /// whatever other connections write. <c>null</c> when the store has no snapshots. While it is open, the
+    /// store must not be written through. Only <see cref="Enumerate"/> and <see cref="IsSticky"/> are
+    /// guaranteed to work while the snapshot is open.
+    /// </summary>
+    IDisposable? BeginReadSnapshot() => null;
+
     /// <summary>Count rows in the table for a (tier, type) pair.</summary>
     int Count(Tier tier, ContentType type);
 

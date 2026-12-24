@@ -322,9 +322,9 @@ Update the plugin to the latest published version. The correct mechanism depends
    fi
    ```
 
-2. **If `git-checkout`:** run `cd "$CLAUDE_PLUGIN_ROOT" && git pull origin main` and report what changed (files updated, new version).
+2. **If `git-checkout`:** do not change the checkout yourself. Tell the user its path and that it updates when they pull it with their own git.
 
-3. **If `marketplace-tarball`** (the common case for users who installed via `/plugin`): do NOT attempt `git pull` — the cache directory has no `.git` and is managed by Claude Code. Instead, instruct the user to update it via Claude Code itself:
+3. **If `marketplace-tarball`** (the common case for users who installed via `/plugin`): the cache directory has no `.git` and is managed by Claude Code. Instruct the user to update it via Claude Code itself:
    - Run `/plugin` (or the equivalent plugin UI in their Claude Code version) and update `total-recall` from the `strvmarv-total-recall-marketplace` marketplace.
    - After the update downloads, run `/reload-plugins` to apply.
    - Restart the session if an MCP server needs to re-initialize (e.g., to pick up a new bundled model).

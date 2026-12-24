@@ -213,7 +213,9 @@ VALUES
     {
         var table = MigrationRunner.TableName(Tier.Hot, type);
         using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
+        // Only when given: assigning null would drop the pending transaction CreateCommand picked up (a read
+        // snapshot), and the command would then throw.
+        if (tx is not null) cmd.Transaction = tx;
         cmd.CommandText = $"SELECT sticky FROM {table} WHERE id = $id";
         cmd.Parameters.AddWithValue("$id", id);
         var result = cmd.ExecuteScalar();
