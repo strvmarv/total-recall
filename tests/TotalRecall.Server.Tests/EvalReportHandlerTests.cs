@@ -157,6 +157,39 @@ public class EvalReportHandlerTests
     }
 
     [Fact]
+    public async Task ScoredEvents_CountsOnlyEventsWithAResolvedOutcome()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var handler = new EvalReportHandler(_ => new EvalReportInputs(
+            Events: new List<RetrievalEventRow>
+            {
+                Event(0.9, true),
+                Event(0.8, null, ts: now),
+            },
+            CompactionRows: new List<CompactionAnalyticsRow>(),
+            SimilarityThreshold: 0.5));
+
+        var result = await handler.ExecuteAsync(null, CancellationToken.None);
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+
+        Assert.Equal(2, doc.RootElement.GetProperty("totalEvents").GetInt32());
+        Assert.Equal(1, doc.RootElement.GetProperty("scoredEvents").GetInt32());
+        Assert.Equal(1.0, doc.RootElement.GetProperty("hitRate").GetDouble());
+    }
+
+    [Fact]
+    public async Task ScoredEvents_IsZeroWithNoEvents()
+    {
+        var handler = new EvalReportHandler(_ => new EvalReportInputs(
+            new List<RetrievalEventRow>(), new List<CompactionAnalyticsRow>(), 0.5));
+
+        var result = await handler.ExecuteAsync(null, CancellationToken.None);
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+
+        Assert.Equal(0, doc.RootElement.GetProperty("scoredEvents").GetInt32());
+    }
+
+    [Fact]
     public void Name_Is_eval_report()
     {
         var handler = new EvalReportHandler(_ => MakeInputs());

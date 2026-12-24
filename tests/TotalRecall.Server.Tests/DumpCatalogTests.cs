@@ -38,7 +38,7 @@ public class DumpCatalogTests
     }
 
     // Claude Code diverts a tool result above its default limit to a file, so the two tools that
-    // return the session context, and memory_get (the panel shows one memory whole), declare the
+    // return the session context, and memory_get and insights (the panel shows one memory whole and reads the report), declare the
     // largest limit it allows. No other tool carries _meta:
     // a client that validates the tool list could reject "_meta": null.
     [Fact]
@@ -50,7 +50,7 @@ public class DumpCatalogTests
         foreach (var tool in doc.RootElement.GetProperty("tools").EnumerateArray())
         {
             var name = tool.GetProperty("name").GetString();
-            if (name is "session_start" or "session_refresh" or "memory_get")
+            if (name is "session_start" or "session_refresh" or "memory_get" or "insights")
             {
                 Assert.Equal(500000, tool.GetProperty("_meta").GetProperty("anthropic/maxResultSizeChars").GetInt32());
                 limited++;
@@ -61,6 +61,6 @@ public class DumpCatalogTests
             }
         }
 
-        Assert.Equal(3, limited);
+        Assert.Equal(4, limited);
     }
 }

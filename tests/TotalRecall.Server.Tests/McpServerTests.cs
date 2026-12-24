@@ -189,7 +189,7 @@ public sealed class McpServerTests
         var output = new System.IO.StringWriter();
 
         var registry = new ToolRegistry();
-        foreach (var name in new[] { "session_start", "session_refresh", "memory_get", "session_end" })
+        foreach (var name in new[] { "session_start", "session_refresh", "memory_get", "insights", "session_end" })
         {
             registry.Register(new InlineHandler(
                 name, "x", EmptyObjectSchema(),
@@ -200,11 +200,11 @@ public sealed class McpServerTests
         await server.RunAsync();
 
         var tools = ParseResponse(Lines(output.ToString())[0]).GetProperty("result").GetProperty("tools");
-        Assert.Equal(4, tools.GetArrayLength());
+        Assert.Equal(5, tools.GetArrayLength());
         foreach (var tool in tools.EnumerateArray())
         {
             var name = tool.GetProperty("name").GetString();
-            if (name is "session_start" or "session_refresh" or "memory_get")
+            if (name is "session_start" or "session_refresh" or "memory_get" or "insights")
                 Assert.Equal(500000, tool.GetProperty("_meta").GetProperty("anthropic/maxResultSizeChars").GetInt32());
             else
                 Assert.False(tool.TryGetProperty("_meta", out _), $"{name} must not carry _meta");

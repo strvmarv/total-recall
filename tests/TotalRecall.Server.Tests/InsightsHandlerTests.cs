@@ -312,6 +312,37 @@ public class InsightsHandlerTests
         Assert.Equal(0, root.GetProperty("nearDuplicates").GetArrayLength());
     }
 
+    // ---- scanned / scannable ----------------------------------------------
+
+    [Fact]
+    public async Task NearDuplicates_SayHowManyOfHowManyWereScanned()
+    {
+        using var fx = new Fixture();
+        fx.Seed(Tier.Hot, "first live memory");
+        fx.Seed(Tier.Warm, "second live memory");
+        fx.Seed(Tier.Warm, "third live memory");
+        fx.Seed(Tier.Cold, "archived memory");
+
+        var root = await RunAsync(fx, """{"limit":2}""");
+
+        Assert.Equal(2, root.GetProperty("scannedMemories").GetInt32());
+        Assert.Equal(3, root.GetProperty("scannableMemories").GetInt32());
+    }
+
+    [Fact]
+    public async Task NearDuplicates_CountASingleMemoryThoughNothingIsCompared()
+    {
+        using var fx = new Fixture();
+        fx.Seed(Tier.Warm, "only live memory");
+        fx.Seed(Tier.Cold, "archived memory");
+
+        var root = await RunAsync(fx);
+
+        Assert.Equal(1, root.GetProperty("scannedMemories").GetInt32());
+        Assert.Equal(1, root.GetProperty("scannableMemories").GetInt32());
+        Assert.Equal(0, root.GetProperty("nearDuplicates").GetArrayLength());
+    }
+
     // ---- pin candidates ---------------------------------------------------
 
     [Fact]

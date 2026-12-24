@@ -33,7 +33,8 @@ public sealed class ToolRegistry
     // session_start and session_refresh return the whole session context. Claude Code saves a result
     // above its default limit to a file and hands the model an error instead, so these two declare
     // the largest limit it allows (500,000 characters). memory_get declares it too: the panel shows
-    // one memory whole, and one set aside in a file could not be shown. Other hosts ignore the setting.
+    // one memory whole, and one set aside in a file could not be shown. insights declares it for the same
+    // panel, which reads the whole report, near-duplicate groups included. Other hosts ignore the setting.
     private static readonly JsonElement LargeAnswerMeta = ParseMeta(
         """{"anthropic/maxResultSizeChars":500000}""");
 
@@ -85,7 +86,7 @@ public sealed class ToolRegistry
                 Name = h.Name,
                 Description = h.Description,
                 InputSchema = h.InputSchema,
-                Meta = h.Name is "session_start" or "session_refresh" or "memory_get" ? LargeAnswerMeta : null,
+                Meta = h.Name is "session_start" or "session_refresh" or "memory_get" or "insights" ? LargeAnswerMeta : null,
             };
         }
         return specs;
