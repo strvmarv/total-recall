@@ -73,7 +73,7 @@ public sealed class GetCommand : ICliCommand
         TomlTable table;
         try
         {
-            table = loader.LoadEffectiveTable();
+            table = ConfigRedactor.Redact(loader.LoadEffectiveTable());
         }
         catch (Exception ex)
         {

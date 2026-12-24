@@ -180,4 +180,25 @@ public sealed class GetCommandTests : IDisposable
 
         Assert.Equal(2, code);
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("--json")]
+    [InlineData("cortex.pat")]
+    [InlineData("storage.connection_string --json")]
+    [InlineData("embedding.api_key")]
+    public async Task Secrets_AreNeverPrinted(string args)
+    {
+        var table = Canned();
+        ConfigWriter.SetNestedKey(table, "storage.connection_string", "Host=db;Password=hunter2");
+        ConfigWriter.SetNestedKey(table, "cortex.pat", "tr_hunter2");
+        ConfigWriter.SetNestedKey(table, "embedding.api_key", "sk-hunter2");
+        var sink = new StringWriter();
+
+        var code = await new GetCommand(new FakeLoader(table), sink).RunAsync(args.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+        Assert.Equal(0, code);
+        Assert.DoesNotContain("hunter2", sink.ToString());
+        Assert.Contains("***", sink.ToString());
+    }
 }

@@ -217,4 +217,18 @@ public sealed class SetCommandTests : IDisposable
         // File was still written.
         Assert.True(File.Exists(path));
     }
+
+    [Fact]
+    public async Task Secret_IsNotEchoed_ButIsWritten()
+    {
+        var sink = new StringWriter();
+        var cmd = new SetCommand(new FakeLoader(), TempConfigPath(), null, sink);
+
+        var code = await cmd.RunAsync(new[] { "cortex.pat", "tr_hunter2", "--no-snapshot" });
+
+        Assert.Equal(0, code);
+        Assert.DoesNotContain("hunter2", sink.ToString() + _outWriter + _errWriter);
+        Assert.Contains("***", sink.ToString());
+        Assert.Contains("tr_hunter2", File.ReadAllText(TempConfigPath()));
+    }
 }
