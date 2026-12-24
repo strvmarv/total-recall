@@ -24,6 +24,7 @@ public sealed class PostgresStore : IStore, IMetaStore, ITierMaintenance
     private readonly NpgsqlDataSource _dataSource;
     private readonly string _ownerId;
     private readonly int _hotMaxEntries;
+    private readonly string _defaultScope;
 
     /// <summary>
     /// Constructs a <see cref="PostgresStore"/> that writes <paramref name="ownerId"/>
@@ -32,13 +33,14 @@ public sealed class PostgresStore : IStore, IMetaStore, ITierMaintenance
     /// <param name="dataSource">Configured Npgsql data source.</param>
     /// <param name="ownerId">Owner identifier stamped on every inserted row.</param>
     /// <param name="hotMaxEntries">Maximum hot memory entries before write-time eviction.</param>
-    public PostgresStore(NpgsqlDataSource dataSource, string ownerId, int hotMaxEntries = 50)
+    public PostgresStore(NpgsqlDataSource dataSource, string ownerId, int hotMaxEntries = 50, string? defaultScope = null)
     {
         ArgumentNullException.ThrowIfNull(dataSource);
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
         _dataSource = dataSource;
         _ownerId = ownerId;
         _hotMaxEntries = hotMaxEntries > 0 ? hotMaxEntries : 50;
+        _defaultScope = defaultScope is null ? ScopeDefault.Current : ScopeDefault.Resolve(defaultScope);
     }
 
     private static void ThrowIfCreatedAtSet(InsertEntryOpts opts)
@@ -62,7 +64,7 @@ public sealed class PostgresStore : IStore, IMetaStore, ITierMaintenance
         using var conn = _dataSource.OpenConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = BuildInsertSql(table);
-        BindInsertParameters(cmd, id, tierStr, opts, now, _ownerId);
+        BindInsertParameters(cmd, id, tierStr, opts, now, _ownerId, _defaultScope);
         cmd.ExecuteNonQuery();
 
         if (tier == Tier.Hot && type == ContentType.Memory)
@@ -91,7 +93,7 @@ public sealed class PostgresStore : IStore, IMetaStore, ITierMaintenance
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = BuildInsertWithEmbeddingSql(table);
-            BindInsertParameters(cmd, id, tierStr, opts, now, _ownerId);
+            BindInsertParameters(cmd, id, tierStr, opts, now, _ownerId, _defaultScope);
             cmd.Parameters.Add(new NpgsqlParameter { ParameterName = "@embedding", Value = new Vector(embedding.ToArray()) });
             cmd.ExecuteNonQuery();
 
@@ -139,7 +141,8 @@ VALUES
         string tierStr,
         InsertEntryOpts opts,
         long now,
-        string ownerId)
+        string ownerId,
+        string defaultScope)
     {
         cmd.Parameters.AddWithValue("@id", id);
         cmd.Parameters.AddWithValue("@tier", tierStr);
@@ -170,7 +173,8 @@ VALUES
         cmd.Parameters.Add(new NpgsqlParameter("@metadata", NpgsqlDbType.Jsonb)
             { Value = opts.MetadataJson ?? "{}" });
         cmd.Parameters.AddWithValue("@owner_id", ownerId);
-        cmd.Parameters.AddWithValue("@scope", opts.Scope ?? "");
+        cmd.Parameters.AddWithValue(
+            "@scope", string.IsNullOrWhiteSpace(opts.Scope) ? defaultScope : opts.Scope);
         cmd.Parameters.AddWithValue(
             "@entry_type",
             EntryTypeMapping.ToDbValue(opts.EntryType ?? EntryType.Preference));
@@ -357,12 +361,13 @@ VALUES
 
         if (opts?.Scopes is { Count: > 0 } scopes)
         {
+            var matching = ScopeDefault.Matching(scopes, _defaultScope);
             var scopeParams = new List<string>();
-            for (var i = 0; i < scopes.Count; i++)
+            for (var i = 0; i < matching.Count; i++)
             {
                 var paramName = $"@scope{i}";
                 scopeParams.Add(paramName);
-                cmd.Parameters.AddWithValue(paramName, scopes[i]);
+                cmd.Parameters.AddWithValue(paramName, matching[i]);
             }
             sql.Append($" AND scope IN ({string.Join(", ", scopeParams)})");
         }

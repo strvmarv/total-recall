@@ -1052,7 +1052,7 @@ public static class ServerComposition
         {
             PostgresMigrationRunner.RunMigrations(dataSource, dims);
 
-            var store = new PostgresStore(dataSource, userId, cfg.Tiers.Hot.MaxEntries);
+            var store = new PostgresStore(dataSource, userId, cfg.Tiers.Hot.MaxEntries, ResolveScopeDefault(cfg));
             var vec = new PgvectorSearch(dataSource, userId);
             var fts = new PostgresFtsSearch(dataSource, userId);
             var embedder = EmbedderFactory.CreateFromConfig(cfg.Embedding);

@@ -66,4 +66,30 @@ public sealed class PostgresScopeTests : IDisposable
             Assert.Equal(new[] { "theirs" }, Listed(store, type, "team:b"));
         }
     }
+
+    [PgFact]
+    public void ExistingDatabase_ListsKeptRowsUnderTheDefaultScopeOnly()
+    {
+        PostgresMigrationRunner.RunMigrations(DataSource(), 384);
+        // Back to the schema of an earlier release, holding rows written without the column.
+        foreach (var table in new[] { "memories", "knowledge" })
+        {
+            Sql(DataSource(), $"ALTER TABLE {table} DROP COLUMN IF EXISTS scope");
+            Sql(DataSource(), $"INSERT INTO {table} (id, tier, content, created_at, updated_at, last_accessed_at, owner_id) " +
+                "VALUES ('old', 'warm', 'kept', 1, 1, 1, 'scope-test')");
+        }
+        Sql(DataSource(), "DELETE FROM _schema_version WHERE version >= 7");
+
+        PostgresMigrationRunner.RunMigrations(DataSource(), 384);
+        var store = new PostgresStore(DataSource(), "scope-test", defaultScope: "user:a");
+
+        foreach (var type in new[] { ContentType.Memory, ContentType.Knowledge })
+        {
+            Assert.Equal(new[] { "kept" }, Listed(store, type, "user:a"));
+            Assert.Empty(Listed(store, type, "team:b"));
+        }
+
+        var id = store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts("new"));
+        Assert.Equal("user:a", store.Get(Tier.Warm, ContentType.Memory, id)!.Scope);
+    }
 }
