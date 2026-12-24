@@ -154,14 +154,13 @@ public sealed class CursorImporter : IImporter
                 return;
             }
 
+            var embedding = _embedder.Embed(content);
             var entryId = _store.Insert(Tier.Warm, ContentType.Knowledge, new InsertEntryOpts(
                 Content: content,
                 Source: dbPath,
                 SourceTool: SourceTool.Cursor,
                 Tags: new[] { "global-rules" },
                 EntryType: EntryType.Imported));
-
-            var embedding = _embedder.Embed(content);
             _vectorSearch.InsertEmbedding(Tier.Warm, ContentType.Knowledge, entryId, embedding);
             _importLog.LogImport(
                 Name, dbPath, hash, entryId, Tier.Warm, ContentType.Knowledge);

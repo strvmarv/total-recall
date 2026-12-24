@@ -327,10 +327,7 @@ public sealed class CopilotCliImporterTests : IDisposable
         Assert.Single(r.Errors);
         Assert.Contains("plan.md", r.Errors[0]);
         Assert.Contains("synthetic embed failure", r.Errors[0]);
-        // Note: the row for the failing file IS written to the store before
-        // the embed call throws — the importer does not roll back the insert.
-        // What matters is that result.Imported reflects only the successful
-        // end-to-end flows, and subsequent files continue after the failure.
-        Assert.Equal(3, f.Store.Count(Tier.Cold, ContentType.Knowledge));
+        // The failing file leaves no row, so its retry stores it once (#306).
+        Assert.Equal(2, f.Store.Count(Tier.Cold, ContentType.Knowledge));
     }
 }
