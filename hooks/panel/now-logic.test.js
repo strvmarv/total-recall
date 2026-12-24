@@ -307,7 +307,7 @@ test('a row is one line marked ›, cut to the pane, and a pin of a project name
   assert.deepEqual(listOf(made, 'recalled').rows[0],
     { key: 'row:recalled:a', id: 'a', label: '› text of a', project: null, open: null });
   assert.deepEqual(listOf(made, 'pinned').rows.map((one) => [one.key, one.label, one.project]), [
-    ['row:pinned:p', `› ${'x'.repeat(21)}…`, 'o/r'], ['row:pinned:g', '› text of g', null],
+    ['row:pinned:p', `› ${'x'.repeat(27)}…`, 'o/r'], ['row:pinned:g', '› text of g', null],
   ]);
   // A very narrow pane still says something.
   assert.equal(listOf(model({ now, width: 4 }), 'pinned').rows[0].label, `› ${'x'.repeat(7)}…`);
@@ -428,4 +428,10 @@ test('an entry was changed by a successful update or delete of its id', () => {
   assert.equal(changed('memory_update', '{"updated":true}', { id: 'a' }, { isError: true }), false);
   assert.equal(changed('memory_pin', '{"updated":true}'), false);
   assert.equal(changesEntry('mcp__other__memory_update', { id: 'a' }, answered('{"updated":true}'), 'a'), false);
+});
+
+test('a row is cut wider than the reported columns: the desktop font is proportional', () => {
+  const now = { ...EMPTY_NOW, pins: { state: 'ready', rows: [{ id: 'a', type: 'memory', preview: 'x'.repeat(200), project: null }], ids: ['a'] } };
+  assert.equal([...listOf(model({ now, width: 34 }), 'pinned').rows[0].label].length, 42);
+  assert.equal([...listOf(model({ now, width: 500 }), 'pinned').rows[0].label].length, 120);
 });

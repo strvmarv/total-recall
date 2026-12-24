@@ -16,6 +16,9 @@ const PROJECT_HEAD = 200;
 const PROJECT_WIDTH = 60;
 // The most columns a row's label takes: sixty of them must fit, beside an open text, in what is drawn.
 const LABEL_MAX = 120;
+// The pane reports columns of a fixed width, and the desktop draws a row in a proportional font, which
+// fits about a quarter more (seen live: 34 columns, room for about 42).
+const LABEL_STRETCH = 1.25;
 
 const emptyRows = () => ({ rows: [], older: [] });
 export const EMPTY_NOW = { view: 'overview', recalled: emptyRows(), stored: emptyRows(), pins: null };
@@ -291,7 +294,7 @@ const buttonsOf = (open, pins, isFallback) => {
 /** What the Now view draws. `open` is the open row or null; `gone` is the list whose opened entry was gone. */
 export function nowModel({ now, open, gone, width, storage, hasStatus, sync }) {
   const isFallback = isFallbackStore(storage);
-  const labelWidth = Math.min(LABEL_MAX, Math.max(10, width));
+  const labelWidth = Math.min(LABEL_MAX, Math.max(10, Math.floor(width * LABEL_STRETCH)));
   const openPart = () => ({
     meta: open.project ? `${open.type} · ${open.project}` : open.type,
     text: open.state === 'shown' ? open.text : null,
