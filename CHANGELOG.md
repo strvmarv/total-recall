@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.18.0](https://github.com/strvmarv/total-recall/compare/v4.17.3...v4.18.0) (2026-12-24)
+
+
+### Added
+
+* Show running subagents and background tasks in the desktop panel ([#317](https://github.com/strvmarv/total-recall/issues/317)) ([0d4d459](https://github.com/strvmarv/total-recall/commit/0d4d459b09222987e95c69054256c06f7a7e9269))
+
+
+### Changed
+
+* develop works without reading a GitHub token ([#318](https://github.com/strvmarv/total-recall/issues/318)) ([ac6a311](https://github.com/strvmarv/total-recall/commit/ac6a311cde09fc84987dca059d08255e8d636caa))
+
 ## [4.17.3](https://github.com/strvmarv/total-recall/compare/v4.17.2...v4.17.3) (2026-12-24)
 
 
