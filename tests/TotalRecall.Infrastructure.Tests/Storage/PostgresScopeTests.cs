@@ -2,10 +2,15 @@
 
 using System;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Npgsql;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Tests.EndToEnd;
+using TotalRecall.Infrastructure.Tests.TestSupport;
+using TotalRecall.Server.Handlers;
 using Xunit;
 
 namespace TotalRecall.Infrastructure.Tests.Storage;
@@ -28,11 +33,13 @@ public sealed class PostgresScopeTests : IDisposable
             Sql(admin, $"CREATE SCHEMA \"{_schema}\"");
         }
 
-        var builder = new NpgsqlDataSourceBuilder(
-            new NpgsqlConnectionStringBuilder(connStr) { SearchPath = $"{_schema},public" }.ConnectionString);
+        var builder = new NpgsqlDataSourceBuilder(ConnectionString());
         builder.UseVector();
         return _dataSource = builder.Build();
     }
+
+    private string ConnectionString() => new NpgsqlConnectionStringBuilder(
+        Environment.GetEnvironmentVariable("TOTAL_RECALL_TEST_PG_CONN")!) { SearchPath = $"{_schema},public" }.ConnectionString;
 
     public void Dispose()
     {
@@ -91,5 +98,24 @@ public sealed class PostgresScopeTests : IDisposable
 
         var id = store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts("new"));
         Assert.Equal("user:a", store.Get(Tier.Warm, ContentType.Memory, id)!.Scope);
+    }
+
+    [PgFact]
+    public async Task MigrateToRemote_KeepsEachEntrysScope()
+    {
+        PostgresMigrationRunner.RunMigrations(DataSource(), 384);
+        using var sqlite = SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(sqlite);
+        var source = new SqliteStore(sqlite);
+        var id = source.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts("local", Scope: "team:b"));
+
+        using var targetSource = MigrateToRemoteHandler.CreateTargetDataSource(ConnectionString());
+        var target = new PostgresStore(targetSource, "scope-test", defaultScope: "user:a");
+        var handler = new MigrateToRemoteHandler(source, target, new FakeEmbedder(), new PgvectorSearch(targetSource, "scope-test"));
+
+        var result = await handler.ExecuteAsync(null, CancellationToken.None);
+
+        Assert.Contains("\"migrated\":1", result.Content[0].Text);
+        Assert.Equal("team:b", target.Get(Tier.Warm, ContentType.Memory, id)!.Scope);
     }
 }
