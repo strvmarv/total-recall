@@ -221,7 +221,9 @@ new pull request is opened.
       expected account is known, every read goes through `ghpin.js run`
       ([GitHub calls](#github-calls)) with this `login`.
    2. Read the repository: `gh`, `args` `["api", "repos/<owner>/<repo>"]`, with `out`. Its `permissions`
-      give write access when `admin`, `maintain` or `push` is true. `httpStatus` 404 means no access.
+      give write access when `admin`, `maintain` or `push` is true. `httpStatus` 404 means no access. A
+      refused call follows [A refused call](#a-refused-call); any other failure of this read is a preflight
+      stop that reports the call's `stderr`.
    3. Make the first fetch (`git`, `args` `["fetch", "origin", "--prune"]`) and read the profile from the
       default branch (the response's `default_branch`), by [Loading](profile.md#loading). When the active
       account cannot see the repository, skip this: the profile cannot be read.
@@ -268,8 +270,11 @@ these calls: never run them directly. The one other command that reaches GitHub 
 - `run` asks GitHub for the active account before the tool starts and runs nothing unless it is `login`.
   Local reads (`git` `show`, `rev-parse`, `ls-tree`, `merge-base`) are not checked. It runs the check and
   the tool with `GH_HOST=github.com`, so no call reaches an Enterprise host.
-- Every subagent prompt that touches GitHub or runs network `git` carries these rules, the script's path,
-  the scratch directory and the expected login.
+- Every subagent prompt that touches GitHub or runs network `git` carries these rules,
+  [A refused call](#a-refused-call) included, the script's path, the scratch directory and the expected
+  login. A subagent retries only `account-unknown`, once, and never `account-mismatch`; it never reads a
+  refusal as "not found" or empty, and it reports a refusal that stands to the main session, which stops the
+  run.
 
 Never run `gh auth switch`: it changes the account for every parallel session on the machine. An SSH remote
 is not covered: with one, the SSH key decides the push identity. Note it to the person.
@@ -294,7 +299,7 @@ active again, `/develop <n>` resumes.
 Preflight check 4 sets it. **Resume rule**, for a run on an issue that already has a counted checkpoint when
 the profile names no `gh.account`: the recorded login is the `gh` of the latest counted progress checkpoint
 (`progress.fields.gh` of `counted.js select`, never `latest`, which may be a `blocked` with no `gh`), else
-the pin's `definedBy`. When the active account differs from it (ignoring letter case), ask before anything
+the pin's `definedBy`. With neither (a counted `blocked` alone gives neither), nothing is asked. When the active account differs from it (ignoring letter case), ask before anything
 is written, naming both, because a second person may be taking the issue over. Continue as the active
 account only on a yes. On a no, or with no one to ask, stop with a terminal report and post nothing. When the
 profile names a `gh.account`, the profile alone decides and nothing is asked.

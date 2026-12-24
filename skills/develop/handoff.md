@@ -368,7 +368,8 @@ which are the reviewed change; the guard compares against the new pin afterwards
 after step 1 is not exempt.
 
 **Stops that write nothing public.** When content does not count, a lookup failed, an issue marker is
-invalid, or the body, criteria or spec no longer match the pin and no one can approve the change, the run
+invalid, a [refused call](SKILL.md#a-refused-call) stands, or the body, criteria or spec no longer match
+the pin and no one can approve the change, the run
 reports it in the terminal and stops. It posts no checkpoint and no comment, so a person without write access
 cannot make a run write to the issue. The cost is that the next `/develop <n>` within 24 hours of the last
 checkpoint asks whether a run is live (see Resume and routing).
@@ -636,7 +637,8 @@ checkpoint a pin that fails is re-defined instead (Define), never re-pinned.
    - A final loop that had run is invalidated: `rounds.final` is dropped, and its deferred findings are
      carried into the `deferred` count and listed in the summary.
    - A change to context text only, on the plan track, needs no loop.
-4. Push (the exemptions of step 2 apply); from a `pr-open`, only after the
+4. Push (`git -C <worktree> push origin <branch>` through `ghpin.js run`; the exemptions of step 2 apply);
+   from a `pr-open`, only after the
    [review and verify](deliver.md#after-the-pr) of everything unpushed. A rejected push (non-fast-forward) is
    "fetch, merge, back to step 1". Then re-fetch and check that the body still hashes to what was shown;
    otherwise back to step 1. Going back to step 1 is tried at most twice, so a bot that keeps rewriting the body
@@ -687,7 +689,7 @@ written). Its three outcomes:
   and without a yes the run stops. Opening a new PR is a Deliver write, so on a yes first run the concurrency
   check ([Common steps](deliver.md#common-steps), step 2) and preflight checks 1 and 5. That one yes also
   covers recreating the branch from the latest checkpoint's `head` when it is gone
-  from `origin` (fetch `refs/pull/<pr>/head` if that commit is not local); pushing a feature branch is already
+  from `origin` (fetch `refs/pull/<pr>/head` through `ghpin.js run` if that commit is not local); pushing a feature branch is already
   allowed by blocker 4. Then run pin validation and integrity like any other Deliver start.
   - No mismatch: merge a moved `origin/<base>` as Deliver step 5 does, then go to Finish (a parent: Parent track step 1).
   - A mismatch goes to Re-approval. Its `reapproved` drops `pr`; the run re-enters Deliver, runs the loops it
