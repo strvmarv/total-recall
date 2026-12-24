@@ -54,7 +54,8 @@ This task needs the person and is done by the main session, not a subagent.
 
 **Interfaces:**
 - Produces:
-  - `recordAgents(record: Agent[], listed: AgentInfo[]): Agent[]` where `Agent = {id, parentId, description, type, status, isHidden}`; `status` is the display word.
+  - `recordAgents(record: Agent[], listed: AgentInfo[]): Agent[]` where `Agent = {id, parentId, description, type, status, isHidden, endedAs}`; `status` is the display word.
+  - `recordTurnEnd(record: Agent[], agentId: string, reason: string): Agent[]`: sets `endedAs` (`answer` → `done`, `aborted` → `stopped`, `refusal`|`error` → `failed`) on a recorded agent. An agent absent from a list takes `endedAs`, else `ended`; a list that shows it busy clears `endedAs`; a listed agent always takes the list's status.
   - `hideEnded(record: Agent[]): Agent[]`
   - `isPersonPrompt(originKind: unknown): boolean` (`composer`, `sdk`, `bridge`, corrected by Task 1's notes)
   - `backgroundOf(tasks: unknown): Background[] | null` where `Background = {type, description, status}`; `null` when `tasks` is not an array; drops types `subagent` and `teammate`.
@@ -63,7 +64,7 @@ This task needs the person and is done by the main session, not a subagent.
   - `sidebarModel` takes `running` and adds `{key:'running', title:'RUNNING', note, rows, button:null}` directly above `tasks`.
 
 - [ ] **Step 1: Write failing tests.** Cases, each asserting exact output:
-  - `recordAgents`: new agent added; `completed|failed|killed` map to `done|failed|stopped`; live and absent from the next list gives `ended`; `done` and absent stays `done`; hidden and live again is unhidden; hidden and absent is dropped.
+  - `recordAgents`: new agent added; `completed|failed|killed` map to `done|failed|stopped`; live and absent from the next list gives `ended`; with a turn end of `answer`, `aborted`, `refusal` or `error` it gives `done`, `stopped`, `failed`, `failed`, whether the turn end comes before or after the read that misses it; listed `idle` after an `answer` stays `idle`; busy again then absent with no new turn end gives `ended`; `done` and absent stays `done`; hidden and live again is unhidden; hidden and absent is dropped.
   - `runningOf` rows: agent `running Explore Survey panel code` (`<status> <type> <description>`); child prefixed by two spaces per level; missing, hidden or cyclic parent gives top level; background `running* shell npm run test:shim`; footnote `* as of the last turn's end` present when a background row is listed or the note has `*`; note `2 running`, `2 running*` with background, `null` at 0 (idle not counted); multi-line 1,000-character description becomes one line with the prefix intact; 10 items give 8 rows plus `+2 more`, keeping live agents, then background, then ended; an ended parent cut by the cap leaves its live child at top level; nothing to list gives `null`.
   - `isPersonPrompt`: true for `composer`, `sdk`, `bridge`; false for `task-notification`, `scheduled-trigger`, `peer`, `undefined`.
   - `sidebarModel`: `running` absent gives the model unchanged; present sits directly above `tasks`.
@@ -85,6 +86,7 @@ This task needs the person and is done by the main session, not a subagent.
   - `markStretch()`: cancels the 5 s timer; the next read hides the agents already ended. Also called from `choose`.
   - `hideAtPrompt($, isShown)` (the same callback): reads, records and then hides, as one step.
   - `tickAgents($, isShown)` (the same callback): the minute tick's read while an agent is idle.
+  - `noteTurnEnd($, agentId, reason, isShown)`: applies `recordTurnEnd` and reads, on the same serialized path. An end that arrives for an agent the last read already dropped still turns its `ended` into the reason's word.
   - `keepBackground($, tasks)`, `resetRunning($)`, `runningModel($)`.
 - The record's source is a module variable in `agents.ts`; the atom only redraws, with the module copy as the fallback (as `lastServer` in `register.tsx`), because `/clear` and `/resume` empty `$.state` after `session.end` hooks run.
 - One read is in flight at a time, with a run-again flag (as `isRefreshing`/`isForcedDue` in `register.tsx`), so an older answer is never applied after a newer one; an answer asked for before a reset is dropped (as `resets` in `now.ts`). A prompt's hide goes through the same path.
@@ -93,6 +95,7 @@ This task needs the person and is done by the main session, not a subagent.
   - a held, stale `agent.list` answer that arrives after a newer request never shows a running agent as `ended`, and one from before `/clear` refills nothing;
   - an agent that ends between the last read and a person's prompt is hidden by that prompt;
   - a desktop attaching to a session that already has a person reads;
+  - an agent gone from the list at its `turn.complete` shows `done` for `answer` and `stopped` for `aborted`;
   - a spawn lists the agent in a desktop `Overview`; its `turn.complete` then shows `done`, without reopening;
   - `turn.start` with an `agentId` shows a woken agent as `running`;
   - a person's prompt removes the ended row; a `task-notification` prompt does not;

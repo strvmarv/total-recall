@@ -46,8 +46,8 @@ is busy.
 
 ## Constraints
 
-- Sources are Claude Code's mod API (read from the 2.1.355 type definitions, **not yet observed in the
-  desktop app**): `$.agent.list()` answers at any time with `id`, `description`, `type`, `status`
+- Sources are Claude Code's mod API (read from the 2.1.355 type definitions, and probed in the desktop
+  app: `2026-12-24-panel-running-list-notes.md`): `$.agent.list()` answers at any time with `id`, `description`, `type`, `status`
   (`pending`, `running`, `waiting`, `idle`, `completed`, `failed`, `killed`) and `parentId`. An ended
   agent stays listed only until the engine drops it (a teammate's within seconds, a subagent's later), and
   a workflow's agents are never listed. `background_tasks` (`id`, `type`, `status`, `description`) arrives only on
@@ -75,13 +75,18 @@ this design does not hold and goes back for approval.
 ### The panel's own record
 
 The panel keeps each agent it has seen, updated from every read, so a finished agent stays listed after the
-engine drops it. An agent last seen live that is gone from a later read is shown as `ended`: its outcome is
-not known, so it is never shown as `done`.
+engine drops it, which for a nested agent is the moment its turn ends.
+
+An agent's turn end (`turn.complete` with its `agentId`) says how that run finished: `answer` is `done`,
+`aborted` is `stopped`, `refusal` and `error` are `failed`. A listed agent always shows the list's status.
+An agent gone from the list shows what its last turn end said; with no turn end seen since it was last
+busy, it shows `ended`, and is never shown as `done`.
 
 ### Rows
 
 - Agent: status, type, description on one line, cut to the pane like other rows. Status words:
-  `pending`, `running`, `waiting`, `idle`, `done` (`completed`), `failed`, `stopped` (`killed`), and `ended` (above).
+  `pending`, `running`, `waiting`, `idle`, `done` (`completed`), `failed`, `stopped` (`killed`), and `ended` (above). `done`, `stopped` and `failed` may also come from a
+  turn end (above).
 - A child is drawn under its parent, indented two spaces per level. A child whose parent is not listed
   is drawn at the top level.
 - Background task: status with `*` after it, type, then description, so that cutting a long line can only
