@@ -35,7 +35,10 @@ public sealed class TaskList
 
     private sealed record Entry(string Id, string Subject, string Status);
 
-    /// <summary>Adds pending tasks. A list in which every task is completed is replaced.</summary>
+    /// <summary>
+    /// Adds pending tasks. A list in which every task is completed is replaced. Only unfinished tasks
+    /// count towards <see cref="MaxTasks"/>: the oldest completed ones are dropped to make room.
+    /// </summary>
     public string Create(IReadOnlyList<string> subjects)
     {
         if (subjects.Count is 0 or > MaxSubjectsPerCall)
@@ -45,10 +48,13 @@ public sealed class TaskList
         lock (_gate)
         {
             var isFinished = _tasks.TrueForAll(t => t.Status == Completed);
-            if ((isFinished ? 0 : _tasks.Count) + cleaned.Length > MaxTasks)
-                throw new ArgumentException($"the list is full: {MaxTasks} tasks at most");
+            var unfinished = _tasks.Count(t => t.Status != Completed);
+            if (unfinished + cleaned.Length > MaxTasks)
+                throw new ArgumentException($"the list is full: {MaxTasks} unfinished tasks at most");
 
             if (isFinished) _tasks.Clear();
+            while (_tasks.Count + cleaned.Length > MaxTasks)
+                _tasks.RemoveAt(_tasks.FindIndex(t => t.Status == Completed));
             foreach (var subject in cleaned)
                 _tasks.Add(new Entry((_nextId++).ToString(CultureInfo.InvariantCulture), subject, "pending"));
             return Write();

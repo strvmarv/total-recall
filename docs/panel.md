@@ -34,7 +34,7 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 | MEMORY | Hot, warm and cold memory counts, at the right of the heading how many pinned directives apply to this project (`3 pins`), and under the counts three rows of tokens used, input and output, today, over 7 days and over 30 days (see [Tokens used](#tokens-used)) |
 | ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
 | PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, a draft marked `draft:`, and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
-| TASKS | The session's [task list](#tasks), with `Clear` (which empties the panel's view only) |
+| TASKS | Only while a task is unfinished: up to five of the session's [unfinished tasks](#tasks), those in progress first, then `+<n> more`; how many are unfinished at the right of the heading; and `Clear` (which empties the panel's view only) |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the MEMORY section is absent.
 
@@ -76,10 +76,11 @@ The first time the sidebar opens it shows a short card instead, until you press 
 
 The panel shows the tasks of Claude Code's own task tools (`TaskCreate`, `TaskUpdate`, `TodoWrite`). Some sessions have none of those, so total-recall offers [`task_create`, `task_update` and `task_list`](tools.md), and a short instruction at session start tells the model to use them for work of several steps when it has no task tool of its own.
 
-The panel only mirrors calls; you can ask the model to add or update a task. total-recall's own list lives in the server's memory, holds at most 50 tasks and is shared with subagents:
+A finished task is neither listed nor counted, here or in the line bar (`tasks 3 open`). The panel only mirrors calls; you can ask the model to add or update a task. total-recall's own list lives in the server's memory, holds at most 50 unfinished tasks and is shared with subagents:
 
 - `/clear`, `/resume` and `Clear` empty the panel's view, not the server's list. The list comes back with the next `task_update` or `task_list`, or with the next `task_create` while a task in it is unfinished.
 - When every task is completed, the next `task_create` starts a new list.
+- A finished task takes no room: when a new task needs it, the oldest finished one is dropped.
 - An answer from total-recall's tools replaces everything in `TASKS`, tasks of Claude Code's own tools included. Use one set or the other in a session.
 - The list is gone when the server stops.
 
@@ -135,7 +136,7 @@ Limits: an answer so large that Claude Code sets it aside in a file is not liste
 ## The line bar
 
 ```
-● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 2/5        Sidebar  Hide
+● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 3 open     Sidebar  Hide
 ```
 
 When something needs attention, `! 2 need attention` takes the place of the pin part.

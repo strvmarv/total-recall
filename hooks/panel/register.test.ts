@@ -1680,7 +1680,7 @@ test('the pane draws the status line and the sections from an engine answer, wit
     '3 pins',
     '2 hot · 103 warm · 0 cold',
     'TASKS',
-    '0 of 1',
+    '1 open',
     '○ write tests',
   ])
   expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide', 'Clear'])
@@ -1814,19 +1814,19 @@ test('task calls build the list, a subagent adds none, Clear empties it, and the
   await create($, '2', 'spec review')
   await create($, '9', 'a subagent\'s own', { agentId: 'sub' })
   await change($, '1', { status: 'in_progress' })
-  expect(await tasks()).toEqual(['0 of 2', '● brainstorm', '○ spec review'])
+  expect(await tasks()).toEqual(['2 open', '● brainstorm', '○ spec review'])
 
   // A subagent finishes a task the panel lists.
   await change($, '1', { status: 'completed', agentId: 'sub' })
-  expect(await tasks()).toEqual(['1 of 2', '✓ brainstorm', '○ spec review'])
+  expect(await tasks()).toEqual(['1 open', '○ spec review'])
 
   // With the sidebar gone, the bar counts them.
   await pane.press({ key: 'bar' })
   await the.clock.settle()
-  expect(await bar($)).toBe('● total-recall · 3 pins ~157 tok · searches 0 · stored 0 · tasks 1/2')
+  expect(await bar($)).toBe('● total-recall · 3 pins ~157 tok · searches 0 · stored 0 · tasks 1 open')
 
   await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'sign-off', status: 'pending', activeForm: 'x' }] })
-  expect(await tasks()).toEqual(['0 of 1', '○ sign-off'])
+  expect(await tasks()).toEqual(['1 open', '○ sign-off'])
 
   // total-recall's own task tools answer the whole list, which takes the place of the one held.
   const ours = JSON.stringify({ tasks: [
@@ -1834,7 +1834,7 @@ test('task calls build the list, a subagent adds none, Clear empties it, and the
     { id: '2', subject: 'fix', status: 'in_progress' },
   ] })
   await $.tool.call({ tool: `${PLUGIN_TOOL}task_create`, text: ours, subjects: ['measure', 'fix'] } as any)
-  expect(await tasks()).toEqual(['1 of 2', '✓ measure', '● fix'])
+  expect(await tasks()).toEqual(['1 open', '● fix'])
 
   await pane.press({ key: 'clear' })
   expect(await tasks()).toEqual([])
