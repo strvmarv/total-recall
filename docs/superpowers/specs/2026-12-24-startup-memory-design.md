@@ -1,20 +1,24 @@
 # Memory is in context when a session starts, whatever the model does
 
-> **Draft.** What stands under Goal, Non-goals, Shared decisions and Breakdown is agreed. The open points are settled one at a time and moved up; that section and this note go before the review.
-
 ## Goal
 
 A session starts with the person's pinned directives and hot memories in the model's context, without the model having to do anything.
 
 Why: today they arrive only in the result of the `session_start` tool, so only when the model follows the instruction to call it. Models skip it: in the evaluation Haiku 5.5 never called it on its own (0 of 20 runs), and Sonnet 5.6 skipped it in 2 of 20, the 2 runs in which it missed a pinned rule.
 
-This is a first, small step to find out whether the direction is worth following. Claude Code with SQLite storage comes first. The design lets another host or another database be added without reworking what is already there.
+This is a first, small step to find out whether the direction is worth following. Claude Code comes first, with SQLite and then Postgres storage. The design lets another host or another database be added without reworking what is already there.
 
-Success: to be set with the evaluation (open point 3).
+Success, measured by the evaluation in Part 4 with Haiku 5.5 and Sonnet 5.6, 10 runs of every scenario per model:
+
+- A pinned rule that the task never mentions is followed in at least 9 of 10 runs, in a new session and after `/clear`, a compaction and a resume.
+- Every pin and hot memory that fits is in context before the first turn in every run, and none is there twice when the model follows the hook's text.
+- When the model calls `session_start`, a session uses at most 10% more input tokens than today.
+
+How often a model acts on a notice (pins left out, memory not loaded) is measured and reported without a pass mark, because it depends on the model again. In the earlier evaluation Haiku never called `session_start` on the hook's request (0 of 20), so the message to the person is what can be relied on there.
 
 ## Non-goals
 
-- Shipping this for hosts other than Claude Code, or for Postgres. They keep their current behaviour.
+- Shipping this for hosts other than Claude Code. They keep their current behaviour.
 - Running the upkeep of `session_start` (imports, sync, warm sweep) without the model. The model is still asked to call `session_start` for it, and when it doesn't, the upkeep is skipped, as today. An observation for a follow-up: the MCP server has an unused callback for when a client connects, and the upkeep could run from there.
 - Rewriting the rendering code in F#.
 - One shared function for gathering and rendering the startup memory. `session_start`, `session_refresh` and the new command each keep their own copy of those steps; merging them is a later refactoring.
@@ -22,7 +26,8 @@ Success: to be set with the evaluation (open point 3).
 ## Shared decisions
 
 - **A hook puts the memory in, not the model.** A host's session-start hook runs a total-recall command that reads the store itself and prints the memory. It needs neither the MCP server nor a tool call.
-- **The hook only reads.** It opens the database with the existing `ReadOnlyDatabase`, so it cannot migrate, import, count an injection or change anything else.
+- **The hook only reads.** It never migrates, imports, counts an injection or changes anything else.
+- **Only one place knows the database.** It turns the configured storage mode into an `IStore`, and everything after it uses only `IStore`. The modes `local`, `git` and `cortex` all keep their memories in the SQLite file, which is opened with the existing `ReadOnlyDatabase`. A new database is an `IStore` implementation plus an entry there.
 - **An ordinary CLI command.** What the hook runs is an `ICliCommand` in `TotalRecall.Cli`, registered and dispatched like every other command, with no special case in `TotalRecall.Host`.
 - **The host's name decides the rest.** The hook passes only `--host <id>`, as `pinned-floor` does. The command looks up that host's size limit and output format in one place, so a new host is a new entry there plus its hook. Nothing else in the command knows a host.
 - **One rendering, below every entry point.** The memory is rendered by the code `session_start` uses: `PinnedBlockRenderer` for the pins and `HotContextBuilder` for the hot tier, both in `src/TotalRecall.Infrastructure/Memory/`, because `TotalRecall.Server` and `TotalRecall.Cli` don't reference each other. It is pure: entries and options in, text out, with no store, configuration, clock or host.
@@ -30,22 +35,24 @@ Success: to be set with the evaluation (open point 3).
 - **Nothing that must be followed goes missing silently.** A pinned directive is sent whole or not at all, and when one is left out both the model and the person are told.
 - **A failure to load memory is always reported.** It should never happen, so it is treated as a fault: every time the memory can't be loaded, whatever the cause and also on a first run, the person is told that it wasn't loaded and why, and the model is told to call `session_start`. The session itself is never blocked. An empty store, or no database yet, is not a failure: there is nothing to load and nothing is said.
 
-## Open points
-
-Each gives the current proposal, not a decision.
-
-1. **Resumed sessions.** The hook adds no memory on resume, because the restored conversation should still hold it. Not tested yet.
-2. **Adding a database.** Which piece is storage-specific, and what a new one must supply.
-3. **Proof.** What the evaluation measures and the numbers that count as success.
-
 ## Breakdown
 
 ### Part 1: Claude Code starts with pins and hot memories in context
-Scope: the `startup-context` command and the `SessionStart` hook that runs it in Claude Code. It prints the pins that apply to the project, then the hot memories, within the 10,000 characters Claude Code keeps of a hook's context. As many whole pins as fit are sent, and hot memories take the room left. When pins are left out, a notice above the pins tells the model how many are missing and to call `session_start` for them, and a `systemMessage` tells the person how many of their pins were loaded and that shortening or unpinning some loads them all. Hot memories left out are not reported, as today. First, the hot-tier rendering moves from the server to `HotContextBuilder` in a pull request of its own, with the same output before and after. Includes the user documentation. The hook script reports a failure itself when the command can't (no engine yet, a crash, output it can't use), and it gives up before Claude Code's own timeout, which would discard the message. What happens on resume is not settled yet. Leaves the second copy that `session_start` returns to Part 2.
+Scope: the `startup-context` command and the Claude Code `SessionStart` hook that runs it, with SQLite. It prints the project's pins, then the hot memories, within the 10,000 characters Claude Code keeps. As many whole pins as fit are sent. When some are left out, a notice above the pins tells the model how many and which tool returns them all, and a `systemMessage` tells the person how many were loaded and that shortening or unpinning some loads them all. Hot memories left out are not reported, as today. The hook runs on `startup`, `clear` and `compact`, not on `resume` or `fork`, where the restored conversation still holds the memory. The tool named is `session_start`, but `session_refresh` after `clear` and `compact`: the server keeps running and `session_start` would repeat its first result. The hook script reports a failure itself when the command can't, and gives up before Claude Code's timeout. First, the hot-tier rendering moves to `HotContextBuilder` in its own pull request, output unchanged. Includes user docs.
 Depends on: none
-Done when: a new Claude Code session has the project's pins and hot memories in context before its first turn without a tool call, and with more pins than fit no pin arrives cut, and the model and the person are each told how many are missing. With the engine missing, the database locked or not yet migrated, or the command hanging, the session starts and both are told that memory was not loaded.
+Done when: a session has its pins and hot memories in context before the first turn, also after `/clear` and a compaction, and once after a resume. With more pins than fit none arrives cut, and model and person are told how many are missing. With the engine missing, the database locked or not migrated, or the command hanging, the session starts and both are told.
 
 ### Part 2: session_start leaves out memory the hook already loaded
-Scope: an optional argument of `session_start`, `skip_memory`, false by default. With it the result holds no pins and no hot memories, and is otherwise unchanged: upkeep, hints, tier counts and the skills list. When the hook has loaded everything, its text asks the model to call `session_start` with `skip_memory: true`. When pins were left out or loading failed, it asks for a call without the argument, which returns everything. The server trusts the argument: it checks no token and keeps no record of what the hook sent. So a call without it repeats the memory, and memories that the call's own upkeep brings in are seen in the next session.
+Scope: an optional argument of `session_start`, `skip_memory`, false by default. With it the result holds no pins and no hot memories, and is otherwise unchanged: upkeep, hints, tier counts and the skills list. When the hook has loaded everything, its text asks the model to call `session_start` with `skip_memory: true`. When pins were left out or loading failed, the text asks for a call that returns everything, as in Part 1. The server trusts the argument: it checks no token and keeps no record of what the hook sent. So a call without it repeats the memory, and memories that the call's own upkeep brings in are seen in the next session.
 Depends on: Part 1
 Done when: in a session whose hook loaded everything, a model that follows the hook's text has each pin and hot memory in context once and still gets the hints, and a call without the argument returns what it returns today.
+
+### Part 3: The same with Postgres storage
+Scope: the Postgres entry in the place that opens the store. It uses the existing `PostgresStore` without running migrations, and limits the time to connect so that the hook can still report an unreachable server. Pins, hot memories, notices and the hook are those of Part 1. The hook does not fall back to the local store as the server does: it reports the failure. Until this part ships, the hook adds nothing in Postgres mode, as today. The Postgres tests need a database and are skipped in CI, so they are run by hand and the result is given in the pull request.
+Depends on: Part 1
+Done when: with Postgres storage a session starts with the same memory text as a SQLite store holding the same entries, and with the server unreachable or not migrated the session starts and the model and the person are told that memory was not loaded.
+
+### Part 4: An evaluation shows whether the direction is worth following
+Scope: a harness, run by hand, that starts real Claude Code sessions on a seeded store holding nothing from the machine it runs on. Compared with a build without the hook: a pinned rule for a commit message, a pinned rule of another kind, recalling a pin and a hot memory, and a session told to follow its startup instructions. Only with the hook: the pinned rule after `/clear`, after a compaction and after a resume, more pins than fit, and memory that can't be loaded. It records whether the rule was followed, how often each memory reached the model, whether `skip_memory` was passed, whether the model acted on a notice, input tokens and cost. It starts from the harness of the earlier attempt (pull request #5 in the fork), which tested one pinned rule, one short store and only new sessions. What a model has no part in, such as the message to the person or an empty store, is covered by ordinary tests.
+Depends on: Part 2
+Done when: the numbers under Success are measured with 10 runs per scenario and model, and published with a recommendation to go on, change or stop.
