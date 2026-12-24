@@ -210,10 +210,8 @@ public sealed class EnvelopeReaderTests : IDisposable
     public void MissingFile_ThrowsFromOpen() =>
         Assert.Throws<FileNotFoundException>(() => EnvelopeReader.Open(NewPath()));
 
-    [Fact]
-    public async Task Fifo_YieldsItsEntriesTwice_FromAnOwnerOnlyUnlinkedCopy()
+    private async Task<EnvelopeReader> OpenFifo(byte[] bytes)
     {
-        if (OperatingSystem.IsWindows()) return;
         var pipe = NewPath();
         using (var mkfifo = Process.Start("mkfifo", new[] { pipe }))
         {
@@ -223,16 +221,61 @@ public sealed class EnvelopeReaderTests : IDisposable
         var writer = Task.Run(() =>
         {
             using var stream = new FileStream(pipe, FileMode.Open, FileAccess.Write);
-            stream.Write(Encoding.UTF8.GetBytes(Compact));
+            stream.Write(bytes);
         });
 
-        using var reader = await Task.Run(() => EnvelopeReader.Open(pipe, 16)).WaitAsync(TimeSpan.FromSeconds(30));
+        var reader = await Task.Run(() => EnvelopeReader.Open(pipe, 16)).WaitAsync(TimeSpan.FromSeconds(30));
         await writer.WaitAsync(TimeSpan.FromSeconds(30));
+        return reader;
+    }
+
+    [Fact]
+    public async Task Fifo_YieldsItsEntriesTwice_FromAnOwnerOnlyUnlinkedCopy()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var reader = await OpenFifo(Encoding.UTF8.GetBytes(Compact));
 
         Assert.Equal(Expected(Compact), reader.ReadEntries().Select(e => e.GetRawText()));
         Assert.Equal(Expected(Compact), reader.ReadEntries().Select(e => e.GetRawText()));
         var copy = reader.Source;
         Assert.False(File.Exists(copy.Name));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(copy.SafeFileHandle));
+    }
+
+    [Theory]
+    [MemberData(nameof(Encodings))]
+    public async Task Fifo_HonoursAByteOrderMark(Encoding encoding)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var reader = await OpenFifo(encoding.GetPreamble().Concat(encoding.GetBytes(Compact)).ToArray());
+
+        Assert.Equal(Expected(Compact), reader.ReadEntries().Select(e => e.GetRawText()));
+        Assert.Equal(Expected(Compact), reader.ReadEntries().Select(e => e.GetRawText()));
+    }
+
+    // Many small tokens: nothing skipped may be held whole.
+    private static readonly string Large =
+        "[" + string.Join(",", Enumerable.Repeat("{\"a\":[1,\"bb\",true]},    null", 5_000)) + "]";
+
+    [Theory]
+    [InlineData("{\"other\":$,\"entries\":[]}", true)]
+    [InlineData("{\"entries\":[],\"other\":{\"x\":$}}", true)]
+    [InlineData("{\"entries\":{\"x\":$},\"version\":1}", false)]
+    [InlineData("$", false)]
+    public void SkippedValues_DoNotGrowTheBuffer(string json, bool valid)
+    {
+        using var reader = EnvelopeReader.Open(File_(json.Replace("$", Large)), 16);
+        if (valid) Assert.Empty(reader.ReadEntries());
+        else Assert.Equal(Missing, Assert.Throws<InvalidDataException>(() => reader.ReadEntries().Count()).Message);
+        Assert.InRange(reader.LargestBuffer, 16, 64);
+    }
+
+    [Theory]
+    [InlineData("{\"\\ud800abc\":1,\"entries\":[]}")]
+    [InlineData("{\"entries\":[],\"\\ud800\\ud800\":1}")]
+    public void LoneSurrogateInAPropertyName_ThrowsJsonException(string json)
+    {
+        var path = File_(json);
+        Assert.ThrowsAny<JsonException>(() => Read(path));
     }
 }

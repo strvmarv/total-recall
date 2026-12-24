@@ -30,6 +30,9 @@ internal sealed class EnvelopeReader : IDisposable
     /// <summary>The file read from: the input, or the temporary copy of one that cannot seek.</summary>
     internal FileStream Source { get; }
 
+    /// <summary>The largest read buffer any enumeration has needed, in bytes.</summary>
+    internal int LargestBuffer { get; private set; }
+
     public static EnvelopeReader Open(string path, int bufferSize = 64 * 1024)
     {
         var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -62,7 +65,7 @@ internal sealed class EnvelopeReader : IDisposable
     {
         Source.Position = _start;
         using var utf8 = Encoding.CreateTranscodingStream(Source, _encoding, new UTF8Encoding(false), leaveOpen: true);
-        var cursor = new Cursor(utf8, _bufferSize);
+        var cursor = new Cursor(this, utf8, _bufferSize);
         while (cursor.Next(out var entry))
             yield return entry;
     }
@@ -94,6 +97,7 @@ internal sealed class EnvelopeReader : IDisposable
         {
             if (!OperatingSystem.IsWindows()) File.Delete(path);
             input.CopyTo(copy);
+            copy.Position = 0;
             return copy;
         }
         catch
@@ -105,9 +109,9 @@ internal sealed class EnvelopeReader : IDisposable
 
     // One pass over the document. A Utf8JsonReader cannot live across a yield, so each step makes one over
     // the unread bytes and commits its position and state only once the step is whole.
-    private sealed class Cursor(Stream input, int bufferSize)
+    private sealed class Cursor(EnvelopeReader owner, Stream input, int bufferSize)
     {
-        private enum Phase { Root, Property, EntriesValue, Element, End, Done }
+        private enum Phase { Root, Property, EntriesValue, OtherValue, Skip, Element, End, Done }
 
         private byte[] _buffer = new byte[bufferSize];
         private int _position;
@@ -117,6 +121,8 @@ internal sealed class EnvelopeReader : IDisposable
         private Phase _phase = Phase.Root;
         private bool _seenEntries;
         private bool _foundArray;
+        private int _skipDepth;
+        private Phase _afterSkip;
 
         public bool Next(out JsonElement entry)
         {
@@ -155,6 +161,22 @@ internal sealed class EnvelopeReader : IDisposable
                 _phase = Phase.Done;
                 return true;
             }
+            if (_phase == Phase.Skip)
+            {
+                // Token by token, committing what was read, so a skipped value is never held whole.
+                while (reader.Read())
+                {
+                    if (reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray
+                        && reader.CurrentDepth == _skipDepth)
+                    {
+                        _phase = _afterSkip;
+                        Commit(ref reader);
+                        return true;
+                    }
+                }
+                Commit(ref reader);
+                return false;
+            }
             if (!reader.Read()) return false;
 
             switch (_phase)
@@ -166,8 +188,7 @@ internal sealed class EnvelopeReader : IDisposable
                     }
                     else
                     {
-                        if (!reader.TrySkip()) return false;
-                        _phase = Phase.End;
+                        Skip(ref reader, Phase.End);
                     }
                     break;
 
@@ -176,16 +197,20 @@ internal sealed class EnvelopeReader : IDisposable
                     {
                         _phase = Phase.End;
                     }
-                    else if (reader.ValueTextEquals("entries"u8))
+                    else if (IsEntries(ref reader))
                     {
                         if (_seenEntries) throw new InvalidDataException("Export file has more than one entries property");
                         _seenEntries = true;
                         _phase = Phase.EntriesValue;
                     }
-                    else if (!reader.Read() || !reader.TrySkip())
+                    else
                     {
-                        return false;
+                        _phase = Phase.OtherValue;
                     }
+                    break;
+
+                case Phase.OtherValue:
+                    Skip(ref reader, Phase.Property);
                     break;
 
                 case Phase.EntriesValue:
@@ -196,8 +221,7 @@ internal sealed class EnvelopeReader : IDisposable
                     }
                     else
                     {
-                        if (!reader.TrySkip()) return false;
-                        _phase = Phase.Property;
+                        Skip(ref reader, Phase.Property);
                     }
                     break;
 
@@ -215,6 +239,34 @@ internal sealed class EnvelopeReader : IDisposable
             }
             Commit(ref reader);
             return true;
+        }
+
+        // The token just read starts a value to pass over.
+        private void Skip(ref Utf8JsonReader reader, Phase after)
+        {
+            if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+            {
+                _skipDepth = reader.CurrentDepth;
+                _afterSkip = after;
+                _phase = Phase.Skip;
+            }
+            else
+            {
+                _phase = after;
+            }
+        }
+
+        private static bool IsEntries(ref Utf8JsonReader reader)
+        {
+            try
+            {
+                return reader.ValueTextEquals("entries"u8);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // A lone surrogate escape in the name cannot be decoded.
+                throw new JsonException("Invalid property name in the export file.", ex);
+            }
         }
 
         private void Commit(ref Utf8JsonReader reader)
@@ -237,6 +289,7 @@ internal sealed class EnvelopeReader : IDisposable
             }
             Buffer.BlockCopy(_buffer, _position, target, 0, unread);
             _buffer = target;
+            owner.LargestBuffer = Math.Max(owner.LargestBuffer, target.Length);
             _position = 0;
             var free = _buffer.Length - unread;
             var read = input.ReadAtLeast(_buffer.AsSpan(unread), free, throwOnEndOfStream: false);
