@@ -36,6 +36,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.FSharp.Core;
 using Npgsql;
+using Pgvector.Npgsql;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
@@ -161,6 +162,15 @@ public sealed class MigrateToRemoteHandler : IToolHandler
     // Production self-bootstrap
     // -----------------------------------------------------------------------
 
+    /// <summary>The data source the migration writes through.</summary>
+    public static NpgsqlDataSource CreateTargetDataSource(string connectionString)
+    {
+        // Without UseVector no embedding can be written, so every entry would fail.
+        var builder = new NpgsqlDataSourceBuilder(connectionString);
+        builder.UseVector();
+        return builder.Build();
+    }
+
     private static MigrateToRemoteResultDto RunProduction(
         bool dryRun,
         bool includeKnowledge,
@@ -190,7 +200,7 @@ public sealed class MigrateToRemoteHandler : IToolHandler
 
             // Target: Postgres
             var dims = cfg.Embedding.Dimensions;
-            var dataSource = NpgsqlDataSource.Create(connStr);
+            var dataSource = CreateTargetDataSource(connStr);
             try
             {
                 PostgresMigrationRunner.RunMigrations(dataSource, dims);
@@ -293,7 +303,8 @@ public sealed class MigrateToRemoteHandler : IToolHandler
                         CollectionId: FSharpOption<string>.get_IsSome(entry.CollectionId) ? entry.CollectionId.Value : null,
                         MetadataJson: metadataJson,
                         Id: entry.Id,
-                        EntryType: entry.EntryType);
+                        EntryType: entry.EntryType,
+                        Scope: entry.Scope);
 
                     var embedding = targetEmbedder.Embed(entry.Content);
                     target.InsertWithEmbedding(tier, type, opts, embedding);
