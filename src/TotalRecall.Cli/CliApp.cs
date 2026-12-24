@@ -227,6 +227,7 @@ public static class CliApp
             new Commands.ImportHostCommand(),
             new Commands.StatusCommand(),
             new Commands.PinnedFloorCommand(),
+            new Commands.Startup.StartupContextCommand(),
             new Commands.Panel.PanelStatusCommand(),
             new Commands.Panel.PanelStatsCommand(),
             new Commands.Panel.PanelSyncCommand(),

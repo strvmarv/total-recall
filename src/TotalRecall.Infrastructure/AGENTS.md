@@ -164,6 +164,9 @@ The process-lifetime connection is owned by `ServerComposition.OpenSqlite()` →
 **Fallback**: If Cortex/Postgres fails to open, the composition root catches the exception and
 falls back to SQLite, setting `StorageMode` to `"sqlite (cortex failed)"`.
 
+`ReadOnlyStore.Open` (`Storage/ReadOnlyStore.cs`) opens the store of the configured mode for a caller that only reads:
+no migration, no fallback, and a fixed text when it can't. A new mode needs an entry there too. `postgres` opens nothing yet.
+
 ### Schema
 
 19 sequential migrations in `Storage/Schema.cs`. **Never modify existing migrations** — only append.
