@@ -1,6 +1,6 @@
 # The panel (Claude Code)
 
-The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory, how many pinned directives apply and how many tokens were used, how the git sync is doing, the session's tasks, and anything that needs your attention.
+The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory, how many pinned directives apply and how many tokens were used, how the git sync is doing, the session's tasks, in the desktop app the agents and background tasks that are running, and anything that needs your attention.
 
 No other harness has it.
 
@@ -34,13 +34,14 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 | MEMORY | Hot, warm and cold memory counts, at the right of the heading how many pinned directives apply to this project (`3 pins`), and under the counts three rows of tokens used, input and output, today, over 7 days and over 30 days (see [Tokens used](#tokens-used)) |
 | ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
 | PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, a draft marked `draft:`, and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
+| RUNNING | Desktop `Overview` only, and only while there is something to list: the session's agents and background tasks, at most 8 rows, then `+<n> more`; how many are running at the right of the heading (see [Running](#running-desktop)) |
 | TASKS | Only while a task is unfinished: up to five of the session's [unfinished tasks](#tasks), those in progress first, then `+<n> more`; how many are unfinished at the right of the heading; and `Clear` (which empties the panel's view only) |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the MEMORY section is absent.
 
 ### Buttons on the desktop
 
-In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues) and above TASKS, and in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`. From Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, and in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`. From Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
 ### Usage bars (desktop)
 
@@ -71,6 +72,42 @@ today   1.2M in · 38k out
 They count the tokens of all the harnesses total-recall imports usage from, as of the last import: today is since local midnight, the other two roll back from now, and `in` includes cache writes and reads. A figure nothing counted is a dash (`—`), never 0, and the rows are left out when usage was never counted.
 
 The first time the sidebar opens it shows a short card instead, until you press `Got it`.
+
+## Running (desktop)
+
+In the Claude desktop app's Code tab, `Overview` has a `RUNNING` section directly above TASKS. It lists the session's subagents and teammates, and after them its background tasks. It needs Claude Code 2.1.355 or later. The terminal sidebar, the line bar and the `Now` view have no such section. With nothing to list it is absent. No row can be pressed, and nothing from it is added to the conversation.
+
+```
+running general-purpose Review the parser
+  done Explore Find the callers
+running* shell Watch the tests
+* as of the last turn's end
+```
+
+An agent's row is its status, type and description. An agent started by another agent is drawn under it, two spaces further in for each level; when the parent is not listed, it is drawn at the left. A background task's row is its status with `*`, type and description. Each row is one line, cut to the pane's width.
+
+The two kinds are not equally fresh:
+
+- **Agents** are read from Claude Code's agent list when the session starts, when an agent is started, at the start and end of each turn (an agent's too), on each prompt, about a second after `/clear` or `/resume`, and when the sidebar comes to be shown (opened, chosen again, or a desktop app attaching). While an agent is busy they are also read every 5 seconds, and while one is `idle` about once a minute. They are read only while the sidebar is shown on the desktop. A read that fails, or has not answered in 10 seconds, leaves the list as it was.
+- **Background tasks** are what Claude Code reported when a turn last ended, the main conversation's or an agent's. That is what `*` and the footnote `* as of the last turn's end` mean: a task may have finished since. The list is replaced whole each time.
+
+| Status | Meaning |
+|---|---|
+| `pending`, `running`, `waiting` | Busy |
+| `idle` | Still there, not working, such as a teammate between jobs. Not counted as running |
+| `done` | Finished |
+| `failed` | Ended in an error or a refusal |
+| `stopped` | Stopped or interrupted |
+| `ended` | Gone from Claude Code's list with no word of how it ended. It may or may not have succeeded |
+
+A background task's status is the one Claude Code gave it. Agent tasks (`subagent`, `teammate`) are left out of the background rows, since the agent rows cover them. The heading says `<n> running`, counting the busy agents and the background tasks, with a `*` when a background task is among them; with nothing to count it says nothing.
+
+What stays and what drops:
+
+- A finished, stopped or failed agent stays until your next prompt, even after Claude Code has dropped it from its own list. A prompt is one you type or send; a task notification, a scheduled trigger, a message from another agent or a plugin's prompt drops nothing.
+- A dropped agent that starts working again is listed again.
+- `/clear`, `/resume` and a reload of the panel empty the section. Agents that had already ended are not listed at the next read, nor are those that ended while the sidebar was not shown (off, the line bar, or no desktop app). An agent that started and ended between two reads is never listed.
+- At most 8 rows. Running and idle agents are kept first, then background tasks, then ended agents (the newest of them); the rest are counted in `+<n> more`.
 
 ## Tasks
 
@@ -165,6 +202,8 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
 
+For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.
+
 Pressing a row of the [Now view](#the-now-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
 The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
@@ -173,4 +212,7 @@ The [issues list](#issues) and the [pull requests list](#pull-requests) are read
 
 - With another plugin's pane docked, the sidebar may not open by itself and the bar may offer no `Sidebar` button. `/total-recall-panel sidebar` still works.
 - If the total-recall pane is behind another plugin's tab and the terminal is narrowed below 110 columns, neither the bar nor the sidebar shows until you click the total-recall tab.
+- The agent list is given up after 10 seconds. `RUNNING` then keeps what it had until a later read answers.
+- After `/clear` or `/resume` the agent list is read about a second later, once the next session has taken the old one's place.
+- Agents that a workflow runs are not listed as agents, as Claude Code's agent list does not hold them. The workflow itself shows as a background task.
 - The first-time card can appear again if the pane was placed automatically and another session had already shown it.
