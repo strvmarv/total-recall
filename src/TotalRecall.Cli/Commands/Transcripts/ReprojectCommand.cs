@@ -59,12 +59,7 @@ public sealed class ReprojectCommand : TranscriptsCommandBase
                     $"reprojected {N(result.Sessions)} sessions ({N(result.Moved)} moved, {N(result.Left)} left), " +
                     $"{N(result.ChunksReembed)} chunks will be embedded again in the background, " +
                     $"{N(result.ExclusionsAdded)} exclusions added";
-                if (!result.WalTruncated)
-                {
-                    return Fail($"{summary}, but the write-ahead log could not be truncated: " +
-                                (result.Warning ?? "run the command again"));
-                }
-
+                // Every line the run owes comes before a truncation failure: a repeat finds nothing left to report.
                 Out.WriteLine(summary);
                 if (result.Left > 0)
                 {
@@ -75,6 +70,12 @@ public sealed class ReprojectCommand : TranscriptsCommandBase
                     Out.WriteLine($"{N(result.Skipped)} sessions were skipped (unknown host or a failed derivation)");
                 if (result.Unparsed > 0)
                     Out.WriteLine($"{N(result.Unparsed)} chunks could not be read and were left as they are");
+
+                if (!result.WalTruncated)
+                {
+                    return Fail($"{summary}, but the write-ahead log could not be truncated: " +
+                                (result.Warning ?? "run the command again"));
+                }
                 return 0;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)

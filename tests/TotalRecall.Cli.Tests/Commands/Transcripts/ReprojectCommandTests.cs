@@ -108,6 +108,31 @@ public sealed class ReprojectCommandTests : IDisposable
         Assert.Equal(1, code);
         Assert.Contains("reprojected 3 sessions (1 moved, 0 left)", _h.Err.ToString());
         Assert.Contains("but the write-ahead log could not be truncated", _h.Err.ToString());
+        Assert.Contains("may still hold the old headers", _h.Err.ToString());
+        Assert.Contains("reprojected 3 sessions (1 moved, 0 left)", _h.Out.ToString());
+        Assert.Contains("1 sessions were skipped (unknown host or a failed derivation)", _h.Out.ToString());
+        tx.Rollback();
+    }
+
+    [Fact]
+    public void BlockedCheckpoint_PrintsTheLeftLineFirst()
+    {
+        _h.CreateArchive();
+        var s = _h.AddSession("claude-code", "s1");
+        _h.AddChunk(s, Header("owner/repo") + "\n\nUser: one");
+        Exec("INSERT INTO tx_forgotten (kind, host, host_session_id, project_key, roots, at) " +
+             "VALUES ('project', NULL, NULL, 'owner/repo', NULL, '2026-01-01T00:00:00.0000000Z')");
+        using var reader = _h.Connect();
+        using var tx = reader.BeginTransaction(deferred: true);
+        using (var cmd = reader.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT count(*) FROM tx_chunk";
+            cmd.ExecuteScalar();
+        }
+
+        Assert.Equal(1, Reproject());
+        Assert.Contains("1 sessions belong to a forgotten project and were left", _h.Out.ToString());
         tx.Rollback();
     }
 

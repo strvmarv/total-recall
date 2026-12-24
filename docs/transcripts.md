@@ -522,7 +522,7 @@ Retention counts a session's **last activity**, not each message's age: a sessio
 
 ## Repairing the archive: rescan and reproject
 
-Neither command asks or needs a terminal: they change stored text and keys in place and remove nothing. Both always end with the truncating checkpoint, so the old text does not stay in the write-ahead log; when it cannot run (another process holds the database, even one only reading), the command says so and exits 1. This happens even when the run changed nothing, so a repeated `rescan` can exit 1 while another process reads the archive. Run it again when the other process is idle.
+Neither command asks or needs a terminal: they change stored text and keys in place and remove nothing. Both always end with the truncating checkpoint, so the old text does not stay in the write-ahead log; when it cannot run (another process holds the database, even one only reading), the command prints its usual output lines, then says so and exits 1. This happens even when the run changed nothing, so a repeated `rescan` can exit 1 while another process reads the archive. Run it again when the other process is idle.
 
 ```bash
 total-recall transcripts rescan
