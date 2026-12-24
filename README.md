@@ -140,6 +140,37 @@ New memories land in the **warm** tier, where they are searched for every questi
 
 Your data stays on your machine by default and no memory or usage data goes to any analytics service or third party. It leaves your machine only if you configure a Postgres backend, Cortex or a remote embedder. Three things contact GitHub on their own: a plugin install downloads the engine from GitHub Releases on first launch, and a periodic version check, about once a day, asks `api.github.com` for the newest release (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), and on Claude Code the [panel](docs/panel.md) lists the open issues and the open pull requests of the repository you work in, which names that repository to `api.github.com` about every 10 minutes for each list while the sidebar is docked (the plugin's `issues` and `pullRequests` options turn them off one by one, `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off both, and `updates.check` does not apply to them). The detail is in [PRIVACY.md](PRIVACY.md).
 
+### What the Claude Code panel does
+
+The [panel](docs/panel.md) is a mod: code that Claude Code runs inside itself (`hooks/panel/`). `/total-recall-panel off` turns it off.
+
+**Programs it runs**
+
+| Program | Why |
+|---|---|
+| `node hooks/engine-path.js` | Finds the installed total-recall engine |
+| `<engine> panel status` | Reads the counts and warnings it shows |
+| `<engine> sync now` | Only when you press `Sync`: syncs memories and pins with the git repository you set up |
+| `git remote get-url origin` | Finds your project's GitHub repository, for the issues and pull requests lists |
+| `gh api --hostname github.com search/issues…` | Only if GitHub refuses or limits the request below; uses your `gh` login |
+
+**Network.** The mod itself contacts one host, `api.github.com`, to search the open issues and pull requests of your repository. The request names the repository and carries no memory, conversation or usage data.
+
+**Environment variables.** It reads two, `TOTAL_RECALL_NO_UPDATE_CHECK` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, and only to switch those lists off.
+
+**Prompts it submits.** Only when you press a button. `Compact` submits a fixed request to run `/total-recall:commands compact`. `Review` submits a fixed request to list the sync items waiting for review; the only part that varies is the plugin's install path.
+
+**What its hooks do.** None of them blocks or changes a prompt, a tool call or its result.
+
+| Hook | What it does |
+|---|---|
+| `session.start`, `session.end` | Registers `/total-recall-panel`; resets the panel's counts and task list |
+| `prompt.submit` | Starts a status refresh; does not read the prompt's text |
+| `tool.call` | Counts total-recall memory calls, follows task tools for the task list and reads total-recall's `session_start` result for warnings |
+| `turn.complete` | Refreshes the status |
+| `command.run` | Answers `/total-recall-panel` only |
+| `ui.render`, `ui.close` | Draws the sidebar and the line bar, and remembers your choice |
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor guide, including how to add a host importer, extend the chunking pipeline or add an MCP tool handler.
