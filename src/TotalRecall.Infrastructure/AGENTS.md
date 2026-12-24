@@ -363,17 +363,14 @@ misses rather than silently counting as hits.
 **Offline resilience**: if Cortex is unreachable, local reads/writes continue. The queue
 is durable (SQLite) and survives process restarts.
 
-**Pinned is local-only (deliberate)**: the remote Cortex backend has no pinned-tier support
-yet, so the pinned tier is excluded from every sync path:
+**Pins are not synced to Cortex**: the remote Cortex backend has no pin support, so the pin
+itself is not synced. Syncing it requires a companion Cortex server change, tracked in
+`docs/TODO.md`.
 
-- `RoutingStore` never enqueues pinned upserts or deletes to `sync_queue`
-- `SyncService` pull/reconcile excludes pinned — remote updates and tombstones can never
-  mutate a local pin
-- `migrate_to_remote` silently skips pinned entries
-
-Pinning an entry that already exists remotely leaves the remote copy alone (accepted edge:
-a later re-pull can reintroduce it as a separate non-pinned entry). Lifting these gates
-requires a companion Cortex server change — tracked in `docs/TODO.md`.
+**Pins in Postgres mode**: `migrate_to_remote` copies pinned entries as pinned. A pinned entry
+is never evicted from the Postgres hot tier and does not count against its limit. A new pin is
+written by the insert itself (`InsertEntryOpts.Sticky`), so write-time eviction never sees it
+unpinned.
 
 ---
 
