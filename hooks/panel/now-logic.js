@@ -11,8 +11,8 @@ export const TEXT_MAX = 90000;
 // The most ids one of the session's two lists remembers, shown or not.
 const IDS_MAX = 200;
 const ID_LENGTH = 128;
-const PREVIEW_HEAD = 1000;
-const PREVIEW_WIDTH = 200;
+export const PREVIEW_HEAD = 1000;
+export const PREVIEW_WIDTH = 200;
 const PROJECT_HEAD = 200;
 const PROJECT_WIDTH = 60;
 // The most columns a row's label takes: sixty of them must fit, beside an open text, in what is drawn.
@@ -42,7 +42,7 @@ const isType = (type) => type === 'memory' || type === 'knowledge';
 
 // The start of a text as one plain line. Marks have no width, so the length is cut as well, and that
 // cut must not leave half of a surrogate pair.
-const lineOf = (text, length, width) =>
+export const lineOf = (text, length, width) =>
   cutToWidth(plainTitle(text.slice(0, length).replace(/[\ud800-\udbff]$/, '')), width);
 
 // A project is free text and is drawn.
@@ -215,7 +215,7 @@ export function textOfAnswer(answer) {
 const answerObject = (answer) => jsonObject(textOfAnswer(answer));
 
 // Claude Code refuses a whole drawing over one control character; a text keeps its lines and tabs.
-const drawable = (text) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
+export const drawable = (text) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 
 /** What `memory_get` answered for `id`: the entry, that it is gone, or nothing that can be shown. */
 export function readEntry(answer, id) {

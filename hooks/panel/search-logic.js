@@ -1,0 +1,72 @@
+// hooks/panel/search-logic.js — the pure rules of the panel's Search view: no I/O, no mod API.
+// What a `panel_search` or `transcript_search` answer says, as rows and the texts kept with them.
+
+import { isObject, jsonObject, plainTitle } from './logic.js';
+import { TEXT_MAX, PREVIEW_HEAD, PREVIEW_WIDTH, textOfAnswer, rowOf, lineOf, drawable } from './now-logic.js';
+
+export const EMPTY_SEARCH = { kind: 'memory', query: '', state: 'idle', notice: null, rows: [], older: [] };
+export const KINDS = [['memory', 'Memories'], ['knowledge', 'Knowledge'], ['session', 'Past sessions']];
+
+/** The choices offered; postgres has no transcript archive. */
+export function kindsFor(storage) {
+  return storage === 'postgres' ? KINDS.filter(([key]) => key !== 'session') : KINDS;
+}
+
+const failed = () => ({ state: 'failed' });
+
+const readableText = (text) => {
+  const clean = drawable(text);
+  return clean.length > TEXT_MAX ? `${clean.slice(0, TEXT_MAX)}\ncut` : clean;
+};
+
+// One result that is no row makes the answer unreadable: left out, it could pass for "nothing found".
+const rowsOf = (results, read) => {
+  const found = results.map((one) => (isObject(one) ? read(one) : null));
+  if (found.includes(null)) return failed();
+  return {
+    state: 'ready',
+    rows: found.map(({ row }) => row),
+    texts: new Map(found.filter(({ text }) => text !== null).map(({ row, text }) => [row.id, text])),
+  };
+};
+
+const storedResult = (one) => {
+  const isRemote = one.remote === true;
+  const row = rowOf(one.id, one.content_type, one.preview, one.project, isRemote);
+  if (row === null || (isRemote && typeof one.content !== 'string')) return null;
+  const note = row.type === 'memory'
+    ? row.project ?? 'global'
+    : (typeof one.source === 'string' && lineOf(one.source, PREVIEW_HEAD, PREVIEW_WIDTH)) || 'no source';
+  const text = isRemote ? readableText(one.cut === true ? `${one.content}\ncut` : one.content) : null;
+  return { row: { ...row, note }, text };
+};
+
+const sessionHit = (one) => {
+  if (!Number.isInteger(one.id) || typeof one.text !== 'string') return null;
+  const text = readableText(one.text);
+  // A session row is a memory row in all but its type.
+  const row = rowOf(String(one.id), 'memory', text.split('\n').find((line) => line.trim() !== '') ?? '', one.project);
+  const date = typeof one.ts === 'string' ? one.ts.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? null : null;
+  const note = [row.project, date].filter((part) => part !== null).join(' · ');
+  return { row: { ...row, type: 'session', note }, text };
+};
+
+/** What `panel_search` answered. */
+export function readPanelSearch(answer) {
+  const results = jsonObject(textOfAnswer(answer))?.results;
+  return Array.isArray(results) ? rowsOf(results, storedResult) : failed();
+}
+
+/** What `transcript_search` answered; `message` is the engine's own line in place of results. */
+export function readTranscripts(answer) {
+  const found = jsonObject(textOfAnswer(answer));
+  const message = (text) => {
+    const notice = typeof text === 'string' ? plainTitle(text) : '';
+    return notice === '' ? failed() : { state: 'message', notice };
+  };
+  if (found?.enabled === false || found?.available === false) return message(found.hint);
+  if (!Array.isArray(found?.results)) return failed();
+  return found.results.length === 0 && typeof found.note === 'string'
+    ? message(found.note)
+    : rowsOf(found.results, sessionHit);
+}
