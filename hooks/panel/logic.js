@@ -342,12 +342,17 @@ export function attentionOf({ engine, status, server, now, isStalled }) {
   ].filter((rows) => rows !== null);
 }
 
+// No engine yet: the plugin's server downloads it, and gives up after about twenty minutes, which the
+// mod is not told. So the words name the wait, never a download under way.
+export const ENGINE_WAIT = 'waiting for the engine download';
+export const ENGINE_WAIT_LONG = `${ENGINE_WAIT} · restart Claude if this stays`;
+
 const attentionText = (count) => `! ${count} ${count === 1 ? 'needs' : 'need'} attention`;
 
 /** The bar's line, without its buttons. What needs attention takes the pin part's place. */
 export function barText({ engine, status, server, counts, tasks, now, isStalled }) {
   const parts = ['● total-recall'];
-  if (engine === 'missing') parts.push('engine not installed yet');
+  if (engine === 'missing') parts.push(ENGINE_WAIT);
   if (engine === 'failed') parts.push('status unavailable');
   const pins = engine === 'ready' ? pinsOf(status?.pins) : null;
   const attention = attentionOf({ engine, status, server, now, isStalled }).length;
@@ -465,7 +470,7 @@ const statusText = (engine, storage, clause) => {
   if (engine === 'ready') {
     return ['● ready', storage === null ? null : oneLine(storage), clause].filter((part) => part !== null).join(' · ');
   }
-  if (engine === 'missing') return 'engine not installed yet';
+  if (engine === 'missing') return ENGINE_WAIT_LONG;
   return engine === 'failed' ? 'status unavailable' : 'checking';
 };
 
