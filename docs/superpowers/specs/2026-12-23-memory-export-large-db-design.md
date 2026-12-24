@@ -83,6 +83,18 @@ enough, except that a wrapper that forwards to SQLite (`RoutingStore`) forwards 
 - An entry larger than the read buffer grows the buffer; only one entry is held at a time.
 - `--dry-run` uses the same path and writes nothing.
 - A run that is interrupted can be run again: entries already imported are skipped by their content.
+  The embedding is made before the row is inserted, so the row, pin and vector writes follow one another
+  with no slow step between them. They are not made atomic: a run killed between them can still leave
+  that one entry without its pin or vector, as today.
+- The encodings that import accepts today stay accepted: UTF-8 with or without a byte-order mark, and
+  UTF-16 or UTF-32 with one (Windows PowerShell 5 writes UTF-16 when stdout is redirected to a file).
+- Input that cannot be read twice (`/dev/stdin`, a named pipe) is first copied to a temporary file, which
+  is removed afterwards.
+
+### An existing `--out` target
+
+Replacing it keeps what writing in place keeps today: a symlink stays a symlink (its target is replaced),
+and on Unix the file's permissions stay.
 
 ### Help
 
@@ -98,6 +110,8 @@ Export and import supply theirs.
 - Import of entries larger than the read buffer, and of entries split across buffer boundaries, in
   compact and pretty files.
 - A file that is truncated or invalid near its end imports nothing.
+- Import of a UTF-16 file and of a UTF-8 file with a byte-order mark, and of input that cannot seek.
+- `--out` over a symlink and over a file with restricted permissions keeps both (Unix).
 - `memory export --help` and `memory import --help` name the options.
 
 ## Left to the builder
