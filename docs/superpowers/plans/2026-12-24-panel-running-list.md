@@ -86,7 +86,7 @@ This task needs the person and is done by the main session, not a subagent.
   - `markStretch()`: cancels the 5 s timer; the next read hides the agents already ended. Also called from `choose`.
   - `hideAtPrompt($, isShown)` (the same callback): reads, records and then hides, as one step.
   - `tickAgents($, isShown)` (the same callback): the minute tick's read while an agent is idle.
-  - `noteTurnEnd($, agentId, reason, isShown)`: applies `recordTurnEnd` and reads, on the same serialized path. An end that arrives for an agent the last read already dropped still turns its `ended` into the reason's word.
+  - `noteTurnEnd($, agentId, reason, isShown)`: applies `recordTurnEnd` and reads, on the same serialized path: a turn end is queued in call order behind any read in flight, so a list asked for before the end cannot clear or lose it. An end that arrives for an agent the last read already dropped still turns its `ended` into the reason's word.
   - `keepBackground($, tasks)`, `resetRunning($)`, `runningModel($)`.
 - The record's source is a module variable in `agents.ts`; the atom only redraws, with the module copy as the fallback (as `lastServer` in `register.tsx`), because `/clear` and `/resume` empty `$.state` after `session.end` hooks run.
 - One read is in flight at a time, with a run-again flag (as `isRefreshing`/`isForcedDue` in `register.tsx`), so an older answer is never applied after a newer one; an answer asked for before a reset is dropped (as `resets` in `now.ts`). A prompt's hide goes through the same path.
@@ -95,7 +95,7 @@ This task needs the person and is done by the main session, not a subagent.
   - a held, stale `agent.list` answer that arrives after a newer request never shows a running agent as `ended`, and one from before `/clear` refills nothing;
   - an agent that ends between the last read and a person's prompt is hidden by that prompt;
   - a desktop attaching to a session that already has a person reads;
-  - an agent gone from the list at its `turn.complete` shows `done` for `answer` and `stopped` for `aborted`;
+  - an agent gone from the list at its `turn.complete` shows `done` for `answer` and `stopped` for `aborted`, also when a held `agent.list` answer showing it `running` arrives after its `turn.complete`;
   - a spawn lists the agent in a desktop `Overview`; its `turn.complete` then shows `done`, without reopening;
   - `turn.start` with an `agentId` shows a woken agent as `running`;
   - a person's prompt removes the ended row; a `task-notification` prompt does not;

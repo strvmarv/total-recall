@@ -49,7 +49,7 @@ is busy.
 - Sources are Claude Code's mod API (read from the 2.1.355 type definitions, and probed in the desktop
   app: `2026-12-24-panel-running-list-notes.md`): `$.agent.list()` answers at any time with `id`, `description`, `type`, `status`
   (`pending`, `running`, `waiting`, `idle`, `completed`, `failed`, `killed`) and `parentId`. An ended
-  agent stays listed only until the engine drops it (a teammate's within seconds, a subagent's later), and
+  agent stays listed only until the engine drops it (a teammate's within seconds, a subagent's later, a nested agent's at its turn end), and
   a workflow's agents are never listed. `background_tasks` (`id`, `type`, `status`, `description`) arrives only on
   `classic.Stop` and `classic.SubagentStop`, and lists what is in flight.
 - The panel must keep working on every build it supports today. The section is gated on Claude Code
