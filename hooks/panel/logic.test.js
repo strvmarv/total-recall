@@ -447,7 +447,7 @@ test('barText draws each state', () => {
   assert.equal(barText({ engine: 'ready', status: ready(null), counts: at(14, 3) }),
     '● total-recall · searches 14 · stored 3');
   assert.equal(barText({ engine: 'missing', status: null, counts: at(0, 0) }),
-    '● total-recall · engine not installed yet · searches 0 · stored 0');
+    '● total-recall · waiting for the engine download · searches 0 · stored 0');
   assert.equal(barText({ engine: 'failed', status: null, counts: at(2, 0) }),
     '● total-recall · status unavailable · searches 2 · stored 0');
   assert.equal(barText({ engine: 'pending', status: null, counts: at(0, 0) }),
@@ -560,7 +560,7 @@ test('barText puts the count where the pin part goes', () => {
   assert.equal(line({ engine: 'failed', status: null, server: { ...SERVER, isRetrievalDropped: true } }),
     `● total-recall · status unavailable · ! 1 needs attention · ${tail}`);
   assert.equal(line({ engine: 'missing', status: null, server: BROKEN_SERVER }),
-    `● total-recall · engine not installed yet · ! 3 need attention · ${tail}`);
+    `● total-recall · waiting for the engine download · ! 3 need attention · ${tail}`);
   assert.equal(line({ engine: 'pending', status: null, server: BROKEN_SERVER, tasks: [{ status: 'completed' }] }),
     `● total-recall · ! 3 need attention · ${tail} · tasks 1/1`);
 });
@@ -614,7 +614,7 @@ test('sidebarModel says what the engine is doing, and when it answered only if i
   // A result that named no storage leaves the configured one.
   assert.equal(line({ server: { ...SERVER, storage: null } }).text, '● ready · sqlite');
   assert.deepEqual(line({ engine: 'missing', status: null, server: git }),
-    { text: 'engine not installed yet', checked: null });
+    { text: 'waiting for the engine download · restart Claude if this stays', checked: null });
   assert.deepEqual(line({ engine: 'failed', status: null }), { text: 'status unavailable', checked: null });
   assert.deepEqual(line({ engine: 'pending', status: null, at: null }), { text: 'checking', checked: null });
 
@@ -1043,7 +1043,7 @@ test('sidebarModel leaves the status line as it was when sync is not joined, unr
     assert.equal(text(sync, { isSyncing: true }), '● ready · sqlite', JSON.stringify(sync));
   }
   assert.equal(sidebarModel(MODEL).statusLine.text, '● ready · sqlite');
-  const words = { missing: 'engine not installed yet', failed: 'status unavailable', pending: 'checking' };
+  const words = { missing: 'waiting for the engine download · restart Claude if this stays', failed: 'status unavailable', pending: 'checking' };
   for (const [engine, word] of Object.entries(words)) {
     assert.equal(text(SYNC, { engine, isSyncing: true }), word, engine);
   }

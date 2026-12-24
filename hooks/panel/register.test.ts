@@ -685,14 +685,53 @@ test('a plugin root with spaces reaches the engine as one argument', async ($, o
   expect(runs.filter(one => one.argv[0] !== 'node').map(one => one.argv[0])).toEqual([spaced, spaced])
 })
 
-test('no engine reads "engine not installed yet"', async ($, on) => {
+test('no engine reads as waiting for its download', async ($, on) => {
   const { clock, engineRuns } = world(on, { run: () => ran('') })
   await start($)
   await clock.settle()
 
-  expect(await bar($)).toBe('● total-recall · engine not installed yet · searches 0 · stored 0')
-  expect((await command($, 'status')).text).toBe('engine not installed yet')
+  expect(await bar($)).toBe('● total-recall · waiting for the engine download · searches 0 · stored 0')
+  expect((await command($, 'status')).text).toBe('waiting for the engine download · restart Claude if this stays')
   expect(engineRuns()).toHaveLength(0)
+})
+
+// A download the shim is still making, or a release not yet published: nothing else would ask again
+// before the next prompt.
+test('a missing engine is looked for every ten seconds until it is there', async ($, on) => {
+  let isThere = false
+  const { clock, runs, engineRuns } = world(on, {
+    run: argv => (argv[0] === 'node' && !isThere ? ran('') : answers(argv)),
+  })
+  const lookups = () => runs.filter(one => one.argv[0] === 'node').length
+  await start($)
+  await clock.settle()
+  const atStart = lookups()
+
+  await clock.advance(10_000)
+  await clock.advance(10_000)
+  expect(lookups()).toBe(atStart + 2)
+
+  isThere = true
+  await clock.advance(10_000)
+  await clock.settle()
+  expect(engineRuns()).toHaveLength(1)
+  expect(await bar($)).not.toContain('engine download')
+
+  const found = lookups()
+  await clock.advance(30_000)
+  expect(lookups()).toBe(found)
+})
+
+test('the looking for a missing engine ends after half an hour', async ($, on) => {
+  const { clock, runs } = world(on, { run: () => ran(''), stored: { choice: 'line' } })
+  const lookups = () => runs.filter(one => one.argv[0] === 'node').length
+  await start($)
+  await clock.settle()
+  for (let i = 0; i < 180; i++) await clock.advance(10_000)
+  const ended = lookups()
+  await clock.advance(120_000)
+  expect(lookups()).toBe(ended)
+  expect(ended).toBeGreaterThan(170)
 })
 
 test('an engine without the command reads "status unavailable"', async ($, on) => {
@@ -1714,7 +1753,7 @@ test('engine missing and failed say so; before an answer it reads checking', asy
   engine = 'missing'
   release()
   await the.clock.settle()
-  expect(await textsOf(pane)).toEqual(['engine not installed yet', ...session])
+  expect(await textsOf(pane)).toEqual(['waiting for the engine download · restart Claude if this stays', ...session])
 
   engine = 'failed'
   await the.clock.advance(10_000)
@@ -3119,7 +3158,7 @@ test('the pane draws the issues without an engine', async ($, on) => {
   const pane = await $.ui.mount(PANE)
 
   const texts = await textsOf(pane)
-  expect(texts.slice(0, 5)).toEqual(['engine not installed yet', 'THIS SESSION', 'searches 0   used 0', 'stored 0', 'ISSUES'])
+  expect(texts.slice(0, 5)).toEqual(['waiting for the engine download · restart Claude if this stays', 'THIS SESSION', 'searches 0   used 0', 'stored 0', 'ISSUES'])
   expect(texts).toHaveLength(7)
   expect(await pane.findAll({ type: 'Link' })).toHaveLength(2)
 })

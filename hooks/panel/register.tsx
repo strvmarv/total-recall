@@ -20,7 +20,7 @@ import type { NowPress, RowButton } from './now-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+import { ENGINE_WAIT_LONG, barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
 import { changesPins } from './now-logic.js'
 import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask } from '../../types'
@@ -54,6 +54,10 @@ const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'applicatio
 const ISSUES_TIMEOUT_MS = 5000
 const GIT_TIMEOUT_MS = 5000
 const GH_TIMEOUT_MS = 10000
+// A missing engine is looked for again this often, for half an hour: longer than the server keeps
+// trying to download it.
+const ENGINE_RETRY_MS = 10000
+const ENGINE_RETRIES = 180
 // What the Compact button asks of the model: fixed, with nothing from memory in it.
 const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:commands compact.'
 
@@ -64,6 +68,9 @@ let isInteractive = false
 let isSkipped = false
 // The build takes a box that scrolls. Unknown is no: a box it refuses empties the pane.
 let isScrolling = false
+// The next look for a missing engine, and how many have been asked for.
+let engineRetry: Timer | null = null
+let engineRetries = 0
 let isRefreshing = false
 // The run at a session's end came to nothing: ask again, however recent the last answer is.
 let isOwed = false
@@ -381,6 +388,7 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
     // A read with no status says nothing of sync.
     if (found.status !== null) stall = trackStall(stall, found.status.sync, at, ticks)
 
+    awaitEngine($, found.state === 'missing')
     const answer = { ...found, dir, at }
     latest = answer
     isOwed = false
@@ -393,6 +401,24 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
     // Asked for while this run was out.
     if (isForcedDue) void refresh($)
   }
+}
+
+// Nothing else would ask again before the next prompt. One look is pending at a time; a drawing
+// follows from the answer it stores.
+function awaitEngine($: EngineInterface, isMissing: boolean) {
+  if (!isMissing) {
+    engineRetry?.cancel()
+    engineRetry = null
+    engineRetries = 0
+
+    return
+  }
+  if (engineRetry || engineRetries >= ENGINE_RETRIES) return
+  engineRetries += 1
+  engineRetry = $.clock.after(ENGINE_RETRY_MS, () => {
+    engineRetry = null
+    forceRead($)
+  })
 }
 
 // Reads the status now, or as soon as the run in flight has ended.
@@ -708,7 +734,7 @@ async function answerCommand($: EngineInterface, args: string, hasWidth: boolean
 
   try {
     const answer = await runStatus($, await $.session.root(), [])
-    if (answer.state === 'missing') return 'engine not installed yet'
+    if (answer.state === 'missing') return ENGINE_WAIT_LONG
 
     return answer.stdout.trim() || 'status unavailable'
   } catch (error) {
