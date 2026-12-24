@@ -183,7 +183,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
         if (unknown is not null)
             Out.WriteLine($"note: could not check the main database ({main}) for an archive: {unknown}");
         else if (present)
-            Out.WriteLine($"note: an archive also exists in the main database ({main}); it is not used while db_path names another file");
+            Out.WriteLine($"note: an archive also exists in the main database ({main}); db_path names a different path");
     }
 
     /// <summary>

@@ -248,7 +248,7 @@ public sealed class StatusCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.DoesNotContain("nothing stored", Output);
-        Assert.Contains("could not read the archive", _h.Err.ToString());
+        Assert.Contains("could not read the archive at main database (" + _h.DbPath + "): ", _h.Err.ToString());
         Assert.DoesNotContain(OldSearchLine, Output);
         Assert.DoesNotContain("embedding:", Output);
     }
