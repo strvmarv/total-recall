@@ -28,7 +28,7 @@ A third view button, `Stats`, after `Now`. The view has four sections, in this o
 1. **Tokens used.** Today, 7 days and 30 days, in and out, from the panel status the sidebar already holds, worded as on `Overview`. A figure nothing counted is left out; a window with no counted figure has no row; with no row, or no token figures at all, there is no section.
 2. **Recall, last 7 days.** The share of scored searches whose results were used, and the number of scored searches, for example `used in 40% of 30 searches`. These are the eval report's `hitRate` and scored count for `days: 7`, its default source and grace time. With no scored search it says `no scored searches in the last 7 days` and shows no percentage. It says `could not read the recall figures` when the call fails or the answer has no scored count.
 3. **Memory.** `hot`, `warm` and `cold` as on `Overview` (`hot` without pinned). No section when panel status reads none.
-4. **Near-duplicates.** A `Look for duplicates` button. While the scan runs it says so and a second press does nothing. The result says how many memories were checked, and of how many when the limit stopped it, for example `checked 200 of 512 hot and warm memories`. With no group it says none were found among those checked. A failed or unreadable scan says `could not look for duplicates`.
+4. **Near-duplicates.** A `Look for duplicates` button. While the scan runs it says so and a second press does nothing. The result says how many memories were checked, and of how many when the limit stopped it, for example `checked 200 of 512 hot and warm memories`. With no group it says none were found among those checked. It says that duplicates are looked for within each tier: a hot copy and a warm copy of one text are not grouped (the scan's existing rule, unchanged). A failed or unreadable scan says `could not look for duplicates`.
 
 Each group lists its members, one line each, marked `pinned` when the id is in the pinned list. At most 10 groups and 5 members of a group are drawn, each with a count of the rest. Pressing a row opens it as in `Now` (one row open in the pane at a time): the whole text, plain, then `Forget` with the same confirm, the same wording, the same refusal of quick second clicks and the same one-write-at-a-time rule. A duplicate has no `Pin` or `Unpin`. An entry that is gone says `no longer stored` and leaves the lists. A forgotten memory leaves its group and `Now`'s lists; a group with fewer than two members is not drawn.
 
@@ -37,6 +37,7 @@ The last scan result is kept until the view's state is reset (reload of the mod,
 ## Where it is not available
 
 - In `postgres` mode, and under a `(... failed)` storage name, sections 2 and 4 say they are not available here and draw no button: both reports read the local database. Sections 1 and 3 follow panel status as `Overview` does.
+- While panel status says stored memories wait to be re-embedded (`reembed` true, which includes `on_model_change = warn`), section 4 says duplicates are not available until then and draws no button and no earlier result: the scan would compare unlike vectors. An unknown value (`null`) draws the button.
 - A server that lacks a tool, or cannot be reached, gets the same "not available here" in that section only; the rest of the view works.
 
 ## When reads run
@@ -44,7 +45,7 @@ The last scan result is kept until the view's state is reset (reload of the mod,
 - Panel status is read when the view is opened, and otherwise on the panel's usual schedule.
 - The eval report is read when the view is opened, at the end of a main-loop turn and from the panel's minute timer, only while `Stats` is shown in a placed pane. Never from drawing.
 - The pinned list is read by the rules of `Now`, with `Stats` also counting as a view that shows it once a scan has a result.
-- The duplicate scan runs on a press alone, because it loads the embedding model.
+- The duplicate scan runs on a press alone, because it loads the embedding model. The server answers one call at a time, so other calls, the assistant's memory search and store included, wait until the scan ends. This was accepted at definition; `docs/panel.md` says it.
 - Panel calls raise no `tool.call`, record no retrieval event and change no access count.
 
 ## Engine changes
@@ -62,7 +63,7 @@ The last scan result is kept until the view's state is reset (reload of the mod,
 
 ## Testing
 
-Logic tests for reading the two answers, the left-out figures, the caps and counts, and forgetting from a group; `claude plugin test` for drawing, when calls run and do not run, and that the terminal tree is unchanged; engine tests for the new fields. Then a live check in the desktop app before the pull request: the figures match `total-recall panel status` and the eval report, and a stored pair of duplicates is found, opened and forgotten.
+Logic tests for reading the two answers, the left-out figures, the caps and counts, and forgetting from a group; `claude plugin test` for drawing, when calls run and do not run, and that the terminal tree is unchanged; engine tests for the new fields. Then a live check in the desktop app before the pull request: the figures match `total-recall panel status` and the eval report, and a stored pair of duplicates in one tier is found, opened and forgotten, and the time of a scan of 200 memories is noted in the pull request.
 
 ## Left to the builder
 
