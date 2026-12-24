@@ -48,7 +48,15 @@ One login per run, chosen at preflight:
   the expected one when the profile names it, and the two ways to fix it: set `GH_CONFIG_DIR` for the
   project, or switch the account themselves.
 
-The run no longer lists the logged-in accounts or tests each one, and no longer chooses among them.
+The run no longer lists the logged-in accounts or tests each one, and no longer chooses among them. It
+writes the expected login in its progress notes beside the scratch directory, and never learns it again from
+`whoami` mid-run.
+
+**Resume.** When the profile names no `gh.account`, a run on an issue that already has a counted checkpoint
+expects the login recorded there: the latest counted checkpoint's `gh`, else the pin's `definedBy`. An active
+account that differs is asked about before anything is written, naming both, because a second person may be
+taking the issue over: continue as the active account only on a yes; with no one to ask, stop with a terminal
+report. When the profile names a `gh.account`, the profile alone decides.
 
 ### `ghpin.js`
 
@@ -75,9 +83,10 @@ The run no longer lists the logged-in accounts or tests each one, and no longer 
   every subagent prompt. The `pinned-commands` golden in `SKILL.md` is removed.
 - `SKILL.md` preflight check 4 becomes the expected-account rule above. The profile is read after a first
   fetch made as the active account; a profile naming another account then stops the run.
-- An `account-mismatch` or `account-unknown` at any later point is blocker 3, reported in the terminal only:
-  a `blocked` checkpoint cannot be posted as the wrong account. No retry after `gh auth switch`, which the
-  skill never runs. When the account is right again, `/develop <n>` resumes.
+- At any later point, `account-unknown` (a network error, a 5xx, a rate limit) gets one retry of the same
+  call; `account-mismatch` gets none. Either one that stands is blocker 3, reported in the terminal only: a
+  `blocked` checkpoint cannot be posted as the wrong account. The skill never runs `gh auth switch`. When the
+  account is right again, `/develop <n>` resumes.
 - The SSH note stays: with an SSH remote the key decides the push identity, which this check does not cover.
 
 ### Documentation
