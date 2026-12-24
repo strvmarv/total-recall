@@ -81,11 +81,12 @@ This task needs the person and is done by the main session, not a subagent.
 **Interfaces:**
 - Consumes: Task 2's functions.
 - Produces, from `agents.ts`. Each catches its own errors and never rejects:
-  - `readAgents($, isShown: boolean)`: `isShown` is false when the panel is off, in the line bar, without a desktop or below 2.1.355 (`register.tsx` decides, as `chosen()` and `seen` live there); a false call reads nothing and calls `markStretch()`.
-  - `markStretch()`: the next read hides the agents already ended. Also called from `choose`.
-  - `hideAtPrompt($, isShown)`: reads, records and then hides, as one step.
-  - `tickAgents($, isShown)`: the minute tick's read while an agent is idle.
+  - `readAgents($, isShown: () => Promise<boolean>)`: asked at this read and again on each 5 s tick, so an `off` or `line` picked elsewhere stops the reads. It answers false when the panel is off, in the line bar, without a desktop or below 2.1.355 (`register.tsx` decides, as `chosen()` and `seen` live there); a false call reads nothing and calls `markStretch()`.
+  - `markStretch()`: cancels the 5 s timer; the next read hides the agents already ended. Also called from `choose`.
+  - `hideAtPrompt($, isShown)` (the same callback): reads, records and then hides, as one step.
+  - `tickAgents($, isShown)` (the same callback): the minute tick's read while an agent is idle.
   - `keepBackground($, tasks)`, `resetRunning($)`, `runningModel($)`.
+- The record's source is a module variable in `agents.ts`; the atom only redraws, with the module copy as the fallback (as `lastServer` in `register.tsx`), because `/clear` and `/resume` empty `$.state` after `session.end` hooks run.
 - One read is in flight at a time, with a run-again flag (as `isRefreshing`/`isForcedDue` in `register.tsx`), so an older answer is never applied after a newer one; an answer asked for before a reset is dropped (as `resets` in `now.ts`). A prompt's hide goes through the same path.
 
 - [ ] **Step 1: Write failing mod tests** with the existing `world` helpers, `$.agent.list` answered by the test and the version set to 2.1.355:
@@ -96,9 +97,9 @@ This task needs the person and is done by the main session, not a subagent.
   - `turn.start` with an `agentId` shows a woken agent as `running`;
   - a person's prompt removes the ended row; a `task-notification` prompt does not;
   - `classic.Stop` with `background_tasks` lists a starred row, the next one without it removes it, one with no field keeps it;
-  - the 5 s timer reads only while an agent is busy and the sidebar is shown; the minute tick reads while one is idle;
+  - the 5 s timer reads only while an agent is busy and the sidebar is shown; the minute tick reads while one is idle; an `off` written to the store while an agent is busy stops the reads;
   - opening the sidebar, choosing it again after `off`, and a desktop attach each read;
-  - after `/clear` a running agent is listed again and an ended one is not;
+  - after `/clear` a running agent is listed again and an ended one is not, also when the state is emptied after that read (`emptiableState`);
   - a rejecting `$.agent.list()` leaves the rows as they were;
   - version 2.1.354: `$.agent.list` is never called and no section is drawn;
   - panel off, line bar, or a terminal-only session: not called; the terminal tree has no `RUNNING`.
