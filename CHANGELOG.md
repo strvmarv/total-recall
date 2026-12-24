@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.17.1](https://github.com/strvmarv/total-recall/compare/v4.17.0...v4.17.1) (2026-12-24)
+
+
+### Changed
+
+* Separate the desktop panel's sections with lines ([#307](https://github.com/strvmarv/total-recall/issues/307)) ([0c51c22](https://github.com/strvmarv/total-recall/commit/0c51c228f7999caa3ed46a49fbebc084c72790b8))
+
+
+### Fixed
+
+* A failed knowledge ingest or refresh leaves the knowledge base as it was ([#309](https://github.com/strvmarv/total-recall/issues/309)) ([6d85a85](https://github.com/strvmarv/total-recall/commit/6d85a85c68fb7b614d0ca71e0b2f819b9a3fb3a9))
+
 ## [4.17.0](https://github.com/strvmarv/total-recall/compare/v4.16.0...v4.17.0) (2026-12-24)
 
 
