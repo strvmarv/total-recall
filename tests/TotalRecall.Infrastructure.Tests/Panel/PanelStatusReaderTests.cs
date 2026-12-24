@@ -333,7 +333,7 @@ public sealed class PanelStatusReaderTests : IDisposable
 
         Assert.Equal(past, Directory.GetLastWriteTimeUtc(directory));
         Assert.Equal(data, SyncDb.Snapshot(directory));
-        Assert.Equal(before, SyncDb.Snapshot(_plainDir));
+        SyncDb.AssertUnchanged(before, _plainDir);
         Assert.False(File.Exists(_db + "-wal"));
         Assert.False(File.Exists(_db + "-shm"));
     }
@@ -873,7 +873,7 @@ public sealed class PanelStatusReaderSideEffectTests : IDisposable
 
         Assert.False(status.Reembed);
         Assert.Equal("4.10.0", status.Update);
-        Assert.Equal(before, SyncDb.Snapshot(_root));
+        SyncDb.AssertUnchanged(before, _root);
         Assert.False(Directory.Exists(Path.Combine(home, ".total-recall", "models")));
         Assert.False(Directory.Exists(Path.Combine(data, ".total-recall", "models")));
     }

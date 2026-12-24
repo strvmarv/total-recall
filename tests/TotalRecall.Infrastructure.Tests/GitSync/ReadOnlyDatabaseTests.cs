@@ -48,7 +48,7 @@ public sealed class ReadOnlyDatabaseTests : IDisposable
         var before = SyncDb.Snapshot(parent);
         Assert.Equal("the-value", ReadValue(ReadOnlyDatabase.Open(dbPath)));
         MsSqliteConnection.ClearAllPools();
-        Assert.Equal(before, SyncDb.Snapshot(parent));
+        SyncDb.AssertUnchanged(before, parent);
         Assert.False(File.Exists(dbPath + "-wal"));
         Assert.False(File.Exists(dbPath + "-shm"));
     }
@@ -145,7 +145,7 @@ public sealed class ReadOnlyDatabaseTests : IDisposable
 
         Assert.Null(open.Connection);
         Assert.Equal(ReadOnlyDatabase.PendingWalText, open.Unknown);
-        Assert.Equal(before, SyncDb.Snapshot(Path.GetDirectoryName(path)!));
+        SyncDb.AssertUnchanged(before, Path.GetDirectoryName(path)!);
 
         File.Delete(path + "-wal");
         File.WriteAllBytes(path + "-shm", []);

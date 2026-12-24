@@ -114,7 +114,7 @@ public sealed class SyncNowServiceTests
         var result = await now.Now();
 
         AssertRefused(result, 5, "not-joined", SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.NeverJoined));
-        Assert.Equal(before, SyncDb.Snapshot(now.Rig.Root));
+        SyncDb.AssertUnchanged(before, now.Rig.Root);
         Assert.False(Directory.Exists(now.Rig.SyncDirectory));
     }
 
@@ -205,7 +205,7 @@ public sealed class SyncNowServiceTests
         Assert.Empty(result.Lines);
         if (withDatabase)
         {
-            Assert.Equal(before, SyncDb.Snapshot(rig.Root));
+            SyncDb.AssertUnchanged(before, rig.Root);
             Assert.False(Directory.Exists(rig.SyncDirectory), "the sync directory was created");
         }
         else
@@ -228,7 +228,7 @@ public sealed class SyncNowServiceTests
 
         AssertRefused(result, 1, "wrong-mode");
         Assert.Contains("storage.mode is \"local\"", result.RefusalText, StringComparison.Ordinal);
-        Assert.Equal(before, SyncDb.Snapshot(now.Rig.Root));
+        SyncDb.AssertUnchanged(before, now.Rig.Root);
         await AssertLockFree(now);
     }
 

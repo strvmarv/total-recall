@@ -253,7 +253,7 @@ public sealed class GitSyncStatusReaderTests : IDisposable
             AssertFullCounts(GitSyncStatusReader.Read(c, NoClone));
         MsSqliteConnection.ClearAllPools();
 
-        Assert.Equal(before, SyncDb.Snapshot(dir));
+        SyncDb.AssertUnchanged(before, dir);
     }
 
     [Fact]

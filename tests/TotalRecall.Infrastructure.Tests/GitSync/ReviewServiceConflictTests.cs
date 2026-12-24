@@ -967,7 +967,7 @@ public sealed class ReviewServiceConflictTests : IDisposable
 
             Assert.Null(listing.Failed);
             Assert.Equal("conflict", Assert.Single(listing.Items).Kind);
-            Assert.Equal(before, SyncDb.Snapshot(dir));
+            SyncDb.AssertUnchanged(before, dir);
             Assert.False(Directory.Exists(ReviewServices.SyncDirectory(copy)), "the sync directory was created");
         }
         finally
