@@ -27,6 +27,9 @@ public sealed class StatusCommand : TranscriptsCommandBase
 
     public StatusCommand() { }
 
+    /// <summary>Production's one read of the configuration (seam for tests, used when no seams are injected).</summary>
+    internal Func<Tomlyn.Model.TomlTable> LoadTable { get; init; } = () => new ConfigLoader().LoadEffectiveTable();
+
     public StatusCommand(
         Func<TranscriptsSettings> settings,
         string mainDbPath,
@@ -52,6 +55,32 @@ public sealed class StatusCommand : TranscriptsCommandBase
     /// </summary>
     protected override EmbedderInspectionResult InspectProduction(EmbeddingConfig cfg) =>
         EmbedderInspection.InspectWithoutSideEffects(cfg);
+
+    // status asks for the settings, the storage mode and the embedding configuration many times over: one read of the
+    // configuration answers all of them, so they cannot disagree with each other.
+    private sealed record LoadedConfig(TranscriptsSettings Settings, string StorageMode, EmbeddingConfig Embedding);
+
+    private LoadedConfig? _config;
+
+    private LoadedConfig Config => _config ??= Load();
+
+    private LoadedConfig Load()
+    {
+        if (Injected)
+            return new LoadedConfig(base.ReadSettings(), base.ReadStorageMode(), base.ReadEmbeddingConfig());
+
+        // Strict, as the storage mode read was: a malformed file throws here and Report says so.
+        var table = LoadTable();
+        var config = ConfigLoader.ConfigFrom(table);
+        return new LoadedConfig(
+            ConfigLoader.TranscriptsSettingsFrom(table), TranscriptSentinel.EffectiveStorageMode(config), config.Embedding);
+    }
+
+    protected override TranscriptsSettings ReadSettings() => Config.Settings;
+
+    protected override string ReadStorageMode() => Config.StorageMode;
+
+    protected override EmbeddingConfig ReadEmbeddingConfig() => Config.Embedding;
 
     protected override int Execute(string[] args)
     {
@@ -119,7 +148,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
                 break;
             default:
                 opened.Store?.Dispose();
-                return Fail($"could not read the archive: {opened.Message ?? opened.Status.ToString()}");
+                return Fail(CouldNotRead(location, opened));
         }
 
         TranscriptStatus status;
@@ -135,7 +164,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                return Fail($"could not read the archive: {ex.Message}");
+                return Fail($"could not read the archive at {Describe(location)}: {ex.Message}");
             }
         }
 

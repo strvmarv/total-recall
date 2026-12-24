@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using TotalRecall.Cli.Commands.Transcripts;
+using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Transcripts;
 using Xunit;
@@ -600,6 +601,78 @@ public sealed class StatusCommandTests : IDisposable
         Assert.False(Directory.Exists(userModels), $"status created {userModels}");
         Assert.False(Directory.Exists(Path.GetDirectoryName(userModels)), "status created the user .total-recall directory");
         Assert.Equal("", stderr.ToString());
+    }
+
+    // ---- one configuration load (#320) -----------------------------------------------------------------------------
+
+    [Fact]
+    public void Status_ReadsEachPartOfTheConfigurationOnce()
+    {
+        EnableArchive();
+        _h.SeedChunks(1);
+        int settings = 0, modes = 0, embeddings = 0;
+        var command = new StatusCommand(
+            () => { settings++; return _h.ReadSettings(); }, _h.DbPath,
+            () => { modes++; return _h.ReadStorageMode(); }, _h.Sentinel, () => false, _ => false, _h.Out, _h.Err,
+            _h.ConfigPath, () => { embeddings++; return _h.ReadEmbeddingConfig(); }, _ => FakeInspection());
+
+        var code = command.RunAsync([]).GetAwaiter().GetResult();
+
+        Assert.Equal(0, code);
+        Assert.Equal((1, 1, 1), (settings, modes, embeddings));
+    }
+
+    [Fact]
+    public void Status_InProduction_LoadsTheConfigurationFileOnce()
+    {
+        EnableArchive();
+        _h.SeedChunks(1);
+        var loads = 0;
+        var command = new StatusCommand
+        {
+            LoadTable = () => { loads++; return new ConfigLoader().LoadEffectiveTable(); },
+        };
+        var original = Console.Out;
+        var output = new StringWriter();
+        int code;
+        try
+        {
+            Console.SetOut(output);
+            code = command.RunAsync([]).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        Assert.Equal(0, code);
+        Assert.Contains("enabled = true", output.ToString());
+        Assert.Equal(1, loads);
+    }
+
+    private EmbedderInspectionResult FakeInspection()
+    {
+        var d = _h.Embedder.Descriptor;
+        return new EmbedderInspectionResult(
+            _h.Embedder, new ArchiveFingerprint(d.Provider, d.Model, d.Revision, d.Dimensions), _h.Readiness, null);
+    }
+
+    [Fact]
+    public void UnreadableArchive_IsNamedByItsLocation()
+    {
+        EnableArchive();
+        using (var conn = _h.Connect())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "DROP TABLE tx_chunk";
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        var code = Status();
+
+        Assert.Equal(1, code);
+        Assert.Contains("could not read the archive at main database (" + _h.DbPath + "): ", _h.Err.ToString());
     }
 
     // ---- the other location (#320) ---------------------------------------------------------------------------------

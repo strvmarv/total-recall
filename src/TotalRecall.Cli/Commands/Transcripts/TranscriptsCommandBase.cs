@@ -70,6 +70,9 @@ public abstract class TranscriptsCommandBase : ICliCommand
         _quietInspector = quietInspector;
     }
 
+    /// <summary>True when the test constructor supplied the inputs.</summary>
+    protected bool Injected => _settings is not null;
+
     public abstract string Name { get; }
     public string? Group => "transcripts";
     public abstract string Description { get; }
@@ -86,9 +89,9 @@ public abstract class TranscriptsCommandBase : ICliCommand
     protected TextWriter Out => _output ?? Console.Out;
     protected TextWriter Err => _error ?? Console.Error;
 
-    protected TranscriptsSettings ReadSettings() => _settings is not null ? _settings() : ConfigLoader.LoadTranscriptsSettings();
+    protected virtual TranscriptsSettings ReadSettings() => _settings is not null ? _settings() : ConfigLoader.LoadTranscriptsSettings();
 
-    protected string ReadStorageMode() => _storageMode is not null
+    protected virtual string ReadStorageMode() => _storageMode is not null
         ? _storageMode()
         : TranscriptSentinel.EffectiveStorageMode(new ConfigLoader().LoadEffectiveConfig());
 
@@ -100,7 +103,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
     protected string MainDbPath() => _mainDbPath ?? ConfigLoader.GetDbPath();
 
     /// <summary>The effective <c>[embedding]</c> configuration.</summary>
-    protected EmbeddingConfig ReadEmbeddingConfig() => _embeddingConfig is not null
+    protected virtual EmbeddingConfig ReadEmbeddingConfig() => _embeddingConfig is not null
         ? _embeddingConfig()
         : new ConfigLoader().LoadEffectiveConfig().Embedding;
 
