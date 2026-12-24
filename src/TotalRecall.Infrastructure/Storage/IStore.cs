@@ -66,7 +66,8 @@ public interface IStore
     /// <summary>
     /// Begin a read snapshot: until it is disposed, this store's reads see the data as of the first read,
     /// whatever other connections write. <c>null</c> when the store has no snapshots. While it is open, the
-    /// store must not be written through.
+    /// store must not be written through. Only <see cref="Enumerate"/> and <see cref="IsSticky"/> are
+    /// guaranteed to work while the snapshot is open.
     /// </summary>
     IDisposable? BeginReadSnapshot() => null;
 

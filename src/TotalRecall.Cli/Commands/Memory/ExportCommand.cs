@@ -8,13 +8,9 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Text;
-using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.FSharp.Collections;
-using Microsoft.FSharp.Core;
 using TotalRecall.Cli.Internal;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
@@ -136,23 +132,9 @@ public sealed class ExportCommand : ICliCommand
 
         try
         {
-            // Gather entries for each filtered (tier, type) pair.
-            var collected = new List<(Tier Tier, ContentType Type, Entry Entry, bool Sticky)>();
-            foreach (var pair in TierNames.AllTablePairs)
-            {
-                if (tierFilter is not null && !tierFilter.Contains(pair.Tier)) continue;
-                if (typeFilter is not null && !typeFilter.Contains(pair.Type)) continue;
-                var rows = store.List(pair.Tier, pair.Type, null);
-                foreach (var e in rows)
-                {
-                    // Sticky is hot-only; carries a v2 pin across export/import.
-                    var sticky = pair.Tier.IsHot && store.IsSticky(pair.Type, e.Id);
-                    collected.Add((pair.Tier, pair.Type, e, sticky));
-                }
-            }
-
-            var exportedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var json = SerializeEnvelope(collected, exportedAt, pretty);
+            // Every table is read from one snapshot, so a row another process moves
+            // between tiers while we write is exported exactly once.
+            using var snapshot = store.BeginReadSnapshot();
 
             if (outPath is not null)
             {
@@ -161,16 +143,18 @@ public sealed class ExportCommand : ICliCommand
                 {
                     Directory.CreateDirectory(parent);
                 }
-                File.WriteAllText(outPath, json);
-                Console.Out.WriteLine($"exported {collected.Count} entries to {outPath}");
-            }
-            else if (_out is not null)
-            {
-                _out.WriteLine(json);
+                int count;
+                using (var file = new StreamWriter(outPath, false, new UTF8Encoding(false)))
+                {
+                    count = WriteEnvelope(file, store, tierFilter, typeFilter, pretty);
+                }
+                Console.Out.WriteLine($"exported {count} entries to {outPath}");
             }
             else
             {
-                Console.Out.WriteLine(json);
+                var output = _out ?? Console.Out;
+                WriteEnvelope(output, store, tierFilter, typeFilter, pretty);
+                output.WriteLine();
             }
             return 0;
         }
@@ -185,132 +169,26 @@ public sealed class ExportCommand : ICliCommand
         }
     }
 
-    // ---------- JSON emission (hand-rolled, AOT-safe) ----------
-
-    internal static string SerializeEnvelope(
-        IReadOnlyList<(Tier Tier, ContentType Type, Entry Entry, bool Sticky)> entries,
-        long exportedAt,
-        bool pretty)
+    // Writes each entry as it is read; returns how many were written.
+    private static int WriteEnvelope(
+        TextWriter output, IStore store, HashSet<Tier>? tierFilter, HashSet<ContentType>? typeFilter, bool pretty)
     {
-        var sb = new StringBuilder();
-        var nl = pretty ? "\n" : "";
-        var ind1 = pretty ? "  " : "";
-        var ind2 = pretty ? "    " : "";
-        var kvSep = pretty ? ": " : ":";
-        var sep = pretty ? "," + nl : ",";
-
-        sb.Append('{').Append(nl);
-        sb.Append(ind1); AppendString(sb, "version"); sb.Append(kvSep); sb.Append('1'); sb.Append(sep);
-        sb.Append(ind1); AppendString(sb, "exported_at"); sb.Append(kvSep);
-        sb.Append(exportedAt.ToString(CultureInfo.InvariantCulture));
-        sb.Append(sep);
-        sb.Append(ind1); AppendString(sb, "entries"); sb.Append(kvSep); sb.Append('[');
-        if (entries.Count > 0)
+        var envelope = new EnvelopeWriter(output, pretty);
+        envelope.Start(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        foreach (var pair in TierNames.AllTablePairs)
         {
-            sb.Append(nl);
-            for (int i = 0; i < entries.Count; i++)
+            if (tierFilter is not null && !tierFilter.Contains(pair.Tier)) continue;
+            if (typeFilter is not null && !typeFilter.Contains(pair.Type)) continue;
+            foreach (var e in store.Enumerate(pair.Tier, pair.Type))
             {
-                if (i > 0) sb.Append(',').Append(nl);
-                AppendEntry(sb, entries[i].Tier, entries[i].Type, entries[i].Entry, entries[i].Sticky, pretty, ind2);
+                // Sticky is hot-only; carries a v2 pin across export/import.
+                var sticky = pair.Tier.IsHot && store.IsSticky(pair.Type, e.Id);
+                envelope.Write(pair.Tier, pair.Type, e, sticky);
             }
-            sb.Append(nl).Append(ind1);
         }
-        sb.Append(']').Append(nl);
-        sb.Append('}');
-        return sb.ToString();
+        envelope.End();
+        return envelope.Count;
     }
-
-    private static void AppendEntry(
-        StringBuilder sb, Tier tier, ContentType type, Entry e, bool sticky, bool pretty, string indent)
-    {
-        var nl = pretty ? "\n" : "";
-        var kvSep = pretty ? ": " : ":";
-        var sep = pretty ? "," + nl : ",";
-        var ind = pretty ? indent + "  " : "";
-
-        sb.Append(indent); sb.Append('{').Append(nl);
-
-        sb.Append(ind); AppendString(sb, "id"); sb.Append(kvSep); AppendString(sb, e.Id); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "content"); sb.Append(kvSep); AppendString(sb, e.Content); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "summary"); sb.Append(kvSep); AppendNullableString(sb, OptString(e.Summary)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "source"); sb.Append(kvSep); AppendNullableString(sb, OptString(e.Source)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "source_tool"); sb.Append(kvSep); AppendNullableString(sb, SourceToolNameOrNull(e.SourceTool)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "project"); sb.Append(kvSep); AppendNullableString(sb, OptString(e.Project)); sb.Append(sep);
-
-        sb.Append(ind); AppendString(sb, "tags"); sb.Append(kvSep); sb.Append('[');
-        var tagArr = ListModule.ToArray(e.Tags);
-        for (int i = 0; i < tagArr.Length; i++)
-        {
-            if (i > 0) sb.Append(pretty ? ", " : ",");
-            AppendString(sb, tagArr[i]);
-        }
-        sb.Append(']'); sb.Append(sep);
-
-        sb.Append(ind); AppendString(sb, "created_at"); sb.Append(kvSep); sb.Append(e.CreatedAt.ToString(CultureInfo.InvariantCulture)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "updated_at"); sb.Append(kvSep); sb.Append(e.UpdatedAt.ToString(CultureInfo.InvariantCulture)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "last_accessed_at"); sb.Append(kvSep); sb.Append(e.LastAccessedAt.ToString(CultureInfo.InvariantCulture)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "access_count"); sb.Append(kvSep); sb.Append(e.AccessCount.ToString(CultureInfo.InvariantCulture)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "decay_score"); sb.Append(kvSep); sb.Append(e.DecayScore.ToString("R", CultureInfo.InvariantCulture)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "parent_id"); sb.Append(kvSep); AppendNullableString(sb, OptString(e.ParentId)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "collection_id"); sb.Append(kvSep); AppendNullableString(sb, OptString(e.CollectionId)); sb.Append(sep);
-
-        sb.Append(ind); AppendString(sb, "metadata"); sb.Append(kvSep);
-        AppendRawMetadata(sb, e.MetadataJson);
-        sb.Append(sep);
-
-        sb.Append(ind); AppendString(sb, "tier"); sb.Append(kvSep); AppendString(sb, TierNames.TierName(tier)); sb.Append(sep);
-        sb.Append(ind); AppendString(sb, "content_type"); sb.Append(kvSep); AppendString(sb, TierNames.ContentTypeName(type)); sb.Append(sep);
-        // Tier model v2 (Task 9): carries a v2 pin (sticky-hot) across round-trip.
-        sb.Append(ind); AppendString(sb, "sticky"); sb.Append(kvSep); sb.Append(sticky ? "true" : "false");
-
-        sb.Append(nl); sb.Append(indent); sb.Append('}');
-    }
-
-    // Embed the metadata JSON verbatim. The db stores it as a JSON string;
-    // emit raw. Fall back to {} if empty or malformed (validated via
-    // JsonDocument.Parse — AOT-safe, no source-gen).
-    private static void AppendRawMetadata(StringBuilder sb, string? metadataJson)
-    {
-        if (string.IsNullOrWhiteSpace(metadataJson))
-        {
-            sb.Append("{}");
-            return;
-        }
-        try
-        {
-            using var doc = JsonDocument.Parse(metadataJson);
-            sb.Append(metadataJson);
-        }
-        catch
-        {
-            sb.Append("{}");
-        }
-    }
-
-    private static string? OptString(FSharpOption<string> opt) =>
-        FSharpOption<string>.get_IsSome(opt) ? opt.Value : null;
-
-    private static string? SourceToolNameOrNull(FSharpOption<SourceTool> opt)
-    {
-        if (!FSharpOption<SourceTool>.get_IsSome(opt)) return null;
-        var t = opt.Value;
-        return t.IsClaudeCode ? "claude-code"
-             : t.IsCopilotCli ? "copilot-cli"
-             : t.IsOpencode ? "opencode"
-             : t.IsCursor ? "cursor"
-             : t.IsCline ? "cline"
-             : t.IsHermes ? "hermes"
-             : "manual";
-    }
-
-    private static void AppendNullableString(StringBuilder sb, string? value)
-    {
-        if (value is null) sb.Append("null");
-        else AppendString(sb, value);
-    }
-
-    private static void AppendString(StringBuilder sb, string s) =>
-        TotalRecall.Infrastructure.Json.JsonWriter.AppendString(sb, s);
 
     private static void PrintUsage(TextWriter w)
     {
