@@ -512,6 +512,8 @@ To add a schema change:
 
 **Use it at every catch boundary** that can plausibly hit a static-ctor failure or P/Invoke failure (migration guard, server composition, CLI commands that touch the embedder or open the DB). A bare `Console.Error.WriteLine(ex.Message)` at one of these boundaries hides `DllNotFoundException` for missing native libs under a `TypeInitializationException` and produces unactionable error output. The 0.8.0-beta.4 beta tester was blocked for ~30 minutes by this exact failure mode before `ExceptionLogger.LogChain` was retrofitted across 10 boundary catches in 0.8.0-beta.5.
 
+**Installed files removed under a running engine (#302).** A plugin reinstall or update can delete the engine's folder while it runs, and the model (first embed) and sqlite-vec (each new connection) are loaded late. `InstallFiles` (`src/TotalRecall.Server/InstallFiles.cs`) records at the start of `serve` and `ui` which of those files exist; `ErrorTranslator`'s internal-error branch and the three transcript tools' archive errors answer `InstallFiles.RestartMessage` when one is gone. A new tool that reports a failure in its own answer must do the same (`TranscriptToolAnswers.Failure`). A new file the engine loads late belongs in `InstallFiles.Capture`.
+
 ---
 
 ## Shutdown and background work

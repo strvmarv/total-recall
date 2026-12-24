@@ -116,6 +116,9 @@ internal static class Program
 
     private static async Task<int> RunServeAsync()
     {
+        // Before anything can remove them: a later tool failure says "restart" when these are gone (#302).
+        InstallFiles.CaptureCurrent(AppContext.BaseDirectory);
+
         // MCP stdio protocol is UTF-8. Force both streams before any I/O so
         // Windows OEM code page (CP437/850) never touches the wire.
         Console.InputEncoding = Encoding.UTF8;
@@ -302,6 +305,9 @@ internal static class Program
 
     private static async Task<int> RunUiAsync(string[] args)
     {
+        // Before anything can remove them: a later tool failure says "restart" when these are gone (#302).
+        InstallFiles.CaptureCurrent(AppContext.BaseDirectory);
+
         int port = 5577;
         string host = "127.0.0.1";
         bool open = true;
