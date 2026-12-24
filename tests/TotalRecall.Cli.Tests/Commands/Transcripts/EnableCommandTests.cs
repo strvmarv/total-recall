@@ -94,7 +94,9 @@ public sealed class EnableCommandTests : IDisposable
 
         Assert.Equal(0, code);
         var prompt = Assert.Single(_h.Prompts);
-        Assert.Contains("your Claude Code and pi sessions", prompt);
+        Assert.Contains("reads the session files of Claude Code and pi in the background at each session start", prompt);
+        // A host the archive starts to read must be named in what the person agrees to.
+        Assert.All(TranscriptAdapters.Hosts, host => Assert.Contains(TranscriptAdapters.DisplayName(host), prompt));
         Assert.DoesNotContain("agent host", prompt);
         Assert.Contains(
             "From now on each session start archives your interactive Claude Code and pi sessions in the background; " +

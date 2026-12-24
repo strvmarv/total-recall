@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.IO;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Transcripts;
@@ -67,9 +68,10 @@ public sealed class EnableCommand : TranscriptsCommandBase
             return 1;
 
         var where = Describe(location);
+        var hosts = string.Join(" and ", TranscriptAdapters.Hosts.Select(TranscriptAdapters.DisplayName));
         var prompt =
-            "Enable the transcript archive? Once it is on, total-recall reads the session files of your Claude Code and pi " +
-            "sessions in the background at each session start and archives their dialogue (your prompts and the assistant's replies) in " +
+            "Enable the transcript archive? Once it is on, total-recall reads the session files of " + hosts +
+            " in the background at each session start and archives their dialogue (your prompts and the assistant's replies) in " +
             The(location) + ", locally on this machine, with known secret shapes redacted, and never synced. " +
             (keepAutomated
                 ? "Automated sessions (subagent runs and one-shot runs such as \"claude -p\") are archived too, because " +
