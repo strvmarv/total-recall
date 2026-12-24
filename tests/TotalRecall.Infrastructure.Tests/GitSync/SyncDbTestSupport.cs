@@ -1,3 +1,4 @@
+using Xunit;
 using Microsoft.Data.Sqlite;
 using TotalRecall.Infrastructure.Storage;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
@@ -72,4 +73,18 @@ internal static class SyncDb
             .ToDictionary(
                 p => Path.GetRelativePath(directory, p),
                 p => File.Exists(p) ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(p))) : "<dir>");
+
+    /// <summary>
+    /// Fails when <paramref name="directory"/> differs from <paramref name="before"/>, naming each entry that was added,
+    /// removed or changed. Comparing the two dictionaries directly truncates the message before the one that differs.
+    /// </summary>
+    public static void AssertUnchanged(Dictionary<string, string> before, string directory)
+    {
+        var after = Snapshot(directory);
+        var changes = before.Keys.Except(after.Keys).Select(k => "removed " + k)
+            .Concat(after.Keys.Except(before.Keys).Select(k => "added " + k))
+            .Concat(before.Keys.Where(k => after.TryGetValue(k, out var value) && value != before[k]).Select(k => "changed " + k))
+            .ToList();
+        Assert.True(changes.Count == 0, "the directory changed: " + string.Join(", ", changes));
+    }
 }

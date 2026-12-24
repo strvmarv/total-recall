@@ -100,7 +100,7 @@ public sealed class PanelUpdateTests : IDisposable
         var before = SyncDb.Snapshot(_root);
 
         Assert.Equal("4.10.0", Read());
-        Assert.Equal(before, SyncDb.Snapshot(_root));
+        SyncDb.AssertUnchanged(before, _root);
     }
 
     [Fact]

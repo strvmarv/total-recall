@@ -248,7 +248,7 @@ public sealed class SyncSetupLeaveStatusTests
             var before = SyncDb.Snapshot(rig.Root);
             var result = await rig.Service().StatusAsync();
             MsSqliteConnection.ClearAllPools();
-            Assert.Equal(before, SyncDb.Snapshot(rig.Root));
+            SyncDb.AssertUnchanged(before, rig.Root);
 
             Assert.Contains(expect, Line(result, "clone"));
             Assert.StartsWith("clone: clone at ", Line(result, "clone"));
@@ -268,7 +268,7 @@ public sealed class SyncSetupLeaveStatusTests
         var result = await rig.Service().StatusAsync();
 
         MsSqliteConnection.ClearAllPools();
-        Assert.Equal(before, SyncDb.Snapshot(rig.Root));
+        SyncDb.AssertUnchanged(before, rig.Root);
         Assert.Contains("manifest not read", Line(result, "clone"));
         Assert.Equal("join state: joined", Line(result, "join state"));
     }
@@ -321,7 +321,7 @@ public sealed class SyncSetupLeaveStatusTests
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("repository id: legacy-id", Line(result, "repository id"));
         MsSqliteConnection.ClearAllPools();
-        Assert.Equal(before, SyncDb.Snapshot(Path.GetDirectoryName(rig.DbPath)!));
+        SyncDb.AssertUnchanged(before, Path.GetDirectoryName(rig.DbPath)!);
     }
 
     [GitFact]
@@ -349,7 +349,7 @@ public sealed class SyncSetupLeaveStatusTests
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("unknown (a write-ahead log is pending", Line(result, "repository id"));
         Assert.Contains("unknown (a write-ahead log is pending", Line(result, "join state"));
-        Assert.Equal(before, SyncDb.Snapshot(rig.Root));
+        SyncDb.AssertUnchanged(before, rig.Root);
     }
 
     // ---- status: the sync block (D6) --------------------------------------------------------------------------
@@ -412,7 +412,7 @@ public sealed class SyncSetupLeaveStatusTests
         Assert.Equal("held deletions: 1 waiting for you", Line(result, "held deletions"));
         Assert.Equal("waiting for you: total-recall sync review list", result.Lines[^1]);
         Assert.Equal($"damaged clones kept: 1 (newest: {broken})", Line(result, "damaged clones kept"));
-        Assert.Equal(before, SyncDb.Snapshot(rig.Root));
+        SyncDb.AssertUnchanged(before, rig.Root);
     }
 
     [GitFact]
@@ -531,7 +531,7 @@ public sealed class SyncSetupLeaveStatusTests
         MsSqliteConnection.ClearAllPools();
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(["blocked: unknown (the database has no git sync state: start total-recall once)"], BlockedSection(result));
-        Assert.Equal(before, SyncDb.Snapshot(rig.Root));
+        SyncDb.AssertUnchanged(before, rig.Root);
     }
 
     [GitFact]
@@ -581,7 +581,7 @@ public sealed class SyncSetupLeaveStatusTests
 
         MsSqliteConnection.ClearAllPools();
         Assert.Equal(expected, BlockedSection(result));
-        Assert.Equal(before, SyncDb.Snapshot(rig.Root));
+        SyncDb.AssertUnchanged(before, rig.Root);
         Assert.False(Directory.Exists(rig.SyncDirectory), "status created the sync directory (and so a lock file)");
 
         // another process holds the sync lock: status neither waits for it nor refuses
@@ -602,7 +602,7 @@ public sealed class SyncSetupLeaveStatusTests
         var result = await rig.Service().StatusAsync();
         MsSqliteConnection.ClearAllPools();
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal(before, SyncDb.Snapshot(watched));
+        SyncDb.AssertUnchanged(before, watched);
     }
 
     [GitFact]

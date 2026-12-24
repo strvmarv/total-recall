@@ -291,7 +291,7 @@ public sealed class PanelSyncReaderTests
 
             Assert.True(machine.Read()!.Joined);
 
-            Assert.Equal(before, SyncDb.Snapshot(machine.DataDirectory));
+            SyncDb.AssertUnchanged(before, machine.DataDirectory);
             Assert.Empty(machine.Git.Calls);
             paths.EnsureCreated();
         }
@@ -307,7 +307,7 @@ public sealed class PanelSyncReaderTests
 
         Assert.True(status.Sync!.Joined);
         Assert.NotEmpty(machine.Git.Calls); // the join check did read the clone
-        Assert.Equal(before, SyncDb.Snapshot(machine.DataDirectory));
+        SyncDb.AssertUnchanged(before, machine.DataDirectory);
     }
 
     [GitFact]
