@@ -293,4 +293,13 @@ public sealed class MigrateToRemoteHandlerTests
         Assert.Equal(1, doc.RootElement.GetProperty("skipped").GetInt32());
         Assert.Empty(target.InsertWithEmbeddingCalls);
     }
+
+    [Fact]
+    public void CreateTargetDataSource_RejectedString_IsNotRepeatedInTheError()
+    {
+        var ex = Assert.Throws<ArgumentException>(() =>
+            MigrateToRemoteHandler.CreateTargetDataSource("postgresql://me:hunter2@db/tr?sslmode=require"));
+
+        Assert.DoesNotContain("hunter2", ex.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
 }

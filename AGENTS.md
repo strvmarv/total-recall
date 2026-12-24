@@ -88,6 +88,7 @@ npm wrapper layer (zero-dep Node):
 | `develop` reviewer agents | `agents/adversarial-reviewer.md`, `agents/counterexample-reviewer.md` |
 | pi `/develop` command | `pi/develop.js`, `pi/develop.test.js` |
 | Project-scoped pin injection | `src/TotalRecall.Infrastructure/Memory/ProjectResolver.cs`, `ProjectKey.cs`, `PinnedScope.cs` |
+| Secrets in shown settings (`config_get`, `config_set`, CLI `config get`/`set`; the web page reads `config_get`): one explicit key list, so a new secret setting must be added to it; a Postgres string is checked before Npgsql sees it, because Npgsql's error can repeat the password | `src/TotalRecall.Infrastructure/Config/ConfigRedactor.cs`, `PostgresConnectionString.cs` |
 | Handler interface | `src/TotalRecall.Server/IToolHandler.cs` |
 | Wire-format DTOs | `src/TotalRecall.Server/JsonContext.cs` |
 | Token usage import, one-time repair of stored rows, daily rollup | `src/TotalRecall.Infrastructure/Usage/ClaudeCodeUsageImporter.cs` (one record per message), `Usage/UsageIndexer.cs` (the `__repair__:<host>` watermark row; the rollup waits for the first pass, and a run in which any host's scan failed rolls nothing up), `Telemetry/UsageEventLog.cs` (`ApplyMessages`), `Telemetry/UsageDailyRollup.cs` |
