@@ -33,13 +33,26 @@ const CHOICES = ['sidebar', 'line', 'off', 'status'];
 // with an error the person sees.
 const SCROLL_SINCE = [2, 1, 346];
 
-/** Whether the sidebar's sections may scroll in this version of Claude Code. */
-export function canScroll(version) {
+// Whether this version of Claude Code is `since` or later.
+const isFrom = (version, since) => {
   const found = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
   if (found === null) return false;
   const parts = found.slice(1).map(Number);
-  const at = parts.findIndex((part, i) => part !== SCROLL_SINCE[i]);
-  return at === -1 || parts[at] > SCROLL_SINCE[at];
+  const at = parts.findIndex((part, i) => part !== since[i]);
+  return at === -1 || parts[at] > since[at];
+};
+
+/** Whether the sidebar's sections may scroll in this version of Claude Code. */
+export function canScroll(version) {
+  return isFrom(version, SCROLL_SINCE);
+}
+
+// The build a `Progress` was seen drawing on. An older one may refuse it and leave the pane empty.
+const BARS_SINCE = [2, 1, 355];
+
+/** Whether the desktop's Overview may draw the usage bars in this version of Claude Code. */
+export function canDrawBars(version) {
+  return isFrom(version, BARS_SINCE);
 }
 
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -770,3 +783,51 @@ export const isTrafficOff = (values) => values.some(countsAsOn);
  * limits (403 and 429): only these send the read to `gh`, which may be logged in with access.
  */
 export const needsGh = (status) => status === 403 || status === 404 || status === 422 || status === 429;
+
+// The usage bars: each keeps its own colour to half full, then warns.
+const BAR_YELLOW = '#e0b341';
+const BAR_RED = '#e05d52';
+const LIMITS = [['five_hour', '5h', '#5b8def'], ['seven_day', '7d', '#a277e0']];
+
+const mix = (from, to, share) => `#${[1, 3, 5].map((i) => Math.round(
+  parseInt(from.slice(i, i + 2), 16) * (1 - share) + parseInt(to.slice(i, i + 2), 16) * share,
+).toString(16).padStart(2, '0')).join('')}`;
+
+/** A bar's colour: its own to 50%, blending to yellow at 75% and to red at 95% and above. */
+export function barColor(own, percent) {
+  if (percent <= 50) return own;
+  if (percent <= 75) return mix(own, BAR_YELLOW, (percent - 50) / 25);
+  return mix(BAR_YELLOW, BAR_RED, Math.min(1, (percent - 75) / 20));
+}
+
+const timeLeft = (ms) => {
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+};
+
+const barOf = (label, used, detail, own) => {
+  const percent = Math.round(used);
+  return { label, percent, text: detail === null ? `${percent}%` : `${percent}% · ${detail}`, color: barColor(own, percent) };
+};
+
+/**
+ * The bars of a usage reading, `{ context, rateLimits }` as Claude Code gives them, at `now`. A value
+ * with no reading has none, nor has a limit whose window has reset since it was read.
+ */
+export function usageBars(reading, now) {
+  const bars = [];
+  const context = reading?.context;
+  if (Number.isFinite(context?.percent) && Number.isFinite(context?.tokens) && Number.isFinite(context?.window)) {
+    bars.push(barOf('context', context.percent, `${formatCount(context.tokens)} of ${formatCount(context.window)}`, '#4caf7a'));
+  }
+  for (const [kind, label, own] of LIMITS) {
+    const limit = reading?.rateLimits?.find((one) => one.kind === kind);
+    if (!Number.isFinite(limit?.percentUsed)) continue;
+    const left = Date.parse(limit.resetsAt ?? '') - now;
+    if (left <= 0) continue;
+    bars.push(barOf(label, limit.percentUsed, Number.isFinite(left) ? `resets in ${timeLeft(left)}` : null, own));
+  }
+  return bars;
+}

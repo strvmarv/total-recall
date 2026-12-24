@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canScroll,
+  canScroll, canDrawBars, usageBars, barColor,
   parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount,
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
@@ -1565,4 +1565,50 @@ test('a desktop that cannot dock is offered no Sidebar button, whatever the choi
   assert.equal(hasSidebarButton('line', desktop(undefined)), true);
   assert.equal(hasSidebarButton('sidebar', desktop(true, 40)), true);
   assert.equal(hasSidebarButton('off', desktop(true, 40)), false);
+});
+
+test('canDrawBars is true from the build seen to draw a Progress', () => {
+  for (const version of ['2.1.355', '2.1.356', '2.2.0', '3.0.0']) assert.equal(canDrawBars(version), true, version);
+  for (const version of ['2.1.354', '2.1.346', '', 'dev', null, undefined]) assert.equal(canDrawBars(version), false, String(version));
+});
+
+const AT = Date.parse('2026-12-24T06:00:00Z');
+const limit = (kind, percentUsed, resetsAt) => ({ kind, percentUsed, ...(resetsAt === undefined ? {} : { resetsAt }) });
+const inMinutes = (minutes) => new Date(AT + minutes * 60000).toISOString();
+
+test('usageBars gives context, 5h and 7d, with whole percentages and the time left', () => {
+  const reading = {
+    context: { tokens: 456702, window: 1000000, percent: 46 },
+    rateLimits: [limit('seven_day', 12.4, inMinutes(4 * 1440 + 60)), limit('five_hour', 27, inMinutes(179))],
+  };
+
+  assert.deepEqual(usageBars(reading, AT), [
+    { label: 'context', percent: 46, text: '46% · 457k of 1.0M', color: '#4caf7a' },
+    { label: '5h', percent: 27, text: '27% · resets in 2h', color: '#5b8def' },
+    { label: '7d', percent: 12, text: '12% · resets in 4d', color: '#a277e0' },
+  ]);
+});
+
+test('usageBars rounds the time left down: minutes, hours under 48, then days', () => {
+  for (const [minutes, text] of [[0.5, '0m'], [59, '59m'], [60, '1h'], [47 * 60 + 59, '47h'], [48 * 60, '2d']]) {
+    assert.equal(usageBars({ rateLimits: [limit('five_hour', 1, inMinutes(minutes))] }, AT)[0].text, `1% · resets in ${text}`);
+  }
+});
+
+test('usageBars leaves out what has no reading, has passed or is not known', () => {
+  assert.deepEqual(usageBars(null, AT), []);
+  assert.deepEqual(usageBars({ context: { window: 200000 }, rateLimits: [] }, AT), []);
+  assert.deepEqual(usageBars({ context: { window: 200000, percent: 3 } }, AT), []);
+  assert.deepEqual(usageBars({ rateLimits: [limit('five_hour', 90, inMinutes(0)), limit('spend_limit', 5, inMinutes(60))] }, AT), []);
+  for (const resetsAt of [undefined, 'soon']) {
+    assert.equal(usageBars({ rateLimits: [limit('seven_day', 8, resetsAt)] }, AT)[0].text, '8%');
+  }
+});
+
+test('barColor keeps its own colour to 50, then blends to yellow at 75 and red from 95', () => {
+  for (const [percent, color] of [
+    [0, '#5b8def'], [50, '#5b8def'], [75, '#e0b341'], [95, '#e05d52'], [100, '#e05d52'], [130, '#e05d52'],
+    [85, '#e0884a'],
+  ]) assert.equal(barColor('#5b8def', percent), color, String(percent));
+  assert.equal(barColor('#000000', 62.5), '#705a21');
 });
