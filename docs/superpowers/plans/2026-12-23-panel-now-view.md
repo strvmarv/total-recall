@@ -328,3 +328,13 @@ dotnet test src/TotalRecall.sln --filter "Category!=Integration"
   and MODTEST. Expected: PASS.
 - [ ] **Step 6: Commit** `feat(panel): pin, unpin and forget from the Now view`
 - [ ] **Step 7: Live check in the desktop app, before the pull request.** It needs a person at the app; an agent that cannot do it reports it as outstanding and does not claim it. Load a copy with an engine published into its `binaries/`, use a throwaway memory, and see that it: appears in `Now` after the assistant recalls it; opens with its whole text; pins and shows under `PINNED`; unpins; asks, then is forgotten. Then ask the assistant for it by id: `memory_get` answers `null`. Open one memory over 50,000 characters too, to see that the mark of Task 1 reaches a panel call.
+
+## Plan review amendments
+
+These override anything above that disagrees. Each belongs to the task named.
+
+1. **Task 5, Forget cannot be confirmed by a double-click.** `Confirm forget` is drawn where `Forget` was, so a redraw between two clicks would delete. `askForget` records the time (`await $.clock.now()`, so it takes `$` and is async), and `act('confirm', ...)` does nothing when less than 500 ms have passed since. Test `a quick second click deletes nothing`: press `forget`, redraw, press `confirm-forget` at once: no `memory_delete`; advance the mock clock past 500 ms, press again: one `memory_delete`. Other delete tests advance the clock first. Review Focus 1 reads accordingly.
+2. **Tasks 2 and 4, project names are cleaned.** `project` is free text and is drawn. Every place that keeps it (`recordCall`, `readEntry`, `readPinsPage`) stores `cutToWidth(plainTitle(project), 60)`, or null when that is empty. Test: a project with a newline and an ESC is drawn without them.
+3. **Task 3, the test `pressing a row shows the text the store has now`** asserts the text, the one `memory_get` and the unchanged count. It asserts nothing about buttons, which Task 5 adds.
+4. **Tasks 4 and 5, the pinned read after a write.** A successful write in `act` calls `owePins()`. `refreshPins`, called while a read is in flight, returns that read's promise, which resolves only after any follow-up read that is owed, so `isWriting` is released when the new list is in place.
+5. **Task 2, the count past a cap.** For recalled and stored, `n` is `older.length`, shown as `+<n> not shown` only when above 0; when `rows.length + older.length` is 200 the line is `<rows.length> of 200 or more shown`.
