@@ -163,12 +163,15 @@ export function readEntry(answer, id) {
     : { kind: 'entry', type: found.content_type, project: projectOf(entry.project), text };
 }
 
-/** The rows of one `memory_list` answer, or null when it is not one. */
+/**
+ * The rows of one `memory_list` answer, one for each entry, or null when it is not one. An entry that
+ * is no row makes the page unreadable: left out, a full page would pass for the last one.
+ */
 export function readPinsPage(answer) {
   const entries = answerObject(answer)?.entries;
-  return Array.isArray(entries)
-    ? entries.map((one) => rowOf(one?.id, one?.content_type, one?.content, one?.project)).filter((row) => row !== null)
-    : null;
+  if (!Array.isArray(entries)) return null;
+  const rows = entries.map((one) => rowOf(one?.id, one?.content_type, one?.content, one?.project));
+  return rows.includes(null) ? null : rows;
 }
 
 /** The pins read, from their pages: each id once, at most 200, and the first 20 as rows. */

@@ -87,11 +87,15 @@ In the desktop app's Code tab two more buttons follow the top ones: `Overview`, 
 |---|---|
 | RECALLED THIS SESSION | What memory and knowledge searches returned, and memories read by id |
 | STORED THIS SESSION | What was stored or extracted |
+| PINNED | Every pinned memory of every project, each named by its project (`global` for one without) |
 
 - Calls of the assistant and of its subagents count, newest first. An entry recalled or stored again moves to the top, and a deleted one leaves the lists.
 - Each list shows at most 20 entries, one line each, and says how many are not shown (`20 of 200 or more shown` from 200 on).
 - Press a row to read its whole text as it is stored now, and press it again to close it. One row is open at a time. It closes by itself when the assistant updates or deletes that memory. An entry that is gone says `no longer stored` and leaves the lists.
-- `/clear`, `/resume` and a reload of the panel empty both lists and bring `Overview` back.
+- `/clear`, `/resume` and a reload of the panel empty the session's two lists and bring `Overview` back.
+- The pinned list is read from the server when you press `Now` (press it again to read it anew), when the sidebar opens, and at the end of a turn in which a memory was pinned, unpinned, moved, updated, deleted or stored pinned, by the assistant or a subagent. It is read only while `Now` is shown and the sidebar is placed; a read that was left out is made within a minute of the sidebar being placed again. At most 200 pins are read.
+- When the list cannot be read it says `the pinned list could not be read`, or `the pinned list is not available here` when the server cannot be reached; it never says `nothing pinned` for either.
+- When the storage fell back to another store at the start (`sqlite (cortex failed)`), the pinned list is not read, and the view says that it and the actions are not available.
 
 Limits: an answer so large that Claude Code sets it aside in a file is not listed. A text over 90,000 characters cannot be shown, and the row says `could not show this memory`. With a Cortex backend, knowledge results come from the remote server and cannot be opened here.
 
@@ -127,7 +131,7 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
 
-Pressing a row of the [Now view](#the-now-view-desktop) calls the `memory_get` tool of the session's own total-recall server. The panel makes that call itself: the model does not see it, and it adds nothing to the counts or the lists.
+Pressing a row of the [Now view](#the-now-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
 The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 

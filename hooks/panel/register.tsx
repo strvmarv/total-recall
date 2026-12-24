@@ -14,13 +14,15 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
-import { nowDrawing, pressRow, recordNow, resetNow, showView, viewOf } from './now'
+import { nowDrawing, owePins, pressRow, recordNow, refreshPins, resetNow, showView, viewOf } from './now'
 import { drawNow } from './now-draw'
 import type { NowPress } from './now-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
 import { barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+// @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
+import { changesPins } from './now-logic.js'
 import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -281,6 +283,33 @@ async function lastServer($: EngineInterface) {
   return (await read($, server)) ?? latestServer
 }
 
+// The storage name the status line shows: the session's own word of it before the engine's.
+async function storageName($: EngineInterface): Promise<string | null> {
+  const told = await lastServer($)
+  if (told?.storage) return told.storage
+
+  return (await lastAnswer($, await $.session.root()))?.status?.storage ?? null
+}
+
+// Reads the Now view's pinned list where it is owed and on show. Callers do not await it, so it
+// never rejects.
+async function readPinned($: EngineInterface) {
+  try {
+    await refreshPins($, await storageName($))
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// A press on a view button. Now reads the pinned list anew, also when it is the view already: that is
+// how a read that failed is tried again.
+async function pressView($: EngineInterface, view: 'overview' | 'now') {
+  await showView($, view)
+  if (view !== 'now') return
+  owePins()
+  await readPinned($)
+}
+
 // `session.start` is raised on a load and a reload, not on /clear or /resume. The warnings an earlier
 // load left in the state are dropped, and the storage name stays. It never rejects.
 async function dropWarnings($: EngineInterface) {
@@ -425,6 +454,7 @@ async function tickMinute($: EngineInterface) {
     if ((await ourPane($))?.isPlaced !== true) return
     $.ui.invalidate('ui.render')
     refreshLists($)
+    void readPinned($)
     const last = (await read($, engine)) ?? latest
     if (last && isStale(last.at, await $.clock.now())) void refresh($)
   } catch (error) {
@@ -554,6 +584,8 @@ async function openPane($: EngineInterface, surface: Docking) {
   if ((await chosen($)) !== 'sidebar') await closePane($)
   $.ui.invalidate('ui.render')
   refreshLists($)
+  owePins()
+  void readPinned($)
 }
 
 // Opens the pane unasked where the last drawing left room for it. Callers do not await it, so it
@@ -709,6 +741,7 @@ export const register: Register = (on, options) => {
     }
     void refresh($, false, isMain)
     refreshLists($)
+    if (isMain) void readPinned($)
 
     return next(e)
   })
@@ -749,6 +782,7 @@ export const register: Register = (on, options) => {
       }
       // Only noted: a compaction runs in a background agent, which ends after the turn that began it.
       if (movesMemories(tool, ran)) isReadDue = true
+      if (changesPins(tool, e, ran)) owePins()
       const told = sessionServer(tool, ran, isSubagent) as PanelServer | null
       if (told !== null) {
         latestServer = told
@@ -958,8 +992,8 @@ export const register: Register = (on, options) => {
       let views: SidebarViews | null = null
       if (isDesktop) {
         // A call may outlive the press, so a timer starts it.
-        const pressView = (view: 'overview' | 'now') => () => {
-          $.clock.after(0, () => void showView($, view))
+        const toView = (view: 'overview' | 'now') => () => {
+          $.clock.after(0, () => void pressView($, view))
         }
         const pressNow: NowPress = {
           row: (list, id) => {
@@ -974,7 +1008,7 @@ export const register: Register = (on, options) => {
           sync: known?.status?.sync ?? null,
         }
         views = {
-          press: { overview: pressView('overview'), now: pressView('now') },
+          press: { overview: toView('overview'), now: toView('now') },
           body: isNow
             ? drawNow({ Box, Button, Text }, await nowDrawing($, e.props.bodyColumns, store), pressNow, isScrolling)
             : null,

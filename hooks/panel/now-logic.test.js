@@ -193,6 +193,9 @@ test('the pinned list is its pages, ids once each and at most 200', () => {
     { id: 'a', type: 'memory', project: null, preview: 'text of a', isRemote: false });
   assert.equal(readPinsPage(reply(listed(['a']), true)), null);
   assert.equal(readPinsPage(reply('{"total":0}')), null);
+  // Leaving an entry out would make a full page look like the last one, and the count too small.
+  const odd = JSON.stringify({ entries: [{ ...entry('a'), content_type: 'memory' }, { ...entry('b\nc'), content_type: 'memory' }] });
+  assert.equal(readPinsPage(reply(odd)), null);
   const pages = Array.from({ length: 11 }, (_, i) => readPinsPage(reply(listed(range(20, `p${i}-`)))));
   const pins = pinsOf([pages[0], ...pages]);
   assert.equal(pins.state, 'ready');

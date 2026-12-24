@@ -1,13 +1,13 @@
 // hooks/panel/draw.tsx — draws the sidebar pane from what logic.js says. It takes the surface's
 // elements and what each button does from register.tsx, and touches no mod API.
-import type { Elements } from 'claude-code'
+import type { Elements, RenderNode } from 'claude-code'
 
 type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link'>
 type Press = () => unknown
 
 /** The view buttons under the top bar, and what the Now view draws in the place of the sections, or null. */
-export type SidebarViews = { press: { overview: Press; now: Press }; body: unknown }
+export type SidebarViews = { press: { overview: Press; now: Press }; body: RenderNode | null }
 
 type BarButton = 'bar' | 'compact' | 'hide' | 'review' | 'sync'
 
