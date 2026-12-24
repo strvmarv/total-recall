@@ -42,8 +42,8 @@
 - Modify: `src/TotalRecall.Infrastructure/Search/HybridSearch.cs` (and the file declaring `HybridSearchOpts`)
 - Modify: `src/TotalRecall.Server/ServerComposition.cs` (`BuildRegistry`, registered for every storage mode, with the remote backend where `kb_search` gets it)
 - Modify: `src/TotalRecall.Server/ToolRegistry.cs` (the `_meta`), `src/TotalRecall.Server/JsonContext.cs` (DTOs)
-- Modify: `catalog.json`, `docs/tools.md`, `AGENTS.md` (tool and handler counts)
-- Test: `tests/TotalRecall.Server.Tests/PanelSearchHandlerTests.cs` (new), `DumpCatalogTests.cs`, `TranscriptToolHandlerTests.cs` (counts 56→57 and 57→58)
+- Modify: `catalog.json`, `docs/tools.md` (list; SQLite, Cortex and "45 core tools" counts, now 46), `docs/architecture.md` (the core handler counts), `AGENTS.md` (tool and handler counts)
+- Test: `tests/TotalRecall.Server.Tests/PanelSearchHandlerTests.cs` (new), `DumpCatalogTests.cs`, `TranscriptToolHandlerTests.cs` (counts 56→57 and 57→58), `bin/shim/catalog.test.js` (it allows `_meta` only on four tools with only the size key: give `panel_search` its own expected `_meta`)
 
 **Interfaces:**
 - Produces: `HybridSearchOpts(..., bool Touch = true)`; `PanelSearchHandler(IEmbedder, IHybridSearch, IRemoteBackend? remote = null, string? scopeDefault = null)`, tool name `panel_search`.
@@ -57,11 +57,13 @@
   - `Cortex_knowledge_comes_from_the_remote_with_content_cut_at_20000` (`remote: true`, `cut: true`, length 20000; a cut never splits a surrogate pair)
   - `Cortex_memory_search_stays_local`
   - `Unreachable_cortex_is_an_error_result` (`IsError == true`)
-  and in `DumpCatalogTests`: `panel_search` carries both `_meta` values; the tool count is 57.
+  - `Search_adds_no_retrieval_event_and_no_sync_queue_row` (through a composed SQLite or cortex registry, counting both before and after)
+  - `Remote_results_are_limited_to_10`
+  and in `DumpCatalogTests`: `panel_search` carries both `_meta` values, the tool count is 57, and `LocalCatalog_DeclaresTheResultLimitOnTheLargeAnswerToolsOnly` expects five marked tools.
 - [ ] **Step 2: Run them and see them fail.** `dotnet test tests/TotalRecall.Server.Tests/TotalRecall.Server.Tests.csproj --filter "FullyQualifiedName~PanelSearch|FullyQualifiedName~DumpCatalog"`
-- [ ] **Step 3: Implement.** `HybridSearch.Search` calls `_store.Update(... Touch ...)` only when `opts.Touch`. The handler takes no retrieval log and no sync queue, so it cannot record. Description: `Search for the desktop panel: reads memories or knowledge without recording a retrieval or counting an access`.
-- [ ] **Step 4: Regenerate `catalog.json`** with `dotnet run --project src/TotalRecall.Host -- dump-catalog > catalog.json` after a build, and update `docs/tools.md` (list and counts; `node --test scripts/host-docs.test.js` must pass) and the counts in `AGENTS.md`.
-- [ ] **Step 5: Run the whole Server test project and `node --test scripts/host-docs.test.js`; all pass.**
+- [ ] **Step 3: Implement.** `HybridSearch.Search` calls `_store.Update(... Touch ...)` only when `opts.Touch`. The handler takes no retrieval log and no sync queue, so it cannot record. Remote results are cut to the first 10 (`Take(10)`). Description: `Search for the desktop panel: reads memories or knowledge without recording a retrieval or counting an access`.
+- [ ] **Step 4: Regenerate `catalog.json`** with `dotnet build src/TotalRecall.Host/TotalRecall.Host.csproj -c Release` then `dotnet run --project src/TotalRecall.Host -c Release --no-build -- dump-catalog > catalog.json`, and update `docs/tools.md` (list and counts; `node --test scripts/host-docs.test.js` must pass) and the counts in `AGENTS.md`.
+- [ ] **Step 5: Run the whole Server test project and `npm run test:shim`; all pass.**
 - [ ] **Step 6: Commit** `feat: add a read-only panel_search tool`.
 
 ### Task 2: Search logic
@@ -84,8 +86,10 @@
   - a remote result yields `isRemote: true`, a text in `texts`, and `cut`;
   - a transcript hit `{ id: 12, session: 'claude-code:abc', project: 'o/r', ts: '2026-12-01T10:00:00Z', text: 'User: hello\nmore' }` yields id `'12'`, preview `User: hello`, note `o/r · 2026-12-01`;
   - control characters are removed from previews and texts;
-  - the archive-off prose answer `{"enabled":false,...}` or plain text gives `message` with the engine's text (for `{enabled:false}` JSON, its `hint` or `message` field; check `TranscriptToolAnswers` for the exact shape and pin it in the test);
-  - `isError` or unparseable text gives `failed`, never `ready` with no rows;
+  - `{"enabled":false,"hint":...}` (archive off) and `{"enabled":true,"available":false,"hint":...}` (not set up) give `message` with the `hint` (check `TranscriptToolAnswers` for the exact strings);
+  - `{"results":[],"note":"nothing is archived yet; ..."}` gives `message` with the `note`;
+  - `isError`, unparseable text, or JSON with no `results` array (such as `{"status":"not_ready"}`) gives `failed`, never `ready` with no rows, for both readers;
+  - a knowledge `source` with a control character or newline is cleaned and cut in `note` (the same line cleaning as previews);
   - `kindsFor('postgres')` has two kinds, `kindsFor('sqlite')` three.
 - [ ] **Step 2: Run and see them fail.** `node --test hooks/panel/search-logic.test.js`
 - [ ] **Step 3: Implement** `search-logic.js` as plain JavaScript with no mod API.
@@ -111,7 +115,7 @@ Behaviour, from the spec:
 - Rows open through `pressRow($, 'results', id)`: memory and local knowledge read with `memory_get`; remote and session rows show their held text with no buttons.
 - `showsPins` includes the `search` view when results are on show; a finished search owes the pins.
 - A forget, delete or update by anyone removes or fixes the result row, as for the other lists.
-- `resetNow` empties the search state; changing view keeps it.
+- `resetNow` empties the search atom, its texts and the in-flight token **before** its early return for an already empty `now` value; changing view keeps them.
 
 - [ ] **Step 1: Write failing tests** in `register.test.ts`, following the Now view's tests:
   - the desktop on 2.1.355 draws the `Search` tab; 2.1.346 does not; the terminal tree is unchanged;
@@ -123,9 +127,18 @@ Behaviour, from the spec:
   - opening a memory result calls `memory_get` and offers `Pin` and `Forget`; a session result offers none;
   - a result that `memory_get` says is gone draws `no longer stored`;
   - a `(... failed)` storage name draws `search is not available` and no `Input`;
-  - searches add nothing to the Overview counts and submit no prompt.
+  - searches add nothing to the Overview counts and submit no prompt;
+  - `/clear` from the Overview with empty Now lists still empties the search.
 - [ ] **Step 2: Run and see them fail.** `node scripts/panel-mod-copy.js <empty dir> && claude plugin test <empty dir>`
 - [ ] **Step 3: Implement** the wiring and `search-draw.tsx` (reuse `drawRow`).
 - [ ] **Step 4: Update `docs/panel.md`** (a `Search` section: what it searches, Enter, what opens, what it leaves unchanged, when it is not available) and the panel row of `AGENTS.md`.
 - [ ] **Step 5: Run `claude plugin validate`, `claude plugin test` on a fresh copy, `npm run test:shim`; all pass.**
 - [ ] **Step 6: Commit** `feat: add the panel's Search view`.
+
+## After the tasks: live check (main session, with the person, before the pull request)
+
+Not a task for an implementer. Run a build of this branch's engine and mod in the desktop app (`scripts/panel-mod-copy.js`, with the built engine in the copy's `binaries/`), then:
+
+1. `panel_search` is callable from the panel and is not in the model's tool list. If the model still sees it, ship it and say so in the pull request. If the panel cannot call it while hidden, drop `ui.visibility` from its `_meta` (with `catalog.json`, `DumpCatalogTests` and `bin/shim/catalog.test.js`), and say so in the pull request.
+2. A search finds a stored memory; it opens in full.
+3. `eval_report` and that memory's access count and last-access time are the same after the search as before.
