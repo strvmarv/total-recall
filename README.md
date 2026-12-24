@@ -126,7 +126,7 @@ New memories land in the **warm** tier, where they are searched for every questi
 | [Relocating the database](docs/database-location.md) | Cloud-synced and shared databases |
 | [Connecting to Cortex](docs/cortex.md) | The shared backend for teams |
 | [Skills](docs/skills.md) | Advertising your own skills at session start |
-| [The develop skill](docs/develop.md) | Requirements, trust, account pinning, tool allowlist |
+| [The develop skill](docs/develop.md) | Requirements, trust, the expected account, tool allowlist |
 | [MCP tools](docs/tools.md) | The tool reference |
 | [Architecture](docs/architecture.md) | Layers, data flow, backends, core technologies |
 | [What the install script changes](docs/npm-postinstall.md) | Other tools that installing the npm package can configure |
