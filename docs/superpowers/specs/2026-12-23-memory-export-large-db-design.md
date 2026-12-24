@@ -63,14 +63,20 @@ The person picked A: one format, and existing files stay importable.
 The store can return the rows of one table one at a time, in the order `List` returns them today. The
 SQLite store reads them from an open reader and never builds the full list. The other `IStore`
 implementations do not need a streaming version of their own: a default that goes through `List` is
-enough, except that a wrapper that forwards to SQLite (`RoutingStore`) forwards this too.
+enough. The two CLI commands use `SqliteStore` directly.
 
 ### Export
 
 - Writes the envelope header, then each entry as its row is read, then the closing brackets. Nothing
   holds more than one entry.
-- With `--out`, it writes to a temporary file beside the target and renames it over the target on
-  success. A failed export leaves no partial file and does not touch an existing one.
+- All tables are read inside one read transaction, so the file is a snapshot: an entry the running server
+  moves between tiers during the export is neither missed nor written twice. The transaction is deferred
+  (`BeginTransaction(deferred: true)`); the default takes the write lock and would block the server.
+- With `--out` naming a regular file or a new path, it writes to a temporary file beside the target and
+  renames it over the target on success. A failed or cancelled (Ctrl+C) export leaves no partial file and
+  does not touch an existing one. A process that is killed outright can leave the temporary file.
+- With `--out` naming anything else that exists (a named pipe, `/dev/stdout`, `/dev/null`), it writes
+  to it directly.
 - Without `--out`, it writes to stdout as it goes. A failure part way leaves truncated output, which
   import rejects; the exit code is 1 and the error goes to stderr.
 - The count message of `--out` is unchanged.
@@ -80,6 +86,10 @@ enough, except that a wrapper that forwards to SQLite (`RoutingStore`) forwards 
 - Reads the file in two passes, both streaming. The first checks that the whole file is valid JSON with
   an `entries` array; a bad file is rejected before anything is written, as today. The second imports.
 - Duplicates are found by id and by a SHA-256 hash of the content, not by keeping the content.
+- Invalid bytes in the text are replaced with U+FFFD, as `File.ReadAllText` does today. The first pass
+  decodes every string, so a file that cannot be decoded writes nothing.
+- The reader accepts JSON nested at least 128 deep: export nests an entry's metadata three levels deeper
+  than it was, and the default limit of 64 can reject a file export wrote.
 - An entry larger than the read buffer grows the buffer; only one entry is held at a time.
 - `--dry-run` uses the same path and writes nothing.
 - A run that is interrupted can be run again: entries already imported are skipped by their content.
@@ -94,7 +104,9 @@ enough, except that a wrapper that forwards to SQLite (`RoutingStore`) forwards 
 ### An existing `--out` target
 
 Replacing it keeps what writing in place keeps today: a symlink stays a symlink (its target is replaced),
-and on Unix the file's permissions stay.
+and on Unix the file's permissions stay. A new file gets the permissions it would get today. A temporary
+file, which holds the person's memories, is readable only by its owner until it takes the target's mode.
+The same holds for import's temporary copy of piped input.
 
 ### Help
 
@@ -109,7 +121,13 @@ Export and import supply theirs.
 - A failing export with `--out` leaves an existing target file as it was.
 - Import of entries larger than the read buffer, and of entries split across buffer boundaries, in
   compact and pretty files.
-- A file that is truncated or invalid near its end imports nothing.
+- A file that is truncated or invalid near its end, or has an undecodable string there, imports nothing.
+- A file with invalid UTF-8 bytes and one with deeply nested metadata import.
+- Export and import work with a store whose `List` throws, so neither can load a whole table.
+- A row moved between tiers during an export appears exactly once.
+- `--out` to a named pipe or `/dev/null` writes to it (Unix).
+- Once, by hand, recorded in the pull request: export and import of more than 1.5 billion characters of
+  content, with peak memory.
 - Import of a UTF-16 file and of a UTF-8 file with a byte-order mark, and of input that cannot seek.
 - `--out` over a symlink and over a file with restricted permissions keeps both (Unix).
 - `memory export --help` and `memory import --help` name the options.
@@ -118,4 +136,3 @@ Export and import supply theirs.
 
 - The shape of the streaming method on the store and the names of the new types.
 - Buffer sizes.
-- Whether the export reads inside one transaction.
