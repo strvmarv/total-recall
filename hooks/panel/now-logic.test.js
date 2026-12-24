@@ -339,7 +339,7 @@ test('the fullest view in the widest pane fits in what Claude Code draws', () =>
   }
   const made = model({ now, width: 500, open: opened({ id: 'm0', text: 'y'.repeat(90000), project: 'p'.repeat(60) }) });
   const drawn = made.lists.flatMap((list) => [list.title, list.notice, list.more, ...list.rows.flatMap((row) => [
-    row.label, row.project, ...(row.open ? [row.open.meta, row.open.text, row.open.notice] : []),
+    row.key, row.label, row.project, ...(row.open ? [row.open.meta, row.open.text, row.open.notice] : []),
   ])]);
   assert.equal(made.lists.every((list) => list.rows.length === 20), true);
   assert.equal(drawn.join('').length < 99000, true);
@@ -433,5 +433,5 @@ test('an entry was changed by a successful update or delete of its id', () => {
 test('a row is cut wider than the reported columns: the desktop font is proportional', () => {
   const now = { ...EMPTY_NOW, pins: { state: 'ready', rows: [{ id: 'a', type: 'memory', preview: 'x'.repeat(200), project: null }], ids: ['a'] } };
   assert.equal([...listOf(model({ now, width: 34 }), 'pinned').rows[0].label].length, 42);
-  assert.equal([...listOf(model({ now, width: 500 }), 'pinned').rows[0].label].length, 120);
+  assert.equal([...listOf(model({ now, width: 500 }), 'pinned').rows[0].label].length, 70);
 });

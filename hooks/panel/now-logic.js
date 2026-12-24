@@ -15,7 +15,7 @@ const PREVIEW_WIDTH = 200;
 const PROJECT_HEAD = 200;
 const PROJECT_WIDTH = 60;
 // The most columns a row's label takes: sixty of them must fit, beside an open text, in what is drawn.
-const LABEL_MAX = 120;
+const LABEL_MAX = 70;
 // The pane reports columns of a fixed width, and the desktop draws a row in a proportional font, which
 // fits about a quarter more (seen live: 34 columns, room for about 42).
 const LABEL_STRETCH = 1.25;
