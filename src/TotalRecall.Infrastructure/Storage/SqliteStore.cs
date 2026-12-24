@@ -132,7 +132,10 @@ public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposa
         var id = opts.Id ?? Guid.NewGuid().ToString();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        SqlRows.InsertRow(_conn, null, table, id, WithScope(opts), now);
+        // A pin is a second statement, so both go in one transaction.
+        using var tx = opts.Sticky ? _conn.BeginTransaction() : null;
+        SqlRows.InsertRow(_conn, tx, table, id, WithScope(opts), now);
+        tx?.Commit();
         return id;
     }
 

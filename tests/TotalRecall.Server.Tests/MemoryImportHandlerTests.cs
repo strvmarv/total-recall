@@ -109,7 +109,10 @@ public class MemoryImportHandlerTests
 
         await handler.ExecuteAsync(ParseArgs("{\"entries\":[" + entryJson + "]}"), CancellationToken.None);
 
-        Assert.Equal(Tier.Hot, Assert.Single(store.InsertCalls).Tier);
+        var insert = Assert.Single(store.InsertCalls);
+        Assert.Equal(Tier.Hot, insert.Tier);
+        // #294: pinned by the insert itself, not by a later call.
+        Assert.True(insert.Opts.Sticky);
     }
 
     [Fact]

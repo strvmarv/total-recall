@@ -234,13 +234,10 @@ public sealed class MemoryStoreHandler : IToolHandler
                 Tags: tags,
                 MetadataJson: metadataJson,
                 Scope: scope,
-                EntryType: TierNames.ParseEntryType(entryType) ?? EntryType.Preference),
+                EntryType: TierNames.ParseEntryType(entryType) ?? EntryType.Preference,
+                // pinned:true: a new row starts at decay_score 1.0 already.
+                Sticky: pinned),
             vector);
-
-        // Tier model v2 (Task 5): pinned:true → mark the new hot row sticky and
-        // normalize decay_score to 1.0 (pins never decay).
-        if (pinned)
-            MarkSticky(contentType, id);
 
         // Match TS wire: content[0].text == JSON.stringify({ id }).
         // Entry ids are ULIDs (or test-supplied strings) — no JSON-unsafe chars.
@@ -253,8 +250,8 @@ public sealed class MemoryStoreHandler : IToolHandler
         });
     }
 
-    // Tier model v2 (Task 5): apply the sticky flag + decay normalization to a
-    // hot row that was stored via pinned:true.
+    // Tier model v2 (Task 5): apply the sticky flag + decay normalization to an
+    // existing hot row that pinned:true matched.
     private void MarkSticky(ContentType contentType, string id)
     {
         _store.SetSticky(contentType, id, true);
