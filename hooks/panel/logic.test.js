@@ -377,12 +377,27 @@ test('tasksAfter keeps its list when such a tool fails or answers something else
   assert.deepEqual(after(held, 'mcp__other__task_list', {}, listed(good)), held);
 });
 
-test('tasksText counts the finished tasks, and says nothing without any', () => {
+test('tasksText counts the unfinished tasks, and says nothing without any', () => {
   assert.equal(tasksText([]), null);
   assert.equal(tasksText(undefined), null);
-  assert.equal(tasksText([task('1', 'a')]), 'tasks 0/1');
+  assert.equal(tasksText([task('1', 'a', 'completed')]), null);
+  assert.equal(tasksText([task('1', 'a')]), 'tasks 1 open');
   assert.equal(tasksText([task('1', 'a', 'completed'), task('2', 'b', 'completed'), task('3', 'c', 'in_progress'),
-    task('4', 'd'), task('5', 'e')]), 'tasks 2/5');
+    task('4', 'd'), task('5', 'e')]), 'tasks 3 open');
+});
+
+test('sidebarModel lists five unfinished tasks, those in progress first, and counts the rest', () => {
+  const tasks = [task('1', 'a', 'completed'), task('2', 'b'), task('3', 'c'), task('4', 'd'), task('5', 'e'),
+    task('6', 'f'), task('7', 'g', 'in_progress'), task('8', 'h')];
+
+  const found = section({ ...MODEL, tasks }, 'tasks');
+
+  assert.equal(found.note, '7 open');
+  assert.deepEqual(found.rows, ['● g', '○ b', '○ c', '○ d', '○ e', '+2 more']);
+});
+
+test('sidebarModel has no TASKS section once every task is finished', () => {
+  assert.equal(section({ ...MODEL, tasks: [task('1', 'a', 'completed')] }, 'tasks'), undefined);
 });
 
 test('parseChoice reads one word, trimmed and in any case', () => {
@@ -471,9 +486,9 @@ test('barText counts the tasks after stored', () => {
   const tasks = [task('1', 'a', 'completed'), task('2', 'b', 'completed'), task('3', 'c'), task('4', 'd'), task('5', 'e')];
 
   assert.equal(barText({ engine: 'ready', status, counts, tasks }),
-    '● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 2/5');
+    '● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 3 open');
   assert.equal(barText({ engine: 'failed', status: null, counts, tasks }),
-    '● total-recall · status unavailable · searches 14 · stored 3 · tasks 2/5');
+    '● total-recall · status unavailable · searches 14 · stored 3 · tasks 3 open');
   assert.equal(barText({ engine: 'ready', status, counts, tasks: [] }),
     '● total-recall · 3 pins ~69 tok · searches 14 · stored 3');
 });
@@ -561,8 +576,8 @@ test('barText puts the count where the pin part goes', () => {
     `● total-recall · status unavailable · ! 1 needs attention · ${tail}`);
   assert.equal(line({ engine: 'missing', status: null, server: BROKEN_SERVER }),
     `● total-recall · waiting for the engine download · ! 3 need attention · ${tail}`);
-  assert.equal(line({ engine: 'pending', status: null, server: BROKEN_SERVER, tasks: [{ status: 'completed' }] }),
-    `● total-recall · ! 3 need attention · ${tail} · tasks 1/1`);
+  assert.equal(line({ engine: 'pending', status: null, server: BROKEN_SERVER, tasks: [{ status: 'pending' }] }),
+    `● total-recall · ! 3 need attention · ${tail} · tasks 1 open`);
 });
 
 const STATUS = {
@@ -596,8 +611,8 @@ test('sidebarModel builds the status line and the sections', () => {
       },
       { key: 'memory', title: 'MEMORY', note: '3 pins', rows: ['0 hot · 103 warm · 0 cold'], button: null },
       {
-        key: 'tasks', title: 'TASKS', note: '1 of 3',
-        rows: ['✓ brainstorm', '● spec review', '○ sign-off'], button: 'clear',
+        key: 'tasks', title: 'TASKS', note: '2 open',
+        rows: ['● spec review', '○ sign-off'], button: 'clear',
       },
     ],
   });

@@ -25,7 +25,7 @@ const MOVING_TOOLS = new Set([
 ]);
 
 const TASK_STATUSES = ['pending', 'in_progress', 'completed'];
-const TASK_MARKS = { completed: '✓', in_progress: '●', pending: '○' };
+const TASK_MARKS = { in_progress: '●', pending: '○' };
 
 const CHOICES = ['sidebar', 'line', 'off', 'status'];
 
@@ -268,11 +268,21 @@ export function tasksAfter(tasks, { tool, input, ran, isSubagent }) {
   return known;
 }
 
-const doneOf = (tasks) => tasks.filter((one) => one.status === 'completed').length;
+const TASKS_SHOWN = 5;
 
-/** `tasks <done>/<total>`, or null while there are none. */
+// Finished tasks are neither listed nor counted, and those in progress come first.
+const openTasks = (tasks) => (tasks ?? []).filter((one) => one.status !== 'completed')
+  .sort((a, b) => Number(b.status === 'in_progress') - Number(a.status === 'in_progress'));
+
+function taskRows(open) {
+  const rows = open.slice(0, TASKS_SHOWN).map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`);
+  return open.length > TASKS_SHOWN ? [...rows, `+${open.length - TASKS_SHOWN} more`] : rows;
+}
+
+/** `tasks <n> open`, or null while none is unfinished. */
 export function tasksText(tasks) {
-  return tasks?.length ? `tasks ${doneOf(tasks)}/${tasks.length}` : null;
+  const open = openTasks(tasks).length;
+  return open > 0 ? `tasks ${open} open` : null;
 }
 
 /** The command's word, or null for anything else. */
@@ -373,8 +383,8 @@ export function barText({ engine, status, server, counts, tasks, now, isStalled 
   else if (pins) parts.push(pinsText(pins));
   const { searches, stored } = countsOf(counts);
   parts.push(`searches ${searches}`, `stored ${stored}`);
-  const done = tasksText(tasks);
-  if (done !== null) parts.push(done);
+  const unfinished = tasksText(tasks);
+  if (unfinished !== null) parts.push(unfinished);
   return parts.join(' · ');
 }
 
@@ -547,9 +557,9 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
   const pullRows = issueRowsOf(pulls, 'pull');
   if (pullRows.length > 0) sections.push(sectionOf('pulls', 'PRS', [...pullRows, ...moreRowOf(pullsMore, 'pull')]));
 
-  if (tasks?.length) {
-    sections.push(sectionOf('tasks', 'TASKS', tasks.map((one) => `${TASK_MARKS[one.status]} ${oneLine(one.subject)}`),
-      { note: `${doneOf(tasks)} of ${tasks.length}`, button: 'clear' }));
+  const open = openTasks(tasks);
+  if (open.length > 0) {
+    sections.push(sectionOf('tasks', 'TASKS', taskRows(open), { note: `${open.length} open`, button: 'clear' }));
   }
 
   // The bar's buttons, those that apply, in the alphabetical order of their labels.
