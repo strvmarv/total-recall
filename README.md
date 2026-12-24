@@ -167,7 +167,9 @@ The [panel](docs/panel.md) is a mod: code that Claude Code runs inside itself (`
 | `session.start`, `session.end` | Registers `/total-recall-panel`; resets the panel's counts and task list |
 | `prompt.submit` | Starts a status refresh; does not read the prompt's text |
 | `tool.call` | Counts total-recall memory calls, follows task tools for the task list and reads total-recall's `session_start` result for warnings |
-| `turn.complete` | Refreshes the status |
+| `turn.complete` | Refreshes the status; on the desktop, records how an agent's turn ended and reads the session's agent list |
+| `agent.spawn`, `turn.start`, `session.attach`, `session.detach` | On the desktop, reads the session's agent list (description, type, status) for the `RUNNING` section; does not read an agent's prompt or output |
+| `classic.Stop`, `classic.SubagentStop` | Keeps the id-free type, status and description of the background tasks still running, for the same section |
 | `command.run` | Answers `/total-recall-panel` only |
 | `ui.render`, `ui.close` | Draws the sidebar and the line bar, and remembers your choice |
 
