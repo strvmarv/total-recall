@@ -16,6 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Storage;
 
 namespace TotalRecall.Server.Handlers;
@@ -87,7 +88,7 @@ public sealed class KbResolveHandler : IToolHandler
         for (var i = 0; i < chunkEntries.Count; i++)
         {
             chunks[i] = new KbResolveChunkDto(chunkEntries[i].Id, chunkEntries[i].Content);
-            tokenEstimate += SessionLifecycle.HeuristicEstimateTokens(chunkEntries[i].Content);
+            tokenEstimate += HotContextBuilder.HeuristicEstimateTokens(chunkEntries[i].Content);
         }
 
         int? rawFileTokens = null;
@@ -98,7 +99,7 @@ public sealed class KbResolveHandler : IToolHandler
             // handler is entirely synchronous (Task.FromResult), not a forgotten await.
             if (File.Exists(resolvedPath))
             {
-                rawFileTokens = SessionLifecycle.HeuristicEstimateTokens(
+                rawFileTokens = HotContextBuilder.HeuristicEstimateTokens(
                     File.ReadAllText(resolvedPath));
                 savings = Math.Max(0, rawFileTokens.Value - tokenEstimate);
             }
