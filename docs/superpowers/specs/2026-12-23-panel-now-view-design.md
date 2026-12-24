@@ -20,8 +20,8 @@ A row is one line of the text, cut to the pane. Pressing it opens it: the whole 
 
 Buttons on an open row:
 
-- `Pin`, or `Unpin` when its id is in the pinned list; neither is shown until the pinned list has been read. A text over the hot tier's size limit says `too long to pin`. Pin keeps the memory's project; a memory with none is pinned everywhere. Unpin leaves it in the hot tier, as unpinning does elsewhere.
-- `Forget`. The first press changes it to `Confirm forget`, or `Confirm forget on every machine` when git sync is joined, the storage mode is `cortex`, or either is unknown; the second deletes. A delete that answers `deleted: false` says `no longer stored`. Closing the row, opening another or leaving the view drops the confirm.
+- `Pin`, or `Unpin` when its id is in the pinned list; neither is shown until the pinned list has been read. A `memory_pin` error that says `hot entries are limited to` shows `too long to pin`; any other shows `could not pin`. Pin keeps the memory's project; a memory with none is pinned everywhere. Unpin leaves it in the hot tier, as unpinning does elsewhere.
+- `Forget`. The first press changes it to `Confirm forget`, or `Confirm forget on every machine` when there is no status or storage name, the storage is `cortex`, git sync is joined (`sync.joined`), or the storage is `git` and `sync` is null; the second deletes. A delete that answers `deleted: false` says `no longer stored`. Closing the row, opening another or leaving the view drops the confirm.
 - Knowledge entries, pinned ones included, have no buttons.
 
 The terminal draws exactly what it draws today, also when a desktop is attached to the same session.
