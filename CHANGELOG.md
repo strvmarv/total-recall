@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.13.4](https://github.com/strvmarv/total-recall/compare/v4.13.3...v4.13.4) (2026-12-23)
+
+
+### Fixed
+
+* memory_store saves the given entryType, and stored memories are repaired ([#268](https://github.com/strvmarv/total-recall/issues/268)) ([69812a4](https://github.com/strvmarv/total-recall/commit/69812a487087dda7ebfb62999b34d9022757fd4d))
+
 ## [4.13.3](https://github.com/strvmarv/total-recall/compare/v4.13.2...v4.13.3) (2026-12-23)
 
 
