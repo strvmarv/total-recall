@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.19.0](https://github.com/strvmarv/total-recall/compare/v4.18.1...v4.19.0) (2026-12-24)
+
+
+### Added
+
+* See token, recall, tier and duplicate figures in the desktop panel ([#329](https://github.com/strvmarv/total-recall/issues/329)) ([03cfcdd](https://github.com/strvmarv/total-recall/commit/03cfcdd4017aee9833e823ea944581e2a2c484f7))
+
 ## [4.18.1](https://github.com/strvmarv/total-recall/compare/v4.18.0...v4.18.1) (2026-12-24)
 
 
