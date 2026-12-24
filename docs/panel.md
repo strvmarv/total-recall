@@ -7,10 +7,13 @@ No other harness has it.
 ## What it needs
 
 - **Claude Code 2.1.346 or later.** That is the version it was built and tested on. Older builds with mods (2.1.301, 2.1.325 and 2.1.326 were tried) show it too, except that the whole sidebar scrolls, header included. A build without mod support loads the plugin's hooks and MCP server as before and shows no panel.
-- **For the sidebar:** the terminal's fullscreen layout, and 144 columns for it to open by itself. From 110 columns you can open it with the `Sidebar` button or `/total-recall-panel sidebar`. Narrower, or not fullscreen (as under tmux by default), you get the one-line bar above the prompt instead.
+- **For the sidebar in a terminal:** its fullscreen layout, and 144 columns for it to open by itself. From 110 columns you can open it with the `Sidebar` button or `/total-recall-panel sidebar`. Narrower, or not fullscreen (as under tmux by default), you get the one-line bar above the prompt instead.
+- **For the sidebar in the Claude desktop app's Code tab:** nothing more. It opens by itself where the app has room for a pane, and the app decides that, so there is no column rule. Until it is placed, the bar shows with a `Sidebar` button. A minimized sidebar shows the bar's one line. Phone and VS Code get the bar.
 - **The engine** that the plugin downloads on first launch. Until it is there the panel says `engine not installed yet`.
 
 It was tested on macOS. Windows and Linux have not been tried.
+
+With a terminal and the desktop app on one session, the terminal keeps its bar unless it has itself drawn the sidebar docked. Where the terminal is too narrow for it and draws the pane above the prompt, the pane says the sidebar is shown in the desktop app; closing it there closes the desktop's too and picks the line bar.
 
 ## Turning it off
 
