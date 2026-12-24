@@ -216,6 +216,7 @@ function world(
   const closes: string[] = []
   const toasts: string[] = []
   on('session.surfaces', () => ({ value: surface.attached }))
+  on('session.attach', (_: any, e: any) => ({ clientId: e.clientId }))
   on('ui.panes', () => {
     surface.paneAsks += 1
 
@@ -860,6 +861,56 @@ test('a prompt, a finished turn or a session end that starts a status run does n
   }
 
   expect(engineRuns()).toHaveLength(5)
+})
+
+// The desktop app drives the session over the SDK: the start reports nobody at a prompt, and the app
+// attaches a moment later.
+const attach = ($: any, surface = 'desktop') => $.session.attach({ surface, clientId: `${surface}-2` })
+
+test('the desktop app attaching after the start turns the panel on', async ($, on) => {
+  const { clock, surface, opens } = world(on)
+  surface.attached = []
+  await start($, false)
+  expect((await command($, 'sidebar')).text).toBeUndefined()
+
+  surface.attached = ['desktop']
+  await attach($)
+  await clock.settle()
+  expect((await command($, 'sidebar')).text).toBeDefined()
+  expect(opens.length).toBeGreaterThan(0)
+})
+
+// At a launch the attach lands while the start hook is still waiting.
+test('an attach during the start is not undone when the start finishes', async ($, on) => {
+  let release = () => {}
+  const until = new Promise<void>(resolve => { release = resolve })
+  emptiableState(on, {}, { key: 'server', until })
+  const { clock, surface } = world(on)
+  surface.attached = []
+  const started = start($, false)
+  await clock.settle()
+  await attach($)
+  release()
+  await started
+  await clock.settle()
+  expect((await command($, 'sidebar')).text).toBeDefined()
+})
+
+test('a reload with the desktop app already attached has the panel on', async ($, on) => {
+  const { clock, surface } = world(on)
+  surface.attached = ['desktop']
+  await start($, false)
+  await clock.settle()
+  expect((await command($, 'sidebar')).text).toBeDefined()
+})
+
+test('a terminal in the roster of a non-interactive session does not turn the panel on', async ($, on) => {
+  const { clock, runs } = world(on)
+  await start($, false)
+  await attach($, 'terminal')
+  await clock.settle()
+  expect((await command($, 'sidebar')).text).toBeUndefined()
+  expect(runs).toHaveLength(0)
 })
 
 test('a non-interactive session runs no process and draws nothing', { plugins: [CLOSER] }, async ($, on) => {
