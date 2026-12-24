@@ -23,9 +23,9 @@ public static class ConfigRedactor
         new("storage.connection_string", RedactConnectionString),
         new("cortex.pat", _ => Mask),
         new("embedding.api_key", _ => Mask),
-        new("cortex.url", SyncSetup.displayRemote),
-        new("embedding.endpoint", SyncSetup.displayRemote),
-        new("git_sync.remote", SyncSetup.displayRemote),
+        new("cortex.url", RedactAddress),
+        new("embedding.endpoint", RedactAddress),
+        new("git_sync.remote", RedactAddress),
     ];
 
     /// <summary>A copy of <paramref name="table"/> as it may be shown.</summary>
@@ -77,6 +77,32 @@ public static class ConfigRedactor
 
     private static string Normalize(string dottedKey) =>
         string.Join('.', dottedKey.Split('.', StringSplitOptions.TrimEntries)).ToLowerInvariant();
+
+    /// <summary>
+    /// An address as <c>sync status</c> shows one, but stricter: here a value that may hold a password is hidden
+    /// whole, also when it starts with whitespace (the HTTP client still accepts it) or has no <c>scheme://</c>.
+    /// </summary>
+    private static string RedactAddress(string value)
+    {
+        var address = value.Trim();
+        var at = address.IndexOf('@');
+        var schemeEnd = address.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0)
+        {
+            var colon = address.IndexOf(':');
+            return colon >= 0 && colon < at ? Mask : value;
+        }
+
+        // A password holding '/', '?' or '#' ends the authority early: "user:12" is then all there is before it.
+        var rest = address[(schemeEnd + 3)..];
+        var end = rest.IndexOfAny(['/', '?', '#']);
+        var authority = end < 0 ? rest : rest[..end];
+        if (authority.Contains(':') && !authority.Contains('@') && rest.Contains('@'))
+            return address[..schemeEnd] + "://" + Mask;
+
+        var shown = SyncSetup.displayRemote(address);
+        return shown == address ? value : shown;
+    }
 
     private static string RedactConnectionString(string value)
     {
