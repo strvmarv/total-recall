@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.15.1](https://github.com/strvmarv/total-recall/compare/v4.15.0...v4.15.1) (2026-12-24)
+
+
+### Fixed
+
+* Postgres storage can store and list memories by scope ([#292](https://github.com/strvmarv/total-recall/issues/292)) ([5f6b60f](https://github.com/strvmarv/total-recall/commit/5f6b60f467618a36ed8af69f9ff1c1b29c0159e6))
+* the panel draws in Claude Desktop again ([#295](https://github.com/strvmarv/total-recall/issues/295)) ([de51684](https://github.com/strvmarv/total-recall/commit/de5168435aa2c5755c1c45cb95fc37163f0d6a82))
+* the panel says it is waiting for the engine, and looks again ([#296](https://github.com/strvmarv/total-recall/issues/296)) ([85e8a14](https://github.com/strvmarv/total-recall/commit/85e8a14af18c4458465e8607923145818cc72c86))
+
 ## [4.15.0](https://github.com/strvmarv/total-recall/compare/v4.14.1...v4.15.0) (2026-12-24)
 
 
