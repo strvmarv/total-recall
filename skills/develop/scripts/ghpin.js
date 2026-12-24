@@ -1,14 +1,11 @@
 // skills/develop/scripts/ghpin.js — the no-shell `run` tool, which acts only as the expected GitHub
-// account, the `whoami` lookup, account selection, pinned `gh`/`git` command builders and the per-run
-// scratch directory.
+// account, the `whoami` lookup and the per-run scratch directory.
 // Zero dependencies, ESM.
 //
 //   node ghpin.js scratch
 //   node ghpin.js whoami
 //   node ghpin.js cleanup <jsonFile>   {dir}
 //   node ghpin.js run <jsonFile>       {tool, login, args, out?, stdin?}
-//   node ghpin.js pick <jsonFile>      {accounts: [{login, perms}], active, profileAccount?}
-//   node ghpin.js command <jsonFile>   {shell, tool, login, args}
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,90 +14,12 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isLogin } from './checkpoints.js';
 
-export const SUBCOMMANDS = ['scratch', 'run', 'pick', 'command', 'cleanup', 'whoami'];
+export const SUBCOMMANDS = ['scratch', 'run', 'whoami', 'cleanup'];
 
 // Every call talks to github.com only: a GH_HOST for another host would redirect the account lookup and `gh api repos/...`.
 const GITHUB_HOST = 'github.com';
 const MAX_BUFFER = 512 * 1024 * 1024;
 const GIT_CRED_ARGS = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
-
-// ---- account selection ----
-
-/** True when the permissions object grants write access (`admin`, `maintain` or `push`). */
-export function qualifies(perms) {
-  return !!perms && (perms.admin === true || perms.maintain === true || perms.push === true);
-}
-
-function fail(error, detail) {
-  return { ok: false, error, detail };
-}
-
-/** Picks the account to pin every `gh`/`git` call to (spec section 6, check 4). */
-export function pickAccount(input) {
-  const accounts = Array.isArray(input?.accounts) ? input.accounts : [];
-  const active = input?.active;
-  const profileAccount = input?.profileAccount;
-  for (const a of accounts) {
-    if (!a || !isLogin(a.login)) return fail('bad-login', 'an account login is not a valid GitHub login');
-  }
-  const qualifying = accounts.filter((a) => qualifies(a.perms)).map((a) => a.login);
-
-  if (profileAccount !== undefined && profileAccount !== null) {
-    if (!isLogin(profileAccount)) return fail('bad-login', 'the profile account is not a valid GitHub login');
-    if (!qualifying.includes(profileAccount)) {
-      return fail('profile-account-not-qualifying', `the profile account ${profileAccount} has no write access to this repository`);
-    }
-    return { ok: true, login: profileAccount, ask: [] };
-  }
-
-  if (qualifying.length === 0) {
-    const found = accounts.map((a) => a.login).join(', ') || 'none';
-    return fail('none-qualify', `no logged-in account has write access to this repository; accounts found: ${found}`);
-  }
-  if (typeof active === 'string' && qualifying.includes(active)) return { ok: true, login: active, ask: [] };
-  if (qualifying.length === 1) return { ok: true, login: qualifying[0], ask: [] };
-  return { ok: true, login: qualifying[0], ask: qualifying };
-}
-
-// ---- command builders ----
-
-const BASH_SAFE_RE = /^[A-Za-z0-9_./:=@,+%-]+$/;
-const BAD_ARG_RE = /["`$\r\n\0]/;
-
-function checkArg(arg) {
-  if (typeof arg !== 'string' || arg === '' || arg.endsWith('\\') || BAD_ARG_RE.test(arg)) {
-    throw new Error('bad arg');
-  }
-}
-
-function quoteBash(arg) {
-  return BASH_SAFE_RE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
-}
-
-function quotePowerShell(arg) {
-  return `'${arg.replace(/['‘’‚‛]/g, (c) => c + c)}'`;
-}
-
-/** Builds the one-line shell command that runs `tool args` pinned to account `login`. */
-export function command(shell, tool, login, args) {
-  if (!isLogin(login)) throw new Error('bad login');
-  if (shell !== 'bash' && shell !== 'powershell') throw new Error('bad shell');
-  if (tool !== 'gh' && tool !== 'git') throw new Error('bad tool');
-  if (!Array.isArray(args)) throw new Error('bad arg');
-  for (const a of args) checkArg(a);
-  const quote = shell === 'bash' ? quoteBash : quotePowerShell;
-  const A = args.map(quote).join(' ');
-  if (shell === 'bash') {
-    const pin = `t=$(GH_HOST=github.com gh auth token --user ${login}) && [ -n "$t" ] && GH_HOST=github.com GH_TOKEN="$t"`;
-    if (tool === 'gh') return `${pin} gh ${A}`;
-    return `${pin} GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' ${A}`;
-  }
-  const get = `$env:GH_HOST = 'github.com'; $env:GH_TOKEN = (gh auth token --user ${login}); if (-not $env:GH_TOKEN) { throw 'no token' }`;
-  if (tool === 'gh') {
-    return `$e = 1; $p = $env:GH_TOKEN; $h = $env:GH_HOST; try { ${get}; gh ${A}; $e = $LASTEXITCODE } finally { $env:GH_TOKEN = $p; $env:GH_HOST = $h }; exit $e`;
-  }
-  return `$e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; try { ${get}; $env:GIT_TERMINAL_PROMPT = '0'; git -c credential.helper= -c 'credential.helper=!gh auth git-credential' ${A}; $e = $LASTEXITCODE } finally { $env:GH_TOKEN = $p; $env:GIT_TERMINAL_PROMPT = $q; $env:GH_HOST = $h }; exit $e`;
-}
 
 // ---- run (no shell) ----
 
@@ -346,11 +265,6 @@ function dispatch(argv) {
     case 'whoami': return whoami({ spawn: spawnSync });
     case 'cleanup': return cleanup(readJson(file, 'usage: cleanup <jsonFile>').dir);
     case 'run': return runTool({ spawn: spawnSync }, readJson(file, 'usage: run <jsonFile>'));
-    case 'pick': return pickAccount(readJson(file, 'usage: pick <jsonFile>'));
-    case 'command': {
-      const i = readJson(file, 'usage: command <jsonFile>');
-      return { command: command(i.shell, i.tool, i.login, i.args) };
-    }
     default: return { ok: false, error: 'unknown subcommand' };
   }
 }

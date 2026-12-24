@@ -87,6 +87,7 @@ any write. Comments come through GraphQL with pagination (`queries/comments.grap
 `deliver.md`, Common steps, step 1, which also validates `progress`). While its output has `complete` false, look up the logins in
 `needPermissions` and run `node <skill dir>/scripts/counted.js permissions <manifestFile> <outFile>`
 (the permission rules are in `handoff.md`), then run it again. Act on nothing from an incomplete pass.
+Once the pass is complete, and before anything is written, apply the [resume rule](#the-expected-account).
 The routes:
 
 - `define`: no counted comment carries a `tr-develop/v1` line (a `tr-develop/` line in the body or in
@@ -184,8 +185,9 @@ argument to `ghpin.js run`. A GraphQL query is a file under `queries/` passed wi
 Hashes and checkpoint lines are computed and checked by the scripts, never by hand.
 
 A preflight stop leaves nothing behind: no checkpoint, no worktree, no memory snapshot. On a failure,
-say what is missing and how to get it, then stop. Check 4 (which makes its own pinned `gh` calls) runs
-before any other `gh` call, the issue read of Issue entry and check 3's included. Checks 1 and 5 run
+say what is missing and how to get it, then stop. Check 4 (which sets the expected account and makes its
+own GitHub calls) runs before any other call that reaches GitHub, the issue read of Issue entry and check
+3's included. Checks 1 and 5 run
 once the route is known; "After the PR" skips them until a follow-up pass has work (`followup.md`) or a
 new pull request is opened.
 
@@ -212,40 +214,27 @@ new pull request is opened.
    default branch (check 4 step 3), by the rule in [Loading](profile.md#loading), with
    `node <skill dir>/scripts/profile.js parse <markdownFile>`;
    `<base>` is its `base`, else that default branch.
-4. **GitHub account.** `node <skill dir>/scripts/ghpin.js whoami` prints the active github.com account;
-   `ghpin.js run` runs a call that reaches GitHub only while its `login` is that account. In this order:
-   1. List the logged-in github.com accounts (`gh auth status --hostname github.com`: an Enterprise
-      account is never a candidate). Test each one's permission on the repository:
-      `gh api repos/<owner>/<repo> --jq .permissions` under that account's pin, through
-      `ghpin.js run` (a 404 means no access). Qualifying means `admin`, `maintain` or `push`.
-   2. Pick: the active account if it qualifies, else the only one that does; with several and no
-      preference, take the first and go on (the profile may change it in step 3). Run
-      `node <skill dir>/scripts/ghpin.js pick <jsonFile>` with
-      `{accounts: [{login, perms}], active, profileAccount?}`.
-   3. Make the first fetch with that pick and read the profile from the default branch. If the
-      profile's `gh.account` names an account, it must qualify, else the run stops, naming it. If it
-      names a different qualifying account than the pick, switch to it for every later call. If no
-      account qualifies, stop, naming the accounts found. Ask the person only when several qualify,
-      the profile is silent, and the choice matters, once, after the profile is read.
-   4. Name the account to the person.
+4. **GitHub account.** A run acts as one **expected account**: the profile's `gh.account` when it names
+   one, else the active github.com account. The active account must be the expected one. No other account
+   is listed, tested or chosen. In this order:
+   1. `node <skill dir>/scripts/ghpin.js whoami` prints the active account as `{ok:true, login}`. Until the
+      expected account is known, every read goes through `ghpin.js run`
+      ([GitHub calls](#github-calls)) with this `login`.
+   2. Read the repository: `gh`, `args` `["api", "repos/<owner>/<repo>"]`, with `out`. Its `permissions`
+      give write access when `admin`, `maintain` or `push` is true. `httpStatus` 404 means no access.
+   3. Make the first fetch (`git`, `args` `["fetch", "origin", "--prune"]`) and read the profile from the
+      default branch (the response's `default_branch`), by [Loading](profile.md#loading). When the active
+      account cannot see the repository, skip this: the profile cannot be read.
+   4. The run goes on only when the active account equals the expected one (in any letter case) **and** has
+      write access. Otherwise stop, before anything is written to GitHub. The message names the active
+      account, the expected one when it is known, and the ways to fix it: set `GH_CONFIG_DIR` for the
+      project to a `gh` config directory where the right account is active, or switch the account yourself
+      (the run never does). It also says that an exported `GH_TOKEN` or `GITHUB_TOKEN` overrides the stored
+      account, in which case neither fix helps until it is unset. The run does not look at those variables.
+   5. Name the account to the person, and write its login in your progress notes beside the scratch
+      directory. That is the `login` of every later `ghpin.js run`, in subagent prompts too. Never learn it
+      again from `whoami` during the run.
 
-   From then on **every** call that talks to GitHub is pinned to that account on that command only,
-   so parallel sessions and subagents on the machine are never affected. Obtain every `gh` and `git`
-   command string from `node <skill dir>/scripts/ghpin.js command <jsonFile>`, with
-   `{shell, tool, login, args}` (`shell` is `bash` or `powershell`, `tool` is `gh` or `git`); the
-   forms are the golden below. A call whose output is kept for later hashing or posting goes through
-   `ghpin.js run` with `{tool, login, args, out?, stdin?}`, which applies the same pinning. The pin also
-   fixes the host: the token lookup and the tool both run with `GH_HOST=github.com`, whatever `GH_HOST` the
-   environment holds, so `gh api repos/...` never reaches an Enterprise host or a same-named repository there;
-   the PowerShell forms restore the caller's `GH_HOST` afterwards. Every
-   subagent prompt that touches GitHub or runs network `git` carries both forms. Network `git` means
-   `fetch`, `pull`, `push`, `ls-remote` and `worktree` operations that fetch.
-
-   Never run `gh auth switch`: it changes the account for every parallel session on the machine.
-   Never enable shell tracing (`set -x`) around a pinned command. The token must not come back empty
-   (an empty `GH_TOKEN` is treated as unset and silently falls back to the active account): the forms
-   capture it first and stop on an empty one. An SSH remote is not covered (the SSH key decides the
-   identity there): note it, and rely on the permission test of step 1, which a push cannot prove.
 5. **Reviewers** (review mode `agent` only). An agent named `adversarial-reviewer`, bare or with the
    `total-recall:` prefix, is available. Absent: on pi, the copy offer of check 2 (a decline means `review=self`); on every other host,
    warn once and use `review=self`, with no stop.
@@ -257,38 +246,58 @@ new pull request is opened.
 7. **Notice, not a check.** If the session lists another skill named `develop`, say so once, with both
    paths, and continue.
 8. **Advisory.** Deliver needs routine tool calls (git, `gh`, the verify commands) to run without
-   permission prompts. Say once that `docs/develop.md` in the total-recall repository lists the minimal allowlist, including the pinned
-   `GH_TOKEN=$(...)` forms of check 4 and the `ghpin.js run` calls that wrap them, which a plain `gh *`
-   or `git *` pattern may not match, or an auto-accept mode. It cannot be detected, so it never blocks.
+   permission prompts. Say once that `docs/develop.md` in the total-recall repository lists the minimal
+   allowlist, including the `ghpin.js run` calls, which a plain `gh *` or `git *` pattern does not match,
+   or an auto-accept mode. It cannot be detected, so it never blocks.
 
 The working tree need not be clean: a run never touches the person's checkout.
 
-### Pinned command forms
+### GitHub calls
 
-`ghpin.js command` prints exactly these, one per shell and tool, for `args` `["api", "user"]` and login
-`strvmarv`. In PowerShell the variables (`GH_TOKEN`, `GH_HOST`, and `GIT_TERMINAL_PROMPT` for `git`) must not outlive the command and the tool's own exit code must
-survive the `finally`; the forms do both.
+Every `gh` call that talks to GitHub and every network `git` call goes through
+`node <skill dir>/scripts/ghpin.js run <jsonFile>`, in the main session and in every subagent. Network `git`
+means `fetch`, `pull`, `push`, `ls-remote` and `worktree` operations that fetch. There is no shell form of
+these calls: never run them directly. The one other command that reaches GitHub is `ghpin.js whoami`
+(check 4).
 
-```json golden:pinned-commands
-[
-  {
-    "shell": "bash", "tool": "gh", "login": "strvmarv", "args": ["api", "user"],
-    "expect": "t=$(GH_HOST=github.com gh auth token --user strvmarv) && [ -n \"$t\" ] && GH_HOST=github.com GH_TOKEN=\"$t\" gh api user"
-  },
-  {
-    "shell": "bash", "tool": "git", "login": "strvmarv", "args": ["api", "user"],
-    "expect": "t=$(GH_HOST=github.com gh auth token --user strvmarv) && [ -n \"$t\" ] && GH_HOST=github.com GH_TOKEN=\"$t\" GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' api user"
-  },
-  {
-    "shell": "powershell", "tool": "gh", "login": "strvmarv", "args": ["api", "user"],
-    "expect": "$e = 1; $p = $env:GH_TOKEN; $h = $env:GH_HOST; try { $env:GH_HOST = 'github.com'; $env:GH_TOKEN = (gh auth token --user strvmarv); if (-not $env:GH_TOKEN) { throw 'no token' }; gh 'api' 'user'; $e = $LASTEXITCODE } finally { $env:GH_TOKEN = $p; $env:GH_HOST = $h }; exit $e"
-  },
-  {
-    "shell": "powershell", "tool": "git", "login": "strvmarv", "args": ["api", "user"],
-    "expect": "$e = 1; $p = $env:GH_TOKEN; $q = $env:GIT_TERMINAL_PROMPT; $h = $env:GH_HOST; try { $env:GH_HOST = 'github.com'; $env:GH_TOKEN = (gh auth token --user strvmarv); if (-not $env:GH_TOKEN) { throw 'no token' }; $env:GIT_TERMINAL_PROMPT = '0'; git -c credential.helper= -c 'credential.helper=!gh auth git-credential' 'api' 'user'; $e = $LASTEXITCODE } finally { $env:GH_TOKEN = $p; $env:GIT_TERMINAL_PROMPT = $q; $env:GH_HOST = $h }; exit $e"
-  }
-]
-```
+- The file holds `{tool, login, args, out?, stdin?}`: `tool` is `gh` or `git`, `login` is the expected
+  account, `args` are the tool's arguments as an array, and `stdin` is a file fed to the tool.
+- stdout is discarded unless `out` names a file, so a call whose output is read passes `out`.
+- There is no working-directory option, so a `git` call that depends on a worktree passes `-C <dir>` as its
+  first two `args`.
+- `run` asks GitHub for the active account before the tool starts and runs nothing unless it is `login`.
+  Local reads (`git` `show`, `rev-parse`, `ls-tree`, `merge-base`) are not checked. It runs the check and
+  the tool with `GH_HOST=github.com`, so no call reaches an Enterprise host.
+- Every subagent prompt that touches GitHub or runs network `git` carries these rules, the script's path,
+  the scratch directory and the expected login.
+
+Never run `gh auth switch`: it changes the account for every parallel session on the machine. An SSH remote
+is not covered: with one, the SSH key decides the push identity. Note it to the person.
+
+#### A refused call
+
+`run` answers `ok:false` with `error` `account-mismatch` (another account is active; `active` names it) or
+`account-unknown` (the lookup failed: a network error, a 5xx, a rate limit). `whoami` can answer
+`account-unknown` too. The tool did not run, so a refusal is never read as "not found", "no access" or an
+empty result.
+
+- `account-unknown`: retry the same call once.
+- `account-mismatch`: no retry.
+
+A refusal that stands stops the run. In preflight it is a preflight stop. Later it is blocker 3, of the
+terminal-only kind: post nothing and push nothing, report it in the terminal, and still commit work in
+progress locally ([Saving work](blockers.md#saving-work)), which needs no account. When the right account is
+active again, `/develop <n>` resumes.
+
+#### The expected account
+
+Preflight check 4 sets it. **Resume rule**, for a run on an issue that already has a counted checkpoint when
+the profile names no `gh.account`: the recorded login is the `gh` of the latest counted progress checkpoint
+(`progress.fields.gh` of `counted.js select`, never `latest`, which may be a `blocked` with no `gh`), else
+the pin's `definedBy`. When the active account differs from it (ignoring letter case), ask before anything
+is written, naming both, because a second person may be taking the issue over. Continue as the active
+account only on a yes. On a no, or with no one to ask, stop with a terminal report and post nothing. When the
+profile names a `gh.account`, the profile alone decides and nothing is asked.
 
 ## Overrides of superpowers defaults
 

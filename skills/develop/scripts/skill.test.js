@@ -31,7 +31,7 @@ const FILES = {
       'Commits and PRs',
       'Files',
     ],
-    goldens: ['routing', 'pinned-commands'],
+    goldens: ['routing'],
   },
   'ticket-standard.md': {
     headings: [
@@ -124,7 +124,7 @@ const CLI_RE = /\b(regions|checkpoints|counted|history|route|args|ghpin|profile|
 // Task 18's home table: [file, `## ` section, script, subcommands]; each subcommand's mention must
 // appear inside that section of that file.
 const HOME = [
-  ['SKILL.md', 'Preflight', 'ghpin', ['scratch', 'cleanup', 'whoami', 'pick', 'command', 'run']],
+  ['SKILL.md', 'Preflight', 'ghpin', ['scratch', 'cleanup', 'whoami', 'run']],
   ['SKILL.md', 'Issue entry', 'args', ['parse']],
   ['SKILL.md', 'Worktrees', 'worktree', ['state', 'find']],
   ['blockers.md', 'Saving work', 'worktree', ['stage']],
@@ -431,9 +431,8 @@ test('the pull request queries page one connection each, with its pageInfo befor
   }
 });
 
-test('SKILL.md: the Preflight section holds the pinned command forms and the CLI rules', () => {
+test('SKILL.md: the Preflight section holds the CLI rules', () => {
   const pre = section(read('SKILL.md'), 'Preflight');
-  assert.ok(pre.includes('golden:pinned-commands'), 'Preflight carries the pinned-commands golden');
   for (const name of ['regions.js', 'checkpoints.js', 'counted.js', 'history.js', 'route.js', 'args.js', 'ghpin.js', 'profile.js', 'worktree.js', 'followup.js']) {
     assert.ok(pre.includes(name), `Preflight names ${name}`);
   }

@@ -5,13 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readGolden } from './golden.js';
-import { qualifies, pickAccount, command, runTool, whoami, scratch, cleanup, SUBCOMMANDS } from './ghpin.js';
+import { runTool, whoami, scratch, cleanup, SUBCOMMANDS } from './ghpin.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const SKILL = path.join(HERE, '..', 'SKILL.md');
 const GHPIN = path.join(HERE, 'ghpin.js');
-const PINNED = readGolden(SKILL, 'pinned-commands');
 
 const MIB = 1024 * 1024;
 
@@ -53,269 +50,6 @@ function writeJson(value) {
   fs.writeFileSync(file, JSON.stringify(value));
   return file;
 }
-
-// ---- qualifies / pickAccount ----
-
-test('qualifies: admin, maintain or push; anything else (or null) does not', () => {
-  assert.equal(qualifies({ admin: true }), true);
-  assert.equal(qualifies({ maintain: true }), true);
-  assert.equal(qualifies({ push: true }), true);
-  assert.equal(qualifies({ admin: false, maintain: false, push: false }), false);
-  assert.equal(qualifies({ pull: true }), false);
-  assert.equal(qualifies({}), false);
-  assert.equal(qualifies(null), false);
-  assert.equal(qualifies(undefined), false);
-});
-
-test('pickAccount: an active work account without push loses to strvmarv with push', () => {
-  const r = pickAccount({
-    accounts: [
-      { login: 'jane-doe_acme', perms: { pull: true, push: false } },
-      { login: 'strvmarv', perms: { pull: true, push: true } },
-    ],
-    active: 'jane-doe_acme',
-  });
-  assert.deepEqual(r, { ok: true, login: 'strvmarv', ask: [] });
-});
-
-test('pickAccount: two qualifying accounts, the active one wins and nothing is asked', () => {
-  const r = pickAccount({
-    accounts: [
-      { login: 'strvmarv', perms: { push: true } },
-      { login: 'second', perms: { admin: true } },
-    ],
-    active: 'second',
-  });
-  assert.deepEqual(r, { ok: true, login: 'second', ask: [] });
-});
-
-test('pickAccount: two qualifying accounts and a non-qualifying active one picks the first and asks', () => {
-  const r = pickAccount({
-    accounts: [
-      { login: 'strvmarv', perms: { push: true } },
-      { login: 'second', perms: { maintain: true } },
-      { login: 'third', perms: null },
-    ],
-    active: 'third',
-  });
-  assert.deepEqual(r, { ok: true, login: 'strvmarv', ask: ['strvmarv', 'second'] });
-});
-
-test('pickAccount: the only qualifying account is chosen with no question', () => {
-  const r = pickAccount({
-    accounts: [
-      { login: 'a', perms: null },
-      { login: 'b', perms: { push: true } },
-    ],
-    active: 'a',
-  });
-  assert.deepEqual(r, { ok: true, login: 'b', ask: [] });
-});
-
-test('pickAccount: a qualifying profileAccount wins over the active account', () => {
-  const r = pickAccount({
-    accounts: [
-      { login: 'strvmarv', perms: { push: true } },
-      { login: 'other', perms: { push: true } },
-    ],
-    active: 'other',
-    profileAccount: 'strvmarv',
-  });
-  assert.deepEqual(r, { ok: true, login: 'strvmarv', ask: [] });
-});
-
-test('pickAccount: a profileAccount that does not qualify (or is not logged in) is profile-account-not-qualifying', () => {
-  const accounts = [
-    { login: 'strvmarv', perms: { pull: true } },
-    { login: 'other', perms: { push: true } },
-  ];
-  const r = pickAccount({ accounts, active: 'other', profileAccount: 'strvmarv' });
-  assert.equal(r.ok, false);
-  assert.equal(r.error, 'profile-account-not-qualifying');
-  assert.match(r.detail, /strvmarv/);
-  const missing = pickAccount({ accounts, active: 'other', profileAccount: 'nobody' });
-  assert.equal(missing.ok, false);
-  assert.equal(missing.error, 'profile-account-not-qualifying');
-});
-
-test('pickAccount: no qualifying account is none-qualify and detail names every login', () => {
-  const r = pickAccount({
-    accounts: [
-      { login: 'jane-doe_acme', perms: { pull: true } },
-      { login: 'strvmarv', perms: null },
-    ],
-    active: 'strvmarv',
-  });
-  assert.equal(r.ok, false);
-  assert.equal(r.error, 'none-qualify');
-  assert.match(r.detail, /jane-doe_acme/);
-  assert.match(r.detail, /strvmarv/);
-});
-
-test('pickAccount: a hostile profileAccount or account login is bad-login', () => {
-  const accounts = [{ login: 'strvmarv', perms: { push: true } }];
-  for (const bad of ['x; rm', '$(id)', '', 'a b']) {
-    const r = pickAccount({ accounts, active: 'strvmarv', profileAccount: bad });
-    assert.equal(r.ok, false, bad);
-    assert.equal(r.error, 'bad-login', bad);
-  }
-  const r = pickAccount({ accounts: [{ login: 'x; rm', perms: { push: true } }], active: 'x; rm' });
-  assert.equal(r.ok, false);
-  assert.equal(r.error, 'bad-login');
-});
-
-// ---- command: golden ----
-
-test('command: the pinned-commands golden in SKILL.md matches exactly', () => {
-  assert.equal(PINNED.length, 4);
-  for (const g of PINNED) {
-    assert.equal(command(g.shell, g.tool, g.login, g.args), g.expect, `${g.shell} ${g.tool}`);
-  }
-});
-
-test('command: arguments are quoted per shell', () => {
-  assert.equal(
-    command('bash', 'gh', 'strvmarv', ['issue', "it's here"]),
-    `t=$(GH_HOST=github.com gh auth token --user strvmarv) && [ -n "$t" ] && GH_HOST=github.com GH_TOKEN="$t" gh issue 'it'\\''s here'`,
-  );
-  assert.ok(command('bash', 'gh', 'strvmarv', ['issue', 'two words']).endsWith(` gh issue 'two words'`));
-  assert.ok(command('bash', 'gh', 'strvmarv', ['a/b.c:d=e@f,g+h%i-j_k']).endsWith(' gh a/b.c:d=e@f,g+h%i-j_k'));
-  assert.ok(command('bash', 'gh', 'strvmarv', ['*']).endsWith(` gh '*'`));
-  assert.ok(command('bash', 'gh', 'strvmarv', ['a;b']).endsWith(` gh 'a;b'`));
-});
-
-test('command: every form pins github.com for the token lookup and the tool, and PowerShell restores GH_HOST', () => {
-  for (const tool of ['gh', 'git']) {
-    const b = command('bash', tool, 'strvmarv', ['api', 'user']);
-    assert.ok(b.startsWith('t=$(GH_HOST=github.com gh auth token --user strvmarv) && [ -n "$t" ] && GH_HOST=github.com GH_TOKEN="$t" '), b);
-    const p = command('powershell', tool, 'strvmarv', ['api', 'user']);
-    assert.ok(p.includes(`$h = $env:GH_HOST;`), p);
-    assert.ok(p.indexOf(`$env:GH_HOST = 'github.com';`) < p.indexOf('gh auth token'), p);
-    assert.ok(p.includes('$env:GH_HOST = $h'), p);
-    assert.ok(p.endsWith('; exit $e'), p);
-  }
-});
-
-test('command: bash git ends with the arguments', () => {
-  const c = command('bash', 'git', 'jane-doe_acme', ['push', 'origin', 'x']);
-  assert.ok(c.includes('--user jane-doe_acme'));
-  assert.ok(c.endsWith('push origin x'));
-});
-
-test('command: every PowerShell argument is single-quoted', () => {
-  const c = command('powershell', 'gh', 'strvmarv', ['issue', 'edit', '1', '--add-assignee', '@me']);
-  assert.ok(c.includes(`gh 'issue' 'edit' '1' '--add-assignee' '@me';`), c);
-  assert.ok(c.includes("'@me'"));
-});
-
-test('command: PowerShell doubles all five quote characters', () => {
-  const c = command('powershell', 'gh', 'strvmarv', ['x’; echo INJECTED; ’']);
-  assert.ok(c.includes(`'x’’; echo INJECTED; ’’'`), c);
-  const q = command('powershell', 'gh', 'strvmarv', [`a'b‘c’d‚e‛f`]);
-  assert.ok(q.includes(`'a''b‘‘c’’d‚‚e‛‛f'`), q);
-});
-
-test('command: bad arg for characters that cannot be quoted safely', () => {
-  const bad = ['a"b', 'a`b', 'a$b', 'a\nb', 'a\rb', 'a\0b', '', 'a\\', '\\'];
-  for (const shell of ['bash', 'powershell']) {
-    for (const tool of ['gh', 'git']) {
-      for (const arg of bad) {
-        assert.throws(() => command(shell, tool, 'strvmarv', ['ok', arg]), { message: 'bad arg' }, `${shell} ${tool} ${JSON.stringify(arg)}`);
-      }
-    }
-  }
-  assert.throws(() => command('bash', 'gh', 'strvmarv', [5]), { message: 'bad arg' });
-});
-
-test('command: bad login for every shell and tool', () => {
-  for (const shell of ['bash', 'powershell']) {
-    for (const tool of ['gh', 'git']) {
-      for (const login of ['x; rm -rf /', '$(id)', '', 'a b', '-x'.repeat(30), undefined, null]) {
-        assert.throws(() => command(shell, tool, login, ['api', 'user']), { message: 'bad login' }, `${shell} ${tool} ${String(login)}`);
-      }
-    }
-  }
-});
-
-test('command: a login with _ and - appears verbatim and only where the golden puts it', () => {
-  for (const shell of ['bash', 'powershell']) {
-    for (const tool of ['gh', 'git']) {
-      const c = command(shell, tool, 'jane-doe_acme', ['api', 'user']);
-      assert.equal(c.split('jane-doe_acme').length, 2, 'exactly one occurrence');
-      assert.ok(c.includes('--user jane-doe_acme)'));
-    }
-  }
-});
-
-// ---- command: real PowerShell exit codes ----
-
-function findPowerShell() {
-  for (const exe of ['pwsh', 'powershell']) {
-    const r = spawnSync(exe, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { encoding: 'utf8' });
-    if (!r.error && r.status === 0) return exe;
-  }
-  return null;
-}
-
-const PS = findPowerShell();
-const PS_SKIP = PS ? false : 'no powershell or pwsh on this machine';
-
-function psAbsolute(exe) {
-  const r = spawnSync(exe, ['-NoProfile', '-NonInteractive', '-Command', '(Get-Process -Id $PID).Path'], { encoding: 'utf8' });
-  return r.stdout.trim();
-}
-
-function runPs(exe, script, env) {
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  return spawnSync(exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { encoding: 'utf8', env });
-}
-
-function makeStubGh(dir) {
-  if (process.platform === 'win32') {
-    fs.writeFileSync(path.join(dir, 'gh.cmd'), '@echo off\r\nif "%1"=="auth" (\r\n  echo tok\r\n  exit /b 0\r\n)\r\nexit /b 3\r\n');
-  } else {
-    const file = path.join(dir, 'gh');
-    fs.writeFileSync(file, '#!/bin/sh\nif [ "$1" = "auth" ]; then echo tok; exit 0; fi\nexit 3\n');
-    fs.chmodSync(file, 0o755);
-  }
-}
-
-test('command: the PowerShell gh form keeps the tool exit code', { skip: PS_SKIP }, () => {
-  const dir = tmpDir();
-  makeStubGh(dir);
-  const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` };
-  const r = runPs(PS, command('powershell', 'gh', 'strvmarv', ['api', 'user']), env);
-  assert.equal(r.status, 3, `stdout=${r.stdout} stderr=${r.stderr}`);
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test('command: the PowerShell forms run the token lookup and the tool with GH_HOST=github.com', { skip: PS_SKIP }, () => {
-  const dir = tmpDir();
-  const log = path.join(dir, 'hosts.txt');
-  if (process.platform === 'win32') {
-    const lines = ['@echo off', 'echo %GH_HOST%>>"' + log + '"', 'if "%1"=="auth" (', '  echo tok', '  exit /b 0', ')', 'exit /b 0'];
-    fs.writeFileSync(path.join(dir, 'gh.cmd'), lines.join('\r\n') + '\r\n');
-  } else {
-    const file = path.join(dir, 'gh');
-    fs.writeFileSync(file, ['#!/bin/sh', 'echo "$GH_HOST" >> \'' + log + '\'', 'if [ "$1" = "auth" ]; then echo tok; fi', 'exit 0'].join('\n') + '\n');
-    fs.chmodSync(file, 0o755);
-  }
-  const env = { ...process.env, GH_HOST: 'ghe.example.com', PATH: dir + path.delimiter + process.env.PATH };
-  const r = runPs(PS, command('powershell', 'gh', 'strvmarv', ['api', 'user']), env);
-  assert.equal(r.status, 0, 'stdout=' + r.stdout + ' stderr=' + r.stderr);
-  const seen = fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => l.trim());
-  assert.deepEqual(seen, ['github.com', 'github.com']);
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
-test('command: the PowerShell gh form exits non-zero when gh is not found', { skip: PS_SKIP }, () => {
-  const emptyDir = tmpDir();
-  const exe = psAbsolute(PS) || PS;
-  const env = { ...process.env, PATH: emptyDir };
-  const r = runPs(exe, command('powershell', 'gh', 'strvmarv', ['api', 'user']), env);
-  assert.notEqual(r.status, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
-  fs.rmSync(emptyDir, { recursive: true, force: true });
-});
 
 // ---- runTool and whoami: fake spawn ----
 
@@ -1005,7 +739,7 @@ test('cleanup: refuses non-string and empty input', () => {
 // ---- CLI ----
 
 test('SUBCOMMANDS dispatcher: every listed name dispatches, an unlisted word is rejected', () => {
-  assert.deepEqual(SUBCOMMANDS, ['scratch', 'run', 'pick', 'command', 'cleanup', 'whoami']);
+  assert.deepEqual(SUBCOMMANDS, ['scratch', 'run', 'whoami', 'cleanup']);
   const made = [];
   // whoami needs no file, so dispatching it here would call the real `gh api user`
   for (const name of SUBCOMMANDS.filter((n) => n !== 'whoami')) {
@@ -1024,6 +758,8 @@ test('SUBCOMMANDS dispatcher: every listed name dispatches, an unlisted word is 
   assert.deepEqual(bad.parsed, { ok: false, error: 'unknown subcommand' });
   assert.equal(bad.status, 1);
   assert.deepEqual(cli([]).parsed, { ok: false, error: 'unknown subcommand' });
+  // the account picker and the shell command builder are gone
+  for (const gone of ['pick', 'command']) assert.deepEqual(cli([gone]).parsed, { ok: false, error: 'unknown subcommand' }, gone);
 });
 
 test('CLI scratch: two calls give two different absolute temp directories, usable as an out path', () => {
@@ -1078,42 +814,6 @@ test('CLI cleanup: refuses a non-scratch directory with exit 1 and deletes nothi
   } finally {
     rmAll(plain);
   }
-});
-
-test('CLI pick: prints the pickAccount result and exits 1 on failure', () => {
-  const ok = cli(['pick', writeJson({
-    accounts: [{ login: 'jane-doe_acme', perms: { pull: true } }, { login: 'strvmarv', perms: { push: true } }],
-    active: 'jane-doe_acme',
-  })]);
-  assert.equal(ok.status, 0);
-  assert.deepEqual(ok.parsed, { ok: true, login: 'strvmarv', ask: [] });
-  const none = cli(['pick', writeJson({ accounts: [{ login: 'a', perms: null }], active: 'a' })]);
-  assert.equal(none.status, 1);
-  assert.equal(none.parsed.error, 'none-qualify');
-  const bad = cli(['pick', writeJson({ accounts: [], active: 'a', profileAccount: 'x; rm' })]);
-  assert.equal(bad.status, 1);
-  assert.equal(bad.parsed.error, 'bad-login');
-  const missing = cli(['pick']);
-  assert.equal(missing.status, 1);
-  assert.equal(missing.parsed.ok, false);
-});
-
-test('CLI command: prints {command} or a bad login / bad arg object, never a stack trace', () => {
-  for (const g of PINNED) {
-    const r = cli(['command', writeJson({ shell: g.shell, tool: g.tool, login: g.login, args: g.args })]);
-    assert.equal(r.status, 0);
-    assert.deepEqual(r.parsed, { command: g.expect });
-  }
-  const login = cli(['command', writeJson({ shell: 'bash', tool: 'gh', login: 'x; rm -rf /', args: ['api'] })]);
-  assert.equal(login.status, 1);
-  assert.deepEqual(login.parsed, { ok: false, error: 'bad login' });
-  const arg = cli(['command', writeJson({ shell: 'bash', tool: 'gh', login: 'strvmarv', args: ['a"b'] })]);
-  assert.equal(arg.status, 1);
-  assert.deepEqual(arg.parsed, { ok: false, error: 'bad arg' });
-  assert.ok(!login.stderr.includes('at ') && !arg.stderr.includes('at '));
-  const shell = cli(['command', writeJson({ shell: 'cmd', tool: 'gh', login: 'strvmarv', args: ['api'] })]);
-  assert.equal(shell.status, 1);
-  assert.equal(shell.parsed.ok, false);
 });
 
 test('CLI run: validation failures only (the real gh is never spawned here)', () => {
