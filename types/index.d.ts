@@ -110,9 +110,31 @@ export type PanelPins =
   | { state: 'ready'; rows: PanelRow[]; ids: string[] }
   | { state: 'failed' | 'unavailable' }
 
-export type PanelNow = { view: 'overview' | 'now'; recalled: PanelRows; stored: PanelRows; pins: PanelPins | null }
+/** `recall` is null until the eval report was read. */
+export type PanelNow = {
+  view: 'overview' | 'now' | 'stats'
+  recalled: PanelRows
+  stored: PanelRows
+  pins: PanelPins | null
+  recall: PanelRecall | null
+}
 
-export type ListKey = 'recalled' | 'stored' | 'pinned'
+/** The last 7 days' recall figures: the scored searches and the share whose results were used (0 to 1). */
+export type PanelRecall =
+  | { state: 'ready'; scored: number; hitRate: number }
+  | { state: 'failed' | 'unavailable' }
+
+/**
+ * The near-duplicate scan, null until it was asked for. `at` is when the result came (milliseconds),
+ * `scanned` of `scannable` hot and warm memories were checked. A state value of its own: with `now`
+ * it would be too large for one.
+ */
+export type PanelDups =
+  | { state: 'scanning' }
+  | { state: 'ready'; at: number; scanned: number; scannable: number; groups: PanelRow[][] }
+  | { state: 'failed' | 'unavailable' }
+
+export type ListKey = 'recalled' | 'stored' | 'pinned' | 'duplicates'
 
 /** The open row. `notice` is a line under its text or, in state 'message', in the text's place. */
 export type OpenRow = {
@@ -124,6 +146,37 @@ export type OpenRow = {
   text: string
   notice: string | null
   isConfirming: boolean
+}
+
+/** What the Stats view draws; a null section is left out, and a null `recall` is not read yet. */
+export type StatsModel = {
+  tokens: string[] | null
+  recall: string | null
+  memory: string | null
+  dups: {
+    button: boolean
+    notices: string[]
+    groups: {
+      rows: {
+        key: string
+        id: string
+        label: string
+        project: null
+        open: {
+          meta: string
+          text: string | null
+          notice: string | null
+          buttons: ('forget' | 'confirm')[]
+          confirmLabel: string
+        } | null
+        isPinned: boolean
+      }[]
+      /** How many of the group are not drawn. */
+      more: string | null
+    }[]
+    /** How many groups are not drawn. */
+    more: string | null
+  }
 }
 
 /** What the usage bars are drawn from; `context` is null between a /clear and the next measurement. */
@@ -143,6 +196,7 @@ declare module 'claude-code' {
       issues: PanelIssues | null
       pulls: PanelIssues | null
       now: PanelNow
+      dups: PanelDups | null
       usage: PanelUsage | null
       running: PanelRunning | null
     }

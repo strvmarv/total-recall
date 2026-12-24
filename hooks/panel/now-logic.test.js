@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   EMPTY_NOW, PAGE, PINS_MAX, TEXT_MAX, serverNameOf, recordCall, withoutId, changesPins, changesEntry, textOfAnswer,
   readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, nowModel,
+  withoutDup, withDupText, rowOf, labelWidthOf,
 } from './now-logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -25,7 +26,7 @@ const idsOf = (list) => list.rows.map((one) => one.id);
 test('the constants and the empty view', () => {
   assert.deepEqual([PAGE, PINS_MAX, TEXT_MAX], [20, 200, 90000]);
   assert.deepEqual(EMPTY_NOW, {
-    view: 'overview', recalled: { rows: [], older: [] }, stored: { rows: [], older: [] }, pins: null,
+    view: 'overview', recalled: { rows: [], older: [] }, stored: { rows: [], older: [] }, pins: null, recall: null,
   });
 });
 
@@ -434,4 +435,30 @@ test('a row is cut wider than the reported columns: the desktop font is proporti
   const now = { ...EMPTY_NOW, pins: { state: 'ready', rows: [{ id: 'a', type: 'memory', preview: 'x'.repeat(200), project: null }], ids: ['a'] } };
   assert.equal([...listOf(model({ now, width: 34 }), 'pinned').rows[0].label].length, 42);
   assert.equal([...listOf(model({ now, width: 500 }), 'pinned').rows[0].label].length, 70);
+});
+
+const dupsOf = (groups) => ({
+  state: 'ready', at: 1, scanned: 9, scannable: 9,
+  groups: groups.map((ids) => ids.map((id) => rowOf(id, 'memory', `text of ${id}`, null))),
+});
+
+test('a forgotten duplicate leaves its group, and a group of one goes', () => {
+  const dups = dupsOf([['a', 'b', 'c'], ['d', 'e']]);
+  assert.deepEqual(withoutDup(dups, 'b'), dupsOf([['a', 'c'], ['d', 'e']]));
+  assert.deepEqual(withoutDup(dups, 'd'), dupsOf([['a', 'b', 'c']]));
+  assert.equal(withoutDup(dups, 'z'), dups);
+  for (const other of [null, { state: 'scanning' }, { state: 'failed' }]) assert.equal(withoutDup(other, 'a'), other);
+});
+
+test('a new text rewrites the preview of a listed duplicate', () => {
+  const dups = dupsOf([['a', 'b']]);
+  const after = withDupText(dups, 'b', 'new\nwords');
+  assert.deepEqual(after.groups[0].map((one) => one.preview), ['text of a', 'new words']);
+  assert.equal(withDupText(dups, 'z', 'x'), dups);
+  assert.equal(withDupText(dups, 'b', 'text of b'), dups);
+  for (const other of [null, { state: 'scanning' }]) assert.equal(withDupText(other, 'a', 'x'), other);
+});
+
+test('the label width follows the pane, within its bounds', () => {
+  assert.deepEqual([4, 24, 40, 500].map(labelWidthOf), [10, 30, 50, 70]);
 });
