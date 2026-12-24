@@ -362,6 +362,11 @@ public static class PostgresMigrationRunner
         }
 
         tx.Commit();
+
+        // The data source loaded its type catalog before v1 created the vector extension, so on a new database it
+        // cannot write a vector until the catalog is loaded again. Reloading through this connection also reaches
+        // the pool, and needs no second connection.
+        conn.ReloadTypes();
     }
 
     private static void RecordSchemaVersion(

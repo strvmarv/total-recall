@@ -459,7 +459,7 @@ VALUES
                     nameof(metadataFilter));
             var paramName = $"@mv{i}";
             // Use Postgres JSONB arrow operator to extract by key
-            where.Add($"metadata->>${EscapeLiteral(kv.Key)} = {paramName}");
+            where.Add($"metadata->>{EscapeLiteral(kv.Key)} = {paramName}");
             cmd.Parameters.AddWithValue(paramName, kv.Value);
             i++;
         }
