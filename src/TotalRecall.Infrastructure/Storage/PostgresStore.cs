@@ -645,18 +645,19 @@ VALUES
 
     private void EvictHotIfOverLimit(ContentType type)
     {
-        // I1 (tier model v2): count includes sticky; sticky-immune eviction is
-        // Task 7. Task 5 only owns injection sourcing — no sticky guard here yet.
-        if (Count(Tier.Hot, type) <= _hotMaxEntries) return;
-
+        // Pinned rows do not count against the limit and are never evicted,
+        // the same rule as SessionLifecycle's hot sweep over SQLite.
         var table = TableName(type);
         var tierStr = TierString(Tier.Hot);
         string? lowestId;
         using (var conn = _dataSource.OpenConnection())
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = $"SELECT id FROM {table} WHERE tier = @tier ORDER BY decay_score ASC LIMIT 1";
+            cmd.CommandText = $"SELECT COUNT(*) FROM {table} WHERE tier = @tier AND sticky = FALSE";
             cmd.Parameters.AddWithValue("@tier", tierStr);
+            if (Convert.ToInt64(cmd.ExecuteScalar()) <= _hotMaxEntries) return;
+
+            cmd.CommandText = $"SELECT id FROM {table} WHERE tier = @tier AND sticky = FALSE ORDER BY decay_score ASC LIMIT 1";
             lowestId = cmd.ExecuteScalar() as string;
         }
         if (lowestId is null) return;
