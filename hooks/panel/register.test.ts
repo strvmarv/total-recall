@@ -71,7 +71,8 @@ function world(
   on: any,
   {
     run = answers as (argv: readonly string[]) => any, stored = {}, isNew = false, now = 1_000_000,
-    version = '2.1.346',
+    version = '2.1.346', usage = { context: { window: 200000 }, rateLimits: [] } as any,
+    usageGate = undefined as Promise<void> | undefined,
   } = {},
 ) {
   const clock = mock.clock(on, { now })
@@ -118,6 +119,15 @@ function world(
   on('session.root', () => (isRootBroken ? { deny: 'aborted' } : { value: root }))
   on('session.cwd', () => ({ value: cwd }))
   on('session.version', () => ({ value: { version, base: version } }))
+  const usageReads = { count: 0 }
+  on('session.usage', async () => {
+    usageReads.count += 1
+    await usageGate
+
+    return { value: { startedAt: 0, ...usage } }
+  })
+  on('session.measure', (_: any, e: any) => ({ changed: e.changed }))
+  on('session.compact', (_: any, e: any) => (e.instructions === 'veto' ? { skip: 'vetoed' } : { messages: e.messages }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('prompt.submit', async (_: any, e: any) => {
@@ -250,7 +260,7 @@ function world(
     return { value: undefined }
   })
 
-  return { submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
+  return { usageReads, submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
 }
 
 // Every `$.state` write; the kit takes one `state.set` hook from a test.
@@ -5226,4 +5236,163 @@ test('an answer that comes after its row was closed changes no label', async ($,
   await the.clock.settle()
 
   expect(await buttonsOf(pane)).toContain('› first line second line')
+})
+
+// ---- The usage bars on the desktop's Overview ----
+
+const BARS_BUILD = '2.1.355'
+const HOUR = 3_600_000
+const usageReading = (context: object = { tokens: 456702, window: 1000000, percent: 46 }) => ({
+  context,
+  rateLimits: [
+    { kind: 'five_hour', percentUsed: 27, resetsAt: new Date(1_000_000 + 3 * HOUR).toISOString() },
+    { kind: 'seven_day', percentUsed: 12, resetsAt: new Date(1_000_000 + 100 * HOUR).toISOString() },
+  ],
+})
+
+// The kit draws a `Progress` as its label and figure over a track holding the fill.
+const barsOf = async (ui: any) => {
+  const found: string[] = []
+  const walk = (node: any) => {
+    if (typeof node !== 'object' || node === null) return
+    const [head, track] = node.children ?? []
+    if (track?.props?.backgroundColor === 'promptBorder') {
+      const fill = track.children[0].props
+      found.push(`${head.children[0]} ${fill.width} ${head.children[2].children[0]} ${fill.backgroundColor}`)
+    }
+    for (const child of node.children ?? []) walk(child)
+  }
+  walk(await ui.drawn())
+
+  return found
+}
+const BARS = [
+  'context 46% 46% · 457k of 1.0M #4caf7a',
+  '5h 27% 27% · resets in 3h #5b8def',
+  '7d 12% 12% · resets in 4d #a277e0',
+]
+
+// A desktop session on a build that draws the bars, `usage` what the engine reads.
+const withUsage = async ($: any, on: any, usage: any = usageReading(), version = BARS_BUILD, attached = ['desktop']) => {
+  const the = await onDesktop($, on, { version, usage }, attached)
+  await band($, the, deskBand(true))
+
+  return { the, read: the.usageReads }
+}
+const measured = async ($: any, the: any, next: any) => {
+  await $.session.measure({ ...next, changed: ['context'] })
+  await the.clock.settle()
+}
+
+test('the desktop Overview draws the bars above the commands, under a rule of their own', async ($, on) => {
+  await withUsage($, on)
+  const pane = await $.ui.mount(DESK_PANE)
+
+  expect(await barsOf(pane)).toEqual(BARS)
+  expect((await textsOf(pane)).filter((text: string) => text === RULE)).toHaveLength(2)
+})
+
+test('the terminal, the Now view and an older build have no bars', async ($, on) => {
+  const { the } = await withUsage($, on, usageReading(), BARS_BUILD, ['terminal', 'desktop'])
+  expect(await barsOf(await $.ui.mount(PANE))).toEqual([])
+  const pane = await $.ui.mount(DESK_PANE)
+  await presser(the, pane)('view-now')
+
+  expect(await barsOf(pane)).toEqual([])
+})
+
+test('a build before 2.1.355 draws no bars and one rule', async ($, on) => {
+  await withUsage($, on, usageReading(), '2.1.354')
+  const pane = await $.ui.mount(DESK_PANE)
+
+  expect(await barsOf(pane)).toEqual([])
+  expect((await textsOf(pane)).filter((text: string) => text === RULE)).toHaveLength(1)
+})
+
+test('with no reading there is no bar and no second rule', async ($, on) => {
+  await withUsage($, on, { context: { window: 200000 }, rateLimits: [] })
+  const pane = await $.ui.mount(DESK_PANE)
+
+  expect(await barsOf(pane)).toEqual([])
+  expect((await textsOf(pane)).filter((text: string) => text === RULE)).toHaveLength(1)
+})
+
+test('a measurement moves the bars, and a passing minute the time left', async ($, on) => {
+  const { the } = await withUsage($, on)
+  const pane = await $.ui.mount(DESK_PANE)
+  await measured($, the, usageReading({ tokens: 750000, window: 1000000, percent: 75 }))
+
+  expect((await barsOf(pane))[0]).toBe('context 75% 75% · 750k of 1.0M #e0b341')
+
+  await the.clock.advance(HOUR + 60_000)
+  await the.clock.settle()
+
+  expect((await barsOf(pane))[1]).toContain('resets in 1h')
+})
+
+for (const reason of ['clear', 'resume'] as const) {
+  test(`after a ${reason} the limits stay, the context bar waits, and nothing is read`, async ($, on) => {
+    const { the, read } = await withUsage($, on)
+    const pane = await $.ui.mount(DESK_PANE)
+    const before = read.count
+    await end($, reason)
+    await the.clock.settle()
+
+    expect(await barsOf(pane)).toEqual(BARS.slice(1))
+    expect(read.count).toBe(before)
+
+    await measured($, the, usageReading())
+
+    expect(await barsOf(pane)).toEqual(BARS)
+  })
+}
+
+test('a failed read draws no bars and leaves the panel', async ($, on) => {
+  const the = await onDesktop($, on, { version: BARS_BUILD, usage: { get context(): never { throw new Error('private detail') } } })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+
+  expect(await barsOf(pane)).toEqual([])
+  expect(await buttonsOf(pane)).toContain('Hide panel')
+})
+
+const MESSAGES = [{ role: 'user', text: 'hi', toolUses: [] }]
+const compact = async ($: any, the: any, more: object = {}) => {
+  await $.session.compact({ trigger: 'manual', messages: MESSAGES, ...more })
+  await the.clock.settle()
+}
+
+test('a compaction empties the context bar until the next measurement, the limits staying', async ($, on) => {
+  const { the } = await withUsage($, on)
+  const pane = await $.ui.mount(DESK_PANE)
+  await compact($, the)
+
+  expect(await barsOf(pane)).toEqual(BARS.slice(1))
+
+  await measured($, the, usageReading())
+
+  expect(await barsOf(pane)).toEqual(BARS)
+})
+
+test("a vetoed, precomputed or subagent's compaction leaves the context bar", async ($, on) => {
+  const { the } = await withUsage($, on)
+  const pane = await $.ui.mount(DESK_PANE)
+  await compact($, the, { instructions: 'veto' })
+  await compact($, the, { trigger: 'precompute' })
+  await compact($, the, { agentId: 'sub' })
+
+  expect(await barsOf(pane)).toEqual(BARS)
+})
+
+test('a first read that answers after a measurement is dropped', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const the = await onDesktop($, on, { version: BARS_BUILD, usage: usageReading(), usageGate: gate })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+  await measured($, the, usageReading({ tokens: 750000, window: 1000000, percent: 75 }))
+  release()
+  await the.clock.settle()
+
+  expect((await barsOf(pane))[0]).toContain('context 75%')
 })

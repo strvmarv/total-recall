@@ -3,18 +3,19 @@
 import type { Elements, RenderNode } from 'claude-code'
 
 type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
-type Table = CardTable & Pick<Elements['terminal'], 'Link'>
+type Table = CardTable & Pick<Elements['terminal'], 'Link' | 'Progress'>
 type Press = () => unknown
 
 /**
  * The view tabs at the top, and what the Now view draws in the place of the sections, or null.
- * `width` is the pane's columns.
+ * `width` is the pane's columns, and `bars` the usage bars over the commands.
  */
 export type SidebarViews = {
   current: 'overview' | 'now'
   width: number
   press: { overview: Press; now: Press }
   body: RenderNode | null
+  bars: { label: string; percent: number; text: string; color: string }[]
 }
 
 type BarButton = 'bar' | 'compact' | 'hide' | 'review' | 'sync'
@@ -50,7 +51,7 @@ const DESKTOP_COMMANDS = [
 // commands are then in the header. With views the header is their tabs, and the commands follow the
 // last section of the Overview.
 export function drawSidebar(
-  { Box, Button, Link, Text }: Table,
+  { Box, Button, Link, Progress, Text }: Table,
   { statusLine, buttons, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
@@ -136,6 +137,14 @@ export function drawSidebar(
             {button !== null && buttonRow(button)}
           </Box>
         ))}
+        {views !== null && views.bars.length > 0 && (
+          <Box flexDirection="column" marginTop={1}>
+            <Text dimColor wrap="truncate-end">{'─'.repeat(views.width)}</Text>
+            {views.bars.map(({ label, percent, text, color }) => (
+              <Progress key={label} label={label} value={percent} max={100} valueText={text} color={color} />
+            ))}
+          </Box>
+        )}
         {views !== null && (
           <Box flexDirection="column" marginTop={1}>
             <Text dimColor wrap="truncate-end">{'─'.repeat(views.width)}</Text>

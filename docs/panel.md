@@ -42,6 +42,22 @@ A value that cannot be read is left out, never shown as 0. In `postgres` mode th
 
 In the Claude desktop app's Code tab the top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
+### Usage bars (desktop)
+
+Between the last section and the commands, under a dim rule of their own, `Overview` draws up to three bars:
+
+| Bar | Shows |
+|---|---|
+| `context` | How full the context window is, as the status line reports it, and the tokens used of the window: `46% · 457k of 1.0M` |
+| `5h` | How much of the account's 5-hour limit is used, and the time until it resets: `27% · resets in 3h` |
+| `7d` | The same for the 7-day limit |
+
+The time left is rounded down: minutes under an hour, hours under 48 hours, then days. Up to 50% a bar has its own colour (green, blue, purple); as it fills, the colour shifts through yellow at 75% to red at 95% and above.
+
+A bar with no reading is left out: all three before the first response of a session, `context` until the next response after a `/clear`, `/resume` or compaction, `5h` and `7d` without a subscription, and a limit whose reset time has passed since it was read. With no bar there is no second rule. Claude Code reports these figures to the panel; it makes no request of its own for them. The bars need Claude Code 2.1.355 or later.
+
+The terminal sidebar, the line bar and the `Now` view have no bars.
+
 ### Tokens used
 
 Under the memory counts, set off by one blank line and with no heading of their own, three rows:
