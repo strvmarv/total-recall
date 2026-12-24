@@ -88,7 +88,7 @@
   - control characters are removed from previews and texts;
   - `{"enabled":false,"hint":...}` (archive off) and `{"enabled":true,"available":false,"hint":...}` (not set up) give `message` with the `hint` (check `TranscriptToolAnswers` for the exact strings);
   - `{"results":[],"note":"nothing is archived yet; ..."}` gives `message` with the `note`;
-  - `isError`, unparseable text, or JSON with no `results` array (such as `{"status":"not_ready"}`) gives `failed`, never `ready` with no rows, for both readers;
+  - `isError`, unparseable text, or JSON with no `results` array (such as `{"status":"not_ready"}`) gives `failed`, never `ready` with no rows, for both readers (`readTranscripts` checks `enabled === false` and `available === false` first, so those two answers are `message`);
   - a knowledge `source` with a control character or newline is cleaned and cut in `note` (the same line cleaning as previews);
   - `kindsFor('postgres')` has two kinds, `kindsFor('sqlite')` three.
 - [ ] **Step 2: Run and see them fail.** `node --test hooks/panel/search-logic.test.js`
