@@ -1330,8 +1330,16 @@ lookupBehaviour('tag', 'gate', 'dotnet-ci.yml', CI_EVENT, [RELEASE_EVENT, { ...C
 lookupBehaviour('finish', 'published', 'release.yml', RELEASE_EVENT, [CI_EVENT, { ...RELEASE_EVENT, RUN_SHA: OTHER_SHA }, { ...RELEASE_EVENT, RUN_BRANCH: 'v1.2.3-beta.1' }]);
 
 test('mutation: a lookup that reads the workflow\'s own commit, or filters by status, is caught', () => {
-  const sha = mutateRt('RUN_SHA: ${{ github.event.workflow_run.head_sha }}', 'RUN_SHA: ${{ github.sha }}');
-  assert.ok(checkRtFinish(sha).some((p) => /does not get RUN_SHA/.test(p)), checkRtFinish(sha).join('; '));
-  const status = mutateRt('--workflow release.yml --event push', '--workflow release.yml --status success --event push');
-  assert.ok(checkRtFinish(status).some((p) => /the Release lookup is not/.test(p)));
+  // Each job has its own env lines and lookup, so each is mutated on its own.
+  for (const [check, job, workflow] of [[checkRtTag, 'tag', 'dotnet-ci.yml'], [checkRtFinish, 'finish', 'release.yml']]) {
+    const block = jobBlock(RELEASE_TAG, job);
+    const mutateJob = (from, to) => {
+      assert.ok(block.includes(from), `${job} has no ${from}`);
+      return RELEASE_TAG.replace(block, () => block.replace(from, () => to));
+    };
+    const sha = check(mutateJob('RUN_SHA: ${{ github.event.workflow_run.head_sha }}', 'RUN_SHA: ${{ github.sha }}'));
+    assert.ok(sha.some((p) => /does not get RUN_SHA/.test(p)), `${job}: ${sha.join('; ')}`);
+    const status = check(mutateJob(`--workflow ${workflow} --event push`, `--workflow ${workflow} --status success --event push`));
+    assert.ok(status.some((p) => /lookup is not/.test(p)), `${job}: ${status.join('; ')}`);
+  }
 });
