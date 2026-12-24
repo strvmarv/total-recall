@@ -90,14 +90,16 @@ public static class ConfigRedactor
         if (schemeEnd < 0)
         {
             var colon = address.IndexOf(':');
-            return colon >= 0 && colon < at ? Mask : value;
+            // A colon after a lone letter is a drive, not the end of a user name.
+            var isDrive = colon == 1 && char.IsAsciiLetter(address[0]);
+            return !isDrive && colon >= 0 && colon < at ? Mask : value;
         }
 
         // A password holding '/', '?' or '#' ends the authority early: "user:12" is then all there is before it.
         var rest = address[(schemeEnd + 3)..];
         var end = rest.IndexOfAny(['/', '?', '#']);
         var authority = end < 0 ? rest : rest[..end];
-        if (authority.Contains(':') && !authority.Contains('@') && rest.Contains('@'))
+        if (end >= 0 && authority.AsSpan().IndexOfAny(':', '@') >= 0 && rest.IndexOf('@', end) >= 0)
             return address[..schemeEnd] + "://" + Mask;
 
         var shown = SyncSetup.displayRemote(address);

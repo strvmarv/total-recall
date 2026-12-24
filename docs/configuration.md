@@ -102,10 +102,6 @@ dimensions = 384                  # Embedding dimensions
 # user_id = "alice"               # or set TOTAL_RECALL_USER_ID env var
 ```
 
-## Secrets in output
-
-`config_get`, `config_set`, `total-recall config get`, `total-recall config set` and the web UI Config page hide secrets. `cortex.pat` and `embedding.api_key` show as `***`. A Postgres `storage.connection_string` keeps its host and database and shows its passwords as `***`; one that Npgsql cannot read is hidden whole, and no error repeats it. A password inside `cortex.url`, `embedding.endpoint` or `git_sync.remote` is hidden too, as is the query string of a `scheme://` address. `config.toml` itself keeps the real values.
-
 ### Moving warm memories to cold
 
 At session start, once every `warm_sweep_interval_days`, each warm memory's decay score is recomputed and saved. A memory moves to cold when all three hold: it has been idle longer than `cold_decay_days`, no search has ever returned it, and its score is below `warm_threshold`. With the default settings the third follows from the first two; a longer per-type decay (for example `decay_half_life_correction`) can keep a type warm for longer.
@@ -125,3 +121,7 @@ A session start also gives a search vector back to memories that lack one, up to
 **Relocating the database:** set `TOTAL_RECALL_DB_PATH` to an absolute path or `~/`-prefixed path. See [Relocating the database](database-location.md) for cloud-sync and shared-workspace guidance.
 
 **Switching to Postgres:** uncomment the `[storage]` section with your connection string. The binary auto-detects the backend — no code changes, no flag. Pair with `[embedding] provider = "bedrock"` or `"openai"` for remote embeddings. Run `migrate_to_remote` to copy local memories to the shared database with re-embedding.
+
+## Secrets in output
+
+`config_get`, `config_set`, `total-recall config get`, `total-recall config set` and the web UI Config page hide secrets. `cortex.pat` and `embedding.api_key` show as `***`. A Postgres `storage.connection_string` keeps its host and database and shows its passwords as `***`; one that Npgsql cannot read is hidden whole, and no error repeats it. A password inside `cortex.url`, `embedding.endpoint` or `git_sync.remote` is hidden too, as is the query string of a `scheme://` address. `config.toml` itself keeps the real values.
