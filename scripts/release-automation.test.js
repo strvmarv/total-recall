@@ -852,7 +852,8 @@ function checkRtTag(text) {
   }
   if (iGate >= 0) {
     const g = steps[iGate].text;
-    if (!/gh run list --workflow dotnet-ci\.yml --event push --commit "\$SHA" --status success\b/.test(g)) problems.push('tag: the CI lookup is not gh run list --workflow dotnet-ci.yml --event push --commit "$SHA" --status success');
+    if (!g.includes(`gh run list --workflow dotnet-ci.yml ${RUN_LOOKUP}`)) problems.push(`tag: the CI lookup is not gh run list --workflow dotnet-ci.yml ${RUN_LOOKUP}`);
+    problems.push(...lackingEventEnv(g, ['RUN_NAME', 'RUN_SHA'], 'tag: the CI lookup'));
     if (!/proceed=false/.test(g)) problems.push('tag: the CI lookup never sets proceed=false');
     if (!/^ {10}GH_TOKEN: \$\{\{ secrets\.RELEASE_PLEASE_TOKEN \}\}$/m.test(g)) problems.push('tag: the CI lookup does not get GH_TOKEN from the release secret');
     problems.push(...lackingIf(steps, iGate, "steps.gate.outputs.proceed != 'false'", 'tag'));
@@ -1325,6 +1326,7 @@ function lookupBehaviour(job, id, workflow, own, others) {
 
 const RELEASE_EVENT = { RUN_NAME: 'Release', RUN_SHA: SHA, RUN_BRANCH: 'v1.2.3' };
 const CI_EVENT = { RUN_NAME: '.NET CI', RUN_SHA: SHA, RUN_BRANCH: 'main' };
+lookupBehaviour('tag', 'gate', 'dotnet-ci.yml', CI_EVENT, [RELEASE_EVENT, { ...CI_EVENT, RUN_SHA: OTHER_SHA }]);
 lookupBehaviour('finish', 'published', 'release.yml', RELEASE_EVENT, [CI_EVENT, { ...RELEASE_EVENT, RUN_SHA: OTHER_SHA }, { ...RELEASE_EVENT, RUN_BRANCH: 'v1.2.3-beta.1' }]);
 
 test('mutation: a lookup that reads the workflow\'s own commit, or filters by status, is caught', () => {
