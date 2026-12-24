@@ -16,7 +16,7 @@ Layout (chosen over "sidebar plus a full-window view"): the one docked pane gets
 - The terminal. Its sidebar is unchanged, and the view buttons are drawn on the desktop surface only.
 - Phone and VS Code.
 - Editing a memory's text, importing, ingesting, or changing configuration from the panel.
-- Putting what the panel shows into the conversation. Viewing and searching add no memory, knowledge or transcript text to what the model is given, and no view submits a prompt. Pinning affects what is sent as pinning does elsewhere, and the Overview buttons behave as before.
+- Putting what the panel shows into the conversation. Viewing and searching add no memory, knowledge or transcript text to what the model is given, and none of the new views submits a prompt. Pinning affects what is sent as pinning does elsewhere, and the Overview buttons behave as before.
 
 ## Shared decisions
 
@@ -34,7 +34,7 @@ Layout (chosen over "sidebar plus a full-window view"): the one docked pane gets
 ## Breakdown
 
 ### Part 1: See and fix what this session used
-Scope: the view buttons, with Overview unchanged, and the Now view. It lists what the session recalled (results of memory_search, kb_search and memory_get, main conversation and subagents), what it stored (memory_store and memory_extract), and every pinned memory of every project, named by project, at most 20 with a count of the rest. Memories carry Pin or Unpin, matched by id against the pinned list, and Forget. Knowledge results have neither. The recalled and stored lists start empty after a reload of the panel, /clear and /resume, and say so. Leaves searching, reviews and charts to the other parts.
+Scope: the view buttons `Overview` and `Now` (each later part adds its own button), with Overview unchanged, and the Now view. It lists what the session recalled (results of memory_search, kb_search and memory_get, main conversation and subagents), what it stored (memory_store and memory_extract), and every pinned memory of every project, named by project, at most 20 with a count of the rest. Memories carry Pin or Unpin, matched by id against the pinned list, and Forget. Knowledge results have neither. The recalled and stored lists start empty after a reload of the panel, /clear and /resume, and say so. Leaves searching, reviews and charts to the other parts.
 Depends on: none
 Done when: a memory recalled in a desktop session appears in Now, and pinning, unpinning and forgetting it there takes effect in the store.
 
@@ -49,7 +49,7 @@ Depends on: Part 1
 Done when: every kind of waiting item except a typed merge can be read and answered in the pane, and the sync review list no longer holds it.
 
 ### Part 4: Stats
-Scope: the Stats view: token use today (since local midnight), over 7 and over 30 days, as `panel status` counts them; how often recalled memories were used, as the eval report gives it over 7 days; memory counts by tier; and near-duplicate groups, looked for only on a press because it loads the embedding model. A duplicate can be forgotten after it has been opened in full.
+Scope: the Stats view: token use today (since local midnight), over 7 and over 30 days, as `panel status` counts them; how often recalled memories were used, as the eval report gives it over 7 days; memory counts by tier as `panel status` counts them, left out where it reads none; and near-duplicate groups, looked for only on a press because it loads the embedding model. A duplicate can be forgotten after it has been opened in full.
 Depends on: Part 1
 Done when: the figures match `panel status` and the eval report for those windows, and a figure nothing counted is left out rather than shown as zero.
 
