@@ -6786,3 +6786,60 @@ test('an answer that lands after a clear is dropped', async ($, on) => {
   expect(await resultRows(pane)).toEqual([])
   expect(await saidOf(pane)).toEqual([])
 })
+
+test('results with no memory among them read no pinned list', async ($, on) => {
+  const { the, submit, choose } = await onSearch($, on, {
+    panel_search: () => found(result('k', 'how to', { content_type: 'knowledge', source: 'a.md' })),
+  })
+  await choose('knowledge')
+  await submit('cache')
+  expect(the.pinReads).toEqual([])
+
+  await choose('session')
+  expect(the.pinReads).toEqual([])
+})
+
+test('a memory among the results reads the pinned list', async ($, on) => {
+  const { the, submit } = await onSearch($, on)
+  await submit('cache')
+
+  expect(the.pinReads).toHaveLength(1)
+})
+
+test('a query is cut to 2,000 characters, never through a surrogate pair', async ($, on) => {
+  const { the, pane, submit } = await onSearch($, on)
+  await submit('x'.repeat(2001))
+  await submit(`${'y'.repeat(1999)}\u{1f600}`)
+
+  expect(searchesOf(the).map((one: any) => one.args.query)).toEqual(['x'.repeat(2000), 'y'.repeat(1999)])
+  expect(await fieldOf(pane)).toBe('y'.repeat(1999))
+})
+
+test('a delete or an update made while a search is out applies to its answer', async ($, on) => {
+  const { answer, release } = withHeld()
+  const { the, pane, submit } = await onSearch($, on, { panel_search: () => answer })
+  await submit('cache')
+  await answered($, the, 'memory_delete', { deleted: true }, { id: 'a' })
+  await answered($, the, 'memory_update', { updated: true }, { id: 'b', content: 'rewritten' })
+  release(found(result('a'), result('b')))
+  await the.clock.settle()
+
+  expect(await resultRows(pane)).toEqual(['› rewritten'])
+})
+
+test('a memory forgotten in Now while a search is out stays out of its answer', async ($, on) => {
+  const { answer, release } = withHeld()
+  const { the, pane, press, submit } = await onSearch($, on, { panel_search: () => answer, memory_delete: deleted() })
+  await recall($, the, hit('a', FIRST))
+  await submit('cache')
+  await press('view-now')
+  await press(ROW_A)
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+  release(found(result('a'), result('b')))
+  await the.clock.settle()
+  await press('view-search')
+
+  expect(await resultRows(pane)).toEqual(['› text of b'])
+})

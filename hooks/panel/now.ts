@@ -55,6 +55,11 @@ let searchOut: object | null = null
 // The whole texts of the results the panel holds itself, the remote and the session ones, by row id: a
 // state value is limited in size.
 let searchTexts = new Map<string, string>()
+// The deletes and updates made while a search is out, which its answer may not know of. Null when none
+// is out.
+let lateChanges: ((known: PanelSearch) => PanelSearch)[] | null = null
+// The most characters of a query that are kept and sent.
+const QUERY_MAX = 2000
 // A read of the recall figures is given up after this long, as its answer may never come. The server
 // answers one call at a time, so it is longer than a duplicate scan keeps it: at most 200 memories
 // embedded, over a second each where the embedder is a slow remote one.
@@ -103,6 +108,7 @@ async function closeLost($: EngineInterface) {
 // Takes an entry that is not stored any more out of every list. A group of two goes with it, and so
 // does the other one's open row.
 async function dropEntry($: EngineInterface, id: string) {
+  lateChanges?.push(known => withoutResult(known, id) as PanelSearch)
   await update($, now, known => withoutId(known, id) as PanelNow)
   await update($, dups, known => withoutDup(known, id) as PanelDups | null)
   await update($, search, known => withoutResult(known, id) as PanelSearch)
@@ -114,6 +120,8 @@ export async function recordNow($: EngineInterface, tool: string, input: unknown
   const from = serverNameOf(tool) as string | null
   if (from === null) return
   serverName = from
+  // Before the first await: an answer stored meanwhile takes it in.
+  lateChanges?.push(known => recordResult(known, tool, input, ran) as PanelSearch)
   // The text shown is no longer what is stored.
   if (open !== null && changesEntry(tool, input, ran, open.id)) {
     open = null
@@ -149,6 +157,7 @@ export async function dropScan($: EngineInterface) {
 async function dropSearch($: EngineInterface) {
   searchOut = null
   searchTexts = new Map()
+  lateChanges = null
   try {
     // A search begun meanwhile keeps its own word.
     if (JSON.stringify(await read($, search)) === JSON.stringify(EMPTY_SEARCH)) return
@@ -255,7 +264,8 @@ async function showsPins($: EngineInterface) {
   if (view === 'search') {
     const found = await read($, search)
 
-    return found.state === 'ready' && found.rows.length > 0
+    // Only a memory has Pin and Unpin.
+    return found.state === 'ready' && found.rows.some(row => row.type === 'memory')
   }
 
   return view === 'now' || (view === 'stats' && (await read($, dups))?.state === 'ready')
@@ -423,7 +433,9 @@ export async function runSearch($: EngineInterface, query: string, storage: stri
   if (query.trim() === '' || isFallbackStore(storage)) return
 
   try {
-    await startSearch($, (await read($, search)).kind, drawable(query), storage)
+    // The cut must not leave half of a surrogate pair.
+    const cut = (drawable(query) as string).slice(0, QUERY_MAX).replace(/[\ud800-\udbff]$/, '')
+    await startSearch($, (await read($, search)).kind, cut, storage)
   } catch (error) {
     logError($, error)
   }
@@ -447,10 +459,17 @@ async function startSearch($: EngineInterface, asked: SearchKind, query: string,
   searchOut = mine
   searchTexts = new Map()
   if (open?.list === 'results' || gone === 'results') closeRow()
+  const changes: ((known: PanelSearch) => PanelSearch)[] = []
+  lateChanges = changes
   const store = async (found: Found) => {
-    await update($, search, known => (searchOut === mine ? {
-      kind, query, state: found.state, notice: found.notice ?? null, rows: found.rows ?? [], older: [],
-    } : known))
+    await update($, search, known => {
+      if (searchOut !== mine) return known
+      const answered: PanelSearch = {
+        kind, query, state: found.state, notice: found.notice ?? null, rows: found.rows ?? [], older: [],
+      }
+
+      return changes.reduce((held, change) => change(held), answered)
+    })
     $.ui.invalidate('ui.render')
   }
 
@@ -467,6 +486,9 @@ async function startSearch($: EngineInterface, asked: SearchKind, query: string,
     logError($, error)
     // A result that could not be stored must not leave the view searching for ever.
     await store({ state: 'failed' }).catch(again => logError($, again))
+  } finally {
+    // A newer search keeps its own.
+    if (lateChanges === changes) lateChanges = null
   }
 }
 
