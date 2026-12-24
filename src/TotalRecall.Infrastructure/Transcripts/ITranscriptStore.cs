@@ -69,16 +69,17 @@ public sealed record RescanResult(
 /// <summary>
 /// What a reproject did. <paramref name="Sessions"/> counts every session it looked at; <paramref name="Moved"/> those
 /// whose key, key source or root it rewrote; <paramref name="Left"/> those whose key or cwd falls under a forgotten
-/// project (never moved); <paramref name="Skipped"/> those of an unknown host, whose derivation threw, or whose new key
-/// cannot be written into a header (it holds a line break); <paramref name="Unparsed"/> the chunks of a moved session
+/// project (never moved); <paramref name="Skipped"/> those of an unknown host or whose derivation threw;
+/// <paramref name="LineBreak"/> those whose new key cannot be written into a header because it holds a line break;
+/// <paramref name="Unparsed"/> the chunks of a moved session
 /// whose header did not parse (left as they are); <paramref name="ChunksReembed"/> the chunks whose header it rewrote
 /// (they will be embedded again); <paramref name="ExclusionsAdded"/> the forgotten-project keys or roots it added.
 /// <paramref name="WalTruncated"/> false means the write-ahead log may still hold the old header text, and
 /// <paramref name="Warning"/> says so.
 /// </summary>
 public sealed record ReprojectResult(
-    long Sessions, long Moved, long Left, long Skipped, long Unparsed, long ChunksReembed, long ExclusionsAdded,
-    bool WalTruncated, string? Warning);
+    long Sessions, long Moved, long Left, long Skipped, long LineBreak, long Unparsed, long ChunksReembed,
+    long ExclusionsAdded, bool WalTruncated, string? Warning);
 
 /// <summary>
 /// The record of an automated session left out under <c>[transcripts] automated = "skip"</c> (<c>tx_skipped</c>): the

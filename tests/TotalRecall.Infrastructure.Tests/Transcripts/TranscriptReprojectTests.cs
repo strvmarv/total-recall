@@ -254,7 +254,8 @@ public sealed class TranscriptReprojectTests : IDisposable
             Adapter);
 
         Assert.Equal(3, result.Sessions);
-        Assert.Equal(3, result.Skipped);
+        Assert.Equal(2, result.Skipped);
+        Assert.Equal(1, result.LineBreak);
         Assert.Equal(0, result.Moved);
         Assert.Equal("old/key", SessionRow(unknown).Key);
         Assert.Equal("old/key", SessionRow(throwing).Key);

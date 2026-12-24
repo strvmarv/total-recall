@@ -859,7 +859,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         ArgumentNullException.ThrowIfNull(derive);
         ArgumentNullException.ThrowIfNull(adapterFor);
 
-        long sessions = 0, moved = 0, left = 0, skipped = 0, unparsed = 0, reembed = 0, added = 0;
+        long sessions = 0, moved = 0, left = 0, skipped = 0, lineBreak = 0, unparsed = 0, reembed = 0, added = 0;
         var wrote = false;
 
         try
@@ -932,7 +932,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
                     if (keyChanged && (key.Contains('\n') || key.Contains('\r')))
                     {
                         // No one-line header can carry such a key (ChunkLayout.TryReplaceProject refuses it).
-                        skipped++;
+                        lineBreak++;
                         continue;
                     }
 
@@ -984,7 +984,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         }
 
         var truncated = CheckpointTruncate();
-        return new ReprojectResult(sessions, moved, left, skipped, unparsed, reembed, added, truncated,
+        return new ReprojectResult(sessions, moved, left, skipped, lineBreak, unparsed, reembed, added, truncated,
             truncated ? null : WalWarning("the headers are rewritten", "the old headers"));
     }
 

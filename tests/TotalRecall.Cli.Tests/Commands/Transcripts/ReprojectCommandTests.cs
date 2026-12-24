@@ -73,6 +73,25 @@ public sealed class ReprojectCommandTests : IDisposable
     }
 
     [Fact]
+    public void LineBreakKey_HasItsOwnLine()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // Windows allows no line break in a folder name.
+        _h.CreateArchive();
+        var folder = Path.Combine(_root, "two\nlines");
+        Directory.CreateDirectory(folder);
+        var s = _h.AddSession("claude-code", "s1", cwd: folder);
+        Exec("UPDATE tx_session SET project_key_source = 'path'");
+        _h.AddChunk(s, Header("owner/repo") + "\n\nUser: one");
+
+        Assert.Equal(0, Reproject());
+        var output = _h.Out.ToString();
+        Assert.Contains(
+            "1 sessions were not moved: their new project key holds a line break, which a chunk header cannot carry", output);
+        Assert.DoesNotContain("unknown host or a failed derivation", output);
+    }
+
+    [Fact]
     public void LeftLine()
     {
         _h.CreateArchive();

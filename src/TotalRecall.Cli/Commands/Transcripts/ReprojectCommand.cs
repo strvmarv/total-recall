@@ -68,6 +68,11 @@ public sealed class ReprojectCommand : TranscriptsCommandBase
                 }
                 if (result.Skipped > 0)
                     Out.WriteLine($"{N(result.Skipped)} sessions were skipped (unknown host or a failed derivation)");
+                if (result.LineBreak > 0)
+                {
+                    Out.WriteLine($"{N(result.LineBreak)} sessions were not moved: their new project key holds a line break, " +
+                                  "which a chunk header cannot carry");
+                }
                 if (result.Unparsed > 0)
                     Out.WriteLine($"{N(result.Unparsed)} chunks could not be read and were left as they are");
 
