@@ -296,7 +296,8 @@ public sealed class StatusCommand : TranscriptsCommandBase
         var cfg = ReadEmbeddingConfig();
         var provider = FSharpOption<string>.get_IsSome(cfg.Provider) ? cfg.Provider.Value : "local";
         var modelReady = check.Inspected is { } i && i.Readiness.Ready && i.Embedder is not null;
-        var task = TranscriptTasks.Compute(store, new TranscriptTaskInputs(
+        // As the pass does: no marker file, no waiting or re-embedding task, whatever the setting says.
+        var task = !Sentinel.IsEnabled() ? null : TranscriptTasks.Compute(store, new TranscriptTaskInputs(
             settings, storageMode, provider, current, modelReady, ReadOnModelChange(), ConfigCurrent: true,
             MemoriesMigratedTo));
         if (task is not null)

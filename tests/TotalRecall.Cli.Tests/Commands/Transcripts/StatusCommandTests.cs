@@ -819,6 +819,20 @@ public sealed class StatusCommandTests : IDisposable
         Assert.Equal("waiting for the memories to finish re-embedding", TaskLine());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Status_WithTheMarkerOff_ShowsNoWaitingOrReembeddingLine(bool memoriesMigrated)
+    {
+        EmbeddedThenModelChanged();
+        if (memoriesMigrated)
+            StampMemories(OtherModel);
+        _h.Sentinel.Remove();
+
+        Assert.Equal(0, Status());
+        Assert.Null(TaskLine());
+    }
+
     [Fact]
     public void Status_WarnMismatch_SaysWhyWordsOnly()
     {
