@@ -272,11 +272,15 @@ public sealed partial class TranscriptStore : ITranscriptStore
         if (unknown is not null)
             return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, unknown);
 
+        // What enable refuses, and what a read says about the same file instead of pointing at enable.
+        var notAnArchive = $"{path} is an existing database that does not hold the transcript archive; " +
+                           "choose another transcripts.db_path";
         if (!create)
         {
             return state is FileState.Archive or FileState.ArchiveOnly
                 ? Opened(OpenStore(path, isMain: false, runMainSchema: false, userHome, busyTimeoutMs))
-                : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
+                : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null,
+                    state is FileState.Missing or FileState.Empty ? null : notAnArchive);
         }
 
         switch (state)
@@ -294,9 +298,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
             case FileState.ArchiveOnly:
                 return Opened(OpenStore(path, isMain: false, runMainSchema: false, userHome, busyTimeoutMs));
             default:
-                return new TranscriptOpenResult(TranscriptOpenStatus.Refused, null,
-                    $"{path} is an existing database that does not hold the transcript archive; " +
-                    "choose another transcripts.db_path");
+                return new TranscriptOpenResult(TranscriptOpenStatus.Refused, null, notAnArchive);
         }
     }
 

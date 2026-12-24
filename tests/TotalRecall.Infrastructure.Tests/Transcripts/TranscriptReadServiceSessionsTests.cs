@@ -210,7 +210,7 @@ public sealed class TranscriptReadServiceSessionsTests : IDisposable
         Assert.Null(r.Error);
         Assert.Equal(0, r.Total);
         Assert.Empty(r.Sessions);
-        Assert.Equal(NothingArchived, r.Note);
+        Assert.Equal(TranscriptSearchService.NoTablesNote, r.Note);
         Assert.False(File.Exists(path));
         Assert.False(File.Exists(path + "-wal"));
         Assert.False(Directory.Exists(Path.GetDirectoryName(path)));

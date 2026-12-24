@@ -158,7 +158,7 @@ public sealed class TranscriptReadService
 
         return Execute(
             "transcript_get",
-            () => Failure(target.Unknown(anyChunk: false)),
+            refusal => Failure(target.Unknown(anyChunk: true) + " (" + TranscriptSearchService.AbsentNote(refusal) + ")"),
             Failure,
             store => Run(request, target, store, ct));
     }
@@ -166,9 +166,9 @@ public sealed class TranscriptReadService
     /// <summary>
     /// The shared frame of a read call: builds the context, opens the archive (never creating it) and runs
     /// <paramref name="run"/> over it, answering every fault as <paramref name="failure"/> (logged under the tool's
-    /// prefix) and an absent file as <paramref name="absent"/>. Arguments are checked by the caller before this runs.
+    /// prefix) and an absent archive as <paramref name="absent"/> (given why it cannot be created, when it cannot). Arguments are checked by the caller before this runs.
     /// </summary>
-    private T Execute<T>(string tool, Func<T> absent, Func<string, T> failure, Func<ITranscriptStore, T> run)
+    private T Execute<T>(string tool, Func<string?, T> absent, Func<string, T> failure, Func<ITranscriptStore, T> run)
     {
         var prefix = "[total-recall] " + tool;
         TranscriptReadContext? context;
@@ -188,7 +188,7 @@ public sealed class TranscriptReadService
         switch (open.Status)
         {
             case TranscriptOpenStatus.Absent:
-                return absent();
+                return absent(open.Message);
             case TranscriptOpenStatus.Refused:
             case TranscriptOpenStatus.Failed:
             case TranscriptOpenStatus.Opened when open.Store is null:
@@ -338,7 +338,7 @@ public sealed class TranscriptReadService
 
         return Execute(
             "transcript_sessions",
-            () => SessionsAnswer(0, 0, 0, Array.Empty<SessionView>(), TranscriptSearchService.NothingArchivedNote),
+            refusal => SessionsAnswer(0, 0, 0, Array.Empty<SessionView>(), TranscriptSearchService.AbsentNote(refusal)),
             SessionsFailure,
             store =>
             {
