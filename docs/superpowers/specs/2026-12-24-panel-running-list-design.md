@@ -42,7 +42,7 @@ failures".
 
 Keeping agents current (builder's call): events alone miss an agent that is killed or changes state between
 them; a timer alone delays a new agent. Both are used: a read on events, and a short timer while an agent
-is live.
+is busy.
 
 ## Constraints
 
@@ -65,7 +65,8 @@ is live.
 Before the code that depends on them, the person runs a short probe in the desktop app (the builder
 writes it and the steps, and stops until it is run). It checks that `$.agent.list()` answers, that
 `agent.spawn` reaches the mod and the new agent is listed
-right after it, whether a teammate is dropped before its end can be read, `classic.Stop` reaches the mod
+right after it, whether a teammate is dropped before its end can be read, whether a woken agent reads as busy at its
+`turn.start`, `classic.Stop` reaches the mod
 with `background_tasks`, which `type` strings it uses, which
 `origin.kind` a prompt typed in the app carries, and how long ended agents stay listed. Record what was
 seen. If a source does not work there,
@@ -111,8 +112,9 @@ not known, so it is never shown as `done`.
 
 ### Freshness
 
-- Agents are read at session start, on an agent spawn, on each turn's end (the main loop's and a
-  subagent's), on each prompt, and when the sidebar comes to be shown on the desktop: opened, chosen
+- Agents are read at session start, on an agent spawn, on each turn's start and end (the main loop's and
+  an agent's, so a woken or resumed agent is seen as busy), on each prompt, after `/clear` and `/resume`,
+  and when the sidebar comes to be shown on the desktop: opened, chosen
   again after `line` or `off`, or a desktop app attaching.
 - While the sidebar is shown on the desktop and a recorded agent is busy, they are also read every 5
   seconds. With no busy agent that timer does not run.
