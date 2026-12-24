@@ -292,6 +292,24 @@ public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposa
         return ReadAll(cmd);
     }
 
+    /// <inheritdoc />
+    public IEnumerable<Entry> Enumerate(Tier tier, ContentType type)
+    {
+        using var cmd = _conn.CreateCommand();
+        cmd.CommandText = $"SELECT * FROM {MigrationRunner.TableName(tier, type)} ORDER BY {ParseOrderBy(null)}";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            yield return RowToEntry(reader);
+    }
+
+    /// <summary>
+    /// A deferred transaction on this store's connection: it only reads, so in WAL mode it does not block a
+    /// writer on another connection. The same rule as <see cref="BeginTransaction"/> applies to what else may
+    /// use the connection: of this store's methods, only <see cref="Enumerate"/> and <see cref="IsSticky"/>
+    /// are meant to be called while it is open.
+    /// </summary>
+    public IDisposable? BeginReadSnapshot() => _conn.BeginTransaction(deferred: true);
+
     public int Count(Tier tier, ContentType type)
     {
         var table = MigrationRunner.TableName(tier, type);
