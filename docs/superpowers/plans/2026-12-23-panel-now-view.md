@@ -338,3 +338,7 @@ These override anything above that disagrees. Each belongs to the task named.
 3. **Task 3, the test `pressing a row shows the text the store has now`** asserts the text, the one `memory_get` and the unchanged count. It asserts nothing about buttons, which Task 5 adds.
 4. **Tasks 4 and 5, the pinned read after a write.** A successful write in `act` calls `owePins()`. `refreshPins`, called while a read is in flight, returns that read's promise, which resolves only after any follow-up read that is owed, so `isWriting` is released when the new list is in place.
 5. **Task 2, the count past a cap.** For recalled and stored, `n` is `older.length`, shown as `+<n> not shown` only when above 0; when `rows.length + older.length` is 200 the line is `<rows.length> of 200 or more shown`.
+
+## Deviations
+
+- The delete warning `Confirm forget on every machine` also covers `postgres` storage, which is a shared database. The spec does not list it.

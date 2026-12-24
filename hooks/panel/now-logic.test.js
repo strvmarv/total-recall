@@ -242,6 +242,7 @@ test('the confirm says when a delete reaches every machine', () => {
   assert.equal(label(false, 'sqlite', null), every);
   assert.equal(label(true, null, null), every);
   assert.equal(label(true, 'cortex', null), every);
+  assert.equal(label(true, 'postgres', null), every);
   assert.equal(label(true, 'sqlite', { joined: true }), every);
   assert.equal(label(true, 'git', null), every);
   assert.equal(label(true, 'sqlite', null), 'Confirm forget');

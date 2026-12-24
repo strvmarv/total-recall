@@ -208,7 +208,8 @@ export function isFallbackStore(storage) {
 
 /** The second press's label: it says when a delete reaches, or may reach, every machine. */
 export function confirmLabel({ hasStatus, storage, sync }) {
-  const isShared = !hasStatus || storage == null || storage === 'cortex' || sync?.joined === true ||
+  const isShared = !hasStatus || storage == null || storage === 'cortex' || storage === 'postgres' ||
+    sync?.joined === true ||
     (storage === 'git' && sync == null);
   return isShared ? 'Confirm forget on every machine' : 'Confirm forget';
 }

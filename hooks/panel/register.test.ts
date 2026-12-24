@@ -4750,7 +4750,22 @@ test('a quick second click deletes nothing', async ($, on) => {
   await press('confirm-forget')
   expect(writesOf(the)).toEqual([])
 
-  await the.clock.advance(1)
+  await pause(the)
+  await press('confirm-forget')
+  expect(writesOf(the)).toEqual(DELETE_A)
+})
+
+// A press refused as too soon starts the wait again.
+test('a third quick click deletes nothing', async ($, on) => {
+  const { the, press } = await onOpen($, on, deleted())
+  await press('forget')
+  for (const wait of [275, 275, 499]) {
+    await the.clock.advance(wait)
+    await press('confirm-forget')
+  }
+  expect(writesOf(the)).toEqual([])
+
+  await pause(the)
   await press('confirm-forget')
   expect(writesOf(the)).toEqual(DELETE_A)
 })

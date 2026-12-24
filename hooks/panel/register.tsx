@@ -314,7 +314,11 @@ async function pressView($: EngineInterface, view: 'overview' | 'now') {
 async function pressAction($: EngineInterface, name: RowButton, id: string) {
   try {
     if (name === 'forget') await askForget($, id)
-    else if (await act($, name, id, await storageName($))) forceRead($)
+    else {
+      // Read first: what else the press waits for must not count as time between two clicks.
+      const at = await $.clock.now()
+      if (await act($, name, id, await storageName($), at)) forceRead($)
+    }
   } catch (error) {
     logError($, error)
   }

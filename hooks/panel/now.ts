@@ -37,8 +37,8 @@ let resets = 0
 let isWriting = false
 // The panel pinned or unpinned, and no list read since says so: Pin and Unpin would act on an old one.
 let isPinsStale = false
-// When Forget last asked for its confirm, and how long a second press is still the first one's double
-// click: the confirm is drawn where Forget was.
+// When Forget asked for its confirm, or a press on that was last refused as too soon, and how long a
+// press after it is still part of one run of clicks: the confirm is drawn where Forget was.
 let askedAt = 0
 const DOUBLE_CLICK_MS = 500
 
@@ -307,8 +307,15 @@ const ACTIONS: Record<Action, { tool: string; failed: string }> = {
 }
 
 // Whether the button pressed still applies: the drawing it was pressed in may be old.
-async function applies($: EngineInterface, name: Action, row: OpenRow) {
-  if (name === 'confirm') return row.isConfirming && (await $.clock.now()) - askedAt >= DOUBLE_CLICK_MS
+async function applies($: EngineInterface, name: Action, row: OpenRow, at: number) {
+  if (name === 'confirm') {
+    if (!row.isConfirming) return false
+    const isTooSoon = at - askedAt < DOUBLE_CLICK_MS
+    // Each such press starts the wait again, so that no run of clicks gets through.
+    if (isTooSoon) askedAt = at
+
+    return !isTooSoon
+  }
   const { pins } = await read($, now)
 
   return !isPinsStale && pins?.state === 'ready' && pins.ids.includes(row.id) === (name === 'unpin')
@@ -335,10 +342,13 @@ async function send($: EngineInterface, name: Action, id: string): Promise<{ not
 }
 
 /**
- * Pins, unpins or, for the confirm, deletes the open memory `id`: one write at a time. True when the
- * store changed; the pinned list is then read again, which this does not wait for. It never rejects.
+ * Pins, unpins or, for the confirm, deletes the open memory `id`, pressed at `at`: one write at a
+ * time. True when the store changed; the pinned list is then read again, which this does not wait
+ * for. It never rejects.
  */
-export async function act($: EngineInterface, name: Action, id: string, storage: string | null): Promise<boolean> {
+export async function act(
+  $: EngineInterface, name: Action, id: string, storage: string | null, at: number,
+): Promise<boolean> {
   const row = actionable(id)
   if (row === null || isWriting || isFallbackStore(storage)) return false
   // Taken before the first await: two presses send one write.
@@ -346,7 +356,7 @@ export async function act($: EngineInterface, name: Action, id: string, storage:
 
   let isChanged = false
   try {
-    if (!(await applies($, name, row)) || open !== row) return false
+    if (!(await applies($, name, row, at)) || open !== row) return false
     if (name !== 'confirm') row.isConfirming = false
 
     const { notice, isGone } = await send($, name, id)

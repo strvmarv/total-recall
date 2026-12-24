@@ -103,11 +103,11 @@ Under the whole text of a memory are its buttons. Knowledge entries have none, a
 |---|---|
 | `Pin` | Pins the memory. One that belongs to a project stays with it and applies there; one without a project applies everywhere. `too long to pin` means that it is over the limit for hot entries |
 | `Unpin` | Takes the pin away. The memory stays, in the hot tier |
-| `Forget` | Asks first: the button becomes `Confirm forget`, and only pressing that deletes the memory, permanently. A press within half a second of the first counts as a double click and does nothing. Closing the row, opening another, leaving the view, closing the sidebar or pressing `Pin` or `Unpin` takes the question back |
+| `Forget` | Asks first: the button becomes `Confirm forget`, and only pressing that deletes the memory, permanently. A press on `Confirm forget` within half a second of `Forget`, or of an earlier such press, counts as part of a double click and does nothing. Closing the row, opening another, leaving the view, closing the sidebar or pressing `Pin` or `Unpin` takes the question back |
 
-- `Confirm forget on every machine` is what the button says when the memory is, or may be, shared: on a machine joined to git sync, with a Cortex backend, and when the panel does not know. With git sync the delete reaches the other machines with the next syncs.
+- `Confirm forget on every machine` is what the button says when the memory is, or may be, shared: on a machine joined to git sync, with a Cortex backend, with the shared `postgres` storage, and when the panel does not know. With git sync the delete reaches the other machines with the next syncs.
 - `Pin` and `Unpin` are there once the pinned list has been read. After one of them neither does anything until the list has been read again; if that read never ends, `/clear` gives it up.
-- One change is made at a time: until it has ended the buttons do nothing.
+- One change is made at a time: until it has ended the buttons do nothing. A change that never finishes keeps them blocked, also over `/clear`, until the panel is reloaded or the session is restarted.
 - A change that did not happen leaves the row as it was and says `could not pin`, `could not unpin` or `could not forget`, with `(not available here)` when the server or the tool could not be reached.
 
 Limits: an answer so large that Claude Code sets it aside in a file is not listed. A text over 90,000 characters cannot be shown, and the row says `could not show this memory`. With a Cortex backend, knowledge results come from the remote server and cannot be opened here.
