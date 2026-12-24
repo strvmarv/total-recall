@@ -5255,7 +5255,8 @@ const barsOf = async (ui: any) => {
   const walk = (node: any) => {
     if (typeof node !== 'object' || node === null) return
     const [head, track] = node.children ?? []
-    if (track?.props?.backgroundColor === 'promptBorder') {
+    // A bar's track holds its fill; a tab's underline is on the same colour and holds nothing.
+    if (track?.props?.backgroundColor === 'promptBorder' && track.children?.length) {
       const fill = track.children[0].props
       found.push(`${head.children[0]} ${fill.width} ${head.children[2].children[0]} ${fill.backgroundColor}`)
     }
@@ -5288,7 +5289,7 @@ test('the desktop Overview draws the bars above the commands, under a rule of th
   const pane = await $.ui.mount(DESK_PANE)
 
   expect(await barsOf(pane)).toEqual(BARS)
-  expect((await textsOf(pane)).filter((text: string) => text === RULE)).toHaveLength(2)
+  expect(await underLines(pane)).toHaveLength(2)
 })
 
 test('the terminal, the Now view and an older build have no bars', async ($, on) => {
@@ -5313,7 +5314,7 @@ test('with no reading there is no bar and no second rule', async ($, on) => {
   const pane = await $.ui.mount(DESK_PANE)
 
   expect(await barsOf(pane)).toEqual([])
-  expect((await textsOf(pane)).filter((text: string) => text === RULE)).toHaveLength(1)
+  expect(await underLines(pane)).toHaveLength(1)
 })
 
 test('a measurement moves the bars, and a passing minute the time left', async ($, on) => {
@@ -5434,4 +5435,87 @@ test('Now has a rule above STORED and above PINNED', async ($, on) => {
 
   const under = await underRules(pane)
   expect(under.map((text: string) => text.replace(/ \(.*/, ''))).toEqual(['STORED THIS SESSION', 'PINNED'])
+})
+
+// ---- From 2.1.355 the rules are drawn lines, and what is under one stops short of its end ----
+
+// The box that follows each drawn line, in the order of the drawing.
+const underLines = async (ui: any) => {
+  const boxes = await ui.findAll({ type: 'Box' })
+
+  return boxes.flatMap((one: any, at: number) => (one.props.height === 0.08 ? [{ line: one.props, next: boxes[at + 1] }] : []))
+}
+const insetBoxes = async (ui: any) => (await ui.findAll({ type: 'Box' })).filter((one: any) => one.props.paddingRight === 2)
+const LINE = { width: '100%', height: 0.08, backgroundColor: 'promptBorder' }
+
+test('from 2.1.355 the Overview draws full-width lines, with each section inset from their end', async ($, on) => {
+  emptiableState(on, { issues: issuesStored(), pulls: pullsStored() })
+  const the = await onDesktop($, on, { run: answering(() => FULL), version: BARS_BUILD, usage: usageReading() })
+  await band($, the, deskBand(true))
+  await answered($, the, 'task_list', { tasks: [{ id: '1', subject: 'a task', status: 'pending' }] })
+  const pane = await $.ui.mount(DESK_PANE)
+  const under = await underLines(pane)
+
+  // Above ISSUES, TASKS, the usage bars and the commands.
+  expect(under).toHaveLength(4)
+  for (const { line, next } of under) {
+    expect(line).toMatchObject(LINE)
+    expect(next.props.paddingRight).toBe(2)
+  }
+  expect(under[0]!.next.text).toContain('ISSUES')
+  expect(under[1]!.next.text).toContain('TASKS')
+  expect((await textsOf(pane)).some((text: string) => text.startsWith('──'))).toBe(false)
+  // A section with no line above it stops at the same place.
+  expect((await insetBoxes(pane)).some((one: any) => one.text.includes('MEMORY'))).toBe(true)
+})
+
+test('from 2.1.355 the Now view draws the same lines above its second and later lists', async ($, on) => {
+  const the = await onDesktop($, on, { version: BARS_BUILD })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+  await presser(the, pane)('view-now')
+  const under = await underLines(pane)
+
+  expect(under).toHaveLength(2)
+  for (const { line, next } of under) {
+    expect(line).toMatchObject(LINE)
+    expect(next.props.paddingRight).toBe(2)
+  }
+  expect(under[0]!.next.text).toContain('STORED THIS SESSION')
+  expect(under[1]!.next.text).toContain('PINNED')
+  expect((await insetBoxes(pane)).some((one: any) => one.text.includes('RECALLED THIS SESSION'))).toBe(true)
+})
+
+// ---- From 2.1.355 the view tabs are underlined, and Clear is a dim word in the tasks' heading ----
+
+const tabLines = async (ui: any) => (await ui.findAll({ type: 'Box' }))
+  .filter((one: any) => one.props.height === 0.15).map((one: any) => one.props.backgroundColor)
+
+test('from 2.1.355 the view tabs are underlined, the line under the one on show coloured', async ($, on) => {
+  const the = await onDesktop($, on, { version: BARS_BUILD })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+
+  expect(await styledButtons(pane)).toEqual(['Overview:plain', 'Now:plain', 'Show as bar:plain', 'Hide panel:plain'])
+  expect(await tabLines(pane)).toEqual(['claude', 'promptBorder'])
+
+  await presser(the, pane)('view-now')
+
+  expect(await tabLines(pane)).toEqual(['promptBorder', 'claude'])
+})
+
+test('from 2.1.355 Clear is a dim word after the count in the tasks heading, and still clears', async ($, on) => {
+  const the = await onDesktop($, on, { version: BARS_BUILD })
+  await band($, the, deskBand(true))
+  await answered($, the, 'task_list', { tasks: [{ id: '1', subject: 'a task', status: 'pending' }] })
+  const pane = await $.ui.mount(DESK_PANE)
+
+  const clear = (await pane.findAll({ type: 'Button' })).find((one: any) => one.text === 'Clear')!
+  expect([clear.props.plain, clear.props.dimColor]).toEqual([true, true])
+  expect((await pane.findAll({ type: 'Box' })).some((one: any) =>
+    one.props.justifyContent === 'space-between' && one.text.startsWith('TASKS') && one.text.endsWith('Clear'))).toBe(true)
+
+  await presser(the, pane)('clear')
+
+  expect(await textsOf(pane)).not.toContain('TASKS')
 })

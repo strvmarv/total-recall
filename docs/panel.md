@@ -27,7 +27,7 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 
 | Section | What it shows |
 |---|---|
-| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS. The desktop app names and places them [differently](#buttons-on-the-desktop) |
+| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS, or in its heading [on the desktop](#buttons-on-the-desktop). The desktop app names and places them [differently](#buttons-on-the-desktop) |
 | Status line | `● ready`, the storage in use and when it was last read; on a machine joined to [git sync](configuration.md) also how the sync is doing, as `synced 12m` (the time since the last success), `not synced yet`, `last try failed` or `syncing…`; or `waiting for the engine download · restart Claude if this stays`, or `status unavailable` |
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
@@ -40,7 +40,7 @@ A value that cannot be read is left out, never shown as 0. In `postgres` mode th
 
 ### Buttons on the desktop
 
-In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues) and above TASKS, and in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`. The top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues) and above TASKS, and in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`. From Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the two view tabs, `Overview` and [`Now`](#the-now-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` has none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
 ### Usage bars (desktop)
 

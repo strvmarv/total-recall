@@ -6,13 +6,26 @@ type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link' | 'Progress'>
 type Press = () => unknown
 
+// From the build that draws the bars, a rule is a line as wide as the pane and what is under it stops
+// short of its end, so it reads as nested. Before it, a rule is a run of characters: whether an older
+// build takes a filled box is not known. `width` is that run's columns.
+export function drawRule({ Box, Text }: Pick<CardTable, 'Box' | 'Text'>, isLined: boolean, width: number) {
+  return isLined
+    ? <Box width="100%" height={0.08} backgroundColor="promptBorder" marginBottom={1} />
+    : <Text dimColor wrap="truncate-end">{'─'.repeat(width)}</Text>
+}
+export const insetOf = (isLined: boolean) => (isLined ? { paddingRight: 2 } : {})
+
 /**
  * The view tabs at the top, and what the Now view draws in the place of the sections, or null.
- * `width` is the pane's columns, and `bars` the usage bars over the commands.
+ * `width` is the pane's columns, `isLined` says the build is 2.1.355 or later, which also
+ * underlines the view tabs and puts Clear in the tasks' heading, and `bars` are the usage
+ * bars over the commands.
  */
 export type SidebarViews = {
   current: 'overview' | 'now'
   width: number
+  isLined: boolean
   press: { overview: Press; now: Press }
   body: RenderNode | null
   bars: { label: string; percent: number; text: string; color: string }[]
@@ -79,15 +92,25 @@ export function drawSidebar(
     </Box>
   )
   const viewButtons = views !== null && (
-    <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+    <Box flexDirection="row" flexWrap="wrap" columnGap={views.isLined ? 3 : 1}>
       {VIEWS.map(([key, label]) => (
         <Box key={`view-${key}`} flexShrink={0}>
-          <Button
-            key={`view-${key}`}
-            label={label}
-            onPress={views.press[key]}
-            {...(isStyled ? { variant: key === views.current ? ('primary' as const) : ('secondary' as const) } : {})}
-          />
+          {views.isLined ? (
+            // The button is the label and the line under it: `plain` takes the app's own frame off.
+            <Button key={`view-${key}`} label={label} onPress={views.press[key]} plain>
+              <Box flexDirection="column">
+                <Text bold={key === views.current} dimColor={key !== views.current}>{label}</Text>
+                <Box width="100%" height={0.15} backgroundColor={key === views.current ? 'claude' : 'promptBorder'} />
+              </Box>
+            </Button>
+          ) : (
+            <Button
+              key={`view-${key}`}
+              label={label}
+              onPress={views.press[key]}
+              {...(isStyled ? { variant: key === views.current ? ('primary' as const) : ('secondary' as const) } : {})}
+            />
+          )}
         </Box>
       ))}
     </Box>
@@ -105,11 +128,14 @@ export function drawSidebar(
   const hasIssues = sections.some(({ key }) => key === 'issues')
   const isRuled = (key: string) => key === 'issues' || key === 'tasks' || (key === 'pulls' && !hasIssues)
 
+  const isLined = views?.isLined === true
+  const inset = insetOf(isLined)
+
   return (
     <Box flexDirection="column">
       {viewButtons}
       {views === null && commandRow(buttons.map(key => [key, LABELS[key]] as const))}
-      <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1}>
+      <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1} {...inset}>
         {/* It wraps: a long storage name must not cut the sync state that follows it. */}
         <Text wrap="wrap">{statusLine.text}</Text>
         {statusLine.checked !== null && <Text dimColor>{statusLine.checked}</Text>}
@@ -117,43 +143,54 @@ export function drawSidebar(
       <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
         {sections.map(({ key, title, note, rows, button }) => (
           <Box key={key} flexDirection="column" marginTop={1}>
-            {views !== null && isRuled(key) && <Text dimColor wrap="truncate-end">{'─'.repeat(views.width)}</Text>}
-            <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
-              <Text bold>{title}</Text>
-              {note !== null && <Text>{note}</Text>}
-            </Box>
-            {rows.map(row => {
-              if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
-              // The blank line is a margin on a box of its own, as in the first-time card.
-              if ('text' in row) {
-                return (
-                  <Box marginTop={1}>
-                    <Text wrap="truncate-end">{row.text}</Text>
+            {views !== null && isRuled(key) && drawRule({ Box, Text }, isLined, views.width)}
+            <Box flexDirection="column" {...inset}>
+              <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+                <Text bold>{title}</Text>
+                {button !== null && isLined ? (
+                  <Box flexDirection="row" columnGap={2}>
+                    {note !== null && <Text>{note}</Text>}
+                    <Button key={button} label={LABELS[button]} onPress={press[button]} plain dimColor />
                   </Box>
+                ) : (
+                  note !== null && <Text>{note}</Text>
+                )}
+              </Box>
+              {rows.map(row => {
+                if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
+                // The blank line is a margin on a box of its own, as in the first-time card.
+                if ('text' in row) {
+                  return (
+                    <Box marginTop={1}>
+                      <Text wrap="truncate-end">{row.text}</Text>
+                    </Box>
+                  )
+                }
+                // The label is already cut to the pane; the Text keeps a link to one line.
+                return (
+                  <Text wrap="truncate-end">
+                    <Link href={row.link.href}>{row.link.label}</Link>
+                  </Text>
                 )
-              }
-              // The label is already cut to the pane; the Text keeps a link to one line.
-              return (
-                <Text wrap="truncate-end">
-                  <Link href={row.link.href}>{row.link.label}</Link>
-                </Text>
-              )
-            })}
-            {button !== null && buttonRow(button)}
+              })}
+              {button !== null && !isLined && buttonRow(button)}
+            </Box>
           </Box>
         ))}
         {views !== null && views.bars.length > 0 && (
           <Box flexDirection="column" marginTop={1}>
-            <Text dimColor wrap="truncate-end">{'─'.repeat(views.width)}</Text>
-            {views.bars.map(({ label, percent, text, color }) => (
-              <Progress key={label} label={label} value={percent} max={100} valueText={text} color={color} />
-            ))}
+            {drawRule({ Box, Text }, isLined, views.width)}
+            <Box flexDirection="column" {...inset}>
+              {views.bars.map(({ label, percent, text, color }) => (
+                <Progress key={label} label={label} value={percent} max={100} valueText={text} color={color} />
+              ))}
+            </Box>
           </Box>
         )}
         {views !== null && (
           <Box flexDirection="column" marginTop={1}>
-            <Text dimColor wrap="truncate-end">{'─'.repeat(views.width)}</Text>
-            {commandRow(DESKTOP_COMMANDS.filter(([key]) => buttons.includes(key)))}
+            {drawRule({ Box, Text }, isLined, views.width)}
+            <Box flexDirection="column" {...inset}>{commandRow(DESKTOP_COMMANDS.filter(([key]) => buttons.includes(key)))}</Box>
           </Box>
         )}
       </Box>
