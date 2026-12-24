@@ -218,7 +218,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
     /// <summary>
     /// Whether the database at <paramref name="path"/> holds archive tables, read without writing anything (no
-    /// migration, unlike <see cref="Open"/>). <c>Unknown</c> says why it could not be told; <c>Present</c> is then false.
+    /// migration, unlike <see cref="Open"/> with <c>create</c> or <c>migrate</c>). <c>Unknown</c> says why it could not be told; <c>Present</c> is then false.
     /// </summary>
     public static (bool Present, string? Unknown) ProbeArchive(string path)
     {

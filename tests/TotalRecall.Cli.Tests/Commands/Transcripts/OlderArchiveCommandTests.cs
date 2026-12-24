@@ -53,8 +53,9 @@ public sealed class OlderArchiveCommandTests : IDisposable
             _ => h.Reproject(),
         };
 
-        _h.Run(Build, args);
+        var code = _h.Run(Build, args);
 
+        Assert.True(code == 0, _h.Out.ToString() + _h.Err);
         Assert.Equal(5, Version());
     }
 }

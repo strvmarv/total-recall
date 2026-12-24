@@ -75,7 +75,7 @@ public sealed record TranscriptReadContext(TranscriptLocation Location);
 /// returns a window of exchanges within a token budget: the requested exchanges first, then context alternating before and after, an exchange whole or not at all
 /// (except a first requested exchange alone over the budget, which is cut and marked), with pointers to read on. The
 /// archive is opened per call with <c>create: false</c>, read in one <see cref="ITranscriptStore.BeginReads"/> and closed
-/// before returning; nothing is written (opening may apply a pending schema step), no embedder is used and the memory
+/// before returning; nothing is written (an archive at an older schema version is not upgraded: the answer says so), no embedder is used and the memory
 /// store is never touched.
 /// </summary>
 public sealed class TranscriptReadService
