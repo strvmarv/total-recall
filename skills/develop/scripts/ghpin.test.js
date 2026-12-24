@@ -350,7 +350,13 @@ const FAILED_LOOKUPS = [
   { status: 1, stdout: Buffer.alloc(0), stderr: Buffer.from('gh: (HTTP 404)') },
   { status: 0, stdout: Buffer.from(''), stderr: Buffer.alloc(0) },
   { status: 0, stdout: Buffer.from('{"message":"x"}'), stderr: Buffer.alloc(0) },
+  // a login in stdout does not count when the lookup failed
+  { status: 1, stdout: Buffer.from('strvmarv\n'), stderr: Buffer.alloc(0) },
+  { error: new Error('spawn gh ENOBUFS'), status: 0, stdout: Buffer.from('strvmarv\n'), stderr: Buffer.alloc(0) },
 ];
+
+/** What a refusal reports as stderr: the lookup's own, else the spawn error's message. */
+const lookupStderr = (lookup) => lookup.stderr?.toString() || lookup.error?.message || '';
 
 test('runTool: another active account runs nothing and removes out', () => {
   const { dir, out } = staleOut();
@@ -367,7 +373,7 @@ test('runTool: a failed, empty or non-login lookup is account-unknown', () => {
     const { dir, out } = staleOut();
     const { spawn, calls } = fakeSpawn(lookup, QUIET);
     const r = runTool({ spawn }, { tool: 'gh', login: 'strvmarv', args: ['api', 'x'], out });
-    assert.deepEqual(r, { ok: false, status: null, httpStatus: null, error: 'account-unknown', stderr: lookup.stderr.toString() });
+    assert.deepEqual(r, { ok: false, status: null, httpStatus: null, error: 'account-unknown', stderr: lookupStderr(lookup) });
     assert.equal(calls.length, 1);
     assert.equal(fs.existsSync(out), false);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -446,7 +452,7 @@ test('whoami: a failed lookup is account-unknown', () => {
   const missing = { error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }), status: null };
   for (const lookup of [...FAILED_LOOKUPS, missing]) {
     const { spawn } = fakeSpawn(lookup, QUIET);
-    assert.deepEqual(whoami({ spawn }), { ok: false, status: null, httpStatus: null, error: 'account-unknown', stderr: lookup.stderr ? lookup.stderr.toString() : '' });
+    assert.deepEqual(whoami({ spawn }), { ok: false, status: null, httpStatus: null, error: 'account-unknown', stderr: lookupStderr(lookup) });
   }
 });
 

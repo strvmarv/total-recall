@@ -135,7 +135,8 @@ function activeLogin(spawn) {
   const r = spawn('gh', ['api', 'user', '--jq', '.login'], { env: { ...process.env, GH_HOST: GITHUB_HOST }, maxBuffer: MAX_BUFFER }) || {};
   const login = text(r.stdout).trim();
   if (r.status !== 0 || r.error || !isLogin(login)) {
-    return { ok: false, status: null, httpStatus: null, error: 'account-unknown', stderr: text(r.stderr) };
+    const stderr = text(r.stderr) || (r.error ? r.error.message : '');
+    return { ok: false, status: null, httpStatus: null, error: 'account-unknown', stderr };
   }
   return { ok: true, login };
 }
