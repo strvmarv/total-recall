@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.17.0](https://github.com/strvmarv/total-recall/compare/v4.16.0...v4.17.0) (2026-12-24)
+
+
+### Added
+
+* List at most five unfinished tasks in the panel ([#303](https://github.com/strvmarv/total-recall/issues/303)) ([92e2185](https://github.com/strvmarv/total-recall/commit/92e21850cfb0d99c03fc00590252a37d46f71439))
+
+
+### Fixed
+
+* A tool that fails after a plugin reinstall says to restart the session ([#304](https://github.com/strvmarv/total-recall/issues/304)) ([41723cf](https://github.com/strvmarv/total-recall/commit/41723cf4dbfe6c80bc4ef53ae151de26b5af8bac))
+* Postgres: session_start and status work, and a new database accepts vectors ([#299](https://github.com/strvmarv/total-recall/issues/299)) ([980c0b5](https://github.com/strvmarv/total-recall/commit/980c0b5eaf56ccf052bcbf33e047812837c4f5e6))
+
 ## [4.16.0](https://github.com/strvmarv/total-recall/compare/v4.15.1...v4.16.0) (2026-12-24)
 
 
