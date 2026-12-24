@@ -721,8 +721,11 @@ public static class ServerComposition
                 new Infrastructure.Eval.ConfigSnapshotStore(conn),
                 ConfigJsonSerializer.Serialize(cfg));
 
+            // The archive's marker file, read on every call: the tasks report, the pass and the tools all follow it.
+            var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());
+
             // backgroundTasks.transcripts for session_start and status: the archive's re-embed after a model change.
-            var transcriptTasks = BuildTranscriptTasks(cfg, resolvedDbPath, storageMode, store, archivePassOptions);
+            var transcriptTasks = BuildTranscriptTasks(cfg, resolvedDbPath, storageMode, store, transcriptSentinel.IsEnabled, archivePassOptions);
 
             var sessionLifecycle = new SessionLifecycle(
                 importers, store, compactionLog,
@@ -796,7 +799,6 @@ public static class ServerComposition
             // Opt-in transcript archive (off by default; the gate reads the sentinel on every call so the answer
             // follows `transcripts enable|disable` without a restart). sqlite and cortex only. The pass is built here,
             // before BuildRegistry (which stays pure), and only session_start starts it.
-            var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());
             var archivePass = BuildArchivePass(cfg, resolvedDbPath, storageMode, reindexProgress, transcriptSentinel.IsEnabled, archivePassOptions);
             System.Threading.Volatile.Write(ref archivePassBox.Value, archivePass);
             var currentHost = NewCurrentHost();
@@ -1015,7 +1017,7 @@ public static class ServerComposition
 
     private static Infrastructure.Transcripts.TranscriptTasks BuildTranscriptTasks(
         Core.Config.TotalRecallConfig cfg, string resolvedDbPath, string storageMode, IMetaStore memoryStore,
-        Infrastructure.Transcripts.ArchivePassOptions? options)
+        Func<bool> isEnabled, Infrastructure.Transcripts.ArchivePassOptions? options)
     {
         Func<Core.Config.EmbeddingConfig, EmbedderInspectionResult>? inspect =
             options?.Inspect is { } i ? c => i(c, null) : null;
@@ -1027,6 +1029,7 @@ public static class ServerComposition
             cfg.Embedding,
             () => EmbeddingConfigIsCurrent(cfg),
             () => EmbedderFingerprint.ReadStamp(memoryStore),
+            isEnabled,
             inspect,
             cacheFor: TranscriptTasksCache);
     }
@@ -1312,8 +1315,11 @@ public static class ServerComposition
                 new Infrastructure.Eval.ConfigSnapshotStore(conn),
                 ConfigJsonSerializer.Serialize(cfg));
 
+            // The archive's marker file, read on every call: the tasks report, the pass and the tools all follow it.
+            var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());
+
             // backgroundTasks.transcripts (see OpenSqlite); the memories' stamp lives in the local SQLite store.
-            var transcriptTasks = BuildTranscriptTasks(cfg, resolvedDbPath, storageMode, localStore, archivePassOptions);
+            var transcriptTasks = BuildTranscriptTasks(cfg, resolvedDbPath, storageMode, localStore, transcriptSentinel.IsEnabled, archivePassOptions);
 
             var sessionLifecycle = new SessionLifecycle(
                 importers, routingStore, compactionLog,
@@ -1352,7 +1358,6 @@ public static class ServerComposition
                 StorageMode: storageMode);
 
             // Opt-in transcript archive (see OpenSqlite): the sentinel and the pass come before BuildRegistry.
-            var transcriptSentinel = new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir());
             var archivePass = BuildArchivePass(cfg, resolvedDbPath, storageMode, reindexProgress, transcriptSentinel.IsEnabled, archivePassOptions);
             System.Threading.Volatile.Write(ref archivePassBox.Value, archivePass);
             var currentHost = NewCurrentHost();

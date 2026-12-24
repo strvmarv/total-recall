@@ -63,6 +63,11 @@ public sealed class TranscriptSentinelIsolationTests
         Assert.True(serve.IndexOf(".Mirror(", StringComparison.Ordinal)
                     < serve.IndexOf("new McpServer(", StringComparison.Ordinal),
             "the mirror must run before the server loop starts");
+
+        // A composition that cannot open ends the process before the mirror, so its catch drops a stale marker when the
+        // configuration is what could not be read.
+        var failed = Slice(serve, "ServerComposition.OpenProduction(", "return 1;");
+        Assert.Contains("TranscriptSentinel.RemoveIfConfigUnreadable(ConfigLoader.GetDataDir());", failed);
     }
 
     [Fact]
@@ -76,14 +81,14 @@ public sealed class TranscriptSentinelIsolationTests
         Assert.DoesNotContain("TranscriptSentinel", program.Replace(serve, string.Empty));
 
         // The composition root (reached by ui, dump-catalog and tests) never mirrors or writes the sentinel. It only
-        // READS it, through the gate of the three archive tools and the session_start pass's Kick (OpenSqlite and
-        // OpenCortexCore, one each), evaluated on every call.
+        // READS it, through the gate of the three archive tools, the session_start pass's Kick and the tasks report
+        // (OpenSqlite and OpenCortexCore, one each), evaluated on every call.
         var composition = File.ReadAllText(Path.Combine(root, "src", "TotalRecall.Server", "ServerComposition.cs"));
         Assert.DoesNotContain(".Mirror(", composition);
         Assert.DoesNotContain("TranscriptSentinel.EffectiveStorageMode", composition);
         Assert.Equal(2, Count(composition, "new Infrastructure.Transcripts.TranscriptSentinel(ConfigLoader.GetDataDir())"));
         Assert.Equal(2, Count(composition, "TranscriptSentinel"));
-        Assert.Equal(8, Count(composition, "transcriptSentinel.IsEnabled"));
+        Assert.Equal(10, Count(composition, "transcriptSentinel.IsEnabled"));
         // The web UI never touches it.
         var web = Directory.EnumerateFiles(Path.Combine(root, "src", "TotalRecall.Web"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)

@@ -27,6 +27,9 @@ public sealed class StatusCommand : TranscriptsCommandBase
 
     public StatusCommand() { }
 
+    /// <summary>Production's one read of the configuration (seam for tests, used when no seams are injected).</summary>
+    internal Func<Tomlyn.Model.TomlTable> LoadTable { get; init; } = () => new ConfigLoader().LoadEffectiveTable();
+
     public StatusCommand(
         Func<TranscriptsSettings> settings,
         string mainDbPath,
@@ -52,6 +55,32 @@ public sealed class StatusCommand : TranscriptsCommandBase
     /// </summary>
     protected override EmbedderInspectionResult InspectProduction(EmbeddingConfig cfg) =>
         EmbedderInspection.InspectWithoutSideEffects(cfg);
+
+    // status asks for the settings, the storage mode and the embedding configuration many times over: one read of the
+    // configuration answers all of them, so they cannot disagree with each other.
+    private sealed record LoadedConfig(TranscriptsSettings Settings, string StorageMode, EmbeddingConfig Embedding);
+
+    private LoadedConfig? _config;
+
+    private LoadedConfig Config => _config ??= Load();
+
+    private LoadedConfig Load()
+    {
+        if (Injected)
+            return new LoadedConfig(base.ReadSettings(), base.ReadStorageMode(), base.ReadEmbeddingConfig());
+
+        // Strict, as the storage mode read was: a malformed file throws here and Report says so.
+        var table = LoadTable();
+        var config = ConfigLoader.ConfigFrom(table);
+        return new LoadedConfig(
+            ConfigLoader.TranscriptsSettingsFrom(table), TranscriptSentinel.EffectiveStorageMode(config), config.Embedding);
+    }
+
+    protected override TranscriptsSettings ReadSettings() => Config.Settings;
+
+    protected override string ReadStorageMode() => Config.StorageMode;
+
+    protected override EmbeddingConfig ReadEmbeddingConfig() => Config.Embedding;
 
     protected override int Execute(string[] args)
     {
@@ -105,6 +134,8 @@ public sealed class StatusCommand : TranscriptsCommandBase
             return 1;
         }
         Out.WriteLine($"location: {Describe(location)}");
+        if (!location.IsMainDatabase)
+            PrintArchiveInMainDatabase();
 
         var opened = TranscriptStore.Open(location, create: false);
         switch (opened.Status)
@@ -117,7 +148,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
                 break;
             default:
                 opened.Store?.Dispose();
-                return Fail($"could not read the archive: {opened.Message ?? opened.Status.ToString()}");
+                return Fail(CouldNotRead(location, opened));
         }
 
         TranscriptStatus status;
@@ -133,12 +164,26 @@ public sealed class StatusCommand : TranscriptsCommandBase
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                return Fail($"could not read the archive: {ex.Message}");
+                return Fail($"could not read the archive at {Describe(location)}: {ex.Message}");
             }
         }
 
         Print(status, embedding, settings, skippedAutomated);
         return exit;
+    }
+
+    /// <summary>
+    /// With the archive in a separate file, says so when the main database holds one too (the only other location the
+    /// configuration can still name), or that this could not be checked.
+    /// </summary>
+    private void PrintArchiveInMainDatabase()
+    {
+        var main = Path.GetFullPath(MainDbPath());
+        var (present, unknown) = TranscriptStore.ProbeArchive(main);
+        if (unknown is not null)
+            Out.WriteLine($"note: could not check the main database ({main}) for an archive: {unknown}");
+        else if (present)
+            Out.WriteLine($"note: an archive also exists in the main database ({main}); db_path names a different path");
     }
 
     /// <summary>
@@ -251,7 +296,8 @@ public sealed class StatusCommand : TranscriptsCommandBase
         var cfg = ReadEmbeddingConfig();
         var provider = FSharpOption<string>.get_IsSome(cfg.Provider) ? cfg.Provider.Value : "local";
         var modelReady = check.Inspected is { } i && i.Readiness.Ready && i.Embedder is not null;
-        var task = TranscriptTasks.Compute(store, new TranscriptTaskInputs(
+        // As the pass does: no marker file, no waiting or re-embedding task, whatever the setting says.
+        var task = !Sentinel.IsEnabled() ? null : TranscriptTasks.Compute(store, new TranscriptTaskInputs(
             settings, storageMode, provider, current, modelReady, ReadOnModelChange(), ConfigCurrent: true,
             MemoriesMigratedTo));
         if (task is not null)
