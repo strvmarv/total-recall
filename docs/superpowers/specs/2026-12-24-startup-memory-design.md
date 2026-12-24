@@ -1,6 +1,6 @@
 # Memory is in context when a session starts, whatever the model does
 
-> **Draft.** Only what stands under Goal, Non-goals and Shared decisions is agreed. The open points are settled one at a time and moved up; that section and this note go before the review.
+> **Draft.** What stands under Goal, Non-goals, Shared decisions and Part 1 is agreed. The open points are settled one at a time and moved up; that section and this note go before the review.
 
 ## Goal
 
@@ -10,33 +10,40 @@ Why: today they arrive only in the result of the `session_start` tool, so only w
 
 Claude Code with SQLite storage comes first. The design lets another host or another database be added without reworking what is already there.
 
-Success: to be set with the evaluation (open point 7).
+Success: to be set with the evaluation (open point 6).
 
 ## Non-goals
 
 - Shipping this for hosts other than Claude Code, or for Postgres. They keep their current behaviour.
 - Rewriting the rendering code in F#.
+- One shared function for gathering and rendering the startup memory. `session_start`, `session_refresh` and the new command each keep their own copy of those steps; merging them is a later refactoring.
 
 ## Shared decisions
 
-- **One rendering, below every entry point.** The startup memory is rendered by the code `session_start` uses: `PinnedBlockRenderer` for the pins and `HotContextBuilder` for the hot tier, both in `src/TotalRecall.Infrastructure/Memory/`. `TotalRecall.Server` and `TotalRecall.Cli` don't reference each other, so what both need lives in a layer below them.
-  - The rendering is pure: entries and options in, text out. It reads no store, configuration or clock, and knows no host. Reading the store, a host's size limit and a host's output format belong to the caller.
-  - By the rule "pure functions live in Core" its ideal home is `TotalRecall.Core`. It stays out because Core is F#, so moving about 490 lines there is a rewrite that could change the text the model sees. `Infrastructure/Memory` already holds shared pure C# helpers, among them the two this code works with (`PinnedBlockRenderer`, `AutoTagger`). A later port to Core would take all three together.
-  - The hot-tier rendering leaves the server as a pure move, in a pull request of its own, with the same output before and after.
-- **The command is an ordinary CLI command.** What a hook runs is an `ICliCommand` in `TotalRecall.Cli`, registered and dispatched like every other command, with no special case in `TotalRecall.Host`.
+- **A hook puts the memory in, not the model.** A host's session-start hook runs a total-recall command that reads the store itself and prints the memory. It needs neither the MCP server nor a tool call.
+- **The hook only reads.** It opens the database with the existing `ReadOnlyDatabase`, so it cannot migrate, import, count an injection or change anything else.
+- **An ordinary CLI command.** What the hook runs is an `ICliCommand` in `TotalRecall.Cli`, registered and dispatched like every other command, with no special case in `TotalRecall.Host`.
+- **The host's name decides the rest.** The hook passes only `--host <id>`, as `pinned-floor` does. The command looks up that host's size limit and output format in one place, so a new host is a new entry there plus its hook. Nothing else in the command knows a host.
+- **One rendering, below every entry point.** The memory is rendered by the code `session_start` uses: `PinnedBlockRenderer` for the pins and `HotContextBuilder` for the hot tier, both in `src/TotalRecall.Infrastructure/Memory/`, because `TotalRecall.Server` and `TotalRecall.Cli` don't reference each other. It is pure: entries and options in, text out, with no store, configuration, clock or host.
+  - By the rule "pure functions live in Core" its ideal home is `TotalRecall.Core`. Core is F#, so moving it there is a rewrite of about 490 lines that could change the text the model sees. `Infrastructure/Memory` already holds shared pure C# helpers, among them the two this code works with (`PinnedBlockRenderer`, `AutoTagger`). A later port would take all three together.
+- **Nothing that must be followed goes missing silently.** A pinned directive is sent whole or not at all, and when one is left out both the model and the person are told.
 
 ## Open points
 
 Each gives the current proposal, not a decision.
 
-1. **How the memory gets in.** A `SessionStart` command hook runs the CLI command, which reads the store read-only and prints the pins and hot tier within the host's limit (Claude Code keeps at most 10,000 characters of hook context).
-2. **When the memory can't be read.** The hook says so and asks the model to call `session_start`, instead of printing nothing.
-3. **Duplicates.** No delivery token or record. A model that calls `session_start` anyway gets the same memories a second time.
-4. **Upkeep** (imports, sync, warm sweep). The server runs it when the client connects, not when the model calls `session_start`. Memories it brings in may show up only in the next session, and the hints `session_start` returns need another way to the model.
-5. **Resumed sessions.** The hook adds no memory on resume, because the restored conversation should still hold it. Not tested yet.
-6. **Adding a host or a database.** Which piece is host-specific, which is storage-specific, and what each new one must supply.
-7. **Proof.** What the evaluation measures and the numbers that count as success.
+1. **When the memory can't be read** (no engine yet, a database not yet migrated, a lock, an error). The hook says so and asks the model to call `session_start`, instead of printing nothing.
+2. **Duplicates.** No delivery token or record. A model that calls `session_start` anyway gets the same memories a second time.
+3. **Upkeep** (imports, sync, warm sweep). The server runs it when the client connects, not when the model calls `session_start`. Memories it brings in may show up only in the next session, and the hints `session_start` returns need another way to the model.
+4. **Resumed sessions.** The hook adds no memory on resume, because the restored conversation should still hold it. Not tested yet.
+5. **Adding a database.** Which piece is storage-specific, and what a new one must supply.
+6. **Proof.** What the evaluation measures and the numbers that count as success.
 
 ## Breakdown
 
-Written once the open points are settled.
+Further parts follow as the open points are settled.
+
+### Part 1: Claude Code starts with pins and hot memories in context
+Scope: the `startup-context` command and the `SessionStart` hook that runs it in Claude Code. It prints the pins that apply to the project, then the hot memories, within the 10,000 characters Claude Code keeps of a hook's context. As many whole pins as fit are sent, and hot memories take the room left. When pins are left out, a notice above the pins tells the model how many are missing and to call `session_start` for them, and a `systemMessage` tells the person how many of their pins were loaded and that shortening or unpinning some loads them all. Hot memories left out are not reported, as today. First, the hot-tier rendering moves from the server to `HotContextBuilder` in a pull request of its own, with the same output before and after. Includes the user documentation. What happens when the memory can't be read, on resume, and to the upkeep of `session_start` is not settled yet.
+Depends on: none
+Done when: a new Claude Code session has the project's pins and hot memories in context before its first turn without a tool call, and with more pins than fit no pin arrives cut, and the model and the person are each told how many are missing.
