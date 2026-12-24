@@ -25,10 +25,16 @@ internal static class TranscriptToolAnswers
 
     /// <summary>
     /// The error result of an archive that could not be read. When the engine's installed files are gone the
-    /// reason (which names a path) is replaced by the advice to restart (#302).
+    /// reason (which names a path) is logged and replaced by the advice to restart (#302). This covers every error
+    /// of the response, an unknown chunk or session included: with the install gone, restarting is still the answer.
     /// </summary>
-    public static Task<ToolCallResult> Failure(string error, Func<bool>? installGone) =>
-        Text((installGone ?? InstallFiles.CurrentAnyMissing)() ? InstallFiles.RestartMessage : error, isError: true);
+    public static Task<ToolCallResult> Failure(string error, Func<bool>? installGone)
+    {
+        if (!(installGone ?? InstallFiles.CurrentAnyMissing)())
+            return Text(error, isError: true);
+        Console.Error.WriteLine("total-recall: " + error);
+        return Text(InstallFiles.RestartMessage, isError: true);
+    }
 
     /// <summary>A result of one text content; <paramref name="isError"/> marks an error result.</summary>
     public static Task<ToolCallResult> Text(string text, bool isError) =>

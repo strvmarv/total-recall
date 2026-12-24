@@ -40,14 +40,16 @@ public sealed class InstallFiles
             {
                 Path.Combine(baseDirectory, "total-recall"),
                 Path.Combine(baseDirectory, "total-recall.exe"),
-                Path.Combine(baseDirectory, "models", "registry.json"),
             };
+            candidates.AddRange(Directory.GetFiles(baseDirectory, "*onnxruntime*"));
             var runtimes = Path.Combine(baseDirectory, "runtimes");
             if (Directory.Exists(runtimes))
                 candidates.AddRange(Directory.GetFiles(runtimes, "vec0.*"));
-            var models = Path.Combine(baseDirectory, "models");
-            if (Directory.Exists(models))
+            if (FindModels(baseDirectory) is { } models)
+            {
+                candidates.Add(Path.Combine(models, "registry.json"));
                 candidates.AddRange(Directory.GetDirectories(models).SelectMany(Directory.GetFiles));
+            }
 
             // .verified is a cache the engine itself writes beside the model, not an installed file.
             return new InstallFiles(
@@ -57,6 +59,18 @@ public sealed class InstallFiles
         {
             return new InstallFiles(Array.Empty<string>());
         }
+    }
+
+    // The same walk as EmbedderFactory's: the first models/registry.json at or above the engine folder.
+    private static string? FindModels(string baseDirectory)
+    {
+        for (var dir = new DirectoryInfo(baseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var models = Path.Combine(dir.FullName, "models");
+            if (File.Exists(Path.Combine(models, "registry.json")))
+                return models;
+        }
+        return null;
     }
 
     /// <summary>True when a file recorded at capture no longer exists.</summary>
