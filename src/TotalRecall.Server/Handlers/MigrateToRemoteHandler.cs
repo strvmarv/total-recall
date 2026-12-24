@@ -164,6 +164,8 @@ public sealed class MigrateToRemoteHandler : IToolHandler
     /// <summary>The data source the migration writes through.</summary>
     public static NpgsqlDataSource CreateTargetDataSource(string connectionString)
     {
+        PostgresConnectionString.EnsureParses(connectionString);
+
         // Without UseVector no embedding can be written, so every entry would fail.
         var builder = new NpgsqlDataSourceBuilder(connectionString);
         builder.UseVector();

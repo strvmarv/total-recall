@@ -177,4 +177,32 @@ public sealed class ConfigSetHandlerTests : IDisposable
         var handler = NewHandler();
         Assert.Equal("config_set", handler.Name);
     }
+
+    [Theory]
+    [InlineData("cortex", "pat", "cortex.pat")]
+    [InlineData("embedding", "api_key", "embedding.api_key")]
+    public async Task Secret_NeitherOldNorNewValueIsAnswered(string section, string name, string key)
+    {
+        var initial = new TomlTable { [section] = new TomlTable { [name] = "old-hunter2" } };
+        var json = JsonSerializer.Serialize(new { key, value = "new-hunter2" });
+
+        var result = await NewHandler(initial).ExecuteAsync(Args(json), CancellationToken.None);
+
+        Assert.DoesNotContain("hunter2", result.Content[0].Text);
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.Equal("***", doc.RootElement.GetProperty("old_value").GetString());
+        Assert.Equal("***", doc.RootElement.GetProperty("new_value").GetString());
+        // The file keeps the real value.
+        Assert.Contains("new-hunter2", File.ReadAllText(_configPath));
+    }
+
+    [Fact]
+    public async Task Secret_ThatWasNotSet_HasNoOldValue()
+    {
+        var result = await NewHandler().ExecuteAsync(
+            Args("""{"key":"cortex.pat","value":"tr_hunter2"}"""), CancellationToken.None);
+
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.True(!doc.RootElement.TryGetProperty("old_value", out var old) || old.ValueKind == JsonValueKind.Null);
+    }
 }

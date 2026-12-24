@@ -154,7 +154,7 @@ public sealed class SetCommand : ICliCommand
             return 1;
         }
 
-        writer.WriteLine($"set {key} = {FormatValueForDisplay(coerced)}");
+        writer.WriteLine($"set {key} = {FormatValueForDisplay(ConfigRedactor.RedactValue(key, coerced)!)}");
         return 0;
     }
 
