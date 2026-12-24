@@ -28,6 +28,30 @@ public sealed class TranscriptSentinelTests : IDisposable
         return new ConfigLoader().LoadEffectiveConfig(path);
     }
 
+    [Theory]
+    [InlineData("[broken\nthis is = = not toml\n", false)]
+    [InlineData("[transcripts]\nenabled = true\n", true)]
+    public void RemoveIfConfigUnreadable_RemovesTheMarkerOnlyForAnUnreadableFile(string toml, bool kept)
+    {
+        var sentinel = new TranscriptSentinel(_dir);
+        sentinel.Write();
+        File.WriteAllText(System.IO.Path.Combine(_dir, "config.toml"), toml);
+
+        TranscriptSentinel.RemoveIfConfigUnreadable(_dir);
+
+        Assert.Equal(kept, sentinel.IsEnabled());
+    }
+
+    [Fact]
+    public void RemoveIfConfigUnreadable_WithNoMarkerAndNoDirectory_DoesNotThrowOrCreate()
+    {
+        var missing = System.IO.Path.Combine(_dir, "nowhere");
+
+        TranscriptSentinel.RemoveIfConfigUnreadable(missing);
+
+        Assert.False(Directory.Exists(missing));
+    }
+
     [Fact]
     public void Path_IsLiveEnabledUnderDataDir()
     {

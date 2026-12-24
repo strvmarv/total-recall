@@ -59,6 +59,33 @@ public sealed class TranscriptSentinel
         settingEnabled && !string.Equals(storageMode, "postgres", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// For an engine that could not start: when <c>&lt;dataDir&gt;/config.toml</c> cannot be read, the archive counts as
+    /// off and the marker is removed, so no host hook goes on believing it is on. A readable configuration leaves the
+    /// marker as it is. Never throws.
+    /// </summary>
+    public static void RemoveIfConfigUnreadable(string dataDir)
+    {
+        try
+        {
+            new Config.ConfigLoader().LoadEffectiveConfig(System.IO.Path.Combine(dataDir, "config.toml"));
+            return;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Unreadable: fall through and remove. The caller has already reported why it could not start.
+        }
+
+        try
+        {
+            new TranscriptSentinel(dataDir).Remove();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            try { ExceptionLogger.LogChain("transcripts sentinel", ex); } catch { /* logging must not throw */ }
+        }
+    }
+
+    /// <summary>
     /// Brings the sentinel in line with the setting: written when active, removed when not.
     /// Never throws; every failure is logged.
     /// </summary>

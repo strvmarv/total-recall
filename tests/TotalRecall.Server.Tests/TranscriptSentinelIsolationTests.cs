@@ -63,6 +63,11 @@ public sealed class TranscriptSentinelIsolationTests
         Assert.True(serve.IndexOf(".Mirror(", StringComparison.Ordinal)
                     < serve.IndexOf("new McpServer(", StringComparison.Ordinal),
             "the mirror must run before the server loop starts");
+
+        // A composition that cannot open ends the process before the mirror, so its catch drops a stale marker when the
+        // configuration is what could not be read.
+        var failed = Slice(serve, "ServerComposition.OpenProduction(", "return 1;");
+        Assert.Contains("TranscriptSentinel.RemoveIfConfigUnreadable(ConfigLoader.GetDataDir());", failed);
     }
 
     [Fact]

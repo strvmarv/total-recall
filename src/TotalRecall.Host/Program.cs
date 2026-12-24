@@ -212,6 +212,8 @@ internal static class Program
         catch (Exception ex)
         {
             ExceptionLogger.LogChain("total-recall: failed to open composition", ex);
+            // The mirror below is never reached: with an unreadable config.toml the marker must not stay behind.
+            TranscriptSentinel.RemoveIfConfigUnreadable(ConfigLoader.GetDataDir());
             return 1;
         }
 
