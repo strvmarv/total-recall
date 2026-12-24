@@ -48,11 +48,13 @@ is live.
 
 - Sources are Claude Code's mod API (read from the 2.1.355 type definitions, **not yet observed in the
   desktop app**): `$.agent.list()` answers at any time with `id`, `description`, `type`, `status`
-  (`pending`, `running`, `waiting`, `idle`, `completed`, `failed`, `killed`) and `parentId`, and includes
-  agents that have ended. `background_tasks` (`id`, `type`, `status`, `description`) arrives only on
+  (`pending`, `running`, `waiting`, `idle`, `completed`, `failed`, `killed`) and `parentId`. An ended
+  agent stays listed only until the engine drops it (a teammate's within seconds, a subagent's later), and
+  a workflow's agents are never listed. `background_tasks` (`id`, `type`, `status`, `description`) arrives only on
   `classic.Stop` and `classic.SubagentStop`, and lists what is in flight.
-- The panel must keep working on every build it supports today. Where the calls are missing or fail, the
-  section is absent and the rest of the panel is unchanged.
+- The panel must keep working on every build it supports today. The section is gated on Claude Code
+  2.1.355 or later, as the usage bars are; on older builds it is absent and nothing new is called. Agents
+  and background tasks are shown independently: one source failing does not hide the other's rows.
 - The mod API rules in `AGENTS.md` hold: an atom is read and written only in the file that declares it,
   no state is written while drawing, and tests run through `test:shim` and `claude plugin test`.
 
@@ -60,15 +62,23 @@ is live.
 
 ### First step of the build: observe
 
-Before the code that depends on them, check in the desktop app that `$.agent.list()` answers, that
-`classic.Stop` reaches the mod with `background_tasks`, which `type` strings it uses, and which
-`origin.kind` a prompt typed in the app carries. Record what was seen. If a source does not work there,
+Before the code that depends on them, the person runs a short probe in the desktop app (the builder
+writes it and the steps, and stops until it is run). It checks that `$.agent.list()` answers, that
+`classic.Stop` reaches the mod with `background_tasks`, which `type` strings it uses, which
+`origin.kind` a prompt typed in the app carries, and how long ended agents stay listed. Record what was
+seen. If a source does not work there,
 this design does not hold and goes back for approval.
+
+### The panel's own record
+
+The panel keeps each agent it has seen, updated from every read, so a finished agent stays listed after the
+engine drops it. An agent last seen live that is gone from a later read is shown as `ended`: its outcome is
+not known, so it is never shown as `done`.
 
 ### Rows
 
 - Agent: status, type, description on one line, cut to the pane like other rows. Status words:
-  `pending`, `running`, `waiting`, `idle`, `done` (`completed`), `failed`, `stopped` (`killed`).
+  `pending`, `running`, `waiting`, `idle`, `done` (`completed`), `failed`, `stopped` (`killed`), and `ended` (above).
 - A child is drawn under its parent, indented two spaces per level. A child whose parent is not listed
   is drawn at the top level.
 - Background task: type, description, status, then `*`. One footnote line, `* as of the last turn's end`,
@@ -88,7 +98,9 @@ this design does not hold and goes back for approval.
   step) hides every agent that has ended by then. A task notification, a scheduled trigger, a peer
   message or a plugin's prompt hides nothing.
 - A hidden agent that becomes live again is listed again.
-- `/clear`, `/resume` and a load of the mod hide the agents already ended and empty the background list.
+- `/clear`, `/resume` and a load of the mod empty the record and the background list, and the first read
+  after them hides the agents already ended. So does the first read after a stretch with no reads (panel
+  off, line bar, no desktop).
 - The background list is replaced whole by each `classic.Stop` or `classic.SubagentStop` that carries
   one. A hook without the field leaves it as it was.
 
@@ -96,7 +108,7 @@ this design does not hold and goes back for approval.
 
 - Agents are read at session start, on an agent spawn, on each turn's end (the main loop's and a
   subagent's) and on each prompt.
-- While the sidebar is shown on the desktop and a listed agent is live, they are also read every 5
+- While the sidebar is shown on the desktop and a recorded agent is live, they are also read every 5
   seconds. With no live agent that timer does not run.
 - Nothing is read while the panel is off, in the line bar, or for the terminal.
 
