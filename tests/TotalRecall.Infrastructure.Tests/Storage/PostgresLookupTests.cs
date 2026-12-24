@@ -88,6 +88,33 @@ public sealed class PostgresLookupTests : IDisposable
         }
     }
 
+    [PgFact]
+    public void NewDatabase_TakesAVectorThroughTheDataSourceThatMigratedIt()
+    {
+        var connStr = Environment.GetEnvironmentVariable("TOTAL_RECALL_TEST_PG_CONN")!;
+        var database = $"tr_fresh_{Guid.NewGuid():N}";
+        using var admin = NpgsqlDataSource.Create(connStr);
+        // template0 holds no extension, so the migration has to create vector itself.
+        Sql(admin, $"CREATE DATABASE \"{database}\" TEMPLATE template0");
+        try
+        {
+            var builder = new NpgsqlDataSourceBuilder(
+                new NpgsqlConnectionStringBuilder(connStr) { Database = database }.ConnectionString);
+            builder.UseVector();
+            using var dataSource = builder.Build();
+
+            PostgresMigrationRunner.RunMigrations(dataSource, 384);
+            var id = new PostgresStore(dataSource, "lookup-test").InsertWithEmbedding(
+                Tier.Warm, ContentType.Memory, new InsertEntryOpts("first memory"), new FakeEmbedder().Embed("first memory"));
+
+            Assert.NotEmpty(id);
+        }
+        finally
+        {
+            Sql(admin, $"DROP DATABASE \"{database}\" WITH (FORCE)");
+        }
+    }
+
     private readonly string _schema = $"tr_lookup_{Guid.NewGuid():N}";
     private NpgsqlDataSource? _dataSource;
 
