@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.14.0](https://github.com/strvmarv/total-recall/compare/v4.13.4...v4.14.0) (2026-12-24)
+
+
+### Added
+
+* The panel's sidebar docks in Claude Desktop's Code tab ([#275](https://github.com/strvmarv/total-recall/issues/275)) ([c16d6a5](https://github.com/strvmarv/total-recall/commit/c16d6a5f7bdb5094ce65fb1c121f69d6b96add5b))
+
 ## [4.13.4](https://github.com/strvmarv/total-recall/compare/v4.13.3...v4.13.4) (2026-12-23)
 
 
