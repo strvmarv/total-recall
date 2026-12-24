@@ -36,6 +36,8 @@ public static class ConfigRedactor
 
     private static object? Walk(string key, object? value)
     {
+        if (value is null) return null;
+
         // A secret key, or anything found beneath one.
         foreach (var secret in Secrets)
         {
