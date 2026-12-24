@@ -567,8 +567,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return new ForgetResult(removed.Sessions, removed.Chunks, truncated, truncated ? null : WalWarning());
     }
 
-    private string WalWarning(string done = "the rows are deleted") =>
-        done + ", but the write-ahead log (" + _path + "-wal) may still hold their text until it is " +
+    private string WalWarning(string done = "the rows are deleted", string held = "their text") =>
+        done + ", but the write-ahead log (" + _path + "-wal) may still hold " + held + " until it is " +
         "checkpointed: another process has the database open; close it (or stop total-recall) and run the command again";
 
     /// <summary>
@@ -836,7 +836,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         var truncated = CheckpointTruncate();
         return new RescanResult(chunks, changed, unparsed, titles, truncated,
-            truncated ? null : WalWarning("the text is replaced"));
+            truncated ? null : WalWarning("the text is replaced", "the text that was replaced"));
     }
 
     // ------------------------------------------------------------------
@@ -985,7 +985,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         var truncated = CheckpointTruncate();
         return new ReprojectResult(sessions, moved, left, skipped, unparsed, reembed, added, truncated,
-            truncated ? null : WalWarning("the headers are rewritten"));
+            truncated ? null : WalWarning("the headers are rewritten", "the old headers"));
     }
 
     private sealed record ReprojectRow(
