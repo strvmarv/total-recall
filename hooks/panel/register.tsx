@@ -20,10 +20,10 @@ import type { NowPress, RowButton } from './now-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { ENGINE_WAIT_LONG, barText, canDock, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall } from './logic.js'
+import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall, usageBars } from './logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
 import { changesPins } from './now-logic.js'
-import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask } from '../../types'
+import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelServer, PanelTask, PanelUsage } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
@@ -35,6 +35,8 @@ const server = atom({ plugin: 'total-recall', key: 'server' } as const, null)
 const issues = atom({ plugin: 'total-recall', key: 'issues' } as const, null)
 // Its open pull requests, kept the same way, each under its own clock.
 const pulls = atom({ plugin: 'total-recall', key: 'pulls' } as const, null)
+// What Claude Code last said of the context window and the account's limits.
+const usage = atom({ plugin: 'total-recall', key: 'usage' } as const, null)
 
 const USAGE = 'Usage: /total-recall-panel sidebar | line | off | status'
 const SHOWN = {
@@ -97,6 +99,9 @@ let latest: PanelEngine | null = null
 // What the last `session_start` said of the server, kept here for the same reason: the server
 // process outlives a /clear or a /resume.
 let latestServer: PanelServer | null = null
+// The account's limits, which also outlive one. The context fill does not.
+let latestLimits: PanelUsage['rateLimits'] = []
+let isDrawingBars = false
 // A drawing may write no state, so what one learns is kept here; a reload draws again. `seen` is
 // the layout and width each surface that docks a pane last drew at, a desktop app's perhaps unsaid,
 // and `failedAt` the width an open came to nothing at.
@@ -518,6 +523,25 @@ function stopMinute() {
 const isApp = (surface: string) => surface !== 'terminal'
 
 // What waits on a person being there. Run at a start, and when an app attaches after one.
+async function keepUsage($: EngineInterface, reading: PanelUsage) {
+  latestLimits = reading.rateLimits
+  try {
+    await update($, usage, () => reading)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// The first reading; `session.measure` tells of each change after it.
+async function readUsage($: EngineInterface) {
+  try {
+    const { context, rateLimits } = await $.session.usage()
+    await keepUsage($, { context, rateLimits })
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 function wake($: EngineInterface) {
   // The band may have been drawn already, without the bar and without reading any state, so no
   // write would draw it again. After a reload nothing may be written at all.
@@ -525,6 +549,7 @@ function wake($: EngineInterface) {
   void refresh($)
   refreshLists($)
   if (isInteractive) void startUnlessOff($)
+  if (isInteractive) void readUsage($)
 }
 
 // Callers do not await it, so it never rejects.
@@ -756,7 +781,9 @@ export const register: Register = (on, options) => {
     isInteractive ||= e.isInteractive || surfaces.some(isApp)
 
     try {
-      isScrolling = canScroll((await $.session.version()).version)
+      const { version } = await $.session.version()
+      isScrolling = canScroll(version)
+      isDrawingBars = canDrawBars(version)
     } catch (error) {
       logError($, error)
     }
@@ -772,6 +799,12 @@ export const register: Register = (on, options) => {
     }
 
     wake($)
+
+    return next(e)
+  })
+
+  on('session.measure', async ($, e, next) => {
+    await keepUsage($, { context: e.context, rateLimits: e.rateLimits })
 
     return next(e)
   })
@@ -818,6 +851,8 @@ export const register: Register = (on, options) => {
       try {
         await update($, counts, () => ({ searches: 0, used: 0, stored: 0 }))
         await update($, tasks, () => [])
+        // The ending conversation's fill; its figures are still what `usage()` would give here.
+        await update($, usage, () => null)
       } catch (error) {
         logError($, error)
       }
@@ -968,7 +1003,7 @@ export const register: Register = (on, options) => {
     if (!isInteractive) return next(e)
 
     try {
-      const { Box, Button, Link, Text } = $.ui.resolve(e)
+      const { Box, Button, Link, Progress, Text } = $.ui.resolve(e)
       const isTerminal = e.surface === 'terminal'
       const isDesktop = e.surface === 'desktop'
       if (isTerminal) {
@@ -1072,7 +1107,9 @@ export const register: Register = (on, options) => {
           hasStatus: known?.state === 'ready' && known.status !== null,
           sync: known?.status?.sync ?? null,
         }
+        const kept = (await read($, usage)) ?? { context: null, rateLimits: latestLimits }
         views = {
+          bars: isDrawingBars ? usageBars(kept, await $.clock.now()) : [],
           current: isNow ? 'now' : 'overview',
           width: e.props.bodyColumns,
           press: { overview: toView('overview'), now: toView('now') },
@@ -1084,7 +1121,7 @@ export const register: Register = (on, options) => {
         }
       }
 
-      return drawSidebar({ Box, Button, Link, Text }, model, {
+      return drawSidebar({ Box, Button, Link, Progress, Text }, model, {
         bar: toLine,
         hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
         compact: () => submitCompact($),

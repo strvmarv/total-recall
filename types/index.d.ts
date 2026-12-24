@@ -105,6 +105,12 @@ export type OpenRow = {
   isConfirming: boolean
 }
 
+/** What the usage bars are drawn from; `context` is null between a /clear and the next measurement. */
+export type PanelUsage = {
+  context: { window: number; tokens?: number; percent?: number } | null
+  rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[]
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'total-recall': {
@@ -116,6 +122,7 @@ declare module 'claude-code' {
       issues: PanelIssues | null
       pulls: PanelIssues | null
       now: PanelNow
+      usage: PanelUsage | null
     }
   }
 }
