@@ -41,6 +41,10 @@ public sealed class ExportCommand : ICliCommand
     public string? Group => "memory";
     public string Description => "Export memory/knowledge entries as JSON";
 
+    public string? Usage => ExportUsage;
+
+    private const string ExportUsage = "Usage: total-recall memory export [--tiers hot,warm,cold] [--types memory,knowledge] [--out path] [--pretty]";
+
     public Task<int> RunAsync(string[] args) => CancelKeyScope.RunAsync(ct => RunAsync(args, ct));
 
     public Task<int> RunAsync(string[] args, CancellationToken ct) => Task.FromResult(Execute(args, ct));
@@ -198,6 +202,6 @@ public sealed class ExportCommand : ICliCommand
 
     private static void PrintUsage(TextWriter w)
     {
-        w.WriteLine("Usage: total-recall memory export [--tiers hot,warm,cold] [--types memory,knowledge] [--out path] [--pretty]");
+        w.WriteLine(ExportUsage);
     }
 }

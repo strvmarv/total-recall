@@ -73,6 +73,26 @@ public class CliAppTests
     }
 
     [Fact]
+    public void MemoryExportHelp_ListsOptions()
+    {
+        var result = Capture(() => CliApp.Run(new[] { "memory", "export", "--help" }));
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("--tiers", result.StdOut);
+        Assert.Contains("--types", result.StdOut);
+        Assert.Contains("--out", result.StdOut);
+        Assert.Contains("--pretty", result.StdOut);
+    }
+
+    [Fact]
+    public void MemoryImportHelp_ListsOptions()
+    {
+        var result = Capture(() => CliApp.Run(new[] { "memory", "import", "--help" }));
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("<path>", result.StdOut);
+        Assert.Contains("--dry-run", result.StdOut);
+    }
+
+    [Fact]
     public void Run_NoArgs_ReturnsZero_AndPrintsHelp()
     {
         var result = Capture(() => CliApp.Run(Array.Empty<string>()));

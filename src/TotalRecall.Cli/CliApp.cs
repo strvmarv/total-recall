@@ -45,6 +45,11 @@ public interface ICliCommand
     string Description { get; }
 
     /// <summary>
+    /// Optional usage line(s) shown under the description in <c>--help</c>. Null for none.
+    /// </summary>
+    string? Usage => null;
+
+    /// <summary>
     /// True for a command that still dispatches and answers its own <c>--help</c> but is left out of the top-level help
     /// (and a group whose commands are all hidden is left out too). The group help lists every command of the group.
     /// </summary>
@@ -368,5 +373,10 @@ public static class CliApp
         Console.WriteLine(header);
         Console.WriteLine("");
         Console.WriteLine(cmd.Description);
+        if (cmd.Usage is not null)
+        {
+            Console.WriteLine("");
+            Console.WriteLine(cmd.Usage);
+        }
     }
 }

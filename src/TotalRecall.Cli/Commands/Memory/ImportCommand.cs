@@ -47,6 +47,10 @@ public sealed class ImportCommand : ICliCommand
     public string? Group => "memory";
     public string Description => "Import memory/knowledge entries from a JSON file";
 
+    public string? Usage => ImportUsage;
+
+    private const string ImportUsage = "Usage: total-recall memory import <path> [--dry-run]";
+
     public Task<int> RunAsync(string[] args) => Task.FromResult(Execute(args));
 
     private int Execute(string[] args)
@@ -306,6 +310,6 @@ public sealed class ImportCommand : ICliCommand
 
     private static void PrintUsage(TextWriter w)
     {
-        w.WriteLine("Usage: total-recall memory import <path> [--dry-run]");
+        w.WriteLine(ImportUsage);
     }
 }
