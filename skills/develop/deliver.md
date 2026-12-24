@@ -596,7 +596,7 @@ Common steps) and continues at step 5.
 
 ## Rules
 
-- Titles, bodies and checkpoint comments are sent from files or through `ghpin.js run`, never as inline
+- Titles, bodies and checkpoint comments are sent from files, through `ghpin.js run`, never as inline
   command text. Nothing is retyped, redirected or piped.
 - Integrity and `checkpoints.js carry` run as the conventions above say (the integrity exemptions and
   the `prior` progress are stated there once).

@@ -391,7 +391,7 @@ After Choice 1 the scratch directory stays for Deliver, which uses the same `<di
 
 ## Rules
 
-- Titles and bodies are published from files (`gh api -F title=@file`, `--body-file`) or through
+- Titles and bodies are published from files (`-F title=@file`, `--body-file`), through
   `ghpin.js run`, never as inline command text. Nothing is retyped, redirected or piped.
 - Never edit the spec after approval, not even to add the issue number: it would change `approvedSha`.
   The issue links the spec; the PR body links both.

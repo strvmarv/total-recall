@@ -180,8 +180,8 @@ object on stdout; a failure prints `{"ok":false,"error":...}` and exits 1. `prof
 are libraries: never call them. **Text is never retyped, redirected or piped.** An issue body, a
 comment list or a plan reaches disk byte-exact through `ghpin.js run`, which spawns `gh` or `git`
 with no shell and writes the tool's stdout bytes to a file. Text goes back to GitHub only from a
-file: `--body-file`, `-F body=@file`, `-F title=@file` through `gh api`, or `--input file`, or as an
-argument to `ghpin.js run`. A GraphQL query is a file under `queries/` passed with `-F query=@file`.
+file, through `ghpin.js run`: `--body-file`, `-F body=@file`, `-F title=@file` with `gh api`, or
+`--input file`. A GraphQL query is a file under `queries/` passed with `-F query=@file`.
 Hashes and checkpoint lines are computed and checked by the scripts, never by hand.
 
 A preflight stop leaves nothing behind: no checkpoint, no worktree, no memory snapshot. On a failure,
@@ -282,14 +282,17 @@ is not covered: with one, the SSH key decides the push identity. Note it to the 
 #### A refused call
 
 `run` answers `ok:false` with `error` `account-mismatch` (another account is active; `active` names it) or
-`account-unknown` (the lookup failed: a network error, a 5xx, a rate limit). `whoami` can answer
+`account-unknown` (the lookup failed: a network error, a 5xx, a rate limit, or `gh` not logged in or
+holding an expired token). `whoami` can answer
 `account-unknown` too. The tool did not run, so a refusal is never read as "not found", "no access" or an
 empty result.
 
 - `account-unknown`: retry the same call once.
 - `account-mismatch`: no retry.
 
-A refusal that stands stops the run. In preflight it is a preflight stop. Later it is blocker 3, of the
+A refusal that stands stops the run. This overrides any "report and continue", "warn" or "not repeated"
+rule for a failed call elsewhere in the skill. In preflight it is a preflight stop that reports the call's
+`stderr` and suggests `gh auth status` and `gh auth login`. Later it is blocker 3, of the
 terminal-only kind: post nothing and push nothing, report it in the terminal, and still commit work in
 progress locally ([Saving work](blockers.md#saving-work)), which needs no account. When the right account is
 active again, `/develop <n>` resumes.
