@@ -87,12 +87,12 @@ not known, so it is never shown as `done`.
 - Background task: status with `*` after it, type, then description, so that cutting a long line can only
   cut the description. Descriptions are model-written text and are made one plain line before the cut. One
   footnote line, `* as of the last turn's end`,
-  shown only when such a row is listed.
+  shown when such a row is listed or the heading note carries the mark.
 - `background_tasks` entries of type `subagent` or `teammate` are left out: the agent list covers them.
 - Order: agents as a tree, then background tasks.
 - At most 8 rows, then `+<n> more`. Under the cap, live agents are kept first, then background tasks,
   then ended agents.
-- Heading note: the number of busy agents plus background tasks, as `<n> running`; absent when 0.
+- Heading note: the number of busy agents plus background tasks, as `<n> running`, or `<n> running*` when it counts a background task; absent when 0.
 - Busy means `pending`, `running` or `waiting`. Live means busy or `idle`: an idle teammate stays listed
   and is not dropped at a prompt, but is not counted as running.
 - With nothing to list the section is absent.
@@ -117,7 +117,8 @@ not known, so it is never shown as `done`.
   and when the sidebar comes to be shown on the desktop: opened, chosen
   again after `line` or `off`, or a desktop app attaching.
 - While the sidebar is shown on the desktop and a recorded agent is busy, they are also read every 5
-  seconds. With no busy agent that timer does not run.
+  seconds. With no busy agent that timer does not run. While a
+  recorded agent is `idle`, the panel's existing one-minute tick reads them too.
 - A read that fails leaves the record as it was.
 - Nothing is read while the panel is off, in the line bar, or for the terminal.
 
