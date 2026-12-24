@@ -15,7 +15,7 @@
 //   2. Iterate all 6 (Tier × ContentType) pairs.
 //   3. Optionally skip Knowledge types.
 //   4. For each entry in the source store:
-//      a. Check if target already has the same id → skip (idempotent).
+//      a. Check if target already has the id in any tier or type → skip (idempotent).
 //      b. dry_run → just count.
 //      c. Otherwise: embed with targetEmbedder, then InsertWithEmbedding
 //         into target using InsertEntryOpts built from source entry, preserving
@@ -170,6 +170,11 @@ public sealed class MigrateToRemoteHandler : IToolHandler
         return builder.Build();
     }
 
+    /// <summary>The store the migration writes into, with the configured hot-tier limit.</summary>
+    public static PostgresStore CreateTargetStore(
+        NpgsqlDataSource dataSource, Core.Config.TotalRecallConfig cfg, string ownerId) =>
+        new(dataSource, ownerId, cfg.Tiers.Hot.MaxEntries);
+
     private static MigrateToRemoteResultDto RunProduction(
         bool dryRun,
         bool includeKnowledge,
@@ -212,7 +217,7 @@ public sealed class MigrateToRemoteHandler : IToolHandler
                 else
                     ownerId = Environment.GetEnvironmentVariable("TOTAL_RECALL_USER_ID") ?? "local";
 
-                var targetStore = new PostgresStore(dataSource, ownerId);
+                var targetStore = CreateTargetStore(dataSource, cfg, ownerId);
                 var targetEmbedder = EmbedderFactory.CreateFromConfig(cfg.Embedding);
 
                 return RunMigration(sourceStore, targetStore, targetEmbedder, dryRun, includeKnowledge, visibility, ct);
@@ -269,9 +274,9 @@ public sealed class MigrateToRemoteHandler : IToolHandler
 
                 try
                 {
-                    // Idempotency check — skip if already present in target.
-                    var existing = target.Get(tier, type, entry.Id);
-                    if (existing is not null)
+                    // Idempotency check: skip an id found anywhere in the target,
+                    // because it may have changed tier or type since it was copied.
+                    if (MoveHelpers.Locate(target, entry.Id) is not null)
                     {
                         skipped++;
                         continue;

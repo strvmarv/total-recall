@@ -277,4 +277,20 @@ public sealed class MigrateToRemoteHandlerTests
         Assert.True(pinned["pin"]);
         Assert.False(pinned["plain"]);
     }
+
+    [Fact]
+    public async Task SkipsAnEntryFoundInAnotherTierOfTheTarget()
+    {
+        var source = new FakeStore();
+        var target = new FakeStore();
+        source.SeedList(Tier.Hot, ContentType.Memory, MakeEntry("moved"));
+        target.Seed(Tier.Warm, ContentType.Memory, MakeEntry("moved"));
+        var handler = MakeHandler(source, target, new RecordingFakeEmbedder(), new FakeVectorSearch());
+
+        var result = await handler.ExecuteAsync(null, CancellationToken.None);
+
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.Equal(1, doc.RootElement.GetProperty("skipped").GetInt32());
+        Assert.Empty(target.InsertWithEmbeddingCalls);
+    }
 }
