@@ -1,12 +1,12 @@
 # Handlers — Agent Guide
 
-This directory contains **one file per MCP tool handler** (57 total). Each handler is a `sealed class` implementing `IToolHandler`.
+This directory contains **one file per MCP tool handler** (58 total). Each handler is a `sealed class` implementing `IToolHandler`.
 
 ---
 
 ## catalog.json — pre-engine tools/list
 
-The shim's `bin/start.js` serves a static `catalog.json` (repo root) as the `tools/list` response before the engine is ready (or between restarts). This file captures the **local/sqlite tool surface** (45 core + mode-dependent tools). To regenerate it after adding or removing handlers:
+The shim's `bin/start.js` serves a static `catalog.json` (repo root) as the `tools/list` response before the engine is ready (or between restarts). This file captures the **local/sqlite tool surface** (46 core + mode-dependent tools). To regenerate it after adding or removing handlers:
 
 ```bash
 dotnet run --project src/TotalRecall.Host -- dump-catalog > catalog.json
@@ -124,7 +124,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 1. Create `<ToolName>Handler.cs` in this directory — `sealed class`, `IToolHandler`.
 2. Add the DTO(s) to `../JsonContext.cs` if the response shape is new.
 3. Register in `../ServerComposition.cs` → `BuildRegistry()` in the appropriate group:
-   - Memory (19, incl. conditional `memory_feedback`), KB (8), Session (4), Eval (5), Config (2), Misc (4), Insights (1)
+   - Memory (19, incl. conditional `memory_feedback`), KB (8), Session (4), Eval (5), Config (2), Misc (4), Insights (1), Panel (1)
    - Mode-conditional handlers (usage_status, cache_*, skill_*) bypass BuildRegistry — they are registered in OpenSqlite/OpenCortex; see 'Post-BuildRegistry registrations' below.
 4. Update the handler count in the `BuildRegistry` comment.
 5. Add a test in `../../../../tests/TotalRecall.Server.Tests/Handlers/`.
@@ -138,6 +138,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 | Group | Count | Handlers |
 |-------|-------|----------|
 | Memory | 19 | store, search, feedback, get, update, delete, promote, demote, pin, unpin, inspect, history, recent, list, get_all, lineage, export, import, extract |
+| Panel | 1 | panel_search (the desktop panel's read-only search: no retrieval log, no sync queue, `Touch: false`) |
 | KB | 8 | search, ingest_file, ingest_dir, list_collections, refresh, remove, summarize, resolve |
 | Session | 4 | start, end, context, refresh |
 | Eval | 5 | report, benchmark, compare, snapshot, grow |
@@ -159,7 +160,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 
 `status` (Misc) returns `storage` (the storage mode string the server runs in, for example `sqlite`, `git`, `sqlite (git failed)`) and `sync` (the git sync block, `SyncStatusDto`, read by `GitSyncStatusReader`): `sync` is non-null only when the mode is exactly `git` and is `null` in every other mode, including the git fallback (#166).
 
-**Reconciliation:** `BuildRegistry` sum = 19 + 8 + 4 + 5 + 2 + 4 + 1 + 3 = **46** (Memory includes the conditional `memory_feedback`). Post-BuildRegistry = 1 (usage_status) + 2 (cache) + 5 (skill files; `skill_delete` is cortex-only but the file exists). Directory file count = **57** handler files (46 + 1 + 2 + 5 skill files + 3 transcript files), plus the helper files. Registered tools: 45 core + 8 sqlite-only + 3 transcript = **56** in SQLite mode; **57** in Cortex mode (adds `skill_delete`).
+**Reconciliation:** `BuildRegistry` sum = 19 + 1 + 8 + 4 + 5 + 2 + 4 + 1 + 3 = **47** (Memory includes the conditional `memory_feedback`). Post-BuildRegistry = 1 (usage_status) + 2 (cache) + 5 (skill files; `skill_delete` is cortex-only but the file exists). Directory file count = **58** handler files (47 + 1 + 2 + 5 skill files + 3 transcript files), plus the helper files. Registered tools: 46 core + 8 sqlite-only + 3 transcript = **57** in SQLite mode; **58** in Cortex mode (adds `skill_delete`).
 
 **Pinned tier notes:**
 

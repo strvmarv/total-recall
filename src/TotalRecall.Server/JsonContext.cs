@@ -226,6 +226,30 @@ public sealed record MemorySearchResponseDto(
     [property: JsonPropertyName("retrievalId")] string RetrievalId,
     [property: JsonPropertyName("results")] MemorySearchResultDto[] Results);
 
+// ---------- panel_search result payload (#280) ----------
+//
+// Optional fields are left out, not written as null. `remote`, `content` and
+// `cut` appear only on results from the remote knowledge base.
+public sealed record PanelSearchResultDto(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("content_type")] string ContentType,
+    [property: JsonPropertyName("tier")] string Tier,
+    [property: JsonPropertyName("project")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Project,
+    [property: JsonPropertyName("source")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source,
+    [property: JsonPropertyName("score")] double Score,
+    [property: JsonPropertyName("preview")] string Preview,
+    [property: JsonPropertyName("remote")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Remote = null,
+    [property: JsonPropertyName("content")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Content = null,
+    [property: JsonPropertyName("cut")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Cut = null);
+
+public sealed record PanelSearchResponseDto(
+    [property: JsonPropertyName("results")] PanelSearchResultDto[] Results);
+
 // ---------- Task 1.6: memory_feedback result payload ----------
 //
 // Wire shape returned by the assistant-only memory_feedback tool. `updated`
@@ -993,6 +1017,7 @@ public sealed record InsightsResultDto(
 [JsonSerializable(typeof(MemorySearchResultDto))]
 [JsonSerializable(typeof(MemorySearchResultDto[]))]
 [JsonSerializable(typeof(MemorySearchResponseDto))]
+[JsonSerializable(typeof(PanelSearchResponseDto))]
 [JsonSerializable(typeof(TranscriptSearchResponseDto))]
 [JsonSerializable(typeof(TranscriptSearchHitDto))]
 [JsonSerializable(typeof(TranscriptSearchModeDto))]
