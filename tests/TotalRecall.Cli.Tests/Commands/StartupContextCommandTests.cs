@@ -19,6 +19,9 @@ namespace TotalRecall.Cli.Tests.Commands;
 public sealed class StartupContextCommandTests : IDisposable
 {
     private const int Limit = 10_000;
+    private const string Loaded =
+        "Memory from earlier sessions, loaded by total-recall. Call the total-recall tool `session_start` with "
+        + "`skip_memory: true`, which leaves this memory out of its result because you already have it.";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "tr-startup-" + Guid.NewGuid().ToString("N"));
     private readonly string _db;
@@ -118,7 +121,7 @@ public sealed class StartupContextCommandTests : IDisposable
         var printed = await Run(source);
 
         Assert.Null(printed.Message);
-        Assert.StartsWith("Memory from earlier sessions, loaded by total-recall.\n\n" + PinnedBlockRenderer.Header + "\n", printed.Context);
+        Assert.StartsWith(Loaded + "\n\n" + PinnedBlockRenderer.Header + "\n", printed.Context);
         Assert.EndsWith("\n- pinned knowledge\n\n## Hot memories\n- a hot memory", printed.Context);
         Assert.Contains("\n- global \"rule\" →\n", printed.Context);
         Assert.Contains("\n- widgets rule\n", printed.Context);
@@ -150,11 +153,26 @@ public sealed class StartupContextCommandTests : IDisposable
     [Theory]
     [InlineData("resume")]
     [InlineData("fork")]
-    public async Task ResumeAndFork_AddNothing_EvenWithoutAReadableStore(string source)
+    public async Task ResumeAndFork_AddOnlyTheRequest_EvenWithoutAReadableStore(string source)
     {
         File.WriteAllText(_db, "not a database");
 
-        Assert.Equal("{}", (await Run(source)).Raw);
+        var printed = await Run(source);
+
+        Assert.Equal(
+            "If this conversation holds a message that starts with \"Memory from earlier sessions, loaded by total-recall.\" "
+            + "and names no missing pinned directives, call the total-recall tool `session_start` with `skip_memory: true`, "
+            + "which leaves this memory out of its result because you already have it. Otherwise call `session_start` without `skip_memory`.",
+            printed.Context);
+        Assert.Null(printed.Message);
+    }
+
+    [Fact]
+    public async Task HotMemoriesAlone_AreNotToComeTwiceEither()
+    {
+        Seed(store => Hot(store, "a hot memory"));
+
+        Assert.Equal(Loaded + "\n\n## Hot memories\n- a hot memory", (await Run()).Context);
     }
 
     [Fact]
@@ -193,6 +211,7 @@ public sealed class StartupContextCommandTests : IDisposable
             "total-recall: 9 of 12 pinned memories were loaded into this session, the rest did not fit. Shorten or unpin some to load them all.",
             printed.Message);
         Assert.Contains("`session_refresh` returns all of them", (await Run("clear")).Context);
+        Assert.DoesNotContain("skip_memory", printed.Context);
     }
 
     [Fact]
@@ -259,6 +278,7 @@ public sealed class StartupContextCommandTests : IDisposable
 
         var printed = await Run();
 
+        Assert.StartsWith(Loaded, printed.Context);
         Assert.Null(printed.Message);
         Assert.DoesNotContain("Incomplete", printed.Context);
         Assert.InRange(printed.Context!.Length, Limit - 800, Limit);
@@ -280,7 +300,7 @@ public sealed class StartupContextCommandTests : IDisposable
             Exec(conn, "UPDATE hot_memories SET decay_score = 2 WHERE content LIKE 'The API%'");
 
         var shortened = new List<int>();
-        for (var length = 9_800; length <= 9_850; length++)
+        for (var length = Limit - Loaded.Length - 147; length <= Limit - Loaded.Length - 97; length++)
         {
             using (var conn = SqliteConnection.Open(_db, pooling: false))
                 Exec(conn, $"UPDATE hot_memories SET content = '{new string('p', length)}' WHERE sticky = 1");

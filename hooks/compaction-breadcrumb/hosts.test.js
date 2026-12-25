@@ -130,8 +130,7 @@ describe('SessionStart hooks as Claude Code runs them', { skip }, () => {
       const { contexts, ran } = sessionStart(tree, source, env);
       assert.equal(mentions(contexts), 0, `${source} adds no note`);
       assert.ok(contexts.some((c) => c.includes('session_start')), `${source}: the startup instructions are still delivered`);
-      // the startup script, the marker writer and the task-tools line, and the startup memory where it is due
-      assert.equal(ran, source === 'resume' ? 3 : 4, `${source}: hooks run`);
+      assert.equal(ran, 4, `${source}: the original group (3 entries) and the startup memory run`);
     }
 
     // Two compactions in a row: each run carries the note exactly once.
