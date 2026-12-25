@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.23.0](https://github.com/strvmarv/total-recall/compare/v4.22.3...v4.23.0) (2026-12-25)
+
+
+### Added
+
+* The Sync tab shows git sync and archive state, with Sync now ([#358](https://github.com/strvmarv/total-recall/issues/358)) ([3cba28a](https://github.com/strvmarv/total-recall/commit/3cba28a04d7c99849037cadab3e0e16173e6fdee))
+
 ## [4.22.3](https://github.com/strvmarv/total-recall/compare/v4.22.2...v4.22.3) (2026-12-25)
 
 
