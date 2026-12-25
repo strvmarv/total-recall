@@ -93,10 +93,22 @@ public sealed class ReadOnlyStore : IDisposable
     /// The schema is current and no pin waits in the old <c>pinned_*</c> tables, which are emptied by the first
     /// <c>session_start</c> and not by the schema migrations (<see cref="TierV2DataMigration"/>).
     /// </summary>
-    private static bool IsMigrated(MsSqliteConnection connection) =>
-        TierV2DataMigration.TableExists(connection, "_schema_version")
-        && Scalar(connection, "SELECT COALESCE(MAX(version), 0) FROM _schema_version") >= MigrationRunner.LatestVersion
-        && !TierV2DataMigration.HasWaitingPins(connection);
+    private static bool IsMigrated(MsSqliteConnection connection)
+    {
+        if (!TableExists(connection, "_schema_version")
+            || Scalar(connection, "SELECT COALESCE(MAX(version), 0) FROM _schema_version") < MigrationRunner.LatestVersion)
+            return false;
+
+        foreach (var table in MigrationRunner.PinnedContentTables)
+        {
+            if (TableExists(connection, table) && Scalar(connection, $"SELECT count(*) FROM {table}") > 0)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool TableExists(MsSqliteConnection connection, string table) =>
+        Scalar(connection, $"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}'") > 0;
 
     private static long Scalar(MsSqliteConnection connection, string sql)
     {
