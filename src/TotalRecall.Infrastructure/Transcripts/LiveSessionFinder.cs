@@ -193,12 +193,7 @@ public sealed class LiveSessionFinder
         : "the file is not the session file of <session_id>";
 
     /// <summary>The refusal text's shape of a session path; depth 2 keeps the text the Claude Code tests pin.</summary>
-    private static string PathShape(int depth) => depth switch
-    {
-        1 => "<root>/<session file>",
-        2 => "<root>/<project>/<session>.jsonl",
-        _ => "<root>/" + depth.ToString(CultureInfo.InvariantCulture) + " components",
-    };
+    private static string PathShape(int depth) => depth == 1 ? "<root>/<session file>" : "<root>/<project>/<session>.jsonl";
 
     /// <summary>The non-empty components of an absolute path, or null when one is <c>.</c> or <c>..</c>.</summary>
     private static string[]? Components(string path)
