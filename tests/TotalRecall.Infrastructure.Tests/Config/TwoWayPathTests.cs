@@ -76,7 +76,6 @@ public sealed class TwoWayPathTests : IDisposable
     public void ATargetSpelledInAnotherCase_IsOnePlaceWhereTheDiskIgnoresCase()
     {
         if (OperatingSystem.IsWindows() || !Directory.Exists(At("REAL"))) return; // a case-sensitive disk
-        Directory.CreateSymbolicLink(At("upper"), At("REAL/inner"));
         Directory.CreateSymbolicLink(At("real/back"), At("REAL/inner"));
 
         Assert.Null(TwoWayPath.Find(At("real/back/../x")));

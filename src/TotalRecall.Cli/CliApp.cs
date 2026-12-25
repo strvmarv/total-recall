@@ -18,12 +18,12 @@
 //     its own, so AnsiConsole.WriteLine is used on the --version path to give
 //     us a real AOT smoke test of the rendering dependency from Main.
 
-using TotalRecall.Infrastructure.Config;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 using Spectre.Console;
+using TotalRecall.Infrastructure.Config;
 
 namespace TotalRecall.Cli;
 

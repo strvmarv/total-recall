@@ -67,7 +67,7 @@ internal static class TwoWayPath
             var names = Directory.EnumerateFileSystemEntries(directory).Select(e => Path.GetFileName(e)!).ToList();
             return names.Contains(name, StringComparer.Ordinal)
                 ? name
-                : names.FirstOrDefault(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) ?? name;
+                : names.FirstOrDefault(n => string.Equals(n.Normalize(), name.Normalize(), StringComparison.OrdinalIgnoreCase)) ?? name;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

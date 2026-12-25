@@ -78,4 +78,3 @@ total-recall does **not** auto-migrate this kind of relocation — silent migrat
 ## Paths with `..` through a symlink (macOS, Linux)
 
 SQLite follows a symlink before it applies a following `..`, while the rest of total-recall collapses `..` in the text first. When the two name different places, the value is refused with a message that shows both, and nothing is created: `TOTAL_RECALL_HOME` (or `HOME` / `USERPROFILE` when the data directory comes from there), `TOTAL_RECALL_DB_PATH` and `transcripts.db_path`. Write the path without `..`. A `..` that leads to one place, and Windows, are not affected. Paths given as command arguments (`reindex-embeddings --db`, `migrate --from` / `--to`) are not checked.
-

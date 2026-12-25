@@ -103,6 +103,8 @@ public sealed class TwoWayDataDirTests : IDisposable
 
         var set = await Run("config", "set", "tiers.warm.similarity_threshold", "0.6");
         Assert.Equal(0, set.Code);
+        Assert.Contains("snapshot failed", set.Err);
+        Assert.Contains("TOTAL_RECALL_DB_PATH", set.Err);
         Assert.True(File.Exists(Path.Combine(home, "config.toml")));
         NothingCreated();
     }
