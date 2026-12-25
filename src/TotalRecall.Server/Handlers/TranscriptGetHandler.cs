@@ -70,7 +70,7 @@ public sealed class TranscriptGetHandler : IToolHandler
             return TranscriptToolAnswers.ForNotSetUp(active);
 
         var request = ParseArguments(arguments);
-        TranscriptSyncCall.Run(_sync, null, Name, ct); // the tail is brought in; the answer does not report it
+        TranscriptSyncCall.Run(_sync, null, false, Name, ct); // the tail is brought in; the answer does not report it
         var response = _service.Get(request, ct);
         if (response.Error is not null)
             return TranscriptToolAnswers.Failure(response.Error, _installGone);

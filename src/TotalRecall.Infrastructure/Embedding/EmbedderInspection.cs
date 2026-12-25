@@ -5,15 +5,16 @@ using TotalRecall.Infrastructure.Transcripts;
 namespace TotalRecall.Infrastructure.Embedding;
 
 /// <summary>
-/// What <see cref="EmbedderInspection.Inspect"/> found. <paramref name="Embedder"/> is null when the factory threw
-/// (<paramref name="FactoryError"/> then holds the message and <paramref name="Readiness"/> is not ready with it).
+/// What <see cref="EmbedderInspection.Inspect"/> found. <paramref name="Embedder"/> is null when the factory, reading
+/// the descriptor or the readiness check threw (<paramref name="Error"/> then holds the message and
+/// <paramref name="Readiness"/> is not ready with it).
 /// Callers dispose <paramref name="Embedder"/> when done.
 /// </summary>
 public sealed record EmbedderInspectionResult(
     IEmbedder? Embedder,
     ArchiveFingerprint? Current,
     EmbedderReadiness Readiness,
-    string? FactoryError);
+    string? Error);
 
 /// <summary>Builds the configured embedder (construction is lazy and cheap) and reads its identity and readiness.</summary>
 public static class EmbedderInspection

@@ -49,7 +49,7 @@ public static class EmbedFailureClassifier
                     : EmbedFailureClass.Chunk;
             case HttpRequestException http:
                 return IsSystemicStatus(http.StatusCode) ? EmbedFailureClass.Systemic : EmbedFailureClass.Chunk;
-            case InvalidOperationException when IsLocal(provider):
+            case InvalidOperationException when EmbedGate.IsLocal(provider):
                 return EmbedFailureClass.CannotRun;
             default:
                 return EmbedFailureClass.Chunk;
@@ -64,7 +64,4 @@ public static class EmbedFailureClassifier
         var code = (int)s;
         return code is 401 or 403 or 408 or 429 || code >= 500;
     }
-
-    private static bool IsLocal(string? provider) =>
-        string.IsNullOrWhiteSpace(provider) || string.Equals(provider.Trim(), "local", StringComparison.OrdinalIgnoreCase);
 }

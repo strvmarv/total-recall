@@ -13,8 +13,12 @@ namespace TotalRecall.Infrastructure.Transcripts;
 /// <summary>Brings the current session's new tail into the archive before a transcript tool reads (spec section 3).</summary>
 public interface ITranscriptSync
 {
-    /// <summary>Never throws, except an <see cref="OperationCanceledException"/> from <paramref name="ct"/>.</summary>
-    SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct);
+    /// <summary>
+    /// Never throws, except an <see cref="OperationCanceledException"/> from <paramref name="ct"/>.
+    /// <paramref name="workingDirectoryDefault"/> is true for a caller that uses the working directory's project of a
+    /// session with no marker; false skips that lookup.
+    /// </summary>
+    SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct, bool workingDirectoryDefault = true);
 }
 
 /// <summary>
@@ -32,8 +36,9 @@ public sealed record SyncEmbedPlan(
 /// What one sync did. <paramref name="Complete"/> is false when the catch-up of the current session did not finish
 /// (<paramref name="Note"/> then says why, as one short sentence). <paramref name="ProjectKey"/> is, for a
 /// <see cref="CurrentKind.Marker"/> session, the key the archive stored for it, else (when the session was not excluded)
-/// the key derived from the head of its file, else null; with no marker it is the working directory's key when the host
-/// is pi and that directory lies inside a git repository (spec 2026-11-27, section 5), else null. A guessed session's own
+/// the key derived from the head of its file, else null; with no marker it is the working directory's key when the
+/// caller asked for it, the host is pi and that directory lies inside a git repository (spec 2026-11-27, section 5),
+/// else null. A guessed session's own
 /// key is never reported. <paramref name="CurrentSkippedAutomated"/> is true when the ingest of the current session
 /// ended as <see cref="SessionIngestStatus.SkippedAutomated"/> (an automated session left out under
 /// <c>[transcripts] automated = "skip"</c>; skip-automated spec, call 7): the sync is then complete and has no note.
@@ -134,10 +139,11 @@ public sealed class TranscriptSyncService : ITranscriptSync
         _finder = new Lazy<LiveSessionFinder>(BuildFinder, LazyThreadSafetyMode.PublicationOnly);
     }
 
-    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct)
+    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct, bool workingDirectoryDefault = true)
     {
         var result = SyncCurrentCore(embed, ct);
-        return result.Current.Kind == CurrentKind.Marker ? result : result with { ProjectKey = WorkingDirectoryKey() };
+        if (result.Current.Kind == CurrentKind.Marker) return result;
+        return result with { ProjectKey = workingDirectoryDefault ? WorkingDirectoryKey() : null };
     }
 
     private SyncResult SyncCurrentCore(SyncEmbedPlan? embed, CancellationToken ct)

@@ -101,7 +101,7 @@ public sealed class TranscriptSearchHandler : IToolHandler
         var includeAutomated = ArgumentParsing.ReadOptionalBool(args, "include_automated") ?? false;
         var topK = ArgumentParsing.ReadOptionalInt(args, "top_k", 1, 50) ?? 10;
 
-        var (current, syncNote) = TranscriptSyncCall.Run(_sync, _embedPlan, Name, ct);
+        var (current, syncNote) = TranscriptSyncCall.Run(_sync, _embedPlan, true, Name, ct);
 
         var response = _service.Search(
             new TranscriptSearchRequest(query, scope, project, session, since, includeAutomated, topK, current, syncNote), ct);

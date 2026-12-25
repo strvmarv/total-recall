@@ -34,6 +34,7 @@ internal static class JsonlLineReader
         ct.ThrowIfCancellationRequested();
         stream.Seek(startOffset, SeekOrigin.Begin);
 
+        // Every rented buffer holds session text, so each is cleared as it goes back to the shared pool.
         var pool = ArrayPool<byte>.Shared;
         var buffer = pool.Rent(BufferSize);
         var pending = pool.Rent(Math.Min(4096, maxLineBytes));
@@ -74,7 +75,7 @@ internal static class JsonlLineReader
                                 {
                                     var grown = pool.Rent((int)Math.Min(maxLineBytes, Math.Max((long)pending.Length * 2, pendingLen + chunk)));
                                     Buffer.BlockCopy(pending, 0, grown, 0, pendingLen);
-                                    pool.Return(pending);
+                                    pool.Return(pending, clearArray: true);
                                     pending = grown;
                                 }
                                 Buffer.BlockCopy(buffer, i, pending, pendingLen, chunk);
@@ -108,8 +109,8 @@ internal static class JsonlLineReader
         }
         finally
         {
-            pool.Return(buffer);
-            pool.Return(pending);
+            pool.Return(buffer, clearArray: true);
+            pool.Return(pending, clearArray: true);
         }
     }
 

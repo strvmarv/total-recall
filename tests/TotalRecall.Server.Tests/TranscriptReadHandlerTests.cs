@@ -402,6 +402,7 @@ public sealed class TranscriptReadHandlerTests : IDisposable
             Assert.False(json.TryGetProperty("syncNote", out _));
         }
         Assert.Equal(new SyncEmbedPlan?[] { null, null }, sync.Plans.ToArray());
+        Assert.Equal(new[] { false, false }, sync.WorkingDirectoryDefaults.ToArray());
         Assert.Equal(new[] { "sync", "service", "sync", "service" }, order);
 
         // A current session skipped as automated changes neither answer (skip-automated spec, call 7).

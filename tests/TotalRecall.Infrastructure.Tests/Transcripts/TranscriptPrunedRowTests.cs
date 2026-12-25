@@ -41,6 +41,22 @@ public sealed class TranscriptPrunedRowTests
     }
 
     [Fact]
+    public void EffectiveCutoff_IsTheLaterOfGlobalAndSession()
+    {
+        using var db = new TranscriptTestDb();
+        Assert.Null(db.Store.EffectiveCutoff("pi", "s1"));
+        Pruned(db, "pi", "s1");
+        Assert.Equal(Cutoff, db.Store.EffectiveCutoff("pi", "s1")!.Raw);
+
+        db.Exec("INSERT INTO tx_state (key, value) VALUES ('ingest_not_before', '2026-04-01T00:00:00.0000000Z')");
+        Assert.Equal(Cutoff, db.Store.EffectiveCutoff("pi", "s1")!.Raw);
+        Assert.Equal("2026-04-01T00:00:00.0000000Z", db.Store.EffectiveCutoff("pi", "other")!.Raw);
+
+        db.Exec("UPDATE tx_state SET value = '2026-05-02T00:00:00.0000000Z' WHERE key = 'ingest_not_before'");
+        Assert.Equal("2026-05-02T00:00:00.0000000Z", db.Store.EffectiveCutoff("pi", "s1")!.Raw);
+    }
+
+    [Fact]
     public void ForgetSession_OverPrunedRow_SetsPrunedZero()
     {
         using var db = new TranscriptTestDb();

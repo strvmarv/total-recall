@@ -26,7 +26,29 @@ public sealed record SessionIngestState(
     string? SourcePath);
 
 /// <summary>The global ingest cutoff: the parsed time and the text stored in <c>tx_state</c>, which is compared verbatim.</summary>
-public sealed record IngestCutoff(DateTimeOffset At, string Raw);
+public sealed record IngestCutoff(DateTimeOffset At, string Raw)
+{
+    /// <summary>
+    /// A stored cutoff text. One that does not parse counts as <see cref="DateTimeOffset.MinValue"/> and keeps its
+    /// text, so a pass built under it still compares equal.
+    /// </summary>
+    internal static IngestCutoff FromRaw(string raw) =>
+        new(TranscriptTime.TryParse(raw, out var at) ? at : DateTimeOffset.MinValue, raw);
+
+    /// <summary>
+    /// The effective cutoff (sub-spec section 2): the later by time of the global cutoff and a pruned session's record
+    /// cutoff text, or null when there is neither; a tie keeps the global.
+    /// </summary>
+    internal static IngestCutoff? Effective(IngestCutoff? global, string? sessionRaw)
+    {
+        if (sessionRaw is null)
+            return global;
+        var session = FromRaw(sessionRaw);
+        if (global is null)
+            return session;
+        return session.At > global.At ? session : global;
+    }
+}
 
 /// <summary>One chunk row to write: an exchange range, its part number and its (already redacted) text.</summary>
 public sealed record IngestChunk(

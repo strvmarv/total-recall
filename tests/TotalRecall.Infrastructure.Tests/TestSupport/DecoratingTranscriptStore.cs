@@ -44,6 +44,7 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
     public bool IsExcluded(string host, string hostSessionId, string? projectKey, string? cwd) =>
         _inner.IsExcluded(host, hostSessionId, projectKey, cwd);
     public string? SessionCutoff(string host, string hostSessionId) => _inner.SessionCutoff(host, hostSessionId);
+    public IngestCutoff? EffectiveCutoff(string host, string hostSessionId) => _inner.EffectiveCutoff(host, hostSessionId);
     public SessionIngestState? GetIngestState(string host, string hostSessionId) => _inner.GetIngestState(host, hostSessionId);
     public IngestCutoff? IngestNotBefore() => _inner.IngestNotBefore();
     /// <summary>Runs before each <see cref="ApplyIngest"/> is forwarded (for example to land a prune between the read and the write).</summary>

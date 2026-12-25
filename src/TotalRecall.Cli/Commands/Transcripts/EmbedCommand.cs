@@ -208,7 +208,7 @@ public sealed class EmbedCommand : TranscriptsCommandBase
         var inspected = check.Inspected;
         if (!inspected.Readiness.Ready || inspected.Embedder is null || check.Current is null)
         {
-            return Fail(EmbedGate.NotReady(inspected.Readiness.Reason ?? inspected.FactoryError ?? "no embedder").Text);
+            return Fail(EmbedGate.NotReady(inspected.Readiness.Reason ?? inspected.Error ?? "no embedder").Text);
         }
 
         // Nothing to rebuild (the reset would find nothing to do): say so without asking.

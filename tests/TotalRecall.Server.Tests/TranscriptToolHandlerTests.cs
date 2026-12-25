@@ -410,6 +410,7 @@ public sealed class TranscriptToolHandlerTests
         var json = await SearchJson(h, "{\"query\":\"SQLITE_BUSY: database is locked\",\"session\":\"claude-code:abc\"}");
         Assert.Equal(2, json.GetProperty("results").GetArrayLength());
         Assert.Same(plan, Assert.Single(sync.Plans));
+        Assert.True(Assert.Single(sync.WorkingDirectoryDefaults));
         Assert.Equal(1, plans);
         Assert.Equal(new[] { "sync", "service" }, order);
     }
