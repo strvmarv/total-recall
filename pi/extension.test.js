@@ -573,6 +573,27 @@ async function withScrubbedProcessEnv(fn) {
   }
 }
 
+test('default export: while neither mcp.json changes, each is read once across a session\'s hooks', { skip: process.platform === 'win32' && 'no live marker on Windows' }, (t) => withScrubbedProcessEnv(async (tmp) => {
+  const mod = await import('./extension.js');
+  const cwd = path.join(tmp, 'proj');
+  const files = [path.join(tmp, 'agent', 'mcp.json'), path.join(cwd, '.pi', 'mcp.json')];
+  for (const f of files) {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, '{}');
+  }
+  const handlers = new Map();
+  mod.default({ on: (e, f) => handlers.set(e, f), registerMcpServer() {}, registerCommand() {}, sendUserMessage() {} });
+  const real = fs.readFileSync;
+  const reads = [];
+  t.mock.method(fs, 'readFileSync', (p, ...rest) => { reads.push(p); return real(p, ...rest); });
+  const context = { ...ctx({ file: path.join(tmp, 's.jsonl') }), cwd };
+  await handlers.get('session_start')({ reason: 'startup' }, context);
+  await handlers.get('before_agent_start')({}, context);
+  await handlers.get('tool_call')({}, context);
+  await handlers.get('turn_end')({}, context);
+  for (const f of files) assert.equal(reads.filter((p) => p === f).length, 1, f);
+}));
+
 test('default export: every instance in a process shares one live-session set, so a child of the first is skipped by the second', () => withScrubbedProcessEnv(async () => {
   const mod = await import('./extension.js');
   const piFor = () => {

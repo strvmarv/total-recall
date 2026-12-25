@@ -67,3 +67,57 @@ export function resolveUserServer({
   }
   return { skip: false, env: out };
 }
+
+const isMissing = (e) => e?.code === 'ENOENT' || e?.code === 'ENOTDIR';
+
+/** What tells one version of a file from the next; 'absent' for none, null when it cannot be told. */
+function stamp(file, stat) {
+  try {
+    const s = stat(file);
+    return `${s.dev}:${s.ino}:${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
+  } catch (e) {
+    return isMissing(e) ? 'absent' : null;
+  }
+}
+
+/**
+ * `(cwd) => resolveUserServer(...)` that keeps one answer per working directory and reads the two
+ * mcp.json files again only when the agent directory or a file's stamp changes. The stamps are taken
+ * before the read, so a change during it is seen by the next call. An answer made while a file could
+ * not be stamped or read is not kept.
+ */
+export function createUserServerResolver({
+  env = process.env,
+  homedir,
+  readFile = (p) => fs.readFileSync(p, 'utf8'),
+  stat = fs.statSync,
+} = {}) {
+  const answers = new Map();
+  return (cwd) => {
+    const home = homedir ?? os.homedir();
+    const agentDir = env.PI_CODING_AGENT_DIR || path.join(home, '.pi', 'agent');
+    const stamps = [path.join(agentDir, 'mcp.json'), ...(cwd ? [path.join(cwd, '.pi', 'mcp.json')] : [])]
+      .map((file) => stamp(file, stat));
+    const key = stamps.includes(null) ? null : JSON.stringify([agentDir, ...stamps]);
+    const kept = answers.get(cwd);
+    if (key !== null && kept?.key === key) return kept.value;
+
+    let failed = false;
+    const value = resolveUserServer({
+      env,
+      cwd,
+      homedir: home,
+      readFile: (p) => {
+        try {
+          return readFile(p);
+        } catch (e) {
+          if (!isMissing(e)) failed = true;
+          throw e;
+        }
+      },
+    });
+    if (key !== null && !failed) answers.set(cwd, { key, value });
+    else answers.delete(cwd);
+    return value;
+  };
+}
