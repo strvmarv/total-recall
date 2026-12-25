@@ -238,15 +238,7 @@ public sealed class StatusCommand : TranscriptsCommandBase
         var gate = check.Gate;
         var current = check.Current;
 
-        // A probe-time dimension refusal (the service ignored the configured dimensions) is not visible from config:
-        // it holds while the recorded run refused this very provider and model.
-        if (gate.CanEmbed && current is not null && record is not null
-            && record.StateKind == nameof(EmbedState.DimensionRefused)
-            && string.Equals(record.Provider, current.Provider, StringComparison.Ordinal)
-            && string.Equals(record.Model, current.Model, StringComparison.Ordinal))
-        {
-            gate = new EmbedGateResult(EmbedState.DimensionRefused, record.State);
-        }
+        gate = ArchiveGateCheck.WithRecordedRefusal(gate, current, record);
 
         var countsLine = $"embedding: {Thousands(counts.Embedded)} of {Thousands(counts.Total)} chunks embedded " +
                          $"({Thousands(counts.Waiting)} waiting" +

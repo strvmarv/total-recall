@@ -171,7 +171,21 @@ public sealed partial class TranscriptStore : ITranscriptStore
     /// uses about 500 ms); null keeps the default.
     /// </param>
     public static TranscriptOpenResult Open(
-        TranscriptLocation location, bool create, string? userHome = null, int? busyTimeoutMs = null, bool migrate = false)
+        TranscriptLocation location, bool create, string? userHome = null, int? busyTimeoutMs = null, bool migrate = false) =>
+        OpenCore(location, create, userHome, busyTimeoutMs, migrate, readOnly: false);
+
+    /// <summary>
+    /// Opens an archive that exists without being able to change it (<see cref="ReadOnlyDatabase"/> plus sqlite-vec:
+    /// no pragma, no migration, no file created). Statuses are those of <see cref="Open"/> with <c>create</c> false,
+    /// and <see cref="TranscriptOpenStatus.Failed"/> with <see cref="ReadOnlyDatabase.PendingWalText"/> when a
+    /// write-ahead log is pending. The store is for its reads only: <c>Status</c>, <c>CountEmbedding</c>,
+    /// <c>ReadEmbedRun</c>, <c>CheckFingerprint</c> and <c>ReadEmbedFingerprint</c>; a write throws.
+    /// </summary>
+    public static TranscriptOpenResult OpenReadOnly(TranscriptLocation location) =>
+        OpenCore(location, create: false, userHome: string.Empty, busyTimeoutMs: null, migrate: false, readOnly: true);
+
+    private static TranscriptOpenResult OpenCore(
+        TranscriptLocation location, bool create, string? userHome, int? busyTimeoutMs, bool migrate, bool readOnly)
     {
         ArgumentNullException.ThrowIfNull(location);
         try
@@ -179,8 +193,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
             var path = Path.GetFullPath(location.Path);
             var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? string.Empty;
             return location.IsMainDatabase
-                ? OpenMain(path, create, migrate, home, busyTimeoutMs)
-                : OpenSeparate(path, create, migrate, home, busyTimeoutMs);
+                ? OpenMain(path, create, migrate, home, busyTimeoutMs, readOnly)
+                : OpenSeparate(path, create, migrate, home, busyTimeoutMs, readOnly);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -233,7 +247,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         }
     }
 
-    private static TranscriptOpenResult OpenMain(string path, bool create, bool migrate, string userHome, int? busyTimeoutMs)
+    private static TranscriptOpenResult OpenMain(
+        string path, bool create, bool migrate, string userHome, int? busyTimeoutMs, bool readOnly)
     {
         var (state, unknown) = Inspect(path);
         if (unknown is not null)
@@ -250,7 +265,9 @@ public sealed partial class TranscriptStore : ITranscriptStore
         if (!create)
         {
             return state == FileState.Archive
-                ? OpenForReading(path, isMain: true, migrate, userHome, busyTimeoutMs)
+                ? readOnly
+                    ? OpenWithoutWriting(path, isMain: true, userHome)
+                    : OpenForReading(path, isMain: true, migrate, userHome, busyTimeoutMs)
                 : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
         }
 
@@ -276,7 +293,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         }
     }
 
-    private static TranscriptOpenResult OpenSeparate(string path, bool create, bool migrate, string userHome, int? busyTimeoutMs)
+    private static TranscriptOpenResult OpenSeparate(
+        string path, bool create, bool migrate, string userHome, int? busyTimeoutMs, bool readOnly)
     {
         var (state, unknown) = Inspect(path);
         if (unknown is not null)
@@ -288,7 +306,9 @@ public sealed partial class TranscriptStore : ITranscriptStore
         if (!create)
         {
             return state is FileState.Archive or FileState.ArchiveOnly
-                ? OpenForReading(path, isMain: false, migrate, userHome, busyTimeoutMs)
+                ? readOnly
+                    ? OpenWithoutWriting(path, isMain: false, userHome)
+                    : OpenForReading(path, isMain: false, migrate, userHome, busyTimeoutMs)
                 : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null,
                     state is FileState.Missing or FileState.Empty ? null : notAnArchive);
         }
@@ -337,6 +357,12 @@ public sealed partial class TranscriptStore : ITranscriptStore
             return new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
 
         using var conn = open.Connection;
+        return OutdatedResult(conn);
+    }
+
+    /// <summary>Null when the archive on <paramref name="conn"/> is current.</summary>
+    private static TranscriptOpenResult? OutdatedResult(MsSqliteConnection conn)
+    {
         var version = CountRo(conn, "SELECT coalesce(max(version), 0) FROM tx_schema_version");
         var latest = TranscriptMigrationRunner.LatestVersion;
         return version >= latest
@@ -344,6 +370,33 @@ public sealed partial class TranscriptStore : ITranscriptStore
             : new TranscriptOpenResult(TranscriptOpenStatus.Outdated, null,
                 "the transcript archive is at schema version " + version.ToString(CultureInfo.InvariantCulture) +
                 " and this total-recall needs " + latest.ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>The <see cref="OpenReadOnly"/> open of a file <see cref="Inspect"/> found to be an archive.</summary>
+    private static TranscriptOpenResult OpenWithoutWriting(string path, bool isMain, string userHome)
+    {
+        var open = ReadOnlyDatabase.Open(path);
+        if (open.Unknown is not null)
+            return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, open.Unknown);
+        if (open.Connection is null)
+            return new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
+
+        var conn = open.Connection;
+        try
+        {
+            if (OutdatedResult(conn) is { } outdated)
+            {
+                conn.Dispose();
+                return outdated;
+            }
+            SqliteOpener.LoadVectorExtension(conn);
+            return Opened(new TranscriptStore(conn, path, isMain, userHome));
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
+        }
     }
 
     private static TranscriptStore OpenStore(

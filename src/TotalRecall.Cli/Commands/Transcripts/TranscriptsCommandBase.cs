@@ -317,10 +317,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
         var provider = FSharpOption<string>.get_IsSome(cfg.Provider) ? cfg.Provider.Value : "local";
         var allowRemote = settings.AllowRemoteEmbedding;
 
-        var preliminary = EmbedGate.Evaluate(new EmbedGateInput(
-            ArchiveActive: archiveActive, Postgres: postgres, Provider: provider, AllowRemoteEmbedding: allowRemote,
-            Dimensions: null, Fingerprint: null, Stored: null, Current: null,
-            Readiness: new EmbedderReadiness(true, null), MemoryReindexRunning: false, ServerPass: false));
+        var preliminary = ArchiveGateCheck.Preliminary(provider, allowRemote, archiveActive, postgres);
         if (!preliminary.CanEmbed)
             return new EmbedCheck(preliminary, null, null, null);
 
@@ -348,31 +345,8 @@ public abstract class TranscriptsCommandBase : ICliCommand
     {
         try
         {
-            var current = inspected.Current;
-            FingerprintState? state = null;
-            ArchiveFingerprint? stored = null;
-            if (current is not null)
-            {
-                state = store.CheckFingerprint(current);
-                if (state == FingerprintState.Mismatch)
-                    stored = store.ReadEmbedFingerprint();
-            }
-
-            var gate = EmbedGate.Evaluate(new EmbedGateInput(
-                ArchiveActive: archiveActive,
-                Postgres: postgres,
-                Provider: provider,
-                AllowRemoteEmbedding: allowRemote,
-                Dimensions: current?.Dimensions,
-                Fingerprint: state,
-                Stored: stored,
-                Current: current,
-                Readiness: inspected.Readiness,
-                MemoryReindexRunning: false,
-                ServerPass: false));
-            if (gate.CanEmbed && (inspected.Embedder is null || current is null))
-                gate = EmbedGate.NotReady(inspected.Error ?? "no embedder");
-            return new EmbedCheck(gate, inspected, state, stored);
+            var check = ArchiveGateCheck.Evaluate(store, provider, allowRemote, archiveActive, postgres, inspected);
+            return new EmbedCheck(check.Gate, inspected, check.Fingerprint, check.Stored);
         }
         catch
         {
