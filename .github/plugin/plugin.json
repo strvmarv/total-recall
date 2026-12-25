@@ -1,7 +1,7 @@
 {
   "name": "total-recall",
   "description": "Multi-tiered memory and knowledge base for TUI coding assistants",
-  "version": "4.22.2",
+  "version": "4.22.3",
   "author": {
     "name": "strvmarv"
   },
