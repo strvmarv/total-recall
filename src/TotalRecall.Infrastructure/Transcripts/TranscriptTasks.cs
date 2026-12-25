@@ -232,8 +232,5 @@ public sealed class TranscriptTasks : ITranscriptTasks
     private static bool Applies(TranscriptsSettings settings, string? storageMode, string? provider) =>
         settings.Enabled
         && !string.Equals(storageMode, "postgres", StringComparison.OrdinalIgnoreCase)
-        && (IsLocal(provider) || settings.AllowRemoteEmbedding);
-
-    private static bool IsLocal(string? provider) =>
-        string.IsNullOrWhiteSpace(provider) || string.Equals(provider.Trim(), "local", StringComparison.OrdinalIgnoreCase);
+        && (EmbedGate.IsLocal(provider) || settings.AllowRemoteEmbedding);
 }
