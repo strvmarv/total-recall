@@ -23,6 +23,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 using Spectre.Console;
+using TotalRecall.Infrastructure.Config;
 
 namespace TotalRecall.Cli;
 
@@ -83,6 +84,7 @@ public static class CliApp
     internal static string CurrentVersion => AppVersion;
 
     private const int ExitOk = 0;
+    private const int ExitFailure = 1;
     private const int ExitUsage = 2;
 
     private static string ResolveAppVersion()
@@ -108,6 +110,20 @@ public static class CliApp
     /// closes Plan 5 carry-forward #7 (sync-over-async at CliApp dispatch).
     /// </summary>
     public static async Task<int> RunAsync(string[] args)
+    {
+        try
+        {
+            return await DispatchAsync(args).ConfigureAwait(false);
+        }
+        // A command that reads a path setting outside its own error handling says why instead of crashing.
+        catch (SqliteDbPathException ex)
+        {
+            Console.Error.WriteLine($"{AppName}: {ex.Message}");
+            return ExitFailure;
+        }
+    }
+
+    private static async Task<int> DispatchAsync(string[] args)
     {
         if (args.Length == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help")
         {
