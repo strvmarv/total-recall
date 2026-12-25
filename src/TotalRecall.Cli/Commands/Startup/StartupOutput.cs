@@ -92,7 +92,9 @@ internal sealed record StartupOutput(string? ForModel, string? ForPerson)
 
         int Size(string text) => Math.Max(
             text.Length, (int)Math.Ceiling((double)HotContextBuilder.HeuristicEstimateTokens(text) * chars / tokens));
-        return HotContextBuilder.BuildContext(
-            hot, new BuildContextOptions { TokenBudget = chars, EstimateTokens = Size, CountTokens = Size }).Context;
+        // one less: the builder doesn't count the line break before an entry it shortens
+        var context = HotContextBuilder.BuildContext(
+            hot, new BuildContextOptions { TokenBudget = chars - 1, EstimateTokens = Size, CountTokens = Size }).Context;
+        return context.Length <= chars ? context : ""; // too long, the host would cut the pins too
     }
 }

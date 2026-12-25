@@ -264,6 +264,36 @@ public sealed class StartupContextCommandTests : IDisposable
         Assert.InRange(printed.Context!.Length, Limit - 800, Limit);
     }
 
+    /// <summary>Among these pins is one that leaves room for exactly the shortened line, without its line break.</summary>
+    [Fact]
+    public async Task AShortenedHotMemory_NeverPassesTheLimit()
+    {
+        Seed(store =>
+        {
+            Pin(store, "a rule");
+            // its project makes the compact form longer than the line shortened to one sentence
+            store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts(
+                "Use tabs in Go. Format every file with gofmt before you commit it.", Project: "acme/customer-portal-frontend"));
+            Hot(store, "The API runs on port 8080.");
+        });
+        using (var conn = SqliteConnection.Open(_db, pooling: false))
+            Exec(conn, "UPDATE hot_memories SET decay_score = 2 WHERE content LIKE 'The API%'");
+
+        var shortened = new List<int>();
+        for (var length = 9_800; length <= 9_850; length++)
+        {
+            using (var conn = SqliteConnection.Open(_db, pooling: false))
+                Exec(conn, $"UPDATE hot_memories SET content = '{new string('p', length)}' WHERE sticky = 1");
+
+            var context = (await Run()).Context!; // checks the limit
+
+            Assert.Contains("\n- The API runs on port 8080.", context);
+            if (context.EndsWith("8080.\n- Use tabs in Go. [...]", StringComparison.Ordinal))
+                shortened.Add(context.Length);
+        }
+        Assert.Equal(Limit, shortened.Max());
+    }
+
     [Fact]
     public async Task HotMemories_KeepToTheConfiguredTokenBudget()
     {
