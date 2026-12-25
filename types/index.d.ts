@@ -187,7 +187,7 @@ export type StatsModel = {
           text: string | null
           notice: string | null
           buttons: ('forget' | 'confirm')[]
-          confirmLabel: string
+          confirm: { warning: string | null; button: string }
         } | null
         isPinned: boolean
       }[]
