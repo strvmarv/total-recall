@@ -98,7 +98,7 @@ public sealed class EmbedCommand : TranscriptsCommandBase
         if (location is null)
             return 1;
 
-        var opened = TranscriptStore.Open(location, create: false);
+        var opened = TranscriptStore.Open(location, create: false, migrate: true);
         switch (opened.Status)
         {
             case TranscriptOpenStatus.Opened when opened.Store is not null:

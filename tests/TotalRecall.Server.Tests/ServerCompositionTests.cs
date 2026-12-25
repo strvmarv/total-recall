@@ -110,6 +110,8 @@ public sealed class ServerCompositionTests
             "memory_pin", "memory_unpin",
             "memory_inspect", "memory_history", "memory_recent", "memory_list",
             "memory_lineage", "memory_export", "memory_import", "memory_extract",
+            // Panel (1): the desktop panel's read-only search (#280)
+            "panel_search",
             // KB (8)
             "kb_search", "kb_ingest_file", "kb_ingest_dir", "kb_list_collections",
             "kb_refresh", "kb_remove", "kb_summarize", "kb_resolve",

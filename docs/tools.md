@@ -1,6 +1,6 @@
 # MCP tools
 
-The MCP server exposes 45 core tools in every backend mode; local SQLite and Cortex modes add usage, cache, skill, feedback, and archive tools (56 in SQLite mode and 57 in Cortex mode). Most tool names follow the pattern `<domain>_<action>` (`status` and `insights`, for example, do not).
+The MCP server exposes 46 core tools in every backend mode; local SQLite and Cortex modes add usage, cache, skill, feedback, and archive tools (57 in SQLite mode and 58 in Cortex mode). Most tool names follow the pattern `<domain>_<action>` (`status` and `insights`, for example, do not).
 
 | Category | Tools |
 |---|---|
@@ -13,6 +13,7 @@ The MCP server exposes 45 core tools in every backend mode; local SQLite and Cor
 | Eval | `eval_report`, `eval_benchmark`, `eval_compare`, `eval_snapshot`, `eval_grow` |
 | Config | `config_get`, `config_set` |
 | Insights | `insights` |
+| Panel | `panel_search` |
 | Tasks | `task_create`, `task_update`, `task_list` |
 | Status & Usage | `status`, `usage_status`† |
 | Cache | `cache_check`†, `cache_store`† |
@@ -23,6 +24,8 @@ The MCP server exposes 45 core tools in every backend mode; local SQLite and Cor
 †Unavailable in Postgres mode (local SQLite + Cortex modes only).
 
 Sticky (pinned) surface: `memory_pin` sets the sticky flag on an entry, moving it into the hot tier (with optional `scope: "project" | "global"`); `memory_unpin` clears the flag, leaving the entry in hot as an earned resident; `memory_store` accepts `pinned: true` to store-and-pin new content directly as sticky-hot; `memory_promote` / `memory_demote` reject a sticky entry as source or target (unpin it first). `memory_list` accepts a `sticky: true` filter, and `status` reports a sticky count (surfaced as `tierSummary.pinned` for wire compatibility). **Project-scoped injection** (enabled by `tiers.pinned.project_scoping`, default on): a pin is tagged to a repo by setting its `project` field to the lowercase `owner/repo` slug (e.g. `acme-org/widget-service`) or bare folder name when no remote is configured — at injection time `ProjectResolver` detects the current repo from cwd (pure filesystem walk) and `PinnedScope.OptsFor` filters accordingly. Untagged (null-project) pins are global and always inject. When no repo is detected the injection is fail-closed to globals only.
+
+Panel search: `panel_search` (`query` and `kind`, `memory` or `knowledge`, both required) serves the desktop panel. It runs the same hybrid search as `memory_search` over all tiers of that content type, in the default scope, and returns at most 10 results, each with `id`, `content_type`, `tier`, `project`, `source`, `score` and a `preview` of at most 500 characters. It only reads: no access is counted, no retrieval is recorded and nothing is queued for sync. In Cortex mode a knowledge search asks the remote knowledge base; those results carry `remote`, their `content` (cut to 20,000 characters, then marked `cut`), and an unreachable server is an error result. It is listed with `_meta.ui.visibility: ["app"]`, which asks the host to keep it from the model, and it is not exposed to the web UI.
 
 Retrieval-quality feedback: `memory_search` returns `{ retrievalId, results }` and `kb_search` returns a top-level `retrievalId`. The assistant can call `memory_feedback` with that `retrievalId` to confirm whether the retrieval was actually used; un-acted retrievals are inferred as misses after a grace window. This drives the `eval_report` metrics and the web UI's "Retrieval quality" card. `memory_feedback` is intentionally assistant-only — it is not exposed to the web UI.
 

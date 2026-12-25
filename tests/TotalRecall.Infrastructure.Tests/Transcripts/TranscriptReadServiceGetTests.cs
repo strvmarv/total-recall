@@ -764,4 +764,18 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public EmbedRunRecord? ReadEmbedRun() => throw new NotSupportedException();
         public ITranscriptSearchReads BeginSearchReads() => throw new NotSupportedException();
     }
+
+    [Fact]
+    public void Get_OlderArchive_IsTheNoteAsAnError_AndLeavesItAlone()
+    {
+        _db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+        const string expected =
+            "the transcript archive is at schema version 4 and this total-recall needs 5; it is updated at the next " +
+            "session start, or run total-recall transcripts backfill (which also archives your existing sessions)";
+
+        var r = Service().Get(ById(1), default);
+
+        Assert.Equal(expected, r.Error);
+        Assert.Equal(4, _db.Scalar("SELECT max(version) FROM tx_schema_version"));
+    }
 }

@@ -1,9 +1,9 @@
-// hooks/panel/now.ts — the desktop sidebar's Now and Stats views: what the session recalled and stored,
-// the recall figures and the near-duplicates, the open row, and the panel's own calls of the
-// total-recall server. The rules are in now-logic.js and stats-logic.js.
+// hooks/panel/now.ts — the desktop sidebar's Now, Search and Stats views: what the session recalled and
+// stored, the last search, the recall figures and the near-duplicates, the open row, and the panel's own
+// calls of the total-recall server. The rules are in now-logic.js, search-logic.js and stats-logic.js.
 //
-// The `now` and `dups` atoms are read and written in this file alone: the mod loader refuses an
-// imported one.
+// The `now`, `dups` and `search` atoms are read and written in this file alone: the mod loader refuses
+// an imported one.
 // Memory text is never logged, and nothing here reaches the model.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, McpToolResult } from 'claude-code'
@@ -11,11 +11,14 @@ import type { EngineInterface, McpToolResult } from 'claude-code'
 import { isDocked, logError } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
-import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, recordDup, serverNameOf, withDupText, withText, withoutDup, withoutId } from './now-logic.js'
+import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, recordDup, recordResult, serverNameOf, drawable, withDupText, withResultText, withText, withoutDup, withoutId, withoutResult } from './now-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by stats-logic.test.js
 import { hasReports, readRecall, readScan, statsModel } from './stats-logic.js'
+// @ts-ignore: plain JavaScript without declarations, tested by search-logic.test.js
+import { EMPTY_SEARCH, kindsFor, readPanelSearch, readTranscripts, searchModel } from './search-logic.js'
 import type { NowModel, RowButton } from './now-draw'
-import type { ListKey, OpenRow, PanelDups, PanelEngine, PanelNow, PanelPins, PanelRecall, PanelRow, PanelSync, StatsModel } from '../../types'
+import type { SearchModel } from './search-draw'
+import type { ListKey, OpenRow, PanelDups, PanelEngine, PanelNow, PanelPins, PanelRecall, PanelResult, PanelRow, PanelSearch, PanelSync, SearchKind, StatsModel } from '../../types'
 
 /** What the panel knows of the store: the storage name the status line shows, and the engine's status. */
 export type Store = { storage: string | null; hasStatus: boolean; sync: PanelSync | null }
@@ -25,6 +28,8 @@ export type StatsStore = Store & Pick<NonNullable<PanelEngine['status']>, 'token
 const now = atom({ plugin: 'total-recall', key: 'now' } as const, EMPTY_NOW as PanelNow)
 // The near-duplicate scan's result, apart from `now`: together they would be too large for one value.
 const dups = atom({ plugin: 'total-recall', key: 'dups' } as const, null)
+// The last search of the Search view, apart from the others for the same reason.
+const search = atom({ plugin: 'total-recall', key: 'search' } as const, EMPTY_SEARCH as PanelSearch)
 
 // Not in `$.state`: a value there is limited in size, and a reload must drop these. A call's answer is
 // taken only while the object that asked for it is still the open row, so replacing it drops the answer.
@@ -45,6 +50,16 @@ let resets = 0
 // as it does the pinned list's: the answer of one that is not here any more is dropped.
 let scanOut: object | null = null
 let recallOut: object | null = null
+// The search that is out, the newest: an answer of an older one, or of one a reset gave up, is dropped.
+let searchOut: object | null = null
+// The whole texts of the results the panel holds itself, the remote and the session ones, by row id: a
+// state value is limited in size.
+let searchTexts = new Map<string, string>()
+// The deletes and updates made while a search is out, which its answer may not know of. Null when none
+// is out.
+let lateChanges: ((known: PanelSearch) => PanelSearch)[] | null = null
+// The most characters of a query that are kept and sent.
+const QUERY_MAX = 2000
 // A read of the recall figures is given up after this long, as its answer may never come. The server
 // answers one call at a time, so it is longer than a duplicate scan keeps it: at most 200 memories
 // embedded, over a second each where the embedder is a slow remote one.
@@ -70,6 +85,11 @@ async function rowsOf($: EngineInterface, list: ListKey): Promise<PanelRow[] | n
 
     return found?.state === 'ready' ? found.groups.flat() : null
   }
+  if (list === 'results') {
+    const found = await read($, search)
+
+    return found.state === 'ready' ? found.rows : null
+  }
   const known = await read($, now)
   if (list !== 'pinned') return known[list].rows
 
@@ -88,8 +108,10 @@ async function closeLost($: EngineInterface) {
 // Takes an entry that is not stored any more out of every list. A group of two goes with it, and so
 // does the other one's open row.
 async function dropEntry($: EngineInterface, id: string) {
+  lateChanges?.push(known => withoutResult(known, id) as PanelSearch)
   await update($, now, known => withoutId(known, id) as PanelNow)
   await update($, dups, known => withoutDup(known, id) as PanelDups | null)
+  await update($, search, known => withoutResult(known, id) as PanelSearch)
   await closeLost($)
 }
 
@@ -98,6 +120,8 @@ export async function recordNow($: EngineInterface, tool: string, input: unknown
   const from = serverNameOf(tool) as string | null
   if (from === null) return
   serverName = from
+  // Before the first await: an answer stored meanwhile takes it in.
+  lateChanges?.push(known => recordResult(known, tool, input, ran) as PanelSearch)
   // The text shown is no longer what is stored.
   if (open !== null && changesEntry(tool, input, ran, open.id)) {
     open = null
@@ -105,6 +129,7 @@ export async function recordNow($: EngineInterface, tool: string, input: unknown
   }
   await update($, now, known => recordCall(known, tool, input, ran) as PanelNow)
   await update($, dups, known => recordDup(known, tool, input, ran) as PanelDups | null)
+  await update($, search, known => recordResult(known, tool, input, ran) as PanelSearch)
   await closeLost($)
 }
 
@@ -128,6 +153,20 @@ export async function dropScan($: EngineInterface) {
   }
 }
 
+// Drops the last search, its texts and the search still out. It never rejects.
+async function dropSearch($: EngineInterface) {
+  searchOut = null
+  searchTexts = new Map()
+  lateChanges = null
+  try {
+    // A search begun meanwhile keeps its own word.
+    if (JSON.stringify(await read($, search)) === JSON.stringify(EMPTY_SEARCH)) return
+    await update($, search, known => (searchOut === null ? (EMPTY_SEARCH as PanelSearch) : known))
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 /** Back to an empty Overview, dropping answers still out. It never rejects. */
 export async function resetNow($: EngineInterface) {
   closeRow()
@@ -137,6 +176,7 @@ export async function resetNow($: EngineInterface) {
   // The list is not known now, and the next read of it begins after any write that has ended.
   isPinsStale = false
   await dropScan($)
+  await dropSearch($)
   try {
     // An empty one is not written again: a write draws the desktop's pane again.
     if (JSON.stringify(await read($, now)) === JSON.stringify(EMPTY_NOW)) return
@@ -169,13 +209,15 @@ function logCall($: EngineInterface, tool: string) {
 // plugin's is tried, then the standalone one, and the one that answers is kept: once it is known no
 // other is tried, so a write is never sent twice. Rejects when none can be reached. A failure logs the
 // tool's name only.
-async function callServer($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<McpToolResult> {
+async function callServer(
+  $: EngineInterface, tool: string, args: Record<string, unknown>, options?: { asApp: true },
+): Promise<McpToolResult> {
   const names = serverName === null ? ['plugin:total-recall:total-recall', 'total-recall'] : [serverName]
   let failure: unknown
 
   for (const name of names) {
     try {
-      const answer = await $.mcp.call(name, tool, args)
+      const answer = await $.mcp.call(name, tool, args, options)
       serverName ??= name
       if (answer.isError) logCall($, tool)
 
@@ -215,9 +257,16 @@ async function readPins($: EngineInterface, asked: number): Promise<PanelPins | 
   return pinsOf(pages) as PanelPins
 }
 
-// Whether the view on show draws from the pinned list: Stats marks the pinned ones of a scan's result.
+// Whether the view on show draws from the pinned list: Stats marks the pinned ones of a scan's result,
+// and Search offers Pin or Unpin on a result.
 async function showsPins($: EngineInterface) {
   const view = await viewOf($)
+  if (view === 'search') {
+    const found = await read($, search)
+
+    // Only a memory has Pin and Unpin.
+    return found.state === 'ready' && found.rows.some(row => row.type === 'memory')
+  }
 
   return view === 'now' || (view === 'stats' && (await read($, dups))?.state === 'ready')
 }
@@ -359,6 +408,90 @@ export async function scan($: EngineInterface, storage: string | null): Promise<
   }
 }
 
+type Found = { state: PanelSearch['state']; notice?: string; rows?: PanelResult[]; texts?: Map<string, string> }
+
+async function askSearch($: EngineInterface, kind: SearchKind, query: string): Promise<Found> {
+  let answer: McpToolResult
+  try {
+    // Only the panel's own tool is kept from the model. An older server lacks it, and the panel never
+    // searches with the model's tools, which would be recorded.
+    answer = kind === 'session'
+      ? await callServer($, 'transcript_search', { query, scope: 'all', top_k: 10 })
+      : await callServer($, 'panel_search', { query, kind }, { asApp: true })
+  } catch {
+    return { state: 'unavailable' }
+  }
+
+  return (kind === 'session' ? readTranscripts(answer) : readPanelSearch(answer)) as Found
+}
+
+/**
+ * Searches for `query` with the choice made, replacing a search still out. A blank one does nothing.
+ * It never rejects.
+ */
+export async function runSearch($: EngineInterface, query: string, storage: string | null): Promise<void> {
+  if (query.trim() === '' || isFallbackStore(storage)) return
+
+  try {
+    // The cut must not leave half of a surrogate pair.
+    const cut = (drawable(query) as string).slice(0, QUERY_MAX).replace(/[\ud800-\udbff]$/, '')
+    await startSearch($, (await read($, search)).kind, cut, storage)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+/** Makes the choice, and searches again for what was searched. It never rejects. */
+export async function setKind($: EngineInterface, kind: SearchKind, storage: string | null): Promise<void> {
+  try {
+    const { query } = await read($, search)
+    if (query === '' || isFallbackStore(storage)) await update($, search, known => ({ ...known, kind }))
+    else await startSearch($, kind, query, storage)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+async function startSearch($: EngineInterface, asked: SearchKind, query: string, storage: string | null) {
+  const kind = (kindsFor(storage) as [SearchKind, string][]).some(([key]) => key === asked) ? asked : 'memory'
+  // Taken before the first await: the newest search is the one whose answer counts.
+  const mine = {}
+  searchOut = mine
+  searchTexts = new Map()
+  if (open?.list === 'results' || gone === 'results') closeRow()
+  const changes: ((known: PanelSearch) => PanelSearch)[] = []
+  lateChanges = changes
+  const store = async (found: Found) => {
+    await update($, search, known => {
+      if (searchOut !== mine) return known
+      const answered: PanelSearch = {
+        kind, query, state: found.state, notice: found.notice ?? null, rows: found.rows ?? [], older: [],
+      }
+
+      return changes.reduce((held, change) => change(held), answered)
+    })
+    $.ui.invalidate('ui.render')
+  }
+
+  try {
+    await store({ state: 'searching' })
+    const found = await askSearch($, kind, query)
+    if (searchOut !== mine) return
+    searchTexts = found.texts ?? new Map()
+    await store(found)
+    if (searchOut !== mine || found.state !== 'ready') return
+    owePins()
+    void refreshPins($, storage)
+  } catch (error) {
+    logError($, error)
+    // A result that could not be stored must not leave the view searching for ever.
+    await store({ state: 'failed' }).catch(again => logError($, again))
+  } finally {
+    // A newer search keeps its own.
+    if (lateChanges === changes) lateChanges = null
+  }
+}
+
 // What an open row says once its entry was asked for; null when the entry is gone.
 async function readRow($: EngineInterface, asked: OpenRow): Promise<OpenRow | null> {
   const message = (notice: string): OpenRow => ({ ...asked, state: 'message', notice })
@@ -391,9 +524,24 @@ export async function pressRow($: EngineInterface, list: ListKey, id: string) {
   try {
     const row = (await rowsOf($, list))?.find(one => one.id === id)
     if (open !== asked) return
+    // A result is opened only from the results on show: its text may be held for them alone.
+    if (list === 'results' && !row) {
+      open = null
+
+      return
+    }
     if (row) {
       asked.type = row.type
       asked.project = row.project
+    }
+    // The search returned these whole.
+    if (list === 'results' && (row?.isRemote || row?.type === 'session')) {
+      const text = searchTexts.get(id)
+      asked.state = text === undefined ? 'message' : 'shown'
+      asked.text = text ?? ''
+      asked.notice = text === undefined ? 'could not show this result' : null
+
+      return $.ui.invalidate('ui.render')
     }
     if (row?.isRemote) {
       asked.state = 'message'
@@ -414,6 +562,8 @@ export async function pressRow($: EngineInterface, list: ListKey, id: string) {
         (open === answered ? withText(held, id, answered.text, answered.project) : held) as PanelNow)
       await update($, dups, held =>
         (open === answered ? withDupText(held, id, answered.text) : held) as PanelDups | null)
+      await update($, search, held =>
+        (open === answered ? withResultText(held, id, answered.text, answered.project) : held) as PanelSearch)
     }
     $.ui.invalidate('ui.render')
   } catch (error) {
@@ -543,6 +693,13 @@ export async function act(
 /** What the Now view draws, in a pane of `width` columns. */
 export async function nowDrawing($: EngineInterface, width: number, store: Store): Promise<NowModel> {
   return nowModel({ now: await read($, now), open, gone, width, ...store }) as NowModel
+}
+
+/** What the Search view draws, in a pane of `width` columns. */
+export async function searchDrawing($: EngineInterface, width: number, store: Store): Promise<SearchModel> {
+  const { pins } = await read($, now)
+
+  return searchModel({ search: await read($, search), pins, open, gone, width, ...store }) as SearchModel
 }
 
 /** What the Stats view draws, in a pane of `width` columns. */

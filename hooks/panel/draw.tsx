@@ -18,15 +18,17 @@ export function drawRule({ Box, Text }: Pick<CardTable, 'Box' | 'Text'>, isLined
 export const insetOf = (isLined: boolean) => (isLined ? { paddingRight: 2 } : {})
 
 /**
- * The view tabs at the top, and what the Now or Stats view draws in the place of the sections, or null.
- * `width` is the pane's columns, `isLined` says the build is 2.1.355 or later, which also
- * underlines the view tabs and puts Clear in the tasks' heading, and `bars` are the usage
- * bars over the commands.
+ * The view tabs at the top, and what the Now, Search or Stats view draws in the place of the sections,
+ * or null. `width` is the pane's columns, `isLined` is the desktop on 2.1.355 or later, which also
+ * underlines the view tabs and puts Clear in the tasks' heading, and `bars` are
+ * the usage bars over the commands.
  */
 export type SidebarViews = {
   current: PanelNow['view']
   width: number
   isLined: boolean
+  // `Search` needs the build that draws the bars.
+  hasSearch: boolean
   press: Record<PanelNow['view'], Press>
   body: RenderNode | null
   bars: { label: string; percent: number; text: string; color: string }[]
@@ -50,7 +52,7 @@ export type SidebarModel = {
 }
 
 const LABELS = { bar: 'Bar', compact: 'Compact', hide: 'Hide', review: 'Review', sync: 'Sync', clear: 'Clear' }
-const VIEWS = [['overview', 'Overview'], ['now', 'Now'], ['stats', 'Stats']] as const
+const VIEWS = [['overview', 'Overview'], ['now', 'Now'], ['search', 'Search'], ['stats', 'Stats']] as const
 // With views, the Overview says what each does, the actions before the two that change what is shown.
 const VIEW_COMMANDS = [
   ['sync', 'Sync now'],
@@ -94,7 +96,8 @@ export function drawSidebar(
   )
   const viewButtons = views !== null && (
     <Box flexDirection="row" flexWrap="wrap" columnGap={views.isLined ? 3 : 1}>
-      {VIEWS.map(([key, label]) => (
+      {/* Search needs a field and a choice, taken to be there from the same build as the bars. */}
+      {VIEWS.filter(([key]) => key !== 'search' || views.hasSearch).map(([key, label]) => (
         <Box key={`view-${key}`} flexShrink={0}>
           {views.isLined ? (
             // The button is the label and the line under it: `plain` takes the app's own frame off.

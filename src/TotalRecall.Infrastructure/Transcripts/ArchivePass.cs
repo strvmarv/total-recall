@@ -340,7 +340,7 @@ public sealed class ArchivePass : IArchivePass, IDisposable
             return new ArchivePassResult(at, OutcomeCancelled, 0, null);
 
         // Open logs its own failures; a refused or absent archive ends the pass without a word.
-        var open = TranscriptStore.Open(context.Location, create: false);
+        var open = TranscriptStore.Open(context.Location, create: false, migrate: true);
         if (open.Status == TranscriptOpenStatus.Absent)
         {
             open.Store?.Dispose();

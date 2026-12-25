@@ -198,6 +198,18 @@ public sealed class TranscriptTasksTests : IDisposable
             inspect);
 
     [Fact]
+    public void Read_OlderArchive_HasNoTask_AndLeavesItAlone()
+    {
+        Embedded();
+        _db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+        var tasks = Tasks(_ => new EmbedderInspectionResult(
+            new FakeEmbedder(Other), Other, new EmbedderReadiness(true, null), null));
+
+        Assert.Null(tasks.Read());
+        Assert.Equal(4, _db.Scalar("SELECT max(version) FROM tx_schema_version"));
+    }
+
+    [Fact]
     public void Read_UsesInjectedInspect()
     {
         Embedded();

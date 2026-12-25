@@ -54,6 +54,34 @@ public sealed class StatusCommandTests : IDisposable
         Assert.False(_h.ArchiveExists());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OlderArchive_SaysWhatUpdatesIt_AndLeavesItAlone(bool enabled)
+    {
+        _h.CreateArchive();
+        using (var conn = _h.Connect())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5";
+            cmd.ExecuteNonQuery();
+        }
+        if (enabled)
+            _h.WriteConfig("[transcripts]\nenabled = true\n");
+
+        var code = Status();
+
+        Assert.Equal(0, code);
+        var output = _h.Out.ToString();
+        var updates = enabled
+            ? "it is updated at the next session start, or by a command that changes the archive"
+            : "it is updated by a command that changes the archive";
+        Assert.Contains("the transcript archive is at schema version 4 and this total-recall needs 5; " + updates, output);
+        Assert.Contains(enabled ? "on, not counted until it is updated" : "off, not counted until it is updated", output);
+        Assert.Contains("automated sessions: skipped by default", output);
+        Assert.Equal(4, _h.Scalar("SELECT max(version) FROM tx_schema_version"));
+    }
+
     [Fact]
     public void WithData_PrintsTheCounts_TheForgottenRecords_AndTheCutoff()
     {

@@ -1304,4 +1304,20 @@ public sealed class TranscriptSearchServiceTests : IDisposable
         Assert.True(r.Read());
         Assert.Equal(0L, r.GetInt64(0)); // not busy
     }
+
+    [Fact]
+    public void Search_OlderArchive_IsEmptyWithTheNote_AndLeavesItAlone()
+    {
+        _db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+        const string expected =
+            "the transcript archive is at schema version 4 and this total-recall needs 5; it is updated at the next " +
+            "session start, or run total-recall transcripts backfill (which also archives your existing sessions)";
+
+        var r = Service(new QueryEmbedder()).Search(Req("anything"), default);
+
+        Assert.Null(r.Error);
+        Assert.Empty(r.Results);
+        Assert.Equal(expected, r.Note);
+        Assert.Equal(4, _db.Scalar("SELECT max(version) FROM tx_schema_version"));
+    }
 }
