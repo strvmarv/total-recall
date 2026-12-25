@@ -256,10 +256,12 @@ public sealed class ProcessAncestryTests
             new AncestryWalk(new[] { 5, 4 }, EndedNormally: true),
             new AncestryWalk(new[] { 9 }, EndedNormally: true),
         });
-        var cached = new CachedAncestry(() => { calls++; return results.Dequeue(); });
+        var clock = new ManualClock();
+        var cached = new CachedAncestry(() => { calls++; return results.Dequeue(); }, clock);
 
         Assert.Equal(new[] { 5 }, cached.Get());          // returned for this call
-        Assert.Equal(new[] { 5, 4 }, cached.Get());       // not kept: the next call read again
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(new[] { 5, 4 }, cached.Get());       // not kept for good: walked again after the minute
         Assert.Equal(2, calls);
         Assert.Equal(new[] { 5, 4 }, cached.Get());       // a normally ended chain is kept
         Assert.Equal(2, calls);
@@ -269,8 +271,10 @@ public sealed class ProcessAncestryTests
     public void CachedAncestry_NormallyEndedButEmpty_IsNotKept()
     {
         var calls = 0;
-        var cached = new CachedAncestry(() => { calls++; return new AncestryWalk(Array.Empty<int>(), EndedNormally: true); });
+        var clock = new ManualClock();
+        var cached = new CachedAncestry(() => { calls++; return new AncestryWalk(Array.Empty<int>(), EndedNormally: true); }, clock);
         Assert.Empty(cached.Get());
+        clock.Advance(TimeSpan.FromSeconds(60));
         Assert.Empty(cached.Get());
         Assert.Equal(2, calls);
     }
@@ -283,13 +287,46 @@ public sealed class ProcessAncestryTests
         {
             Array.Empty<int>(), Array.Empty<int>(), new[] { 5, 4 }, new[] { 9 },
         });
-        var cached = new CachedAncestry(() => { calls++; return results.Dequeue(); });
+        var clock = new ManualClock();
+        var cached = new CachedAncestry(() => { calls++; return results.Dequeue(); }, clock);
 
         Assert.Empty(cached.Get());
-        Assert.Empty(cached.Get());          // an empty result is not kept: asked again
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Empty(cached.Get());          // an empty result is not kept for good: asked again after the minute
         Assert.Equal(2, calls);
+        clock.Advance(TimeSpan.FromSeconds(60));
         Assert.Equal(new[] { 5, 4 }, cached.Get());
         Assert.Equal(new[] { 5, 4 }, cached.Get());   // kept for the life of the process
         Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public void CachedAncestry_AFailingPs_IsNotRunAgainWithinAMinute()
+    {
+        var runs = 0;
+        var lookup = ProcessAncestry.PsParentTimed((_, _) => { runs++; return null; });
+        var clock = new ManualClock();
+        var cached = new CachedAncestry(() => ProcessAncestry.Walk(100, lookup), clock);
+
+        Assert.Empty(cached.Get());
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Empty(cached.Get());
+        Assert.Equal(1, runs);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(cached.Get());
+        Assert.Equal(2, runs);
+    }
+
+    [Fact]
+    public void CachedAncestry_WithinTheMinute_ReturnsThePartOfTheChainThatWasRead()
+    {
+        var calls = 0;
+        var cached = new CachedAncestry(
+            () => { calls++; return new AncestryWalk(new[] { 5 }, EndedNormally: false); }, new ManualClock());
+
+        Assert.Equal(new[] { 5 }, cached.Get());
+        Assert.Equal(new[] { 5 }, cached.Get());
+        Assert.Equal(1, calls);
     }
 }

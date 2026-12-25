@@ -184,24 +184,31 @@ public sealed record AncestryWalk(IReadOnlyList<int> Pids, bool EndedNormally);
 
 /// <summary>
 /// Keeps the ancestor chain for the life of the process (the ancestors of a process do not change). Only a non-empty
-/// chain whose walk ended normally is kept; a failed, cut-short or empty one is returned for that call and not kept,
-/// so the next call walks again.
+/// chain whose walk ended normally is kept. A failed, cut-short or empty one is remembered for a minute only, so a
+/// <c>ps</c> that always fails does not cost every call its full wait; after the minute the next call walks again.
 /// </summary>
 public sealed class CachedAncestry
 {
     private readonly Func<AncestryWalk> _walk;
     private readonly object _gate = new();
     private IReadOnlyList<int>? _kept;
+    private static readonly TimeSpan RememberFailure = TimeSpan.FromSeconds(60);
+    private readonly TimeProvider _time;
+    private IReadOnlyList<int>? _failed;
+    private long _failedAt;
 
     /// <param name="walk">The walk; its result is kept only when it ended normally and is not empty.</param>
-    public CachedAncestry(Func<AncestryWalk> walk)
+    /// <param name="time">The clock the minute is measured on (its timestamp, so a clock set back does not stretch it).</param>
+    public CachedAncestry(Func<AncestryWalk> walk, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         _walk = walk ?? throw new ArgumentNullException(nameof(walk));
     }
 
     /// <param name="chain">A chain whose ending is not known (a test seam): a non-empty result is kept.</param>
-    public CachedAncestry(Func<IReadOnlyList<int>> chain)
+    public CachedAncestry(Func<IReadOnlyList<int>> chain, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         ArgumentNullException.ThrowIfNull(chain);
         _walk = () =>
         {
@@ -215,8 +222,17 @@ public sealed class CachedAncestry
         lock (_gate)
         {
             if (_kept is not null) return _kept;
+            if (_failed is not null && _time.GetElapsedTime(_failedAt) < RememberFailure) return _failed;
             var result = _walk();
-            if (result.EndedNormally && result.Pids.Count > 0) _kept = result.Pids;
+            if (result.EndedNormally && result.Pids.Count > 0)
+            {
+                _kept = result.Pids;
+            }
+            else
+            {
+                _failed = result.Pids;
+                _failedAt = _time.GetTimestamp(); // after the walk, so a slow walk does not eat the minute
+            }
             return result.Pids;
         }
     }

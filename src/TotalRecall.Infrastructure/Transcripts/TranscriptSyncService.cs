@@ -449,11 +449,11 @@ public sealed class TranscriptSyncService : ITranscriptSync
 
     private LiveSessionFinder BuildFinder()
     {
-        // The real walk is kept only when it ended normally (a failed or timed-out ps on macOS is walked again next
-        // time); a test seam's non-empty chain is kept as before.
+        // The real walk is kept for good only when it ended normally (a failed or timed-out ps on macOS is walked again
+        // after a minute); a test seam's non-empty chain is kept as before.
         var ancestry = _options.Ancestors is { } seam
-            ? new CachedAncestry(seam)
-            : new CachedAncestry(() => ProcessAncestry.Walk(Environment.ProcessId, ProcessAncestry.PlatformTimed()));
+            ? new CachedAncestry(seam, _time)
+            : new CachedAncestry(() => ProcessAncestry.Walk(Environment.ProcessId, ProcessAncestry.PlatformTimed()), _time);
         var dataDir = _options.DataDir ?? ConfigLoader.GetDataDir();
         return new LiveSessionFinder(dataDir, ancestry, _options.ProcessStart);
     }
