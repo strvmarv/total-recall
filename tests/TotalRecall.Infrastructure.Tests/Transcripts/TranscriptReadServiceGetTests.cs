@@ -730,6 +730,7 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public bool ClearCutoff() => throw new NotSupportedException();
         public bool IsExcluded(string host, string hostSessionId, string? projectKey, string? cwd) => throw new NotSupportedException();
         public string? SessionCutoff(string host, string hostSessionId) => throw new NotSupportedException();
+        public IngestCutoff? EffectiveCutoff(string host, string hostSessionId) => throw new NotSupportedException();
         public SessionIngestState? GetIngestState(string host, string hostSessionId) => throw new NotSupportedException();
         public IngestCutoff? IngestNotBefore() => throw new NotSupportedException();
         public IngestOutcome ApplyIngest(SessionIngest ingest) => throw new NotSupportedException();

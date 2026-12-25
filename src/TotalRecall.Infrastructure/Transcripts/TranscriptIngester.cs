@@ -138,7 +138,7 @@ internal sealed class TranscriptIngester
 
         // Step 2: the cutoff first (it takes part in the unchanged check), then the stored state. The effective cutoff
         // is the later of the global one and a pruned session's record cutoff.
-        var cutoff = Effective(_store.IngestNotBefore(), _store.SessionCutoff(host, id));
+        var cutoff = _store.EffectiveCutoff(host, id);
         var cutoffRaw = cutoff?.Raw;
         var state = _store.GetIngestState(host, id);
         if (state is not null
@@ -277,23 +277,6 @@ internal sealed class TranscriptIngester
                 state, firstUnit, chunks);
             return Apply(ingest, null, stats);
         }
-    }
-
-    /// <summary>
-    /// The effective cutoff (sub-spec section 2): the later by time of the global cutoff and a pruned session's record
-    /// cutoff text, or null when there is neither. A session text that does not parse counts as
-    /// <see cref="DateTimeOffset.MinValue"/> and keeps its text (as <see cref="ITranscriptStore.IngestNotBefore"/> does);
-    /// a tie keeps the global.
-    /// </summary>
-    internal static IngestCutoff? Effective(IngestCutoff? global, string? sessionRaw)
-    {
-        if (sessionRaw is null)
-            return global;
-        var session = new IngestCutoff(
-            TranscriptTime.TryParse(sessionRaw, out var at) ? at : DateTimeOffset.MinValue, sessionRaw);
-        if (global is null)
-            return session;
-        return session.At > global.At ? session : global;
     }
 
     /// <summary>

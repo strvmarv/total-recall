@@ -78,21 +78,21 @@ public sealed class TranscriptRetentionTests
         var early = new IngestCutoff(Now.AddDays(-2), TranscriptTime.Iso(Now.AddDays(-2)));
         var lateRaw = TranscriptTime.Iso(Now.AddDays(-1));
 
-        Assert.Null(TranscriptIngester.Effective(null, null));
-        Assert.Same(early, TranscriptIngester.Effective(early, null));
-        Assert.Equal(lateRaw, TranscriptIngester.Effective(early, lateRaw)!.Raw);
-        Assert.Equal(lateRaw, TranscriptIngester.Effective(null, lateRaw)!.Raw);
+        Assert.Null(IngestCutoff.Effective(null, null));
+        Assert.Same(early, IngestCutoff.Effective(early, null));
+        Assert.Equal(lateRaw, IngestCutoff.Effective(early, lateRaw)!.Raw);
+        Assert.Equal(lateRaw, IngestCutoff.Effective(null, lateRaw)!.Raw);
 
         var late = new IngestCutoff(Now.AddDays(-1), lateRaw);
-        Assert.Same(late, TranscriptIngester.Effective(late, TranscriptTime.Iso(Now.AddDays(-2))));
+        Assert.Same(late, IngestCutoff.Effective(late, TranscriptTime.Iso(Now.AddDays(-2))));
 
         // A tie keeps the global, even when the texts differ.
         var tieGlobal = new IngestCutoff(Now.AddDays(-1), "global-text");
-        Assert.Same(tieGlobal, TranscriptIngester.Effective(tieGlobal, lateRaw));
+        Assert.Same(tieGlobal, IngestCutoff.Effective(tieGlobal, lateRaw));
 
-        var unreadable = TranscriptIngester.Effective(null, "not a time")!;
+        var unreadable = IngestCutoff.Effective(null, "not a time")!;
         Assert.Equal(DateTimeOffset.MinValue, unreadable.At);
         Assert.Equal("not a time", unreadable.Raw);
-        Assert.Same(early, TranscriptIngester.Effective(early, "not a time"));
+        Assert.Same(early, IngestCutoff.Effective(early, "not a time"));
     }
 }

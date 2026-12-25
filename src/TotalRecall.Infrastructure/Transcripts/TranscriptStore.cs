@@ -1144,10 +1144,14 @@ public sealed partial class TranscriptStore : ITranscriptStore
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(hostSessionId);
-        using var cmd = Command(null,
-            "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
-            ("$h", host), ("$s", hostSessionId));
-        return cmd.ExecuteScalar() as string;
+        return ReadSessionCutoff(null, host, hostSessionId);
+    }
+
+    public IngestCutoff? EffectiveCutoff(string host, string hostSessionId)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(hostSessionId);
+        return ReadEffectiveCutoff(null, host, hostSessionId);
     }
 
     private bool IsExcludedCore(SqliteTransaction? tx, string host, string hostSessionId, string? projectKey, string? cwd)
@@ -1224,15 +1228,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
             NullableStr(r, 15));
     }
 
-    public IngestCutoff? IngestNotBefore()
-    {
-        var raw = ReadCutoffText(null);
-        if (raw is null)
-            return null;
-        // An unreadable value counts as no cutoff time (as IsBeforeCutoff treats it) but keeps its text, so a pass built
-        // under it still compares equal.
-        return new IngestCutoff(TranscriptTime.TryParse(raw, out var at) ? at : DateTimeOffset.MinValue, raw);
-    }
+    public IngestCutoff? IngestNotBefore() => ReadGlobalCutoff(null);
 
     /// <summary>
     /// Rejects a pass the rebuild rule cannot apply, before any transaction: a negative first rebuilt unit, a chunk below
@@ -1265,7 +1261,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         if (IsExcludedCore(tx, ingest.Host, ingest.HostSessionId, ingest.ProjectKey, ingest.Cwd))
             return new IngestOutcome(IngestOutcomeKind.Excluded);
-        if (!string.Equals(EffectiveCutoffText(tx, ingest.Host, ingest.HostSessionId), ingest.BuiltUnderCutoff, StringComparison.Ordinal))
+        if (!string.Equals(ReadEffectiveCutoff(tx, ingest.Host, ingest.HostSessionId)?.Raw, ingest.BuiltUnderCutoff, StringComparison.Ordinal))
             return new IngestOutcome(IngestOutcomeKind.Stale);
         if (GetIngestStateCore(tx, ingest.Host, ingest.HostSessionId) != ingest.ExpectedPrior)
             return new IngestOutcome(IngestOutcomeKind.Conflict);
@@ -1408,7 +1404,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         if (IsExcludedCore(tx, host, hostSessionId, projectKey, cwd))
             return SkipWriteOutcome.Excluded;
-        if (!string.Equals(EffectiveCutoffText(tx, host, hostSessionId), builtUnderCutoff, StringComparison.Ordinal)
+        if (!string.Equals(ReadEffectiveCutoff(tx, host, hostSessionId)?.Raw, builtUnderCutoff, StringComparison.Ordinal)
             || Count(tx, "SELECT count(*) FROM tx_session WHERE host = $h AND host_session_id = $s",
                 ("$h", host), ("$s", hostSessionId)) > 0)
             return SkipWriteOutcome.Stale;
@@ -1456,24 +1452,23 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return cmd.ExecuteScalar() as string;
     }
 
-    /// <summary>
-    /// The raw text of the effective cutoff of one session (<see cref="TranscriptIngester.Effective"/> over the global
-    /// cutoff and the session's pruned row), read inside <paramref name="tx"/>, so a prune that lands between an
-    /// ingester's read and its write makes the write stale.
-    /// </summary>
-    private string? EffectiveCutoffText(SqliteTransaction tx, string host, string hostSessionId)
+    private IngestCutoff? ReadGlobalCutoff(SqliteTransaction? tx) =>
+        ReadCutoffText(tx) is { } raw ? IngestCutoff.FromRaw(raw) : null;
+
+    private string? ReadSessionCutoff(SqliteTransaction? tx, string host, string hostSessionId)
     {
-        var raw = ReadCutoffText(tx);
-        var global = raw is null
-            ? null
-            : new IngestCutoff(TranscriptTime.TryParse(raw, out var at) ? at : DateTimeOffset.MinValue, raw);
-        string? session;
-        using (var cmd = Command(tx,
-                   "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
-                   ("$h", host), ("$s", hostSessionId)))
-            session = cmd.ExecuteScalar() as string;
-        return TranscriptIngester.Effective(global, session)?.Raw;
+        using var cmd = Command(tx,
+            "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
+            ("$h", host), ("$s", hostSessionId));
+        return cmd.ExecuteScalar() as string;
     }
+
+    /// <summary>
+    /// The effective cutoff of one session. A write reads it inside its own transaction, so a prune that lands between
+    /// an ingester's read and that write makes the write stale.
+    /// </summary>
+    private IngestCutoff? ReadEffectiveCutoff(SqliteTransaction? tx, string host, string hostSessionId) =>
+        IngestCutoff.Effective(ReadGlobalCutoff(tx), ReadSessionCutoff(tx, host, hostSessionId));
 
     private static readonly JsonWriterOptions RootsWriterOptions = new()
     {

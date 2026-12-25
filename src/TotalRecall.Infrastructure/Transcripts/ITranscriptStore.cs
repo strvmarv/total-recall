@@ -177,6 +177,12 @@ public interface ITranscriptStore : IDisposable
     IngestCutoff? IngestNotBefore();
 
     /// <summary>
+    /// The later of <see cref="IngestNotBefore"/> and <see cref="SessionCutoff"/>, or null when there is neither. An
+    /// ingest is built under this text, and a write under another one is stale.
+    /// </summary>
+    IngestCutoff? EffectiveCutoff(string host, string hostSessionId);
+
+    /// <summary>
     /// Writes one session pass in one immediate transaction after checking, inside it, that the session is not
     /// excluded, the cutoff still equals the one the pass was built under and the session row still equals the pass's
     /// expected prior state. Anything else writes nothing and reports why.
