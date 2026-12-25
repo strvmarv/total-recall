@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordResult, withoutResult, withResultText,
   EMPTY_NOW, PAGE, PINS_MAX, TEXT_MAX, serverNameOf, recordCall, withoutId, changesPins, changesEntry, textOfAnswer,
-  readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, nowModel,
+  readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, confirmParts, nowModel,
   withoutDup, withDupText, recordDup, rowOf, labelWidthOf,
 } from './now-logic.js';
 
@@ -533,4 +533,13 @@ test('an update of the project alone rewrites a memory note and keeps its line',
   const memory = update('a').rows[0];
   assert.deepEqual([memory.preview, memory.project, memory.note], ['of a', 'o/r', 'o/r']);
   assert.equal(update('k').rows[1].note, 'docs/a.md');
+});
+
+test('a confirm label too wide for its button moves the reach into a warning above', () => {
+  const long = 'Confirm forget on every machine';
+  const split = { warning: 'Deletes on every machine.', button: 'Confirm forget' };
+  // A terminal draws the button as `[ label ]`: four columns more.
+  assert.deepEqual(confirmParts(long, 34), split);
+  assert.deepEqual(confirmParts(long, 35), { warning: null, button: long });
+  assert.deepEqual(confirmParts('Confirm forget', 10), { warning: null, button: 'Confirm forget' });
 });

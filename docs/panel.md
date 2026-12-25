@@ -148,7 +148,7 @@ In a terminal and in the desktop app's Code tab the sidebar has tabs at its top:
 | PINNED | Every pinned memory of every project. The heading counts them (`PINNED (4)`, and `PINNED (200+)` at the most that is read). A memory of a project has the project's name on a dim line under it; a global one has none |
 
 - Calls of the assistant and of its subagents count, newest first. An entry recalled or stored again moves to the top, and a deleted one leaves the lists. An update of an entry's text rewrites its line where it stands, and opening a row brings its line up to date too.
-- Each list shows at most 20 entries, each one line of its text marked `›` and cut to about the pane's width (a quarter more characters than the columns the app reports, for its proportional font; at most 70), and says how many are not shown (`20 of 200 or more shown` from 200 on).
+- Each list shows at most 20 entries, each one line of its text marked `›` and cut to about the pane's width (in a terminal, its columns; in the desktop app a quarter more characters than the columns it reports, for its proportional font; at most 70), and says how many are not shown (`20 of 200 or more shown` from 200 on).
 - Press a row to read its whole text as it is stored now, and press it again to close it. One row is open at a time. It closes by itself when the assistant updates or deletes that memory. An entry that is gone says `no longer stored` and leaves the lists.
 - `/clear`, `/resume` and a reload of the panel empty the session's two lists and bring `Overview` back.
 - The pinned list is read from the server when you press `Now` (press it again to read it anew), when the sidebar opens, and at the end of a turn in which a memory was pinned, unpinned, moved, updated, deleted, imported or stored pinned, by the assistant or a subagent. It is read only while `Now` is shown (or [`Search`](#the-search-view) with a memory among its results, or [`Stats`](#the-stats-view) with a scan's result) and the sidebar is placed; a read that was left out is made within a minute of the sidebar being placed again. At most 200 pins are read.
@@ -169,6 +169,8 @@ Under the whole text of a memory are its buttons. Knowledge entries have none, a
 - A change that did not happen leaves the row as it was and says `could not pin`, `could not unpin` or `could not forget`, with `(not available here)` when the server or the tool could not be reached.
 
 Limits: an answer so large that Claude Code sets it aside in a file is not listed. A text over 90,000 characters cannot be shown, and the row says `could not show this memory`. With a Cortex backend, knowledge results come from the remote server and cannot be opened here.
+
+In a terminal too narrow for `Confirm forget on every machine`, the panel says `Deletes on every machine.` above a shorter `Confirm forget`.
 
 ## The Search view
 

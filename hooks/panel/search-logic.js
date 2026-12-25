@@ -103,7 +103,7 @@ export function searchModel({ search, pins, open, gone, width, isTerminal, stora
       id: row.id,
       label: cutToWidth(`› ${row.preview}`, labelWidth),
       note: row.note === '' ? null : row.note,
-      open: open?.list === 'results' && open.id === row.id ? openModel(open, pins, { storage, hasStatus, sync }) : null,
+      open: open?.list === 'results' && open.id === row.id ? openModel(open, pins, { storage, hasStatus, sync, isTerminal, columns: width }) : null,
     })),
   };
 }

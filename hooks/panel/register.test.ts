@@ -4324,6 +4324,24 @@ test('the terminal commands keep their frames; the desktop ones are plain', asyn
   expect(await commandsOf(await $.ui.mount(DESK_PANE))).toEqual(['Show as bar:plain', 'Hide panel:plain'])
 })
 
+test('a narrow terminal says above the confirm that a delete reaches every machine', async ($, on) => {
+  // A machine joined to git sync: the delete reaches the others.
+  const the = await docked($, on, { run: joinedEngine().run })
+  await recall($, the, hit('a', FIRST))
+  const pane = await $.ui.mount(PANE)
+  const press = presser(the, pane)
+  await press('view-now')
+  the.surface.pinsAnswer = pinned(0)
+  serving(the, e => (e.tool === 'memory_get' ? stored('a', FIRST) : deleted()(e)))
+  await press(ROW_A)
+  await press('forget')
+
+  const said = await textsOf(pane)
+  const button = (await pane.find({ type: 'Button', key: 'confirm-forget' }))!.text
+  expect(`${said.join('\n')}\n${button}`).toContain('every machine')
+  expect(button.length + 4).toBeLessThanOrEqual(PANE.props.bodyColumns)
+})
+
 test('a tab pressed in the terminal switches the desktop too', async ($, on) => {
   const the = await withDesk($, on, ['terminal', 'desktop'])
   const terminal = await $.ui.mount(PANE)

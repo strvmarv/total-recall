@@ -103,7 +103,7 @@ const dupsModel = ({ now, dups, open, gone, width, isTerminal, storage, hasStatu
     label: cutToWidth(`› ${row.preview}`, labelWidth),
     project: null,
     open: open?.list === 'duplicates' && open.id === row.id
-      ? openModel(open, now.pins, { storage, hasStatus, sync })
+      ? openModel(open, now.pins, { storage, hasStatus, sync, isTerminal, columns: width })
       : null,
     isPinned: isPinsKnown && now.pins.ids.includes(row.id),
   });
