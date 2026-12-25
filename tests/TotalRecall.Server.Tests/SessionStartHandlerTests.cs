@@ -160,7 +160,7 @@ public sealed class SessionStartHandlerTests
 
         using var doc = JsonDocument.Parse(result.Content[0].Text);
         Assert.Equal(context, doc.RootElement.GetProperty("context").GetString());
-        Assert.False(doc.RootElement.TryGetProperty("ContextWithoutMemory", out _));
+        Assert.False(doc.RootElement.TryGetProperty("contextWithoutMemory", out _));
     }
 
     [Fact]
