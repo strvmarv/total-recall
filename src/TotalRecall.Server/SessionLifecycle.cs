@@ -560,7 +560,10 @@ public sealed class SessionLifecycle : ISessionLifecycle
             Storage: _storageMode,
             HotContextTruncated: hotContextTruncated,
             SessionAgeHint: null, // fresh session, no hint needed
-            BackgroundTasks: backgroundTasks);
+            BackgroundTasks: backgroundTasks)
+        {
+            ContextWithoutMemory = skillsBlock,
+        };
     }
 
     /// <summary>
@@ -1339,7 +1342,12 @@ public sealed record SessionInitResult(
     [property: JsonPropertyName("hotContextTruncated")] bool HotContextTruncated,
     [property: JsonPropertyName("sessionAgeHint")] string? SessionAgeHint,
     [property: JsonPropertyName("backgroundTasks")] BackgroundTasksDto? BackgroundTasks = null,
-    [property: JsonPropertyName("whatsNew")] WhatsNewDto? WhatsNew = null);
+    [property: JsonPropertyName("whatsNew")] WhatsNewDto? WhatsNew = null)
+{
+    /// <summary><c>Context</c> without the pinned directives and the hot memories, for a caller that has them already.</summary>
+    [JsonIgnore]
+    public string ContextWithoutMemory { get; init; } = "";
+}
 
 /// <summary>One row in the host-importer summary. Skill fields default to
 /// zero / empty for legacy memory-only importers; the skill import sweep

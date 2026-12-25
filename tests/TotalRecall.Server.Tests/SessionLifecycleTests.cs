@@ -12,6 +12,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.FSharp.Collections;
@@ -21,6 +23,7 @@ using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Skills;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
+using TotalRecall.Server.Handlers;
 using Xunit;
 using TotalRecall.Infrastructure.Memory;
 
@@ -1164,6 +1167,45 @@ public sealed class SessionLifecycleTests
         var memIdx = result.Context.IndexOf("- important memory", StringComparison.Ordinal);
         var skillsIdx = result.Context.IndexOf("## Available Skills", StringComparison.Ordinal);
         Assert.True(memIdx < skillsIdx, "Hot memories should appear before skills block");
+    }
+
+    // ---------- session_start with skip_memory ----------
+
+    /// <summary>The first call does the upkeep either way, and the next one without the argument returns everything.</summary>
+    [Fact]
+    public async Task SessionStart_SkipMemory_LeavesOnlyThePinsAndHotMemoriesOut_OfThatResponse()
+    {
+        var store = new FakeStore();
+        store.Entries[(Tier.Hot, ContentType.Memory)] = new List<Entry>
+        {
+            MakeEntry("p1", "a pinned rule"),
+            MakeEntry("h1", "a hot memory"),
+        };
+        store.SetSticky(ContentType.Memory, "p1", true);
+        var importer = new FakeImporter("claude-code");
+        var lifecycle = BuildLifecycle(store, new[] { importer }, skillImportService: new FakeSkillImportService(
+            listResponse: new SkillListResponseDto(1, 0, 50, new[] { MakeSkillDto("my-skill", "Does something useful") })));
+        var handler = new SessionStartHandler(lifecycle);
+
+        var skipped = await Call("""{"skip_memory":true}""");
+        var full = await Call("{}");
+
+        Assert.Equal(1, importer.MemoryCalls);
+        Assert.Equal(["h1", "p1"], store.InjectionCountCalls.Select(call => call.id).Order());
+        var skills = (string)skipped["context"]!;
+        Assert.StartsWith("## Available Skills", skills);
+        Assert.Contains("a pinned rule", (string)full["context"]!);
+        Assert.EndsWith("- a hot memory\n\n" + skills, (string)full["context"]!);
+        Assert.NotEmpty(skipped["hints"]!.AsArray());
+
+        skipped["context"] = full["context"]!.DeepClone();
+        Assert.Equal(full.ToJsonString(), skipped.ToJsonString());
+
+        async Task<JsonNode> Call(string arguments)
+        {
+            using var args = JsonDocument.Parse(arguments);
+            return JsonNode.Parse((await handler.ExecuteAsync(args.RootElement, CancellationToken.None)).Content[0].Text)!;
+        }
     }
 
     // ---------- Phase 3 idea 2a: efficiency stats fold-in ----------

@@ -835,7 +835,12 @@
       "description": "Initialize a session: sync host tool imports and assemble hot tier context",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "skip_memory": {
+            "type": "boolean",
+            "description": "Leave the pinned directives and hot memories out of the result, because a total-recall startup message already put them into this conversation (default false)"
+          }
+        },
         "required": []
       },
       "_meta": {

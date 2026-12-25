@@ -139,6 +139,30 @@ public sealed class SessionStartHandlerTests
         Assert.Contains("\"hotContextTruncated\"", text);
     }
 
+    [Theory]
+    [InlineData("""{"skip_memory":true}""", "## Available Skills")]
+    [InlineData("""{"skip_memory":true,"host":"claude-code"}""", "## Available Skills")]
+    [InlineData("""{"skip_memory":false}""", "- hello")]
+    [InlineData("""{"skip_memory":"true"}""", "- hello")]
+    [InlineData("""{"skip_memory":1}""", "- hello")]
+    [InlineData("""{"skip_memory":null}""", "- hello")]
+    [InlineData("""{"host":"claude-code"}""", "- hello")]
+    [InlineData("[true]", "- hello")]
+    public async Task SkipMemory_OnlyAJsonTrueLeavesTheMemoryOut(string arguments, string context)
+    {
+        var handler = new SessionStartHandler(new FakeSessionLifecycle
+        {
+            ResultToReturn = CannedResult() with { ContextWithoutMemory = "## Available Skills" },
+        });
+        using var args = JsonDocument.Parse(arguments);
+
+        var result = await handler.ExecuteAsync(args.RootElement, CancellationToken.None);
+
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.Equal(context, doc.RootElement.GetProperty("context").GetString());
+        Assert.False(doc.RootElement.TryGetProperty("ContextWithoutMemory", out _));
+    }
+
     [Fact]
     public void Metadata_NameAndDescription()
     {
