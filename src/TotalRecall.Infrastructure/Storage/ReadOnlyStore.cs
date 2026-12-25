@@ -8,9 +8,12 @@
 // here, the two can be merged.
 
 using System;
+using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 using Microsoft.FSharp.Core;
+using Npgsql;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.GitSync;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
@@ -26,6 +29,8 @@ public sealed class ReadOnlyStore : IDisposable
 {
     public const string NotMigrated = "the database has not been migrated to this version yet";
     public const string Unreadable = "the database is locked or can't be read";
+    public const string Unreachable = "the database server can't be reached or refused the connection";
+    public const string BadConnectionString = "the Postgres connection string is missing or not valid";
 
     private readonly IDisposable? _connection;
 
@@ -51,8 +56,7 @@ public sealed class ReadOnlyStore : IDisposable
         return SyncSetup.effectiveMode(
             storage?.Mode ?? FSharpOption<string>.None, storage?.ConnectionString ?? FSharpOption<string>.None) switch
         {
-            // not supported yet, so there is nothing to read
-            "postgres" => new ReadOnlyStore(),
+            "postgres" => OpenPostgres(storage?.ConnectionString?.Value ?? ""),
             // local, git and cortex all keep their memories in the SQLite file, and the server opens it for any other value
             _ => OpenSqlite(dbPath),
         };
@@ -115,5 +119,53 @@ public sealed class ReadOnlyStore : IDisposable
         using var cmd = connection.CreateCommand();
         cmd.CommandText = sql;
         return cmd.ExecuteScalar() is long value ? value : 0;
+    }
+
+    private static ReadOnlyStore OpenPostgres(string connectionString)
+    {
+        const int openSeconds = 2;
+        NpgsqlDataSource? dataSource = null;
+        var failure = BadConnectionString;
+        try
+        {
+            PostgresConnectionString.EnsureParses(connectionString);
+            // The limits replace those in the string, so that a caller with little time can still report the failure.
+            dataSource = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connectionString)
+            {
+                Timeout = openSeconds,
+                CommandTimeout = 1,
+                CancellationTimeout = -1, // don't wait for the server to confirm that it gave up a command
+                Pooling = true, // the store opens a connection for every read
+            });
+
+            failure = Unreachable;
+            // Npgsql's own limit counts for each host in the string and may not end a name lookup
+            if (Task.Run(() => IsMigrated(dataSource)).WaitAsync(TimeSpan.FromSeconds(openSeconds)).GetAwaiter().GetResult())
+            {
+                // the owner is only written, never read: session_start lists the entries of every owner too
+                return new ReadOnlyStore(new PostgresStore(dataSource, ownerId: "local"), connection: dataSource);
+            }
+            failure = NotMigrated;
+        }
+        catch (Exception ex)
+        {
+            ExceptionLogger.LogChain("[total-recall] the Postgres database could not be opened", ex);
+        }
+        dataSource?.Dispose();
+        return new ReadOnlyStore(failure: failure);
+    }
+
+    /// <summary>False also for a database that the server has never set up.</summary>
+    private static bool IsMigrated(NpgsqlDataSource dataSource)
+    {
+        using var cmd = dataSource.CreateCommand("SELECT MAX(version) FROM _schema_version");
+        try
+        {
+            return cmd.ExecuteScalar() is int version && version >= PostgresMigrationRunner.SchemaVersion;
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
+        {
+            return false;
+        }
     }
 }

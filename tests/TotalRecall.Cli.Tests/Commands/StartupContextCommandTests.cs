@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Npgsql;
 using TotalRecall.Cli;
 using TotalRecall.Cli.Commands.Startup;
 using TotalRecall.Core;
@@ -56,13 +60,13 @@ public sealed class StartupContextCommandTests : IDisposable
         write(new SqliteStore(conn));
     }
 
-    private static void Pin(SqliteStore store, string content, string? project = null, ContentType? type = null)
+    private static void Pin(IStore store, string content, string? project = null, ContentType? type = null)
     {
         type ??= ContentType.Memory;
         store.SetSticky(type, store.Insert(Tier.Hot, type, new InsertEntryOpts(content, Project: project)), true);
     }
 
-    private static void Hot(SqliteStore store, string content) =>
+    private static void Hot(IStore store, string content) =>
         store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts(content));
 
     private sealed record Printed(string Raw, string? Context, string? Message);
@@ -186,8 +190,6 @@ public sealed class StartupContextCommandTests : IDisposable
         Assert.Equal("{}", (await Run()).Raw); // created, not filled yet
         Seed(_ => { });
         Assert.Equal("{}", (await Run()).Raw); // an empty store
-        Seed(store => Pin(store, "a rule"));
-        Assert.Equal("{}", (await Run(config: "[storage]\nconnection_string = \"Host=x\"\n")).Raw); // Postgres
     }
 
     [Fact]
@@ -404,6 +406,154 @@ public sealed class StartupContextCommandTests : IDisposable
 
         Assert.Equal(before, File.ReadAllBytes(_db));
         Assert.Equal([_db], Directory.GetFiles(Path.GetDirectoryName(_db)!));
+    }
+
+    // A server that takes the connection and never answers, and one that isn't there. The SQLite file is not read instead.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APostgresServerThatDoesNotAnswer_IsReportedInTime(bool listening)
+    {
+        Seed(store => Pin(store, "a rule"));
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var port = ((IPEndPoint)server.LocalEndpoint).Port;
+        if (!listening) server.Stop();
+
+        var clock = Stopwatch.StartNew();
+        var printed = await Run(config: Postgres($"Host=127.0.0.1;Port={port};Username=me;Password=hunter2;Timeout=60"));
+
+        AssertReported(printed, "the database server can't be reached or refused the connection");
+        // the command retries for 4 seconds and the hook script ends it after 8
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 3.5);
+    }
+
+    [Theory]
+    [InlineData("[storage]\nmode = \"postgres\"\n")]
+    [InlineData("[storage]\nconnection_string = \"postgresql://me:hunter2@db/recall\"\n")]
+    [InlineData("[storage]\nconnection_string = \"Password=hunter2\"\n")] // no host
+    public async Task AnUnusablePostgresConnectionString_IsReported_WithoutRepeatingIt(string config)
+    {
+        AssertReported(await Run(config: config), "the Postgres connection string is missing or not valid");
+    }
+
+    [PgFact]
+    public async Task Postgres_PrintsTheSameTextAsSqlite_AndChangesNothing()
+    {
+        void Write(IStore store)
+        {
+            Pin(store, "global \"rule\" →");
+            Thread.Sleep(2); // entries are listed by the millisecond they were stored in
+            Pin(store, "widgets rule", "acme/widgets");
+            Thread.Sleep(2);
+            Pin(store, "another project's rule", "acme/other");
+            Pin(store, "pinned knowledge", type: ContentType.Knowledge);
+            for (var i = 0; i < 40; i++)
+            {
+                Hot(store, $"memory {i} " + string.Concat(Enumerable.Repeat("some words. ", 60)));
+                Thread.Sleep(2);
+            }
+            var last = store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts("a memory with a low score"));
+            store.Update(Tier.Hot, ContentType.Memory, last, new UpdateEntryOpts { DecayScore = 0.5 });
+            store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts("a warm memory"));
+        }
+
+        using var pg = new PgSchema();
+        PostgresMigrationRunner.RunMigrations(pg.DataSource, 384);
+        Write(new PostgresStore(pg.DataSource, "somebody", hotMaxEntries: 100));
+        Seed(Write);
+        var before = pg.Scalar("SELECT string_agg(t::text, '|' ORDER BY t.id) FROM memories t");
+
+        foreach (var scoping in new[] { "true", "false" })
+        {
+            var settings = $"[tiers.pinned]\nproject_scoping = {scoping}\n";
+            var printed = await Run(config: Postgres(pg.ConnectionString) + settings);
+
+            Assert.Equal((await Run(config: settings)).Raw, printed.Raw);
+            Assert.Contains("\n- memory 39 ", printed.Context);
+            Assert.Contains("\n- widgets rule\n", printed.Context);
+            Assert.Equal(scoping == "false", printed.Context!.Contains("another project's rule", StringComparison.Ordinal));
+        }
+        Assert.Equal(before, pg.Scalar("SELECT string_agg(t::text, '|' ORDER BY t.id) FROM memories t"));
+    }
+
+    [PgFact]
+    public async Task APostgresDatabaseThatIsNotMigrated_IsReported_AndLeftAsItIs()
+    {
+        const string reason = "the database has not been migrated to this version yet";
+        using var pg = new PgSchema();
+        var config = Postgres(pg.ConnectionString);
+
+        AssertReported(await Run(config: config), reason); // the server never set it up
+        Assert.Equal(0L, pg.Scalar("SELECT count(*) FROM pg_tables WHERE schemaname = current_schema()"));
+
+        PostgresMigrationRunner.RunMigrations(pg.DataSource, 384);
+        Assert.Equal("{}", (await Run(config: config)).Raw); // an empty store
+
+        pg.Scalar("DELETE FROM _schema_version WHERE version = (SELECT MAX(version) FROM _schema_version)");
+        AssertReported(await Run("clear", config: config), reason, "session_refresh");
+    }
+
+    [PgFact]
+    public async Task ALockedPostgresTableOrAWrongPassword_IsReported()
+    {
+        using var pg = new PgSchema();
+        PostgresMigrationRunner.RunMigrations(pg.DataSource, 384);
+        using (var conn = pg.DataSource.OpenConnection())
+        using (var held = conn.BeginTransaction())
+        {
+            using var cmd = new NpgsqlCommand("LOCK TABLE memories IN ACCESS EXCLUSIVE MODE", conn, held);
+            cmd.ExecuteNonQuery();
+            AssertReported(await Run(config: Postgres(pg.ConnectionString)), "the database is locked or can't be read");
+        }
+
+        var wrong = new NpgsqlConnectionStringBuilder(pg.ConnectionString) { Password = "wrong" }.ConnectionString;
+        AssertReported(await Run(config: Postgres(wrong)), "the database server can't be reached or refused the connection");
+    }
+
+    private static string Postgres(string connectionString) =>
+        $"[storage]\nconnection_string = '{connectionString}'\n";
+
+    private sealed class PgFactAttribute : FactAttribute
+    {
+        public PgFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TOTAL_RECALL_TEST_PG_CONN")))
+                Skip = "Set TOTAL_RECALL_TEST_PG_CONN to run Postgres integration tests.";
+        }
+    }
+
+    /// <summary>A schema of the test's own, dropped at the end.</summary>
+    private sealed class PgSchema : IDisposable
+    {
+        private readonly string _name = $"tr_startup_{Guid.NewGuid():N}";
+
+        public PgSchema()
+        {
+            var admin = Environment.GetEnvironmentVariable("TOTAL_RECALL_TEST_PG_CONN")!;
+            using (var dataSource = NpgsqlDataSource.Create(admin))
+            using (var cmd = dataSource.CreateCommand(
+                $"CREATE EXTENSION IF NOT EXISTS vector SCHEMA public; CREATE SCHEMA {_name}"))
+                cmd.ExecuteNonQuery();
+            ConnectionString = new NpgsqlConnectionStringBuilder(admin) { SearchPath = $"{_name},public" }.ConnectionString;
+            DataSource = NpgsqlDataSource.Create(ConnectionString);
+        }
+
+        public string ConnectionString { get; }
+
+        public NpgsqlDataSource DataSource { get; }
+
+        public object? Scalar(string sql)
+        {
+            using var cmd = DataSource.CreateCommand(sql);
+            return cmd.ExecuteScalar();
+        }
+
+        public void Dispose()
+        {
+            Scalar($"DROP SCHEMA {_name} CASCADE");
+            DataSource.Dispose();
+        }
     }
 
     [Theory]
