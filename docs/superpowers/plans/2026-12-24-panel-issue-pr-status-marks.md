@@ -227,7 +227,7 @@ git commit -m "feat: read panel issue and pull request statuses through gh"
 Run: `npm run test:shim`
 Expected: PASS (includes `scripts/host-docs.test.js`).
 
-- [ ] **Step 3: Check live** in the desktop panel from the local checkout (see the pinned "Local-source plugin install" steps): PR and issue rows show marks. Say so if this was not done.
+- [ ] **Step 3: Check live** in the desktop panel: PR and issue rows show marks. The local plugin install clones the branch checked out in `~/source/total-recall`, which other sessions share, so ask before switching it. Say so if this was not done.
 - [ ] **Step 4: Commit**
 
 ```bash
