@@ -103,10 +103,10 @@ test('hooks.json registers the compaction breadcrumb in its own compact-only Ses
   }
 });
 
-test('hooks.json registers the startup memory in a SessionStart group of its own, not on resume or fork', () => {
+test('hooks.json registers the startup memory in a SessionStart group of its own, for every source', () => {
   const groups = loadHooksConfig().hooks.SessionStart;
   assert.deepEqual(groups[2], {
-    matcher: 'startup|clear|compact',
+    matcher: 'startup|resume|clear|compact|fork',
     hooks: [{
       type: 'command',
       command: 'bash "$CLAUDE_PLUGIN_ROOT/hooks/startup-context/run.sh"',

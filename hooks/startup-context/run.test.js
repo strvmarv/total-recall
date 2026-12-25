@@ -84,6 +84,11 @@ describe('startup memory hook', { skip }, () => {
     assertReported(runHook(null, { input: '' }).output, MISSING);
   });
 
+  test('a failure on resume or fork is silent: the conversation still holds the memory', () => {
+    assert.deepEqual(runHook(null, { source: 'resume' }).output, {});
+    assert.deepEqual(runHook('exit 1', { source: 'fork' }).output, {});
+  });
+
   for (const [name, engine] of [
     ['a crash', 'echo "{}"; exit 1'],
     ['no answer', 'exit 0'],

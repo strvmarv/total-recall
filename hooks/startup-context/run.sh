@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# total-recall startup memory hook (Claude Code; SessionStart, not on resume or fork, where the
-# conversation still holds the memory). It puts the pinned directives and hot memories into the
-# session, so that they are there even when the model never calls session_start.
+# total-recall startup memory hook (Claude Code; SessionStart). It puts the pinned directives and
+# hot memories into the session, so that they are there even when the model never calls
+# session_start, and asks for a session_start call that doesn't return them again. On resume and
+# fork the conversation still holds the memory, so there it only asks.
 #
 # A hook of its own because Claude Code limits the length of a hook's context, and
 # session-start/run.sh uses most of that for the instructions.
@@ -16,8 +17,10 @@ payload=$(cat)
 # Texts without quotes or backslashes, so they need no JSON escaping.
 not_loaded() {
   local tool=session_start
-  # After these the server keeps running, and session_start would repeat its first result.
   case $payload in
+    # No memory was to be loaded.
+    *'"source":"resume"'* | *'"source":"fork"'*) printf '{}\n'; exit 0 ;;
+    # The server keeps running, and session_start would repeat its first result.
     *'"source":"clear"'* | *'"source":"compact"'*) tool=session_refresh ;;
   esac
   printf '{"systemMessage":"total-recall: your memory was not loaded into this session: %s.","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"total-recall could not load the pinned directives and memories into this session: %s. The total-recall tool `%s` returns them: call it before you start on the task."}}\n' "$1" "$1" "$tool"

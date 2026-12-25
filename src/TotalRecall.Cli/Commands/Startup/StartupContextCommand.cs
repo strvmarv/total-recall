@@ -82,7 +82,7 @@ public sealed class StartupContextCommand : ICliCommand
         }
 
         if (host.KeepsMemory(source))
-            return StartupOutput.Nothing;
+            return StartupOutput.StillThere;
 
         var tool = host.ToolFor(source);
         Core.Config.TotalRecallConfig config;
