@@ -302,3 +302,10 @@ Behaviour:
   Run: `node --test hooks/panel/*.test.js`; `npm run test:shim`; `d=$(mktemp -d)/copy && node scripts/panel-mod-copy.js "$d" && claude plugin validate "$d" && claude plugin test "$d"`; `TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"`
   Expected: all pass. Existing tests on 2.1.355 that list every view tab get `Sync` added; no other expectation changes.
 - [ ] **Step 6: Commit** `feat: Show git sync and archive state in a Sync tab`
+
+## Plan review amendments (binding for the tasks named)
+
+- **Task 5, wrapping:** every `lines` entry of the `Sync` view is drawn with `wrap="wrap"`, never truncated; `register.test.ts` asserts it on the command and hint texts.
+- **Task 5, reset during a sync:** `sync.ts` returns a token when a run starts and `setSyncEnding` takes it, so an ending is dropped when a reset came between. Test: `/clear` while `sync now` is held, then release it; no ending line appears.
+- **Task 4, signature:** `syncViewModel` takes no `unavailable` parameter; that case is `read.state === 'unavailable'`.
+- **Task 3, tests:** `NothingIsWritten` runs on a joined git-mode machine, also with the `no-hooks` directory and the empty file removed, as a `[GitFact]`; every other git-mode case passes a fake `PanelSyncEnvironment`, so no plain test starts the machine's git.
