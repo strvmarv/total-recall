@@ -50,20 +50,25 @@ One state, in this order:
 The repository is given with any credentials removed, as `sync status` prints it. The error text is not given. When
 the join check or the counts cannot be read, the section is null: unknown, not zero.
 
-The startup check of the `git` mode and this command decide "can sync work" with the same code.
+The startup check of the `git` mode and this command decide "can sync work" with the same code. A `git` older than
+2.28 passes that check but cannot sync, so this command also reports it as `broken`, with `sync status`'s wording.
+
+Unlike `panel status`, which answers null for both, the shared logic tells "no repository recorded" from "could not
+be read": in `git` mode a missing database file or no recorded repository is `notJoined`. `panel status` output does
+not change. An unreadable `config.toml` makes both sections unknown.
 
 ### Archive section
 
 Whether the archive is enabled; whether it is supported (not with `postgres`); and when its tables exist: sessions,
 chunks, chunks waiting for embedding, chunks that could not be embedded, the embedder state (ready, or words only
-and why) and the last embed run. An archive that is absent or needs an upgrade is said as such and not counted.
-No session, project or path is listed.
+and why) and the last embed run. An archive that is not counted says one of three fixed reasons: absent, needs an upgrade, or could not be read. The
+embedder's reason is fixed text too. No session, project or path is given, and no exception text.
 
 ## Panel
 
 - A fifth view tab, `Sync`, after `Stats`, in the terminal and the desktop app, from the build that has `Search`
   (Claude Code 2.1.355). The command buttons stay on `Overview` only.
-- It is read when the tab is pressed, at the end of a turn, once a minute, and after a sync of the panel's, only
+- It is read when the tab is pressed, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync of the panel's, only
   while the view is shown and the pane is placed; one read at a time, given up after a time limit. A failed read
   keeps what was shown; with nothing to keep the tab says it could not read it. An engine without the command reads
   `not available here`.
@@ -71,6 +76,8 @@ No session, project or path is listed.
   as the other views'.
 
 ### What it draws
+
+Before the first read ends the tab says `reading…`; a section the engine could not read says `unknown`.
 
 | State | GIT SYNC section |
 |---|---|
@@ -110,7 +117,6 @@ and that nothing is created or written. Panel: the model for each state, when a 
 
 ## Deviations from the parent design
 
-- The parent's done-when says the tab shows what `sync status` reports; the recreated-repository case differs, as
-  above.
-- The parent's Part 1 asks that a git setup that cannot work show why, and says `no answering, setup or upkeep
-  buttons`. Shown commands for `notSetUp` and `notJoined` are text, not buttons; Part 3 replaces them. None other.
+- The parent's done-when says the tab shows what `sync status` reports. Two cases differ: a recreated repository
+  reads `notJoined` (as in `panel status`), and an old `git` reads `broken` where the server's startup accepted it.
+- `notSetUp` and `notJoined` also show commands as text, which Part 3 replaces with buttons.
