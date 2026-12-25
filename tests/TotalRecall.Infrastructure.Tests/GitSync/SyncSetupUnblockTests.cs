@@ -388,6 +388,50 @@ public sealed class SyncSetupUnblockTests : IDisposable
         AssertNoToken(result, token);
     }
 
+    // ---- the shown hash -------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task UnblockWithTheCurrentKeyReleases()
+    {
+        Blocked(A, Fakes.Get("github-token"), tags: ["one"]);
+        var key = KeyOf(A);
+
+        var result = await Service().UnblockAsync(A, key);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(result.Refusal);
+        Assert.Equal(key, Row(A)!.AllowedHash);
+        Assert.Null(Row(A)!.BlockedReason);
+    }
+
+    [Fact]
+    public async Task UnblockWithAnotherHashIsStaleAndWritesNothing()
+    {
+        var token = Blocked(A, Fakes.Get("github-token"));
+        var shown = KeyOf(A);
+        // the edit after the listing: the key is neither the shown one nor the blocked one, and staleness is what is said
+        Store.Update(Tier.Warm, ContentType.Memory, A, new UpdateEntryOpts { Content = "now: " + token });
+        var before = RowText(A);
+
+        var result = await Service().UnblockAsync(A, shown);
+
+        AssertRefused(result, SyncSetup.Refusal.StaleItem);
+        Assert.Equal("changed since it was shown; nothing changed", result.RefusalText);
+        Assert.Equal(before, RowText(A));
+        AssertNoToken(result, token);
+    }
+
+    [Fact]
+    public async Task AShownHashForAMemoryThatIsNotBlocked_IsNotBlocked()
+    {
+        AddMemory(Tier.Warm, A, "Use bun, not npm.");
+
+        var result = await Service().UnblockAsync(A, new string('0', 64));
+
+        AssertRefused(result, SyncSetup.Refusal.NotBlocked);
+        Assert.Equal("none", RowText(A));
+    }
+
     // ---- busy, settings, the database ---------------------------------------------------------------------------
 
     [Fact]

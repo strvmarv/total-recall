@@ -131,6 +131,10 @@ public sealed class SyncCommandTests : IDisposable
     [InlineData("unblock", "a", "b")]
     [InlineData("unblock", "--branch", "x")]
     [InlineData("unblock", "--nope")]
+    [InlineData("unblock", "a", "--shown")]
+    [InlineData("unblock", "--shown", "0000000000000000000000000000000000000000000000000000000000000000")]
+    [InlineData("unblock", "a", "--shown", "zzzzzzzz")]
+    [InlineData("unblock", "a", "--shown", "abcdef12")]
     [InlineData("review")]
     [InlineData("review", "nope")]
     [InlineData("review", "list", "x")]
@@ -172,6 +176,9 @@ public sealed class SyncCommandTests : IDisposable
     [InlineData("leave", "https://tokenSECRET@host/o/r")]
     [InlineData("unblock", "a", "https://tokenSECRET@host/o/r")]
     [InlineData("unblock", "--id=tokenSECRET")]
+    [InlineData("unblock", "a", "--shown", "tokenSECRET")]
+    [InlineData("unblock", "a", "--shown=tokenSECRET")]
+    [InlineData("unblock", "a", "--shown", "0000000000000000000000000000000000000000000000000000000000000000", "--shown", "tokenSECRET")]
     public async Task AUsageError_NeverEchoesAnAddress(params string[] args)
     {
         var code = await Run(args);
@@ -286,6 +293,21 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, await Run("unblock", "3f9c2a7e"));
         Assert.Equal(1, await Run("unblock", "3f9c2a7e"));
         Assert.StartsWith("refused: not-blocked: ", Err);
+    }
+
+    [Fact]
+    public async Task Unblock_WithTheShownHash_InUpperCaseBeforeTheId_Releases()
+    {
+        BlockedMemory("3f9c2a7e");
+        string hash;
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false))
+            hash = GitSyncRows.Read(conn, "3f9c2a7e")!.BlockedHash!;
+
+        Assert.Equal(1, await Run("unblock", "3f9c2a7e", "--shown", new string('0', 64)));
+        Assert.StartsWith("refused: stale-item: ", Err);
+
+        Assert.Equal(0, await Run("unblock", "--shown", hash.ToUpperInvariant(), "3f9c2a7e"));
+        Assert.Contains("unblocked 3f9c2a7e", Out);
     }
 
     [Fact]
