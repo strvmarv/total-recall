@@ -41,7 +41,7 @@ A value that cannot be read is left out, never shown as 0. In `postgres` mode th
 
 ### Buttons with the view tabs
 
-In a terminal and in the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Memory`](#the-memory-view) above `STORED THIS SESSION` and `PINNED`, in [`Stats`](#the-stats-view) above each section but the first, and in [`Sync`](#the-sync-view) above `TRANSCRIPTS`. In the desktop app, from Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the view tabs, `Overview`, [`Memory`](#the-memory-view), [`Search`](#the-search-view) (from Claude Code 2.1.355), [`Stats`](#the-stats-view) and [`Sync`](#the-sync-view) (from Claude Code 2.1.355). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need (in a terminal they scroll with the sections): `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Memory`, `Search`, `Stats` and `Sync` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+In a terminal and in the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Memory`](#the-memory-view) above `STORED THIS SESSION` and `PINNED`, in [`Stats`](#the-stats-view) above each section but the first, and in [`Sync`](#the-sync-view) above `TRANSCRIPTS`. In the desktop app, from Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the view tabs, `Overview`, [`Memory`](#the-memory-view), [`Search`](#the-search-view) (desktop app only, from Claude Code 2.1.355), [`Stats`](#the-stats-view) and [`Sync`](#the-sync-view) (from Claude Code 2.1.355). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need (in a terminal they scroll with the sections): `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Memory`, `Search`, `Stats` and `Sync` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
 ### Usage bars
 
@@ -159,7 +159,7 @@ The marks are as old as the list, so up to about 10 minutes: 🟠 can stay after
 
 ## The Memory view
 
-In a terminal and in the desktop app's Code tab the sidebar has tabs at its top: `Overview`, the sidebar described above, which is shown first; `Memory`, which lists what this session worked with; [`Search`](#the-search-view) (from Claude Code 2.1.355); [`Stats`](#the-stats-view); and [`Sync`](#the-sync-view) (from Claude Code 2.1.355). The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Memory` has none of the [command buttons](#buttons-with-the-view-tabs). With a terminal and the desktop app on one session they share the selected tab, so a tab pressed in one changes the other. Resizing the sidebar keeps the tab and the open memory.
+In a terminal and in the desktop app's Code tab the sidebar has tabs at its top: `Overview`, the sidebar described above, which is shown first; `Memory`, which lists what this session worked with; [`Search`](#the-search-view) (desktop app only, from Claude Code 2.1.355); [`Stats`](#the-stats-view); and [`Sync`](#the-sync-view) (from Claude Code 2.1.355). The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Memory` has none of the [command buttons](#buttons-with-the-view-tabs). With a terminal and the desktop app on one session they share the selected tab, so a tab pressed in one changes the other. Resizing the sidebar keeps the tab and the open memory.
 
 | List | What it holds |
 |---|---|
@@ -194,7 +194,7 @@ In a terminal too narrow for `Confirm forget on every machine`, the panel says `
 
 ## The Search view
 
-The `Search` tab, between `Memory` and `Stats`, searches stored memories, the knowledge base and past sessions. It needs Claude Code 2.1.355 or later.
+The `Search` tab, between `Memory` and `Stats`, searches stored memories, the knowledge base and past sessions. It is in the desktop app only, and needs Claude Code 2.1.355 or later. A terminal has no `Search` tab; while a desktop on the same session is on `Search`, the terminal shows `Overview`.
 
 From top to bottom it has a choice (`Memories`, which is chosen first, `Knowledge` or `Past sessions`), a text field and the results. Type a query and press Enter. Nothing is searched while you type, and an empty or blank field searches nothing. Changing the choice after a search searches for the same text again. A new search replaces one still out, whose answer is dropped.
 
@@ -246,7 +246,7 @@ The recall figures are read when you press `Stats` (press it again to read them 
 
 ## The Sync view
 
-The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, and runs a sync. It needs Claude Code 2.1.355 or later.
+The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, and runs a sync. It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
 
 **GIT SYNC**
 

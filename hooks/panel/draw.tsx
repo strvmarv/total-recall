@@ -27,8 +27,9 @@ export type SidebarViews = {
   current: PanelNow['view']
   width: number
   isLined: boolean
-  // `Search` and `Sync` need the build that draws the bars.
+  // `Search` and `Sync` need the build that draws the bars; `Search` is the desktop's alone.
   hasSearch: boolean
+  hasSync: boolean
   // The desktop draws the commands without a frame.
   isPlain: boolean
   press: Record<PanelNow['view'], Press>
@@ -98,8 +99,8 @@ export function drawSidebar(
   )
   const viewButtons = views !== null && (
     <Box flexDirection="row" flexWrap="wrap" columnGap={views.isLined ? 3 : 1}>
-      {/* Search needs a field and a choice, taken to be there from the same build as the bars; Sync comes with it. */}
-      {VIEWS.filter(([key]) => (key !== 'search' && key !== 'sync') || views.hasSearch).map(([key, label]) => (
+      {/* Search needs a field and a choice, taken to be there from the same build as the bars. */}
+      {VIEWS.filter(([key]) => (key !== 'search' || views.hasSearch) && (key !== 'sync' || views.hasSync)).map(([key, label]) => (
         <Box key={`view-${key}`} flexShrink={0}>
           {views.isLined ? (
             // The button is the label and the line under it: `plain` takes the app's own frame off.

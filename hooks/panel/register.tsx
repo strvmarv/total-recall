@@ -1277,7 +1277,12 @@ export const register: Register = (on, options) => {
             $.clock.after(0, () => void pressAction($, name, id))
           },
         }
-        const view = await viewOf($)
+        // Search is the desktop's alone: its field does not work right in a terminal. The two share the
+        // view on show, so a terminal whose desktop is on Search draws the Overview. Sync is in both.
+        const hasSearch = isDesktop && isDrawingBars
+        const hasSync = isDrawingBars
+        const chosen = await viewOf($)
+        const view = chosen === 'search' && !hasSearch ? 'overview' : chosen
         const store = {
           storage: told?.storage ?? known?.status?.storage ?? null,
           hasStatus: known?.state === 'ready' && known.status !== null,
@@ -1293,7 +1298,8 @@ export const register: Register = (on, options) => {
           current: view,
           width,
           isLined,
-          hasSearch: isDrawingBars,
+          hasSearch,
+          hasSync,
           isPlain: isDesktop,
           press: {
             overview: toView('overview'), now: toView('now'), search: toView('search'),
@@ -1306,8 +1312,7 @@ export const register: Register = (on, options) => {
         if (view === 'now') {
           views.body = drawNow({ Box, Button, Text }, await nowDrawing($, width, store), pressRows, style)
         } else if (view === 'search') {
-          // Taken here: only the surfaces that have the view have a field and a choice; the terminal's
-            // table has them too.
+          // Taken here: only the desktop has the view, and so the field and the choice.
           const { Input, Select } = $.ui.resolve(e) as Elements['desktop']
           views.body = drawSearch(
             { Box, Button, Input, Select, Text },

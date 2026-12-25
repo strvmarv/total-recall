@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.22.3](https://github.com/strvmarv/total-recall/compare/v4.22.2...v4.22.3) (2026-12-25)
+
+
+### Fixed
+
+* hide the panel's Search tab in the terminal ([#356](https://github.com/strvmarv/total-recall/issues/356)) ([20a022c](https://github.com/strvmarv/total-recall/commit/20a022cbf43ac77e80ad98bb28be826fd7baae98))
+
 ## [4.22.2](https://github.com/strvmarv/total-recall/compare/v4.22.1...v4.22.2) (2026-12-25)
 
 

@@ -4368,16 +4368,12 @@ test('the terminal Memory lists what was recalled and a row opens', async ($, on
   expect(await textsOf(pane)).toContain(FIRST)
 })
 
-test('the terminal has the Search tab from the build that has the bars, and not before', async ($, on) => {
+test('the terminal has the Sync tab and no Search tab, on the build that gives the desktop both', async ($, on) => {
   await docked($, on, { version: SEARCH_BUILD })
+  const buttons = await buttonsOf(await $.ui.mount(PANE))
 
-  expect(await buttonsOf(await $.ui.mount(PANE))).toEqual(expect.arrayContaining(['Overview', 'Memory', 'Search', 'Stats']))
-})
-
-test('a terminal before 2.1.355 has no Search tab', async ($, on) => {
-  await docked($, on, { version: '2.1.354' })
-
-  expect(await buttonsOf(await $.ui.mount(PANE))).not.toContain('Search')
+  expect(buttons).toEqual(expect.arrayContaining(['Overview', 'Memory', 'Stats', 'Sync']))
+  expect(buttons).not.toContain('Search')
 })
 
 test('a terminal row label fits its pane, and a desktop one runs a quarter longer', async ($, on) => {
@@ -6812,12 +6808,13 @@ test('a build before 2.1.355 draws no Search tab', async ($, on) => {
   expect(await buttonsOf(pane)).not.toContain('Search')
 })
 
-test('the terminal searches and opens a result', async ($, on) => {
-  const shown = await onSearch($, on, {}, { attached: ['terminal'] }, PANE)
-  await shown.submit('cache')
-  await shown.press('row:results:a')
+test('with the desktop on Search, the terminal shows the Overview', async ($, on) => {
+  const { pane } = await onSearch($, on, {}, { attached: ['terminal'] })
+  const terminal = await $.ui.mount(PANE)
 
-  expect(await textsOf(shown.pane)).toContain('whole a')
+  expect(await terminal.find({ type: 'Input', key: 'search-query' })).toBeUndefined()
+  expect(await buttonsOf(terminal)).toContain('Show as bar')
+  expect(await pane.find({ type: 'Input', key: 'search-query' })).toBeDefined()
 })
 
 test('a submit searches the memories as the app and draws the rows with their project', async ($, on) => {
@@ -7150,7 +7147,8 @@ test('results all forgotten or deleted do not say nothing found', async ($, on) 
 
 // ---- The Sync view (from 2.1.355) ----
 
-const TAB_VIEWS = ['Overview', 'Memory', 'Search', 'Stats', 'Sync']
+// A terminal's tabs: Search is the desktop's alone.
+const TAB_VIEWS = ['Overview', 'Memory', 'Stats', 'Sync']
 // The sidebar docked on a joined machine, on a build that has the Sync tab.
 const tabbed = async ($: any, on: any, version = '2.1.355') => {
   const engine = joinedEngine()
@@ -7170,7 +7168,7 @@ const later = async (the: any, ms = 60_000) => {
 test('the Sync tab follows Stats on 2.1.355, and is not there before', async ($, on) => {
   const { pane, press, tabRuns } = await tabbed($, on)
 
-  expect((await buttonsOf(pane)).slice(0, 5)).toEqual(TAB_VIEWS)
+  expect((await buttonsOf(pane)).slice(0, TAB_VIEWS.length)).toEqual(TAB_VIEWS)
   await press('view-sync')
 
   const texts = await textsOf(pane)
