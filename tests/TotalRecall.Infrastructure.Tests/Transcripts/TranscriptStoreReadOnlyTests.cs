@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using TotalRecall.Infrastructure.GitSync;
+using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Transcripts;
 using Xunit;
 
@@ -124,7 +125,10 @@ public sealed class TranscriptStoreReadOnlyTests : IDisposable
 
         Assert.Equal(TranscriptOpenStatus.Outdated, result.Status);
         Assert.Null(result.Store);
-        Assert.Equal("the transcript archive is at schema version 1 and this total-recall needs 5", result.Message);
+        Assert.Equal(
+            "the transcript archive is at schema version 1 and this total-recall needs " +
+            TranscriptMigrationRunner.LatestVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            result.Message);
         Assert.Equal(1, db.Scalar("SELECT max(version) FROM tx_schema_version"));
     }
 

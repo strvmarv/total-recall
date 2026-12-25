@@ -56,6 +56,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
     private const int CheckpointRetries = 3;
     private const int CheckpointRetryDelayMs = 200;
     private const int CheckpointBusyTimeoutMs = 50;
+    private const int ReadOnlyTimeoutSeconds = 2; // the panel kills its command at 10 s
 
     private readonly MsSqliteConnection _conn;
     private readonly string _location;
@@ -179,7 +180,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
     /// no pragma, no migration, no file created). Statuses are those of <see cref="Open"/> with <c>create</c> false,
     /// and <see cref="TranscriptOpenStatus.Failed"/> with <see cref="ReadOnlyDatabase.PendingWalText"/> when a
     /// write-ahead log is pending. The store is for its reads only: <c>Status</c>, <c>CountEmbedding</c>,
-    /// <c>ReadEmbedRun</c>, <c>CheckFingerprint</c> and <c>ReadEmbedFingerprint</c>; a write throws.
+    /// <c>ReadEmbedRun</c>, <c>CheckFingerprint</c> and <c>ReadEmbedFingerprint</c>; a write throws. A locked database
+    /// is given up on after about 2 s.
     /// </summary>
     public static TranscriptOpenResult OpenReadOnly(TranscriptLocation location) =>
         OpenCore(location, create: false, userHome: string.Empty, busyTimeoutMs: null, migrate: false, readOnly: true);
@@ -208,9 +210,9 @@ public sealed partial class TranscriptStore : ITranscriptStore
     private enum FileState { Missing, Empty, Archive, ArchiveOnly, MainSchema, Other }
 
     /// <summary>Classifies the file read-only (no sidecar, no pragma); null state with a message when it cannot be read.</summary>
-    private static (FileState State, string? Unknown) Inspect(string path)
+    private static (FileState State, string? Unknown) Inspect(string path, int? timeoutSeconds = null)
     {
-        var open = ReadOnlyDatabase.Open(path);
+        var open = ReadOnlyDatabase.Open(path, timeoutSeconds);
         if (open.Unknown is not null)
             return (FileState.Other, open.Unknown);
         if (open.Connection is null)
@@ -250,7 +252,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
     private static TranscriptOpenResult OpenMain(
         string path, bool create, bool migrate, string userHome, int? busyTimeoutMs, bool readOnly)
     {
-        var (state, unknown) = Inspect(path);
+        var (state, unknown) = Inspect(path, readOnly ? ReadOnlyTimeoutSeconds : null);
         if (unknown is not null)
             return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, unknown);
 
@@ -296,7 +298,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
     private static TranscriptOpenResult OpenSeparate(
         string path, bool create, bool migrate, string userHome, int? busyTimeoutMs, bool readOnly)
     {
-        var (state, unknown) = Inspect(path);
+        var (state, unknown) = Inspect(path, readOnly ? ReadOnlyTimeoutSeconds : null);
         if (unknown is not null)
             return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, unknown);
 
@@ -375,7 +377,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
     /// <summary>The <see cref="OpenReadOnly"/> open of a file <see cref="Inspect"/> found to be an archive.</summary>
     private static TranscriptOpenResult OpenWithoutWriting(string path, bool isMain, string userHome)
     {
-        var open = ReadOnlyDatabase.Open(path);
+        var open = ReadOnlyDatabase.Open(path, ReadOnlyTimeoutSeconds);
         if (open.Unknown is not null)
             return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, open.Unknown);
         if (open.Connection is null)

@@ -38,7 +38,7 @@ internal sealed class IsolatedGitProcess(IReadOnlyDictionary<string, string?> is
 public sealed class PanelSyncReaderTests
 {
     /// <summary>A machine that ran <c>sync init</c> against a local bare repository, so it has a clone and helper files.</summary>
-    private sealed class JoinedMachine : IDisposable
+    internal sealed class JoinedMachine : IDisposable
     {
         private readonly BareRemote _remote = BareRemote.Create(0);
 
