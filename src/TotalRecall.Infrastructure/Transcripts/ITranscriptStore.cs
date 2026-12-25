@@ -247,8 +247,8 @@ public interface ITranscriptStore : IDisposable
     int ResetEmbedAttempts();
 
     /// <summary>
-    /// Takes the embed lease in one immediate transaction: free, stale (over 10 minutes), or held by a process of this
-    /// machine that <paramref name="holderIsAlive"/> (called only for the same machine name) says is gone.
+    /// Takes the embed lease in one immediate transaction: free, stale (over 10 minutes old, or dated more than 1 minute
+    /// after now), or held by a process of this machine that <paramref name="holderIsAlive"/> (called only for the same machine name) says is gone.
     /// </summary>
     bool TryAcquireEmbedLease(EmbedLeaseHolder holder, DateTimeOffset now, Func<string, int, bool> holderIsAlive);
 

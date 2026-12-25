@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -256,10 +257,12 @@ public sealed class ProcessAncestryTests
             new AncestryWalk(new[] { 5, 4 }, EndedNormally: true),
             new AncestryWalk(new[] { 9 }, EndedNormally: true),
         });
-        var cached = new CachedAncestry(() => { calls++; return results.Dequeue(); });
+        var clock = new ManualClock();
+        var cached = new CachedAncestry(() => { calls++; return results.Dequeue(); }, clock);
 
         Assert.Equal(new[] { 5 }, cached.Get());          // returned for this call
-        Assert.Equal(new[] { 5, 4 }, cached.Get());       // not kept: the next call read again
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(new[] { 5, 4 }, cached.Get());       // not kept for good: walked again after the minute
         Assert.Equal(2, calls);
         Assert.Equal(new[] { 5, 4 }, cached.Get());       // a normally ended chain is kept
         Assert.Equal(2, calls);
@@ -269,8 +272,10 @@ public sealed class ProcessAncestryTests
     public void CachedAncestry_NormallyEndedButEmpty_IsNotKept()
     {
         var calls = 0;
-        var cached = new CachedAncestry(() => { calls++; return new AncestryWalk(Array.Empty<int>(), EndedNormally: true); });
+        var clock = new ManualClock();
+        var cached = new CachedAncestry(() => { calls++; return new AncestryWalk(Array.Empty<int>(), EndedNormally: true); }, clock);
         Assert.Empty(cached.Get());
+        clock.Advance(TimeSpan.FromSeconds(60));
         Assert.Empty(cached.Get());
         Assert.Equal(2, calls);
     }
@@ -283,13 +288,98 @@ public sealed class ProcessAncestryTests
         {
             Array.Empty<int>(), Array.Empty<int>(), new[] { 5, 4 }, new[] { 9 },
         });
-        var cached = new CachedAncestry(() => { calls++; return results.Dequeue(); });
+        var clock = new ManualClock();
+        var cached = new CachedAncestry(() => { calls++; return results.Dequeue(); }, clock);
 
         Assert.Empty(cached.Get());
-        Assert.Empty(cached.Get());          // an empty result is not kept: asked again
+        clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Empty(cached.Get());          // an empty result is not kept for good: asked again after the minute
         Assert.Equal(2, calls);
+        clock.Advance(TimeSpan.FromSeconds(60));
         Assert.Equal(new[] { 5, 4 }, cached.Get());
         Assert.Equal(new[] { 5, 4 }, cached.Get());   // kept for the life of the process
         Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public void CachedAncestry_AFailingPs_IsNotRunAgainWithinAMinute()
+    {
+        var runs = 0;
+        var lookup = ProcessAncestry.PsParentTimed((_, _) => { runs++; return null; });
+        var clock = new ManualClock();
+        var cached = new CachedAncestry(() => ProcessAncestry.Walk(100, lookup), clock);
+
+        Assert.Empty(cached.Get());
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.Empty(cached.Get());
+        Assert.Equal(1, runs);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(cached.Get());
+        Assert.Equal(2, runs);
+    }
+
+    [Fact]
+    public void CachedAncestry_WithinTheMinute_ReturnsThePartOfTheChainThatWasRead()
+    {
+        var calls = 0;
+        var cached = new CachedAncestry(
+            () => { calls++; return new AncestryWalk(new[] { 5 }, EndedNormally: false); }, new ManualClock());
+
+        Assert.Equal(new[] { 5 }, cached.Get());
+        Assert.Equal(new[] { 5 }, cached.Get());
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>A <c>ps</c> that takes <paramref name="exitAfter"/> to exit and whose output arrives later still.</summary>
+    private sealed class SlowPs(ManualClock clock, TimeSpan exitAfter, Task<string> output) : IPsProcess
+    {
+        public TimeSpan ExitWait { get; private set; }
+        public TimeSpan? OutputWait { get; private set; }
+        public bool Killed { get; private set; }
+
+        public bool WaitForExit(TimeSpan timeout)
+        {
+            ExitWait = timeout;
+            clock.Advance(exitAfter);
+            return exitAfter <= timeout;
+        }
+
+        public int ExitCode => 0;
+
+        public string? Output(TimeSpan timeout)
+        {
+            OutputWait = timeout;
+            return output.IsCompleted ? output.Result : null;
+        }
+
+        public void Kill() => Killed = true;
+        public void Dispose() { }
+    }
+
+    [Theory]
+    [InlineData(700, 300)]
+    [InlineData(1000, 0)]
+    public void RunPs_BothWaitsShareOneDeadline(int exitMs, int leftForOutputMs)
+    {
+        var clock = new ManualClock();
+        var ps = new SlowPs(clock, TimeSpan.FromMilliseconds(exitMs), Task.FromResult("42\n"));
+
+        var text = ProcessAncestry.RunPs(7, TimeSpan.FromSeconds(1), _ => ps, clock);
+
+        Assert.Equal("42\n", text);                       // output already there is read even with no time left
+        Assert.Equal(TimeSpan.FromSeconds(1), ps.ExitWait);
+        Assert.Equal(TimeSpan.FromMilliseconds(leftForOutputMs), ps.OutputWait);
+    }
+
+    [Fact]
+    public void RunPs_TimedOut_KillsTheProcess_AndAsksForNoOutput()
+    {
+        var clock = new ManualClock();
+        var ps = new SlowPs(clock, TimeSpan.FromSeconds(2), Task.FromResult("42"));
+
+        Assert.Null(ProcessAncestry.RunPs(7, TimeSpan.FromSeconds(1), _ => ps, clock));
+        Assert.True(ps.Killed);
+        Assert.Null(ps.OutputWait);
     }
 }

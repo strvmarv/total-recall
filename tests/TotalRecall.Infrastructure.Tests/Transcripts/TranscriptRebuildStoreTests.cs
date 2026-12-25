@@ -166,6 +166,19 @@ public sealed class TranscriptRebuildStoreTests : IDisposable
         Assert.Equal(A, Store.ReadEmbedFingerprint());
     }
 
+    [Theory]
+    [InlineData(60, RebuildResetKind.Refused)]
+    [InlineData(61, RebuildResetKind.Reset)]
+    public void Reset_LeaseDatedInTheFuture_CountsOnlyWithinTheSkew(int secondsAhead, RebuildResetKind expected)
+    {
+        var s = _db.AddSession("pi", "s1");
+        var ids = Chunks(s, 2);
+        Embed(A, ids.ToArray());
+        Lease(new EmbedLeaseHolder("other", 7, "run-x"), T0.AddSeconds(secondsAhead));
+
+        Assert.Equal(expected, Reset(B, "m", T0, (_, _) => true));
+    }
+
     [Fact]
     public void Reset_LeaseSameMachineDeadHolder_Resets()
     {

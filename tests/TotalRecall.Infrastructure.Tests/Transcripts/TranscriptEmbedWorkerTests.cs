@@ -1078,6 +1078,35 @@ public sealed class TranscriptEmbedWorkerLoggingTests : IDisposable
         Assert.Contains("database is locked (release)", log);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Run_ReleaseFails_HandsTheHolderToTheHook_WhichNeverBreaksTheRun(bool hookThrows)
+    {
+        var s = _db.AddSession("pi", "s1");
+        _db.AddChunk(s, "a", 0);
+        var store = new DecoratingTranscriptStore(_db.Store)
+        {
+            OnReleaseEmbedLease = _ => throw new SqliteException("database is locked (release)", 5),
+        };
+        var handed = new List<EmbedLeaseHolder>();
+        var worker = new TranscriptEmbedWorker(store, new ScriptedEmbedder(),
+            new ManualTimeProvider(TranscriptEmbedWorkerTests.T0), "host-a", 100, (_, _) => true,
+            releaseFailed: h =>
+            {
+                handed.Add(h);
+                if (hookThrows) throw new InvalidOperationException("planted hook failure");
+            });
+
+        EmbedRun? run = null;
+        Capture(() => run = worker.Run(
+            TranscriptEmbedWorkerTests.Ready, TranscriptEmbedWorkerTests.Fp, new EmbedBudget(null, null), CancellationToken.None));
+
+        Assert.Equal(EmbedStopReason.Done, run!.StoppedBy);
+        var holder = Assert.Single(handed);
+        Assert.Equal(("host-a", 100), (holder.Machine, holder.Pid));
+    }
+
     [Fact]
     public void Run_ChunkFailure_IsLoggedThroughLogChain()
     {

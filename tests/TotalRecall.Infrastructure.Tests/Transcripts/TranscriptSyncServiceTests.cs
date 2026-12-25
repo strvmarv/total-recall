@@ -1225,6 +1225,41 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     }
 
     [Fact]
+    public void SyncEmbed_ReleaseFails_TheLeaseIsReleasedLater_WithoutAnotherRun()
+    {
+        PlaceMarked("embed-retry", 0);
+        using var writer = Db.Connect();
+        void Run(string sql)
+        {
+            using var cmd = writer.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.ExecuteNonQuery();
+        }
+
+        var locked = false;
+        var embedder = new ScriptedEmbedder
+        {
+            // another writer takes the lock while the lease is held, and keeps it past the release's own wait
+            OnCall = _ => { if (!locked) { Run("BEGIN IMMEDIATE;"); locked = true; } },
+        };
+
+        Service(Adapter()).SyncCurrent(Plan(embedder), CancellationToken.None);
+        Run("ROLLBACK;");
+        Assert.NotNull(Db.Text("SELECT value FROM tx_state WHERE key = 'embed.lease'"));
+        var calls = embedder.Calls.Count;
+
+        var until = DateTime.UtcNow + Wait;
+        while (Db.Text("SELECT value FROM tx_state WHERE key = 'embed.lease'") is not null && DateTime.UtcNow < until)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(5));
+            Thread.Sleep(50);
+        }
+
+        Assert.Null(Db.Text("SELECT value FROM tx_state WHERE key = 'embed.lease'"));
+        Assert.Equal(calls, embedder.Calls.Count);
+    }
+
+    [Fact]
     public void SyncEmbed_ReindexRunning_Skips()
     {
         PlaceMarked("embed-reindex", 0);

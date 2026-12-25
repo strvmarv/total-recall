@@ -137,7 +137,13 @@ public static class ProcessAncestry
         return static (_, _) => null;
     }
 
-    private static string? RunPs(int pid, TimeSpan timeout)
+    private static string? RunPs(int pid, TimeSpan timeout) => RunPs(pid, timeout, Launch, TimeProvider.System);
+
+    /// <summary>
+    /// One <c>ps</c> call that never waits longer than <paramref name="timeout"/> in all: the wait for the exit and the
+    /// wait for the output share one deadline. <paramref name="launch"/> and <paramref name="time"/> are test seams.
+    /// </summary>
+    internal static string? RunPs(int pid, TimeSpan timeout, Func<ProcessStartInfo, IPsProcess?> launch, TimeProvider time)
     {
         var psi = new ProcessStartInfo("ps")
         {
@@ -152,28 +158,79 @@ public static class ProcessAncestry
         psi.ArgumentList.Add("-p");
         psi.ArgumentList.Add(pid.ToString(CultureInfo.InvariantCulture));
 
-        using var process = Process.Start(psi);
+        var start = time.GetTimestamp();
+        using var process = launch(psi);
         if (process is null) return null;
         try
         {
-            process.StandardInput.Close();
-            _ = process.StandardError.ReadToEndAsync();   // drained so a full pipe cannot block it
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            if (!process.WaitForExit(timeout))
+            if (!process.WaitForExit(Left()))
             {
                 try { process.Kill(); } catch { /* already gone */ }
                 return null;
             }
             if (process.ExitCode != 0) return null;
-            if (!stdout.Wait(timeout)) return null;
-            return stdout.Result;
+            return process.Output(Left());
         }
         catch
         {
-            try { if (!process.HasExited) process.Kill(); } catch { /* already gone */ }
+            try { process.Kill(); } catch { /* already gone */ }
             return null;
         }
+
+        // never negative: a wait of zero still takes what has already arrived
+        TimeSpan Left()
+        {
+            var left = timeout - time.GetElapsedTime(start);
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
     }
+
+    private static IPsProcess? Launch(ProcessStartInfo psi) =>
+        Process.Start(psi) is { } process ? new PsProcess(process) : null;
+
+    private sealed class PsProcess : IPsProcess
+    {
+        private readonly Process _process;
+        private readonly System.Threading.Tasks.Task<string> _stdout;
+
+        public PsProcess(Process process)
+        {
+            _process = process;
+            try
+            {
+                process.StandardInput.Close();
+                _ = process.StandardError.ReadToEndAsync();   // drained so a full pipe cannot block it
+                _stdout = process.StandardOutput.ReadToEndAsync();
+            }
+            catch
+            {
+                try { if (!process.HasExited) process.Kill(); } catch { /* already gone */ }
+                process.Dispose();
+                throw;
+            }
+        }
+
+        public bool WaitForExit(TimeSpan timeout) => _process.WaitForExit(timeout);
+        public int ExitCode => _process.ExitCode;
+        public string? Output(TimeSpan timeout) => _stdout.Wait(timeout) ? _stdout.Result : null;
+        public void Kill()
+        {
+            if (!_process.HasExited) _process.Kill();
+        }
+        public void Dispose() => _process.Dispose();
+    }
+}
+
+/// <summary>A started <c>ps</c>: what <see cref="ProcessAncestry"/> needs of it, so a test can stand in for it.</summary>
+internal interface IPsProcess : IDisposable
+{
+    bool WaitForExit(TimeSpan timeout);
+    int ExitCode { get; }
+
+    /// <summary>The standard output, or null when it has not all arrived within <paramref name="timeout"/>.</summary>
+    string? Output(TimeSpan timeout);
+
+    void Kill();
 }
 
 /// <summary>
@@ -184,24 +241,31 @@ public sealed record AncestryWalk(IReadOnlyList<int> Pids, bool EndedNormally);
 
 /// <summary>
 /// Keeps the ancestor chain for the life of the process (the ancestors of a process do not change). Only a non-empty
-/// chain whose walk ended normally is kept; a failed, cut-short or empty one is returned for that call and not kept,
-/// so the next call walks again.
+/// chain whose walk ended normally is kept. A failed, cut-short or empty one is remembered for a minute only, so a
+/// <c>ps</c> that always fails does not cost every call its full wait; after the minute the next call walks again.
 /// </summary>
 public sealed class CachedAncestry
 {
     private readonly Func<AncestryWalk> _walk;
     private readonly object _gate = new();
     private IReadOnlyList<int>? _kept;
+    private static readonly TimeSpan RememberFailure = TimeSpan.FromSeconds(60);
+    private readonly TimeProvider _time;
+    private IReadOnlyList<int>? _failed;
+    private long _failedAt;
 
     /// <param name="walk">The walk; its result is kept only when it ended normally and is not empty.</param>
-    public CachedAncestry(Func<AncestryWalk> walk)
+    /// <param name="time">The clock the minute is measured on (its timestamp, so a clock set back does not stretch it).</param>
+    public CachedAncestry(Func<AncestryWalk> walk, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         _walk = walk ?? throw new ArgumentNullException(nameof(walk));
     }
 
     /// <param name="chain">A chain whose ending is not known (a test seam): a non-empty result is kept.</param>
-    public CachedAncestry(Func<IReadOnlyList<int>> chain)
+    public CachedAncestry(Func<IReadOnlyList<int>> chain, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         ArgumentNullException.ThrowIfNull(chain);
         _walk = () =>
         {
@@ -215,8 +279,17 @@ public sealed class CachedAncestry
         lock (_gate)
         {
             if (_kept is not null) return _kept;
+            if (_failed is not null && _time.GetElapsedTime(_failedAt) < RememberFailure) return _failed;
             var result = _walk();
-            if (result.EndedNormally && result.Pids.Count > 0) _kept = result.Pids;
+            if (result.EndedNormally && result.Pids.Count > 0)
+            {
+                _kept = result.Pids;
+            }
+            else
+            {
+                _failed = result.Pids;
+                _failedAt = _time.GetTimestamp(); // after the walk, so a slow walk does not eat the minute
+            }
             return result.Pids;
         }
     }

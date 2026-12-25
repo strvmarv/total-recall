@@ -284,7 +284,7 @@ public sealed class TranscriptSyncService : ITranscriptSync
 
         // Step 5 (search only): the new tail gets its vectors within a small budget, or is found by its words.
         if (embed is not null)
-            EmbedTail(store, adapter.Host, source.HostSessionId, embed, deadline, ct);
+            EmbedTail(store, context.Location, adapter.Host, source.HostSessionId, embed, deadline, ct);
 
         var key = status == SessionIngestStatus.Excluded ? null : KeyOf(current, adapter, store, source, archiveAbsent: false, deadline);
         return new SyncResult(current, note is null, note, key,
@@ -299,7 +299,8 @@ public sealed class TranscriptSyncService : ITranscriptSync
     /// own); nothing but the caller's cancellation is thrown, and nothing starts once the total deadline has passed.
     /// </summary>
     private void EmbedTail(
-        ITranscriptStore store, string host, string hostSessionId, SyncEmbedPlan embed, CancellationToken deadline, CancellationToken ct)
+        ITranscriptStore store, TranscriptLocation location, string host, string hostSessionId, SyncEmbedPlan embed,
+        CancellationToken deadline, CancellationToken ct)
     {
         if (deadline.IsCancellationRequested) return;
         try
@@ -313,7 +314,9 @@ public sealed class TranscriptSyncService : ITranscriptSync
             if (deadline.IsCancellationRequested) return;
 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline);
-            new TranscriptEmbedWorker(store, embed.Embedder, _time).Run(
+            var worker = new TranscriptEmbedWorker(
+                store, embed.Embedder, _time, releaseFailed: LeaseReleaseRetry.InBackground(location, _time));
+            worker.Run(
                 gate, current, _options.EmbedBudget ?? DefaultEmbedBudget, linked.Token,
                 preferSession: (host, hostSessionId), recordRun: false);
             ct.ThrowIfCancellationRequested();
@@ -446,11 +449,11 @@ public sealed class TranscriptSyncService : ITranscriptSync
 
     private LiveSessionFinder BuildFinder()
     {
-        // The real walk is kept only when it ended normally (a failed or timed-out ps on macOS is walked again next
-        // time); a test seam's non-empty chain is kept as before.
+        // The real walk is kept for good only when it ended normally (a failed or timed-out ps on macOS is walked again
+        // after a minute); a test seam's non-empty chain is kept as before.
         var ancestry = _options.Ancestors is { } seam
-            ? new CachedAncestry(seam)
-            : new CachedAncestry(() => ProcessAncestry.Walk(Environment.ProcessId, ProcessAncestry.PlatformTimed()));
+            ? new CachedAncestry(seam, _time)
+            : new CachedAncestry(() => ProcessAncestry.Walk(Environment.ProcessId, ProcessAncestry.PlatformTimed()), _time);
         var dataDir = _options.DataDir ?? ConfigLoader.GetDataDir();
         return new LiveSessionFinder(dataDir, ancestry, _options.ProcessStart);
     }
