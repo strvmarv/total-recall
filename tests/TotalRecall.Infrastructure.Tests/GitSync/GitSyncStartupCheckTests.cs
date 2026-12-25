@@ -38,7 +38,7 @@ public sealed class GitSyncStartupCheckTests : IDisposable
     [Fact]
     public void Problem_UsableSettingsAndAGitFile_IsNull()
     {
-        File.WriteAllText(Path.Combine(_root, "git"), "");
+        File.WriteAllText(Path.Combine(_root, OperatingSystem.IsWindows() ? "git.exe" : "git"), "");
 
         Assert.Null(Problem("https://host/o/r"));
     }
