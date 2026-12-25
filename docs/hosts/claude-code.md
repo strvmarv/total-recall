@@ -88,8 +88,9 @@ Plugin path:
 
 - The `total-recall` MCP server, started from the plugin's `.mcp.json` (`node ${CLAUDE_PLUGIN_ROOT}/bin/start.js`).
 - The startup instructions and the capture, retrieve and feedback rules, delivered by a `SessionStart` hook (`startup`, `resume`, `clear`, `compact`) from `hooks/hooks.json`. The command reference is not part of them; the model loads it with the `/total-recall:commands` skill when a request needs it.
-- Your pinned directives and hot memories, in the model's context before its first turn, whether or not it calls `session_start`. A `SessionStart` hook of its own (`startup`, `clear`, `compact`; after `resume` and `fork` the conversation still holds them) adds them, up to the 10,000 characters Claude Code passes on whole. Storage: SQLite, also in the `git` and `cortex` modes; with Postgres it adds nothing yet.
+- Your pinned directives and hot memories, in the model's context before its first turn, whether or not it calls `session_start`. A `SessionStart` hook of its own adds them on `startup`, `clear` and `compact` (after `resume` and `fork` the conversation still holds them), up to the 10,000 characters Claude Code passes on whole. Storage: SQLite, also in the `git` and `cortex` modes; with Postgres it adds no memory yet.
   - A pin is there whole or not at all. When some don't fit, the model is told how many are missing and which tool returns them, and you see `total-recall: 10 of 14 pinned memories were loaded into this session, the rest did not fit. Shorten or unpin some to load them all.` Hot memories that don't fit are left out without a message; a search still finds them.
+  - The model is still asked to call `session_start`, which runs the imports and returns the hints and counts. When all pins are there, the hook asks it to pass `skip_memory: true`, which leaves the pins and hot memories out of the result, so that they don't come twice. On `resume` and `fork` the hook adds only that request, for a conversation that holds the memory with no pins missing.
   - When the memory can't be loaded you see `total-recall: your memory was not loaded into this session: <reason>.`, and the model is told which tool to call instead. The session starts in any case. In the first session after an install or update the reason is that the engine is not installed yet: it is still being downloaded. An empty store says nothing.
   - The hook only reads. It waits up to about 4 seconds for a database that the server is creating or migrating, and stops the engine after 8.
 - The pinned-directive floor on every prompt (`UserPromptSubmit` hook), by the adaptive throttle described in `AGENTS.md`.
@@ -127,11 +128,12 @@ Observed on Claude Code 2.1.325, Linux x64, with the plugin loaded from a checko
 
 Observed on Claude Code 2.1.358, Windows, for the startup memory (`claude -p` with stream-json input, Haiku 5.5, `--plugin-dir`, a native engine, a throwaway store, no tools allowed):
 
-- The model quoted both pins and both hot memories in a new session, after `/clear` and after `/compact`. On `--resume` the hook did not run and the transcript held the memory once.
+- The model quoted both pins and both hot memories in a new session, after `/clear` and after `/compact`.
 - With 14 pins of about 1,000 characters the model got 10 of them whole and named the 4 missing ones and `session_start`. With no engine it said that memory was not loaded and named `session_start`. The message to the person was in the hook's output both times; how it looks on screen was not observed.
 - The limit of 10,000 characters holds for the context itself, not for the JSON around it: 10,000 characters arrived whole in an output of 11,951, and 10,001 were cut.
+- `skip_memory`, with Haiku 5.5 and Sonnet 5.6 told to follow their startup instructions, `session_start` and `session_refresh` allowed, and an engine that imports nothing from the machine: when all pins were loaded, every `session_start` call passed it, in a new session, after `/clear` and `/compact`, on `--resume` and in a fork (`--fork-session`), and neither the startup hook nor the tool brought a pin or hot memory twice. On `--resume` and after `/compact` Haiku sometimes made no call, as it had made one before. With 26 pins, too many to fit, every call came without the argument and returned them all. The pinned floor's own hook can still repeat the pins, as in any session.
 
-Not observed for the startup memory: an interactive session, a fork, macOS, and Linux in a real session (the hook script is tested there).
+Not observed for the startup memory: an interactive session, macOS, and Linux in a real session (the hook script is tested there).
 
 Observed on Claude Code 2.1.330, Linux x64 (CachyOS, kernel 7.3), for the live-session marker of the transcript archive, with a temporary `--settings` file registering logging `SessionStart` and `UserPromptSubmit` hooks and a logging stdio MCP server, in an isolated working directory, in `claude -p` and in an interactive session (a pseudo-terminal, with a `/clear` in the middle):
 
