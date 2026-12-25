@@ -120,6 +120,8 @@ A session start also gives a search vector back to memories that lack one, up to
 
 **Paths with `..`:** on macOS and Linux a data or database path whose `..` leads to two different places is refused; see [Paths with `..` through a symlink](database-location.md#paths-with--through-a-symlink-macos-linux).
 
+**Turning imports off:** at `session_start` the server imports the memories of other AI tools it finds in your user profile, the project docs of its working directory, your Claude Code skills and token usage, and the `import_host` and `skill_import_host` tools import memories and skills on request. The environment variable `TOTAL_RECALL_NO_IMPORT` turns all of that off when it is set to any non-empty value other than `0` or `false`, so the store holds only what is stored through the tools. It is meant for isolated runs such as [`evals/startup-memory`](../evals/startup-memory/README.md). The `total-recall import-host` command still imports.
+
 **Relocating the database:** set `TOTAL_RECALL_DB_PATH` to an absolute path or `~/`-prefixed path. See [Relocating the database](database-location.md) for cloud-sync and shared-workspace guidance.
 
 **Switching to Postgres:** uncomment the `[storage]` section with your connection string. The binary auto-detects the backend — no code changes, no flag. Pair with `[embedding] provider = "bedrock"` or `"openai"` for remote embeddings. Run `migrate_to_remote` to copy local memories to the shared database with re-embedding.

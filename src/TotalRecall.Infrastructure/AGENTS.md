@@ -311,7 +311,8 @@ through `RoutingStore`, which cannot share one. Knowledge imports keep random id
 this was added keep their random ids.
 
 **Adding a new importer**: implement `IImporter`, add to the `importers` list in both `OpenSqlite`
-and `OpenPostgres` / `OpenCortexCore` in `ServerComposition.cs`.
+and `OpenPostgres` / `OpenCortexCore` in `ServerComposition.cs`, inside `ImportSwitch.Apply(...)`, which
+leaves the list empty when `TOTAL_RECALL_NO_IMPORT` is set (isolated runs, `ImportSwitch.cs`).
 
 Current importers: `ClaudeCode`, `CopilotCli`, `Cursor`, `Cline`, `OpenCode`, `Hermes`, `ProjectDocs`.
 

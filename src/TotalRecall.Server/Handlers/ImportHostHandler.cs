@@ -160,7 +160,7 @@ public sealed class ImportHostHandler : IToolHandler
         var validator = new IngestValidator(embedder, vec, store);
         var fileIngester = new FileIngester(index, validator);
 
-        return new List<IImporter>
+        return ImportSwitch.Apply(new List<IImporter>
         {
             new ClaudeCodeImporter(store, embedder, vec, importLog),
             new CopilotCliImporter(store, embedder, vec, importLog),
@@ -169,6 +169,6 @@ public sealed class ImportHostHandler : IToolHandler
             new OpenCodeImporter(store, embedder, vec, importLog),
             new HermesImporter(store, embedder, vec, importLog),
             new ProjectDocsImporter(fileIngester, index, importLog),
-        };
+        });
     }
 }

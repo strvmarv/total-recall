@@ -13,6 +13,9 @@ public sealed class SkillImportService(
     public async Task<SkillImportSummaryDto[]> ImportAsync(
         string? projectPath, CancellationToken ct)
     {
+        if (Importers.ImportSwitch.ImportsOff)
+            return [];
+
         var claudeScan = await scanner.ScanAsync(projectPath, ct);
 
         var allSkills = new List<ImportedSkill>(claudeScan.Skills);
