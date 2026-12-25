@@ -3,8 +3,8 @@
 # conversation still holds the memory). It puts the pinned directives and hot memories into the
 # session, so that they are there even when the model never calls session_start.
 #
-# A hook of its own because Claude Code passes a hook's context on whole only up to 10,000
-# characters, and session-start/run.sh uses most of that for the instructions.
+# A hook of its own because Claude Code limits the length of a hook's context, and
+# session-start/run.sh uses most of that for the instructions.
 #
 # The engine reports what it can't load. This script reports what the engine can't: that it is
 # missing, fails or hangs. It always exits 0 with one JSON object.

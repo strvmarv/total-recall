@@ -10,12 +10,11 @@ using TotalRecall.Infrastructure.Json;
 namespace TotalRecall.Cli.Commands.Startup;
 
 /// <param name="MaxChars">The longest context the host passes on whole, in UTF-16 characters.</param>
-/// <param name="ToolFor">
-/// The tool that returns the whole memory, by how the session started; null when the conversation still holds the
-/// memory, so that nothing is to be added.
-/// </param>
+/// <param name="KeepsMemory">Whether the conversation still holds the memory, by how the session started.</param>
+/// <param name="ToolFor">The tool that returns the whole memory, by how the session started.</param>
 /// <param name="Format">What the hook prints.</param>
-internal sealed record StartupHost(int MaxChars, Func<string?, string?> ToolFor, Func<StartupOutput, string> Format)
+internal sealed record StartupHost(
+    int MaxChars, Func<string?, bool> KeepsMemory, Func<string?, string> ToolFor, Func<StartupOutput, string> Format)
 {
     public static StartupHost? For(string? id) => id switch
     {
@@ -26,9 +25,9 @@ internal sealed record StartupHost(int MaxChars, Func<string?, string?> ToolFor,
     // The limit holds for each string on its own and not for the JSON around them (measured on 2.1.358).
     private static readonly StartupHost ClaudeCode = new(
         10_000,
+        source => source is "resume" or "fork",
         source => source switch
         {
-            "resume" or "fork" => null,
             // the server keeps running, and session_start would repeat its first result
             "clear" or "compact" => "session_refresh",
             _ => "session_start",

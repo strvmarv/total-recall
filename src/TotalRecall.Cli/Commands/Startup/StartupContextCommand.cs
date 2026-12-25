@@ -27,8 +27,8 @@ public sealed class StartupContextCommand : ICliCommand
     public const string BadConfig = "the configuration can't be read";
     public const string BadPayload = "the hook's input can't be read";
 
-    // The server starts at the same moment and may be creating or migrating the database. The hook script gives the
-    // command 8 seconds.
+    // The server starts at the same moment and may be creating or migrating the database. Must stay below the time limit
+    // of the hook script (hooks/startup-context/run-engine.js).
     private static readonly TimeSpan DefaultRetryFor = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan RetryEvery = TimeSpan.FromMilliseconds(200);
 
@@ -78,12 +78,13 @@ public sealed class StartupContextCommand : ICliCommand
         catch (Exception ex)
         {
             ExceptionLogger.LogChain("startup-context: the hook's input could not be read", ex);
-            return StartupOutput.NotLoaded(BadPayload, host.ToolFor(null)!);
+            return StartupOutput.NotLoaded(BadPayload, host.ToolFor(null));
         }
 
-        if (host.ToolFor(source) is not { } tool)
+        if (host.KeepsMemory(source))
             return StartupOutput.Nothing;
 
+        var tool = host.ToolFor(source);
         Core.Config.TotalRecallConfig config;
         string dbPath;
         try
