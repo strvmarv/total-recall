@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.22.0](https://github.com/strvmarv/total-recall/compare/v4.21.0...v4.22.0) (2026-12-25)
+
+
+### Added
+
+* **panel:** show store health and payoff in Stats, rename Now to Memory ([#340](https://github.com/strvmarv/total-recall/issues/340)) ([c6ab686](https://github.com/strvmarv/total-recall/commit/c6ab6865de814b6745aff3ef732c41f29841ab03))
+
+
+### Fixed
+
+* Embed lease and process ancestry are bounded in time ([#341](https://github.com/strvmarv/total-recall/issues/341)) ([d24efa3](https://github.com/strvmarv/total-recall/commit/d24efa3b392c08e7600f40adbd56786a24543abf))
+
 ## [4.21.0](https://github.com/strvmarv/total-recall/compare/v4.20.0...v4.21.0) (2026-12-25)
 
 
