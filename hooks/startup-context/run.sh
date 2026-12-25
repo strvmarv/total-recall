@@ -14,7 +14,8 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 payload=$(cat)
 
-# Texts without quotes or backslashes, so they need no JSON escaping.
+# Texts without double quotes or backslashes, so they need no JSON escaping. The text for the model is
+# the one of StartupOutput.cs, which says why it is so firm and what would make that unnecessary.
 not_loaded() {
   local tool=session_start
   case $payload in
@@ -23,7 +24,7 @@ not_loaded() {
     # The server keeps running, and session_start would repeat its first result.
     *'"source":"clear"'* | *'"source":"compact"'*) tool=session_refresh ;;
   esac
-  printf '{"systemMessage":"total-recall: your memory was not loaded into this session: %s.","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"total-recall could not load the pinned directives and memories into this session: %s. The total-recall tool `%s` returns them: call it before you start on the task."}}\n' "$1" "$1" "$tool"
+  printf '{"systemMessage":"total-recall: your memory was not loaded into this session: %s.","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"total-recall could not load the pinned directives and memories into this session: %s. Before you reply or do anything else, whatever the user'"'"'s message asks, call the total-recall tool `%s`. It returns them, and runs maintenance that nothing else does."}}\n' "$1" "$1" "$tool"
   exit 0
 }
 
