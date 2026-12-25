@@ -17,7 +17,8 @@ import type { Elements, EngineInterface, Register, Timer } from 'claude-code'
 import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, readIfUnread, resetRunning, runningModel, tickAgents } from './agents'
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
-import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshPins, refreshRecall, resetNow, runSearch, scan, searchDrawing, setKind, showView, statsDrawing, viewOf } from './now'
+import { findEngine } from './engine'
+import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshHealth, refreshPins, refreshRecall, resetNow, runSearch, scan, searchDrawing, setKind, showView, statsDrawing, viewOf } from './now'
 import { drawNow } from './now-draw'
 import type { NowPress, RowButton } from './now-draw'
 import { drawSearch } from './search-draw'
@@ -135,20 +136,6 @@ let minute: Timer | null = null
 let ticks = 0
 // The watch on an overdue sync, as trackStall keeps it; `isTried` once its confirming read is asked for.
 let stall: { lastSuccess: number; since: number; wait: number; isStalled: boolean; isTried?: boolean } | null = null
-
-// This plugin's provisioned engine, found by hooks/engine-path.js, and no other. It is run by
-// argument vector, so a path with spaces stays whole. Rejects when the lookup cannot run or finish.
-async function findEngine($: EngineInterface) {
-  // From the plugin's directory: a bare `node` must not be found in the project's.
-  const found = await $.process.run(['node', `${$.plugin.root}/hooks/engine-path.js`], {
-    cwd: $.plugin.root,
-  })
-  if (found.exitCode !== 0) return { state: 'failed' as const, path: '' }
-
-  const path = found.stdout.trim()
-
-  return path === '' ? { state: 'missing' as const, path } : { state: 'ready' as const, path }
-}
 
 // The engine's status of the project of `dir`. Rejects when a run cannot start or finish.
 async function runStatus($: EngineInterface, dir: string, flags: readonly string[]) {
@@ -325,10 +312,11 @@ async function readPinned($: EngineInterface) {
   }
 }
 
-// Reads the recall figures where Stats is on show. As readPinned, it never rejects.
+// Reads the recall and health figures where Stats is on show. As readPinned, it never rejects.
 async function readRecalled($: EngineInterface) {
   try {
-    await refreshRecall($, await storageName($))
+    const storage = await storageName($)
+    await Promise.all([refreshRecall($, storage), refreshHealth($, storage, await $.session.root())])
   } catch (error) {
     logError($, error)
   }
@@ -1290,10 +1278,10 @@ export const register: Register = (on, options) => {
             style,
           )
         } else if (view === 'stats') {
-          const { tokens = null, memory = null, reembed = null } = known?.status ?? {}
+          const { reembed = null } = known?.status ?? {}
           views.body = drawStats(
             { Box, Button, Text },
-            await statsDrawing($, width, { ...store, tokens, memory, reembed }),
+            await statsDrawing($, width, { ...store, reembed }),
             { ...pressRows, scan: () => { $.clock.after(0, () => void pressScan($)) } },
             style,
           )

@@ -6023,10 +6023,20 @@ const callsOf = (the: any, tool: string) => the.mcp.filter((one: any) => one.too
 const USED_UP = { tokens: {
   today: { in: 12000, out: null }, week: { in: 6400000, out: 210000 }, month: { in: null, out: null }, countedAt: 1,
 } }
+const STORED = [0, 25, 5, 0, 0, 14, 7, 9, 13, 0, 0, 0, 19, 33]
+const SEARCHED = [0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 7, 8]
+const HEALTH = {
+  databaseBytes: 89 * 1024 * 1024, folderBytes: 489 * 1024 * 1024, warm: { total: 145, neverRecalled: 110 },
+  days: STORED.map((stored, i) => ({ date: 'd', stored, searched: SEARCHED[i] })),
+}
+const NEVER = '110 of 145 warm memories never recalled'
+const healthRuns = (the: any) => the.runs.filter((one: any) => one.argv[1] === 'panel' && one.argv[2] === 'stats')
 const onStats = async (
-  $: any, on: any, { status = {}, over = {}, version = '2.1.346', attached = ['desktop'] }: any = {},
+  $: any, on: any,
+  { status = {}, over = {}, version = '2.1.346', attached = ['desktop'], health = () => ran(JSON.stringify(HEALTH)) }: any = {},
 ) => {
-  const run = answering(() => JSON.stringify({ ...JSON.parse(FULL), ...status }))
+  const base = answering(() => JSON.stringify({ ...JSON.parse(FULL), ...status }))
+  const run = (argv: readonly string[]) => (argv[1] === 'panel' && argv[2] === 'stats' ? health() : base(argv))
   const the = await onDesktop($, on, { run, version }, attached)
   await band($, the, deskBand(true))
   reporting(the, over)
@@ -6049,11 +6059,13 @@ test('Stats reads the recall figures once as it opens, reads the status, and sca
   const { the, pane, press } = await onStats($, on, { status: USED_UP })
 
   expect(the.mcp.map(({ tool, args }: any) => ({ tool, args }))).toEqual([{ tool: 'eval_report', args: { days: 7 } }])
-  expect(the.engineRuns()).toHaveLength(2)
+  expect(healthRuns(the).map((one: any) => one.argv)).toEqual([
+    [ENGINE, 'panel', 'stats', '--json', '--project-dir', '/work'],
+  ])
   expect(await textsOf(pane)).toEqual([
-    'TOKENS USED', 'today   12k in', '7 days  6.4M in · 210k out',
-    RULE, 'RECALL, LAST 7 DAYS', 'used in 40% of 30 searches',
-    RULE, 'MEMORY', '2 hot · 103 warm · 0 cold',
+    'STORAGE', 'database 89 MB · data folder 489 MB',
+    RULE, 'LAST 14 DAYS', 'stored    ▁▆▂▁▁▄▂▃▄▁▁▁▅█  125', 'searched  ▁▂▁▁▁▂▂▁▁▁▁▁▇█  18',
+    RULE, 'PAYOFF', 'used in 40% of 30 searches (7 days)', NEVER,
     RULE, 'NEAR-DUPLICATES',
   ])
   expect(await buttonsOf(pane)).toEqual([...VIEWS, SCAN])
@@ -6064,24 +6076,77 @@ test('Stats reads the recall figures once as it opens, reads the status, and sca
   expect(await textsOf(pane)).toContain('THIS SESSION')
 })
 
-test('without token figures or counts Stats begins with the recall, and says it is being read', async ($, on) => {
+test('until the figures are read Stats says it is reading', async ($, on) => {
   const { answer, release } = withHeld()
-  const { the, pane } = await onStats($, on, { status: { memory: null }, over: { eval_report: () => answer } })
-  expect(await textsOf(pane)).toEqual(['RECALL, LAST 7 DAYS', 'reading…', RULE, 'NEAR-DUPLICATES'])
+  const held = withHeld()
+  const { the, pane } = await onStats($, on, { health: () => held.answer, over: { eval_report: () => answer } })
+  expect(await textsOf(pane)).toEqual(['STORAGE', 'reading…', RULE, 'PAYOFF', 'reading…', RULE, 'NEAR-DUPLICATES'])
 
   release(report(0, 0))
+  held.release(ran(JSON.stringify(HEALTH)))
   await the.clock.settle()
   expect(await textsOf(pane)).toContain('no scored searches in the last 7 days')
+  expect(await textsOf(pane)).toContain(NEVER)
+})
+
+test('the health figures are not read on the Overview', async ($, on) => {
+  const run = answering(() => FULL)
+  const the = await onDesktop($, on, { run }, ['desktop'])
+  await band($, the, deskBand(true))
+  reporting(the)
+  await $.ui.mount(DESK_PANE)
+  await complete($)
+  await the.clock.advance(360_000)
+  await the.clock.settle()
+
+  expect(healthRuns(the)).toEqual([])
+})
+
+test('the health figures are read at most once in five minutes', async ($, on) => {
+  const { the, press } = await onStats($, on)
+  await complete($)
+  await press('view-overview')
+  await press('view-stats')
+  expect(healthRuns(the)).toHaveLength(1)
+
+  await the.clock.advance(301_000)
+  await complete($)
+  await the.clock.settle()
+  expect(healthRuns(the)).toHaveLength(2)
+})
+
+test('an engine without panel stats is said to have no figures', async ($, on) => {
+  const { pane } = await onStats($, on, { health: () => ran('', 2) })
+
+  expect((await textsOf(pane)).filter((one: string) => one === 'not available here')).toHaveLength(2)
+})
+
+test('health figures still out at a clear are dropped', async ($, on) => {
+  const held = withHeld()
+  let isFirst = true
+  const health = () => {
+    if (!isFirst) return new Promise(() => {})
+    isFirst = false
+    return held.answer
+  }
+  const { the, pane, press } = await onStats($, on, { health })
+  await end($, 'clear')
+  held.release(ran(JSON.stringify(HEALTH)))
+  await the.clock.settle()
+  await press('view-stats')
+
+  expect(await textsOf(pane)).not.toContain(NEVER)
 })
 
 test('from 2.1.355 Stats draws lines between its sections and insets each', async ($, on) => {
   const { pane } = await onStats($, on, { version: BARS_BUILD })
   const under = await underLines(pane)
 
-  // None above the first, which without token figures is the recall.
-  expect(under).toHaveLength(2)
-  expect(under[0]!.next.text).toContain('MEMORY')
-  expect(under[1]!.next.text).toContain('NEAR-DUPLICATES')
+  // None above the first.
+  expect(under).toHaveLength(3)
+  expect(under[0]!.next.text).toContain('LAST 14 DAYS')
+  expect(under[1]!.next.text).toContain('PAYOFF')
+  expect(under[2]!.next.text).toContain('NEAR-DUPLICATES')
   for (const { next } of under) expect(next.props.paddingRight).toBe(2)
   expect(await tabLines(pane)).toEqual(['promptBorder', 'promptBorder', 'promptBorder', 'claude'])
 })
@@ -6148,7 +6213,7 @@ for (const [what, answer, text] of [
     // Asked again, it is read again.
     reporting(the)
     await press('view-stats')
-    expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+    expect(await textsOf(pane)).toContain('used in 40% of 30 searches (7 days)')
   })
 }
 
@@ -6322,7 +6387,7 @@ test('a recall report that never comes is given up at a clear', async ($, on) =>
   reporting(the)
   await press('view-stats')
 
-  expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+  expect(await textsOf(pane)).toContain('used in 40% of 30 searches (7 days)')
 })
 
 for (const storage of ['postgres', 'sqlite (cortex failed)']) {
@@ -6334,8 +6399,8 @@ for (const storage of ['postgres', 'sqlite (cortex failed)']) {
 
     expect(the.mcp).toEqual([])
     const texts = await textsOf(pane)
-    expect(texts.filter((one: string) => one === 'not available here')).toHaveLength(2)
-    expect(texts).toContain('today   12k in')
+    expect(texts.filter((one: string) => one === 'not available here')).toHaveLength(4)
+    expect(healthRuns(the)).toEqual([])
     expect(await buttonsOf(pane)).toEqual(VIEWS)
     await press('view-overview')
   })
@@ -6357,7 +6422,7 @@ test('while memories wait to be re-embedded there is no scan button and no earli
   await press('view-stats')
   expect((await textsOf(pane)).at(-1)).toBe('not available until stored memories are re-embedded')
   expect(await buttonsOf(pane)).toEqual(VIEWS)
-  expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+  expect(await textsOf(pane)).toContain('used in 40% of 30 searches (7 days)')
 
   // Re-embedded, the result from before it does not come back.
   reembed = false
@@ -6438,11 +6503,11 @@ test('a recall report that never comes is given up after five minutes, and its l
   await the.clock.advance(120_000)
   await the.clock.settle()
   expect(callsOf(the, 'eval_report').length).toBeGreaterThan(2)
-  expect(await textsOf(pane)).toContain('used in 50% of 10 searches')
+  expect(await textsOf(pane)).toContain('used in 50% of 10 searches (7 days)')
 
   release(report(99, 1))
   await the.clock.settle()
-  expect(await textsOf(pane)).toContain('used in 50% of 10 searches')
+  expect(await textsOf(pane)).toContain('used in 50% of 10 searches (7 days)')
 })
 
 test('the last group forgotten leaves none left, not none found', async ($, on) => {

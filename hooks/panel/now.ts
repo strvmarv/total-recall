@@ -13,17 +13,18 @@ import { isDocked, logError } from './pane'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
 import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, recordDup, recordResult, serverNameOf, drawable, withDupText, withResultText, withText, withoutDup, withoutId, withoutResult } from './now-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by stats-logic.test.js
-import { hasReports, readRecall, readScan, statsModel } from './stats-logic.js'
+import { hasReports, readHealth, readRecall, readScan, statsModel } from './stats-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by search-logic.test.js
 import { EMPTY_SEARCH, kindsFor, readPanelSearch, readTranscripts, searchModel } from './search-logic.js'
 import type { NowModel, RowButton } from './now-draw'
+import { findEngine } from './engine'
 import type { SearchModel } from './search-draw'
-import type { ListKey, OpenRow, PanelDups, PanelEngine, PanelNow, PanelPins, PanelRecall, PanelResult, PanelRow, PanelSearch, PanelSync, SearchKind, StatsModel } from '../../types'
+import type { ListKey, OpenRow, PanelDups, PanelEngine, PanelHealth, PanelNow, PanelPins, PanelRecall, PanelResult, PanelRow, PanelSearch, PanelSync, SearchKind, StatsModel } from '../../types'
 
 /** What the panel knows of the store: the storage name the status line shows, and the engine's status. */
 export type Store = { storage: string | null; hasStatus: boolean; sync: PanelSync | null }
 /** What the Stats view draws of the engine's status besides. */
-export type StatsStore = Store & Pick<NonNullable<PanelEngine['status']>, 'tokens' | 'memory' | 'reembed'>
+export type StatsStore = Store & Pick<NonNullable<PanelEngine['status']>, 'reembed'>
 
 const now = atom({ plugin: 'total-recall', key: 'now' } as const, EMPTY_NOW as PanelNow)
 // The near-duplicate scan's result, apart from `now`: together they would be too large for one value.
@@ -50,6 +51,11 @@ let resets = 0
 // as it does the pinned list's: the answer of one that is not here any more is dropped.
 let scanOut: object | null = null
 let recallOut: object | null = null
+// The read of the health figures that is out, and when the last one ended.
+let healthOut: object | null = null
+let healthAt: number | null = null
+// The figures walk the data folder, so they are read less often than the rest.
+const HEALTH_MS = 300_000
 // The search that is out, the newest: an answer of an older one, or of one a reset gave up, is dropped.
 let searchOut: object | null = null
 // The whole texts of the results the panel holds itself, the remote and the session ones, by row id: a
@@ -173,6 +179,8 @@ export async function resetNow($: EngineInterface) {
   resets += 1
   pinsRead = null
   recallOut = null
+  healthOut = null
+  healthAt = null
   // The list is not known now, and the next read of it begins after any write that has ended.
   isPinsStale = false
   await dropScan($)
@@ -688,6 +696,51 @@ export async function act(
   }
 
   return isChanged
+}
+
+// What `panel stats` answers of the project of `dir`, or null while the engine is not downloaded yet.
+async function askHealth($: EngineInterface, dir: string): Promise<PanelHealth | null> {
+  try {
+    const found = await findEngine($)
+    if (found.state === 'missing') return null
+    if (found.state !== 'ready') return { state: 'failed' }
+    const ran = await $.process.run([found.path, 'panel', 'stats', '--json', '--project-dir', dir], {
+      timeoutMs: 10000,
+    })
+
+    return ran.exitCode === 0 ? (readHealth(ran.stdout) as PanelHealth) : { state: 'unavailable' }
+  } catch (error) {
+    logError($, error)
+
+    return { state: 'failed' }
+  }
+}
+
+/**
+ * Reads the health figures while Stats is on show, where the store has them: one read at a time, and
+ * not again for five minutes. It never rejects.
+ */
+export async function refreshHealth($: EngineInterface, storage: string | null, dir: string): Promise<void> {
+  if (healthOut !== null || !hasReports(storage)) return
+  // Taken before the first await: two triggers start one read.
+  const mine = {}
+  healthOut = mine
+
+  try {
+    if ((await viewOf($)) !== 'stats' || !(await isDocked($)) || healthOut !== mine) return
+    if (healthAt !== null && (await $.clock.now()) - healthAt < HEALTH_MS) return
+    const health = await askHealth($, dir)
+    if (health === null || healthOut !== mine) return
+    healthAt = await $.clock.now()
+    await update($, now, known =>
+      (healthOut !== mine || JSON.stringify(known.health) === JSON.stringify(health) ? known : { ...known, health }))
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  } finally {
+    // After a reset another may be out.
+    if (healthOut === mine) healthOut = null
+  }
 }
 
 /** What the Now view draws, in a pane of `width` columns. */
