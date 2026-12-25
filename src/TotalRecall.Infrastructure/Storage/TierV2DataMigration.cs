@@ -269,6 +269,19 @@ public static class TierV2DataMigration
         }
     }
 
+    /// <summary>Whether a pin still waits in the old <c>pinned_*</c> tables for <see cref="RunOnce"/>. Only reads.</summary>
+    internal static bool HasWaitingPins(MsSqliteConnection conn)
+    {
+        foreach (var table in MigrationRunner.PinnedContentTables)
+        {
+            if (!TableExists(conn, table)) continue;
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SELECT EXISTS (SELECT 1 FROM {table})";
+            if (cmd.ExecuteScalar() is 1L) return true;
+        }
+        return false;
+    }
+
     // --- raw-SQL _meta / schema helpers (no IStore surface needed) ----------
 
     private static string? GetMeta(MsSqliteConnection conn, SqliteTransaction? tx, string key)
@@ -292,7 +305,7 @@ public static class TierV2DataMigration
         cmd.ExecuteNonQuery();
     }
 
-    private static bool TableExists(MsSqliteConnection conn, string table)
+    internal static bool TableExists(MsSqliteConnection conn, string table)
     {
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
