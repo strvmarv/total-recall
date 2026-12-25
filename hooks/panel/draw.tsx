@@ -51,8 +51,8 @@ export type SidebarModel = {
 
 const LABELS = { bar: 'Bar', compact: 'Compact', hide: 'Hide', review: 'Review', sync: 'Sync', clear: 'Clear' }
 const VIEWS = [['overview', 'Overview'], ['now', 'Now'], ['stats', 'Stats']] as const
-// The desktop's Overview says what each does, the actions before the two that change what is shown.
-const DESKTOP_COMMANDS = [
+// With views, the Overview says what each does, the actions before the two that change what is shown.
+const VIEW_COMMANDS = [
   ['sync', 'Sync now'],
   ['compact', 'Compact hot tier'],
   ['review', 'Review sync items'],
@@ -191,7 +191,7 @@ export function drawSidebar(
         {views !== null && (
           <Box flexDirection="column" marginTop={1}>
             {drawRule({ Box, Text }, isLined, views.width)}
-            <Box flexDirection="column" {...inset}>{commandRow(DESKTOP_COMMANDS.filter(([key]) => buttons.includes(key)))}</Box>
+            <Box flexDirection="column" {...inset}>{commandRow(VIEW_COMMANDS.filter(([key]) => buttons.includes(key)))}</Box>
           </Box>
         )}
       </Box>
