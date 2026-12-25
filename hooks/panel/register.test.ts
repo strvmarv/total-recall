@@ -3238,6 +3238,9 @@ const reply = (status: number, text = '') => ({ value: { status, ok: status >= 2
 // Git answers with an origin; anything else is what the engine answers.
 const originAt = (origin: string | ((argv: readonly string[]) => any) = ORIGIN) => (argv: readonly string[]) =>
   argv[0] === 'git' ? (typeof origin === 'string' ? ran(origin) : origin(argv)) : answers(argv)
+const isGraph = (argv: readonly string[]) => argv[0] === 'gh' && argv[2] === 'graphql'
+// `gh`'s search runs, leaving out the GraphQL one that is always tried first.
+const restRuns = (runs: { argv: string[]; init?: any }[]) => runs.filter(one => one.argv[0] === 'gh' && !isGraph(one.argv))
 const linksOf = async (ui: any) => (await ui.findAll({ type: 'Link' })).map((one: any) => one.props.href)
 const PLUGIN_ROOT = (the: { runs: { argv: string[]; init?: any }[] }) => the.runs.find(one => one.argv[0] === 'node')!.init.cwd
 const ISSUES_EVERY = 600_000
@@ -3277,7 +3280,7 @@ test('a docked sidebar reads the repository\'s open issues and draws them as lin
   expect(issueFetches(the)[0]!.init.timeoutMs).toBe(5000)
   // Git runs by argument vector, from the plugin's directory, so a project's own program is never found.
   // One for each list, the issues' and the pull requests'.
-  const gits = the.issueRuns()
+  const gits = the.issueRuns().filter(one => one.argv[0] === 'git')
   expect(gits).toHaveLength(2)
   for (const git of gits) {
     expect(git.argv).toEqual(['git', '-C', '/work', 'remote', 'get-url', 'origin'])
@@ -3340,7 +3343,7 @@ for (const status of [403, 404, 422, 429]) {
     })
     // gh answers through the same stand-in the harness gives git: here, a private repository it can read.
     expect(issueFetches(the)).toHaveLength(1)
-    const ghRuns = the.runs.filter(one => one.argv[0] === 'gh')
+    const ghRuns = restRuns(the.runs)
     // Pinned to github.com, whatever GH_HOST says in the person's environment.
     expect(ghRuns.map(one => one.argv)).toEqual([['gh', 'api', '--hostname', 'github.com', SEARCH]])
     expect(ghRuns[0]!.init.cwd).toBe(PLUGIN_ROOT(the))
@@ -3358,12 +3361,12 @@ test('gh is asked only for those statuses, and its answer is drawn, a failure of
   await pane.unmount()
 
   // A server error is not a repository it cannot see: gh is not asked.
-  const before = the.runs.filter(one => one.argv[0] === 'gh').length
+  const before = restRuns(the.runs).length
   the.answerFetch(routed(() => reply(500), () => reply(200, EMPTY_SEARCH)))
   ghAnswer = () => ran('', 1)
   await the.clock.advance(ISSUES_EVERY)
   await the.clock.settle()
-  expect(the.runs.filter(one => one.argv[0] === 'gh')).toHaveLength(before)
+  expect(restRuns(the.runs)).toHaveLength(before)
   pane = await $.ui.mount(PANE)
   expect(await textsOf(pane)).not.toContain('ISSUES')
 
@@ -3371,10 +3374,48 @@ test('gh is asked only for those statuses, and its answer is drawn, a failure of
   the.answerFetch(routed(() => reply(404), () => reply(200, EMPTY_SEARCH)))
   await the.clock.advance(ISSUES_EVERY)
   await the.clock.settle()
-  expect(the.runs.filter(one => one.argv[0] === 'gh')).toHaveLength(before + 1)
+  expect(restRuns(the.runs)).toHaveLength(before + 1)
   expect(await textsOf(pane)).not.toContain('ISSUES')
   expect(the.toasts).toEqual([])
 })
+
+const GRAPH = JSON.stringify({ data: { search: { issueCount: 1, nodes: [
+  { number: 3, title: 'T', assignees: { totalCount: 1 }, closedByPullRequestsReferences: { totalCount: 0 } },
+] } } })
+
+test('gh is asked first, and its answer is drawn with no anonymous request', async ($, on) => {
+  const the = await reading($, on, () => reply(200, ANSWER), {
+    run: (argv: readonly string[]) => (isGraph(argv) ? ran(GRAPH) : originAt()(argv)),
+  })
+  const pane = await $.ui.mount(PANE)
+  expect(await linksOf(pane)).toContain('https://github.com/strvmarv/total-recall/issues/3')
+  expect(issueFetches(the)).toEqual([])
+  expect(the.runs.find(one => isGraph(one.argv))!.init.cwd).toBe(PLUGIN_ROOT(the))
+})
+
+test('gh answering that nothing is open asks no one else', async ($, on) => {
+  const the = await reading($, on, () => reply(200, ANSWER), {
+    run: (argv: readonly string[]) =>
+      (isGraph(argv) ? ran('{"data":{"search":{"issueCount":0,"nodes":[]}}}') : originAt()(argv)),
+  })
+  expect(issueFetches(the)).toEqual([])
+  expect(await textsOf(await $.ui.mount(PANE))).not.toContain('ISSUES')
+})
+
+for (const [how, answer] of [
+  ['exits non-zero', () => ran('', 1)],
+  ['cannot be run', () => { throw new Error('no gh') }],
+  ['answers errors with partial data', () => ran(`{"errors":[{}],${GRAPH.slice(1)}`)],
+  ['answers no JSON', () => ran('oops')],
+] as const) {
+  test(`a gh that ${how} falls back to the anonymous search`, async ($, on) => {
+    const the = await reading($, on, () => reply(200, ANSWER), {
+      run: (argv: readonly string[]) => (isGraph(argv) ? answer() : originAt()(argv)),
+    })
+    expect(issueFetches(the)).toHaveLength(1)
+    expect(await linksOf(await $.ui.mount(PANE))).toEqual(HREFS)
+  })
+}
 
 for (const [why, origin] of [
   ['no origin', () => ran('', 2)],
@@ -3658,9 +3699,9 @@ test('a docked sidebar reads the open pull requests too, and draws them after th
   expect(texts.indexOf('ISSUES')).toBeLessThan(texts.indexOf('PRS'))
   expect(texts.indexOf('PRS')).toBeLessThan(texts.indexOf('TASKS'))
   const links = await pane.findAll({ type: 'Link' })
-  expect(links[2]!.text).toContain('#23 draft: Add the thing')
+  expect(links[2]!.text).toContain('📝 #23 Add the thing')
   const rows = await pane.findAll({ type: 'Text' })
-  expect(rows.find((row: any) => row.text.includes('#23 draft:'))?.props.wrap).toBe('truncate-end')
+  expect(rows.find((row: any) => row.text.includes('📝 #23 '))?.props.wrap).toBe('truncate-end')
   // Its own search, unauthenticated, for pull requests only, as the issues' is for issues only.
   expect(pullFetches(the)).toHaveLength(1)
   expect(pullFetches(the)[0]!.url).toBe(PULLS_URL)
@@ -3743,7 +3784,7 @@ test('turning the pullRequests setting off reads no pull requests and leaves the
 
   expect(pullFetches(the)).toEqual([])
   expect(issueFetches(the).length).toBeGreaterThan(0)
-  expect(the.runs.filter(one => one.argv[0] === 'gh')).toEqual([])
+  expect(the.runs.filter(one => one.argv[0] === 'gh' && one.argv.join(' ').includes('is:pr'))).toEqual([])
   const pane = await $.ui.mount(PANE)
   expect(await textsOf(pane)).toContain('ISSUES')
   expect(await textsOf(pane)).not.toContain('PRS')
@@ -3885,7 +3926,7 @@ test('the pull requests of a private repository are read through gh, and a failu
   const the = await bothRead($, on, () => reply(200, ANSWER), () => reply(404), {
     run: (argv: readonly string[]) => (argv[0] === 'gh' ? (ghFails ? ran('', 1) : ran(PULLS_ANSWER)) : originAt()(argv)),
   })
-  expect(the.runs.filter(one => one.argv[0] === 'gh').map(one => one.argv)).toEqual([['gh', 'api', '--hostname', 'github.com', PULLS_SEARCH]])
+  expect(restRuns(the.runs).map(one => one.argv)).toEqual([['gh', 'api', '--hostname', 'github.com', PULLS_SEARCH]])
   const pane = await $.ui.mount(PANE)
   expect(await linksOf(pane)).toEqual([...HREFS, ...PULL_HREFS])
 

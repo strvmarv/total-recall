@@ -32,8 +32,8 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
 | MEMORY | Hot, warm and cold memory counts, at the right of the heading how many pinned directives apply to this project (`3 pins`), and under the counts three rows of tokens used, input and output, today, over 7 days and over 30 days (see [Tokens used](#tokens-used)) |
-| ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
-| PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, a draft marked `draft:`, and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
+| ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, each starting with a [status mark](#status-marks) when `gh` is signed in, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
+| PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, each starting with a [status mark](#status-marks) (a draft's is 📝), and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
 | RUNNING | Desktop `Overview` only, and only while there is something to list: the session's agents and background tasks, at most 8 rows, then `+<n> more`; how many are running at the right of the heading (see [Running](#running-desktop)) |
 | TASKS | Only while a task is unfinished: up to five of the session's [unfinished tasks](#tasks), those in progress first, then `+<n> more`; how many are unfinished at the right of the heading; and `Clear` (which empties the panel's view only) |
 
@@ -125,17 +125,37 @@ A finished task is neither listed nor counted, here or in the line bar (`tasks 3
 
 In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open issues (pull requests are in [their own section](#pull-requests)) after MEMORY. Each line is a link: click it and that issue's page opens. In Claude Code's fullscreen layout a plain click opens a link (observed on 2.1.350 on macOS); per Claude Code's API, a terminal without hyperlink support draws the title and then the address dimmed (read from the API, not observed here). A title is shown as one plain line, cut to the pane's width. When the repository has more open issues than the five listed, the last line is `+<n> more on GitHub`, a link to the repository's issues page; it uses the total GitHub reports in the same answer, so it costs no further request, and it is absent when the list holds every open issue or the total is not known.
 
-The panel reads the issues about every 10 minutes, and only while the sidebar is your choice and docked (a docked sidebar hidden behind another plugin's tab counts): the line bar and `off` read nothing. A repository that GitHub does not show without a login, a private one, is read through `gh api --hostname github.com`, when it is installed and logged in with access to it (with two `gh` accounts, the active one is used). In every other case that gives nothing, such as no GitHub `origin`, no open issues or a failed request, the section is absent and the rest of the panel is unchanged. A failed read is not retried sooner than 10 minutes later. After a move to another directory the new repository is read as soon as a read in progress ends. Turning the option off hides the section at once. The titles are shown to you and never sent to the model.
+The panel reads the issues about every 10 minutes, and only while the sidebar is your choice and docked (a docked sidebar hidden behind another plugin's tab counts): the line bar and `off` read nothing. When `gh` is installed and signed in, the list is read through `gh api graphql --hostname github.com` as you (with two `gh` accounts, the active one is used), public repositories included, and each row starts with a [status mark](#status-marks). Otherwise the list is read without a login, with `gh api` for a repository GitHub does not show that way; rows then have no mark, except a draft pull request's 📝. In every other case that gives nothing, such as no GitHub `origin`, no open issues or a failed request, the section is absent and the rest of the panel is unchanged. A failed read is not retried sooner than 10 minutes later. After a move to another directory the new repository is read as soon as a read in progress ends. Turning the option off hides the section at once. The titles are shown to you and never sent to the model.
 
 To turn it off, set the plugin's `issues` option to false (`claude plugin configure total-recall`, or the plugin's options in Claude Code's settings), or set `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` to a value that is not empty, `0` or `false`. The `updates.check` setting does not apply, because the engine does not make this request. What is sent, and to whom: [PRIVACY.md](../PRIVACY.md).
 
 ## Pull requests
 
-In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open pull requests in a PRS section after ISSUES (after MEMORY when there are no issues, and always before TASKS). A draft says so: `#23 draft: Add the thing`, the word placed before the title so that a long title never cuts it off. Each line is a link to that pull request's page, drawn as one plain line cut to the pane's width, as in [Issues](#issues). When there are more open pull requests than the five listed, the last line is `+<n> more on GitHub`, a link to the repository's pull requests page; it uses the total GitHub reports in the same answer, so it costs no further request, and it is absent when the list holds every open pull request or the total is not known. Closed and merged pull requests are not listed, and neither are CI results, review decisions or reviewers: the search answer does not carry them.
+In a repository whose `origin` is on github.com, the sidebar lists its five most recently updated open pull requests in a PRS section after ISSUES (after MEMORY when there are no issues, and always before TASKS). A draft is marked 📝, as in `📝 #23 Add the thing`, the mark placed before the number so that a long title never cuts it off. Each line is a link to that pull request's page, drawn as one plain line cut to the pane's width, as in [Issues](#issues). When there are more open pull requests than the five listed, the last line is `+<n> more on GitHub`, a link to the repository's pull requests page; it uses the total GitHub reports in the same answer, so it costs no further request, and it is absent when the list holds every open pull request or the total is not known. Closed and merged pull requests are not listed, and neither are reviewer names or check names.
 
-The panel reads the pull requests the same way as the issues and on a clock of its own: about every 10 minutes, with a request of its own, only while the sidebar is your choice and docked, through `gh api --hostname github.com` for a private repository, and with the section absent whenever there is nothing to show. A slow or failing read of the issues never holds back the pull requests, and the other way round. A repository with no open pull requests shows no PRS section, not an empty one.
+The panel reads the pull requests the same way as the issues and on a clock of its own: about every 10 minutes, with a request of its own, only while the sidebar is your choice and docked, through `gh` first, and with the section absent whenever there is nothing to show. A slow or failing read of the issues never holds back the pull requests, and the other way round. A repository with no open pull requests shows no PRS section, not an empty one.
 
 To turn it off, set the plugin's `pullRequests` option to false (`claude plugin configure total-recall`, or the plugin's options in Claude Code's settings); the `issues` option does not affect it, and it does not affect the issues. `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set to a value that is not empty, `0` or `false` turns off both lists. The `updates.check` setting does not apply, because the engine does not make these requests. What is sent, and to whom: [PRIVACY.md](../PRIVACY.md).
+
+## Status marks
+
+With `gh` signed in, each pull request row starts with one mark, the first that applies:
+
+| Mark | Meaning |
+|---|---|
+| 📝 | draft |
+| ❌ | checks failed |
+| 💥 | merge conflict (not shown while GitHub is still working it out) |
+| 🔁 | changes requested |
+| 🟠 | checks running |
+| ✅ | approved |
+| 👀 | waiting for review |
+
+Only reviews by people with write access count. When the repository requires reviews, ✅ needs GitHub's own approved decision.
+
+Each issue row starts with 🔗 when an open pull request will close it, else 👤 when it has an assignee, else ⚪.
+
+The marks are as old as the list, so up to about 10 minutes: 🟠 can stay after checks finish.
 
 ## The Memory view
 
@@ -262,7 +282,7 @@ For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which
 
 Pressing a row of the [Memory view](#the-memory-view) or a duplicate of the [Stats view](#the-stats-view) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. `Stats` reads its recall figures with `eval_report`, and `Look for duplicates` calls `insights`. The [Search view](#the-search-view) calls `panel_search` (memories and knowledge) or `transcript_search` (past sessions), and opens a memory or local knowledge result with `memory_get`. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
-The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
+The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` from the plugin's directory and reads the list from GitHub, through `gh` with your login when it is signed in, else by a request without one, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 
 ## Known limits
 

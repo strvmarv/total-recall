@@ -26,7 +26,7 @@ import { drawStats } from './stats-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, syncEndText, tasksAfter, trackStall, usageBars } from './logic.js'
+import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, statusArgv, statusListOf, syncEndText, tasksAfter, trackStall, usageBars } from './logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by agents-logic.test.js
 import { isPersonPrompt } from './agents-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
@@ -59,7 +59,7 @@ const NO_DOCK_DESKTOP = 'This app cannot dock the sidebar here.'
 const IN_DESKTOP = 'total-recall: the sidebar is shown in the desktop app'
 // The columns the sidebar's pane asks for.
 const PANE_COLUMNS = 34
-// The issues are asked of GitHub without a login: a name and a time limit, nothing else.
+// When gh gives nothing, the lists are asked of GitHub without a login: a name and a time limit, nothing else.
 const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'application/vnd.github+json' }
 const ISSUES_TIMEOUT_MS = 5000
 const GIT_TIMEOUT_MS = 5000
@@ -210,6 +210,22 @@ function listOf(text: string, repo: string, kind: ListKind): IssuesRead {
   return { issues: listed, more: listed === null ? null : issuesMoreOf(text, repo, listed.length, kind) }
 }
 
+// The list with its status marks, through `gh` when it is installed and signed in; null when it cannot
+// be had that way, which sends the read to the search.
+async function readMarked($: EngineInterface, repo: string, kind: ListKind): Promise<IssuesRead | null> {
+  const argv = statusArgv(repo, kind)
+  if (argv === null) return null
+  try {
+    const answer = await $.process.run(argv, { cwd: $.plugin.root, timeoutMs: GH_TIMEOUT_MS })
+
+    return answer.exitCode === 0 ? statusListOf(answer.stdout, repo, kind) : null
+  } catch (error) {
+    logError($, error)
+
+    return null
+  }
+}
+
 // The open issues (or pull requests) of the repository of `dir`, none when there are none to show: no
 // GitHub origin, none open, a repository neither the search nor `gh` can read, or an answer that is not
 // one. Rejects when a run or the request cannot be made. Git and `gh` are run by argument vector from
@@ -223,6 +239,9 @@ async function readList($: EngineInterface, dir: string, kind: ListKind): Promis
   const repo = repoOf(remote.stdout)
   const path = repo === null ? null : issuesPath(repo, kind)
   if (repo === null || path === null) return NO_ISSUES
+
+  const marked = await readMarked($, repo, kind)
+  if (marked !== null) return marked
 
   const answer = await $.http.fetch(`https://api.github.com/${path}`, {
     headers: GITHUB_HEADERS,
