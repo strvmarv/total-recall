@@ -1,4 +1,4 @@
-// hooks/panel/now-draw.tsx — draws the Now view from what now-logic.js says. As draw.tsx, it takes the
+// hooks/panel/now-draw.tsx — draws the Memory view from what now-logic.js says. As draw.tsx, it takes the
 // surface's elements and what each press does, and touches no mod API. stats-draw.tsx draws its rows too.
 import type { Elements } from 'claude-code'
 import type { ListKey } from '../../types'

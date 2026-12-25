@@ -18,7 +18,7 @@ export function drawRule({ Box, Text }: Pick<CardTable, 'Box' | 'Text'>, isLined
 export const insetOf = (isLined: boolean) => (isLined ? { paddingRight: 2 } : {})
 
 /**
- * The view tabs at the top, and what the Now, Search or Stats view draws in the place of the sections,
+ * The view tabs at the top, and what the Memory, Search or Stats view draws in the place of the sections,
  * or null. `width` is the pane's columns, `isLined` says the build is 2.1.355 or later, which also
  * underlines the view tabs, has the Search one and puts Clear in the tasks' heading, and `bars` are
  * the usage bars over the commands.
@@ -50,7 +50,7 @@ export type SidebarModel = {
 }
 
 const LABELS = { bar: 'Bar', compact: 'Compact', hide: 'Hide', review: 'Review', sync: 'Sync', clear: 'Clear' }
-const VIEWS = [['overview', 'Overview'], ['now', 'Now'], ['search', 'Search'], ['stats', 'Stats']] as const
+const VIEWS = [['overview', 'Overview'], ['now', 'Memory'], ['search', 'Search'], ['stats', 'Stats']] as const
 // The desktop's Overview says what each does, the actions before the two that change what is shown.
 const DESKTOP_COMMANDS = [
   ['sync', 'Sync now'],

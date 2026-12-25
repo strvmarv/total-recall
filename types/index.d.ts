@@ -99,7 +99,7 @@ export type PanelChoice = 'sidebar' | 'line' | 'off'
 
 export type PanelTask = { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' }
 
-/** One memory or knowledge entry in a list of the Now view. */
+/** One memory or knowledge entry in a list of the Memory view. */
 export type PanelRow = { id: string; type: 'memory' | 'knowledge' | 'session'; project: string | null; preview: string; isRemote: boolean }
 
 /** At most 20 rows, newest first, and the ids of the ones pushed out (rows and older together at most 200). */

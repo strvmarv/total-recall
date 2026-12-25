@@ -1,4 +1,4 @@
-// hooks/panel/now.ts — the desktop sidebar's Now, Search and Stats views: what the session recalled and
+// hooks/panel/now.ts — the desktop sidebar's Memory, Search and Stats views: what the session recalled and
 // stored, the last search, the recall figures and the near-duplicates, the open row, and the panel's own
 // calls of the total-recall server. The rules are in now-logic.js, search-logic.js and stats-logic.js.
 //
@@ -743,7 +743,7 @@ export async function refreshHealth($: EngineInterface, storage: string | null, 
   }
 }
 
-/** What the Now view draws, in a pane of `width` columns. */
+/** What the Memory view draws, in a pane of `width` columns. */
 export async function nowDrawing($: EngineInterface, width: number, store: Store): Promise<NowModel> {
   return nowModel({ now: await read($, now), open, gone, width, ...store }) as NowModel
 }

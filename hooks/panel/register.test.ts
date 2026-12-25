@@ -4161,7 +4161,7 @@ test('a terminal does not point at a desktop that cannot dock', async ($, on) =>
   expect(await textsOf(pane)).toEqual([])
 })
 
-// ---- The Now view (desktop) ----
+// ---- The Memory view (desktop) ----
 
 const hit = (id: string, content: string, extra = {}) =>
   ({ entry: { id, content, project: null, created_at: 5, ...extra }, content_type: 'memory', score: 1 })
@@ -4187,7 +4187,7 @@ const withHeld = () => {
 
   return { answer, release }
 }
-const VIEWS = ['Overview', 'Now', 'Stats']
+const VIEWS = ['Overview', 'Memory', 'Stats']
 const withoutViews = (labels: string[]) => labels.filter(one => !VIEWS.includes(one))
 const ROW_A = 'row:recalled:a'
 const RULE = '─'.repeat(PANE.props.bodyColumns)
@@ -4243,7 +4243,7 @@ test('the desktop Overview ends with every command, below the last section and a
   await the.clock.settle()
 
   expect(await styledButtons(pane)).toEqual(
-    ['Overview:primary', 'Now:secondary', 'Stats:secondary', 'Clear:as-is', ...COMMANDS.map(one => `${one}:plain`)])
+    ['Overview:primary', 'Memory:secondary', 'Stats:secondary', 'Clear:as-is', ...COMMANDS.map(one => `${one}:plain`)])
   const rule = (await pane.findAll({ type: 'Text' })).at(-1)!
   expect([rule.text, rule.props.dimColor]).toEqual([RULE, true])
   // Each keeps its key.
@@ -4252,12 +4252,12 @@ test('the desktop Overview ends with every command, below the last section and a
   }
 })
 
-test('Now has the view tabs and no command', async ($, on) => {
+test('Memory has the view tabs and no command', async ($, on) => {
   const the = await withDesk($, on, ['terminal', 'desktop'])
   const pane = await $.ui.mount(DESK_PANE)
   await presser(the, pane)('view-now')
 
-  expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Now:primary', 'Stats:secondary'])
+  expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Memory:primary', 'Stats:secondary'])
   expect((await styledButtons(await $.ui.mount(PANE))).every((one: string) => one.endsWith(':as-is'))).toBe(true)
 })
 
@@ -4266,7 +4266,7 @@ test('a desktop on a build before 2.1.346 gets the order but neither style', asy
   await band($, the, deskBand(true))
   const pane = await $.ui.mount(DESK_PANE)
 
-  expect(await styledButtons(pane)).toEqual(['Overview:as-is', 'Now:as-is', 'Stats:as-is', 'Show as bar:as-is', 'Hide panel:as-is'])
+  expect(await styledButtons(pane)).toEqual(['Overview:as-is', 'Memory:as-is', 'Stats:as-is', 'Show as bar:as-is', 'Hide panel:as-is'])
   expect(await textsOf(pane)).toContain(RULE)
 })
 
@@ -4275,7 +4275,7 @@ test('the terminal tree is the same whatever the session recalled, also with a d
   await press('view-overview')
   const terminal = await $.ui.mount(PANE)
   const before = JSON.stringify(await terminal.drawn())
-  expect(await buttonsOf(terminal)).not.toContain('Now')
+  expect(await buttonsOf(terminal)).not.toContain('Memory')
 
   the.surface.mcpAnswer = () => stored('a', FIRST)
   await press('view-now')
@@ -4293,7 +4293,7 @@ test('a minimized pane has no view buttons', async ($, on) => {
   expect(await buttonsOf(pane)).toEqual([])
 })
 
-test('Now lists what was recalled and stored, of subagents too, newest first', async ($, on) => {
+test('Memory lists what was recalled and stored, of subagents too, newest first', async ($, on) => {
   const { the, pane, press } = await onNow($, on)
   await recall($, the, hit('b', 'of b'), hit('c', 'of c'))
   await answered($, the, 'memory_get', hit('d', 'of d'), { id: 'd', agentId: 'sub' })
@@ -5306,7 +5306,7 @@ test('the desktop Overview draws the bars above the commands, under a rule of th
   expect(await underLines(pane)).toHaveLength(2)
 })
 
-test('the terminal, the Now view and an older build have no bars', async ($, on) => {
+test('the terminal, the Memory view and an older build have no bars', async ($, on) => {
   const { the } = await withUsage($, on, usageReading(), BARS_BUILD, ['terminal', 'desktop'])
   expect(await barsOf(await $.ui.mount(PANE))).toEqual([])
   const pane = await $.ui.mount(DESK_PANE)
@@ -5444,7 +5444,7 @@ test('without issues the rule moves above PRS', async ($, on) => {
   expect((await underRules(await $.ui.mount(DESK_PANE))).slice(0, -1)).toEqual(['PRS', 'TASKS'])
 })
 
-test('Now has a rule above STORED and above PINNED', async ($, on) => {
+test('Memory has a rule above STORED and above PINNED', async ($, on) => {
   const { pane } = await onNow($, on)
 
   const under = await underRules(pane)
@@ -5483,7 +5483,7 @@ test('from 2.1.355 the Overview draws full-width lines, with each section inset 
   expect((await insetBoxes(pane)).some((one: any) => one.text.includes('MEMORY'))).toBe(true)
 })
 
-test('from 2.1.355 the Now view draws the same lines above its second and later lists', async ($, on) => {
+test('from 2.1.355 the Memory view draws the same lines above its second and later lists', async ($, on) => {
   const the = await onDesktop($, on, { version: BARS_BUILD })
   await band($, the, deskBand(true))
   const pane = await $.ui.mount(DESK_PANE)
@@ -5511,7 +5511,7 @@ test('from 2.1.355 the view tabs are underlined, the line under the one on show 
   const pane = await $.ui.mount(DESK_PANE)
 
   expect(await styledButtons(pane)).toEqual(
-    ['Overview:plain', 'Now:plain', 'Search:plain', 'Stats:plain', 'Show as bar:plain', 'Hide panel:plain'])
+    ['Overview:plain', 'Memory:plain', 'Search:plain', 'Stats:plain', 'Show as bar:plain', 'Hide panel:plain'])
   expect(await tabLines(pane)).toEqual(['claude', 'promptBorder', 'promptBorder', 'promptBorder'])
 
   await presser(the, pane)('view-now')
@@ -6298,7 +6298,7 @@ test('a duplicate opens to Forget alone, and the confirm deletes it and drops it
   expect(await textsOf(pane)).toContain('nothing recalled yet')
 })
 
-test('a duplicate forgotten in Now leaves its group in Stats', async ($, on) => {
+test('a duplicate forgotten in Memory leaves its group in Stats', async ($, on) => {
   const { the, pane, press } = await onScan($, on)
   await recall($, the, hit('a', 'of a'))
   await press('view-now')
@@ -6525,7 +6525,7 @@ test('the last group forgotten leaves none left, not none found', async ($, on) 
 // ---- The Search view (desktop, from 2.1.355) ----
 
 const SEARCH_BUILD = '2.1.355'
-const SEARCH_VIEWS = ['Overview', 'Now', 'Search', 'Stats']
+const SEARCH_VIEWS = ['Overview', 'Memory', 'Search', 'Stats']
 const PANEL_SEARCH = 'panel_search'
 const found = (...results: unknown[]) => told(JSON.stringify({ results }))
 const result = (id: string, content = `text of ${id}`, extra = {}) =>
@@ -6892,7 +6892,7 @@ test('a delete or an update made while a search is out applies to its answer', a
   expect(await resultRows(pane)).toEqual(['› rewritten'])
 })
 
-test('a memory forgotten in Now while a search is out stays out of its answer', async ($, on) => {
+test('a memory forgotten in Memory while a search is out stays out of its answer', async ($, on) => {
   const { answer, release } = withHeld()
   const { the, pane, press, submit } = await onSearch($, on, { panel_search: () => answer, memory_delete: deleted() })
   await recall($, the, hit('a', FIRST))

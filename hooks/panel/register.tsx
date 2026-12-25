@@ -2,7 +2,7 @@
 // above the prompt where it has not, and /total-recall-panel. The terminal and the desktop app's
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
-// hooks/hooks.json names it in `modules`. This file, now.ts (the Now, Search and Stats views' state and
+// hooks/hooks.json names it in `modules`. This file, now.ts (the Memory, Search and Stats views' state and
 // calls), agents.ts (the RUNNING section's record and reads) and pane.ts touch the mod API; the rules
 // are in logic.js, now-logic.js, search-logic.js, stats-logic.js and agents-logic.js, and the sidebar
 // is drawn by draw.tsx, now-draw.tsx, search-draw.tsx and stats-draw.tsx. A Claude Code build without
@@ -322,7 +322,7 @@ async function readRecalled($: EngineInterface) {
   }
 }
 
-// A press on a view button. Now reads the pinned list anew, also when it is the view already: that is
+// A press on a view button. Memory reads the pinned list anew, also when it is the view already: that is
 // how a read that failed is tried again. Stats does the same with all it shows but the duplicates,
 // which are looked for on their own button; the pinned list is read there once they have a result.
 async function pressView($: EngineInterface, view: PanelNow['view']) {
