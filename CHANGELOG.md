@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.21.0](https://github.com/strvmarv/total-recall/compare/v4.20.0...v4.21.0) (2026-12-25)
+
+
+### Added
+
+* **panel:** show the Now, Search and Stats views and usage bars in the terminal ([#337](https://github.com/strvmarv/total-recall/issues/337)) ([673863b](https://github.com/strvmarv/total-recall/commit/673863b487b8e25ce3c8dcefb375d92786b4397b))
+* Show a status emoji on the panel's issue and pull request rows ([#338](https://github.com/strvmarv/total-recall/issues/338)) ([8919bd3](https://github.com/strvmarv/total-recall/commit/8919bd3e4abee1d25d089bd4726e3c8ee663c9bf))
+
 ## [4.20.0](https://github.com/strvmarv/total-recall/compare/v4.19.2...v4.20.0) (2026-12-25)
 
 
