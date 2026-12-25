@@ -4,7 +4,8 @@
 // without changing anything: no migration, no file created, no network, no
 // lock. The two sections fail on their own; a section or value that cannot be
 // read is null. Every text is fixed or sanitised, so no exception message, path
-// or credential reaches the output.
+// or credential reaches stdout; stderr gets logged diagnostics, as panel status
+// does.
 
 using System;
 using System.IO;

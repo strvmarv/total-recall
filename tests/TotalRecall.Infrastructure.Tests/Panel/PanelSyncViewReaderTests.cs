@@ -407,6 +407,7 @@ public sealed class PanelSyncViewReaderTests : IDisposable
 
         var view = Read(machine, "https://user:s3cretToken@host/o/r");
 
+        Assert.Equal("https://***@host/o/r", view.GetProperty("git").GetProperty("remote").GetString());
         Assert.DoesNotContain("s3cretToken", view.GetRawText());
     }
 
