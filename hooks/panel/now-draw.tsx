@@ -25,7 +25,7 @@ export type NowModel = {
         text: string | null
         notice: string | null
         buttons: RowButton[]
-        confirmLabel: string
+        confirm: { warning: string | null; button: string }
       } | null
     }[]
     // How many the list leaves out.
@@ -74,6 +74,7 @@ export function drawRow(
           <Text dimColor>{open.meta}</Text>
           {open.text !== null && <Text wrap="wrap">{open.text}</Text>}
           {open.notice !== null && <Text wrap="wrap">{open.notice}</Text>}
+          {open.buttons.includes('confirm') && open.confirm.warning !== null && <Text wrap="wrap">{open.confirm.warning}</Text>}
           {open.buttons.length > 0 && (
             <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
               {open.buttons.map(name => {
@@ -84,7 +85,7 @@ export function drawRow(
                   <Box key={buttonKey} flexShrink={0}>
                     <Button
                       key={buttonKey}
-                      label={name === 'confirm' ? open.confirmLabel : LABELS[name]}
+                      label={name === 'confirm' ? open.confirm.button : LABELS[name]}
                       onPress={() => press.act(name)}
                     />
                   </Box>

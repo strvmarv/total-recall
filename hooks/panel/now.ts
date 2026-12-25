@@ -1,4 +1,4 @@
-// hooks/panel/now.ts — the desktop sidebar's Now, Search and Stats views: what the session recalled and
+// hooks/panel/now.ts — the sidebar's Now, Search and Stats views: what the session recalled and
 // stored, the last search, the recall figures and the near-duplicates, the open row, and the panel's own
 // calls of the total-recall server. The rules are in now-logic.js, search-logic.js and stats-logic.js.
 //
@@ -21,7 +21,7 @@ import type { SearchModel } from './search-draw'
 import type { ListKey, OpenRow, PanelDups, PanelEngine, PanelNow, PanelPins, PanelRecall, PanelResult, PanelRow, PanelSearch, PanelSync, SearchKind, StatsModel } from '../../types'
 
 /** What the panel knows of the store: the storage name the status line shows, and the engine's status. */
-export type Store = { storage: string | null; hasStatus: boolean; sync: PanelSync | null }
+export type Store = { storage: string | null; hasStatus: boolean; sync: PanelSync | null; isTerminal: boolean; columns: number }
 /** What the Stats view draws of the engine's status besides. */
 export type StatsStore = Store & Pick<NonNullable<PanelEngine['status']>, 'tokens' | 'memory' | 'reembed'>
 
@@ -178,7 +178,7 @@ export async function resetNow($: EngineInterface) {
   await dropScan($)
   await dropSearch($)
   try {
-    // An empty one is not written again: a write draws the desktop's pane again.
+    // An empty one is not written again: a write draws the pane again.
     if (JSON.stringify(await read($, now)) === JSON.stringify(EMPTY_NOW)) return
     await update($, now, () => EMPTY_NOW as PanelNow)
   } catch (error) {

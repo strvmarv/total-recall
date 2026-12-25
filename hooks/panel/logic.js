@@ -50,7 +50,7 @@ export function canScroll(version) {
 // The build a `Progress` was seen drawing on. An older one may refuse it and leave the pane empty.
 const BARS_SINCE = [2, 1, 355];
 
-/** Whether the desktop's Overview may draw the usage bars in this version of Claude Code. */
+/** Whether the Overview may draw the usage bars in this version of Claude Code. */
 export function canDrawBars(version) {
   return isFrom(version, BARS_SINCE);
 }

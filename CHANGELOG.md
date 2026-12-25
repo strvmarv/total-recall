@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.20.0](https://github.com/strvmarv/total-recall/compare/v4.19.2...v4.20.0) (2026-12-25)
+
+
+### Added
+
+* Search memories, knowledge and past sessions from the desktop panel ([#335](https://github.com/strvmarv/total-recall/issues/335)) ([fe6cf59](https://github.com/strvmarv/total-recall/commit/fe6cf59d492ebc414133b3ff105bac0507ba4283))
+
 ## [4.19.2](https://github.com/strvmarv/total-recall/compare/v4.19.1...v4.19.2) (2026-12-25)
 
 

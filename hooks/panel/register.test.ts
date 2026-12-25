@@ -1322,11 +1322,22 @@ test('a pane seated inline draws nothing and is closed, the choice kept', async 
   expect(opens).toHaveLength(2)
 })
 
+// The sidebar's buttons: the view tabs, a tasks Clear, then the commands that apply. `commands`
+// names them as the line bar does.
+const sidebarButtons = (commands: string[] = [], tasks: string[] = []) => [
+  ...VIEWS,
+  ...tasks,
+  ...[['Sync', 'Sync now'], ['Compact', 'Compact hot tier'], ['Review', 'Review sync items']]
+    .filter(([key]) => commands.includes(key!)).map(([, label]) => label),
+  'Show as bar',
+  'Hide panel',
+]
+
 test('the pane header\'s Bar and Hide follow the choice', async ($, on) => {
   const { clock, store, opens, closes } = await docked($, on)
   const pane = await $.ui.mount(PANE)
 
-  expect((await pane.findAll({ type: 'Button' })).map(one => one.text)).toEqual(['Bar', 'Hide'])
+  expect((await pane.findAll({ type: 'Button' })).map(one => one.text)).toEqual(sidebarButtons())
   expect((await pane.find({ type: 'Text', text: /ready/ }))?.text).toBe('● ready · sqlite')
 
   await pane.press({ key: 'bar' })
@@ -1693,11 +1704,13 @@ test('the pane draws the status line and the sections from an engine answer, wit
     'MEMORY',
     '3 pins',
     '2 hot · 103 warm · 0 cold',
+    RULE,
     'TASKS',
     '1 open',
     '○ write tests',
+    RULE,
   ])
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide', 'Clear'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Compact'], ['Clear']))
   // The rows are cut at the pane's width.
   for (const text of ['2 hot · 103 warm · 0 cold', '○ write tests']) {
     const row = (await pane.findAll({ type: 'Text' })).find((one: any) => one.text === text)
@@ -1709,7 +1722,9 @@ test('the pane draws the status line and the sections from an engine answer, wit
   expect(scrolls[0]!.text).toContain('THIS SESSION')
   expect(scrolls[0]!.text).toContain('write tests')
   expect(scrolls[0]!.text).not.toContain('ready')
-  expect(scrolls[0]!.text).not.toContain('Hide')
+  // The commands end the Overview, so they scroll with it; the tabs stay put.
+  expect(scrolls[0]!.text).toContain('Hide panel')
+  expect(scrolls[0]!.text).not.toContain('Overview')
 })
 
 test('a build that refuses a box that scrolls is drawn without one', async ($, on) => {
@@ -1733,9 +1748,9 @@ test('a value the engine could not read leaves its section out', async ($, on) =
     'searches 0   used 0',
     'stored 0',
     'MEMORY',
-    '3 pins',
+    '3 pins', RULE
   ])
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 })
 
 test('a status with nothing readable keeps the session section alone', async ($, on) => {
@@ -1748,8 +1763,8 @@ test('a status with nothing readable keeps the session section alone', async ($,
 
   const pane = await $.ui.mount(PANE)
 
-  expect(await textsOf(pane)).toEqual(['● ready', 'checked 0m ago', 'THIS SESSION', 'searches 0   used 0', 'stored 0'])
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await textsOf(pane)).toEqual(['● ready', 'checked 0m ago', 'THIS SESSION', 'searches 0   used 0', 'stored 0', RULE])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 })
 
 test('engine missing and failed say so; before an answer it reads checking', async ($, on) => {
@@ -1772,18 +1787,18 @@ test('engine missing and failed say so; before an answer it reads checking', asy
   const pane = await $.ui.mount(PANE)
   const session = ['THIS SESSION', 'searches 0   used 0', 'stored 0']
 
-  expect(await textsOf(pane)).toEqual(['checking', ...session])
+  expect(await textsOf(pane)).toEqual(['checking', ...session, RULE])
 
   engine = 'missing'
   release()
   await the.clock.settle()
-  expect(await textsOf(pane)).toEqual(['waiting for the engine download · restart Claude if this stays', ...session])
+  expect(await textsOf(pane)).toEqual(['waiting for the engine download · restart Claude if this stays', ...session, RULE])
 
   engine = 'failed'
   await the.clock.advance(10_000)
   await prompt($)
   await the.clock.settle()
-  expect(await textsOf(pane)).toEqual(['status unavailable', ...session])
+  expect(await textsOf(pane)).toEqual(['status unavailable', ...session, RULE])
 })
 
 test('session_start\'s storage wins over the configured mode', async ($, on) => {
@@ -1821,7 +1836,7 @@ test('task calls build the list, a subagent adds none, Clear empties it, and the
     const texts = await textsOf(pane)
     const from = texts.indexOf('TASKS')
 
-    return from < 0 ? [] : texts.slice(from + 1)
+    return from < 0 ? [] : texts.slice(from + 1).filter((text: string) => text !== RULE)
   }
 
   await create($, '1', 'brainstorm')
@@ -1852,7 +1867,7 @@ test('task calls build the list, a subagent adds none, Clear empties it, and the
 
   await pane.press({ key: 'clear' })
   expect(await tasks()).toEqual([])
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
   expect(await bar($)).toBe(FRESH)
 })
 
@@ -1877,13 +1892,13 @@ test('Compact shows only with hot memories and submits the fixed prompt once', a
   await draw($, the.clock, 160)
   const pane = await $.ui.mount(PANE)
   expect(await textsOf(pane)).toContain('0 hot · 1 warm · 0 cold')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 
   hot = 2
   await the.clock.advance(60_000)
   await complete($)
   await the.clock.settle()
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Compact']))
   expect(the.submits).toEqual([])
 
   await pane.press({ key: 'compact' })
@@ -1936,7 +1951,7 @@ test('the turn after Compact reads the status however recent the last answer is'
   await the.clock.settle()
 
   expect(await memory()).toBe('0 hot · 1 warm · 0 cold')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
   // Once: the next turn end waits the minute again.
   await complete($)
   await the.clock.settle()
@@ -2113,7 +2128,7 @@ test('session_start\'s warnings show in the bar and the sidebar, and a newer cle
     '! startup self-test failed',
   ])
   expect(texts.indexOf('NEEDS ATTENTION')).toBe(2)
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 
   await sessionResult($, CLEAN)
   expect(await textsOf(pane)).not.toContain('NEEDS ATTENTION')
@@ -2237,7 +2252,7 @@ test('the engine\'s stale embeddings and waiting update show their rows, and nul
     '↑ 4.10.0 is available',
     '  update it in /plugin',
   ])
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 
   values = '"reembed":false,"update":null'
   await the.clock.advance(60_000)
@@ -2267,7 +2282,7 @@ test('the first dock shows the card once; Got it shows the sections; a reopen sh
 
   await pane.press({ key: 'got-it' })
   expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 
   await command($, 'off', WIDE)
   await command($, 'sidebar', WIDE)
@@ -2299,7 +2314,7 @@ test('a later session shows no card', async ($, on) => {
   const pane = await $.ui.mount(PANE)
 
   expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 })
 
 test('a waiting pane that is placed later still shows the card and marks it', async ($, on) => {
@@ -2324,7 +2339,7 @@ test('a waiting pane that is placed later still shows the card and marks it', as
   // Once seen, the end of the session takes it down.
   await end($, 'clear')
   await the.clock.settle()
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 })
 
 test('a waiting pane\'s card shown by another session is not drawn when the sidebar is asked for', async ($, on) => {
@@ -2343,7 +2358,7 @@ test('a waiting pane\'s card shown by another session is not drawn when the side
 
   expect(the.opens).toHaveLength(2)
   expect((await textsOf(pane))[0]).toBe('● ready · sqlite')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 })
 
 test('the card names this machine only for sqlite', async ($, on) => {
@@ -2636,7 +2651,7 @@ test('Sync is in the bar for a joined machine, and no SYNC section is drawn', as
   expect(texts[0]).toBe('● ready · sqlite · synced 4m')
   expect(texts).not.toContain('SYNC')
   expect(texts.join('\n')).not.toMatch(/● synced|not synced yet|Sync now/)
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Sync'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Sync']))
 })
 
 test('the status line carries the sync state, and may wrap but is never cut', async ($, on) => {
@@ -2655,7 +2670,7 @@ test('a status with no sync value draws nothing about sync', async ($, on) => {
   const pane = await $.ui.mount(PANE)
 
   expect((await textsOf(pane)).filter((text: string) => /sync/i.test(text))).toEqual([])
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 })
 
 test('Sync runs one sync with a ten-minute limit, toasts both ends and reads the status', async ($, on) => {
@@ -2670,7 +2685,7 @@ test('Sync runs one sync with a ten-minute limit, toasts both ends and reads the
   expect(the.toasts).toEqual([SYNCING, FINISHED])
   expect(statusRuns()).toHaveLength(2)
   expect(await textsOf(pane)).toContain('● ready · sqlite · synced 0m')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Sync'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Sync']))
 })
 
 test('while a sync runs the status line says so and the button is gone, and a second press starts nothing', async ($, on) => {
@@ -2686,14 +2701,14 @@ test('while a sync runs the status line says so and the button is gone, and a se
   expect(syncRuns()).toHaveLength(1)
   expect(the.toasts).toEqual([SYNCING])
   expect((await textsOf(pane))[0]).toBe('● ready · sqlite · syncing…')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons([]))
 
   engine.releaseSync()
   await the.clock.settle()
 
   expect(the.toasts).toEqual([SYNCING, FINISHED])
   expect((await textsOf(pane))[0]).not.toContain('syncing')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Sync'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Sync']))
   // The next press is a run of its own.
   engine.isSyncHeld = false
   await press('sync')
@@ -2708,7 +2723,7 @@ test('a sync that did not run to an end says it failed and leaves the button usa
   await press('sync')
   expect(the.toasts).toEqual([SYNCING, FAILED])
   expect(statusRuns()).toHaveLength(2)
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Sync'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Sync']))
 
   // No engine for the sync to run: its own lookup misses, not the status read's after it.
   const found = engine.lookup
@@ -2750,7 +2765,7 @@ test('a status read in flight when the sync ends is followed by another', async 
 test('Review submits the fixed prompt, and the status is read when its turn ends', async ($, on) => {
   const { the, engine, pane, press, statusRuns } = await synced($, on, { review: 2 })
   expect(await textsOf(pane)).toContain('! 2 sync items to review')
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Review', 'Sync'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Review', 'Sync']))
   expect(the.submits).toEqual([])
 
   await press('review')
@@ -2787,35 +2802,35 @@ const TOKENS_USED = {
   },
 }
 
-test('the bar holds the buttons that apply, in the order of their labels, each kept to its width', async ($, on) => {
+test('the Overview ends with the commands that apply, each kept to its width', async ($, on) => {
   const { pane } = await synced($, on, { review: 2 }, MEMORY_HOT)
 
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide', 'Review', 'Sync'])
-  // One row that wraps with a one-column gap, and a box for each button that does not shrink.
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Compact', 'Review', 'Sync']))
+  // One row that wraps, and a box for each button that does not shrink.
   const boxes = await pane.findAll({ type: 'Box' })
-  const bar = boxes.find((one: any) => one.props.flexWrap === 'wrap' && one.text.includes('Bar') && one.text.includes('Sync'))
-  expect(bar).toBeDefined()
-  expect(bar!.props.columnGap).toBe(1)
+  const row = boxes.find((one: any) => one.props.flexWrap === 'wrap' && one.text.includes('Sync now'))
+  expect(row).toBeDefined()
+  expect(row!.props.columnGap).toBe(2)
   expect(boxes.filter((one: any) => one.props.flexShrink === 0).map((one: any) => one.text)).toEqual(
-    ['Bar', 'Compact', 'Hide', 'Review', 'Sync'])
+    [...VIEWS, 'Sync now', 'Compact hot tier', 'Review sync items', 'Show as bar', 'Hide panel'])
 })
 
 test('Compact is left out of the bar while the hot tier is empty', async ($, on) => {
   const { pane } = await synced($, on, { review: 2 }, { memory: { hot: 0, warm: 1, cold: 0 } })
 
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Hide', 'Review', 'Sync'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Review', 'Sync']))
 })
 
 test('Review is left out of the bar while no sync items wait', async ($, on) => {
   const { pane } = await synced($, on, { review: 0 }, MEMORY_HOT)
 
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide', 'Sync'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Compact', 'Sync']))
 })
 
 test('a machine whose sync was stopped has neither Sync nor Review in the bar', async ($, on) => {
   const { pane } = await synced($, on, { joined: false, review: 3 }, MEMORY_HOT)
 
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Compact']))
 })
 
 test('no PINS, KNOWLEDGE, TOKENS USED or SYNC section is drawn, whatever the engine reports', async ($, on) => {
@@ -2832,7 +2847,7 @@ test('no PINS, KNOWLEDGE, TOKENS USED or SYNC section is drawn, whatever the eng
     'stored 0',
     'MEMORY',
     '3 pins',
-    '2 hot · 103 warm · 0 cold',
+    '2 hot · 103 warm · 0 cold', RULE
   ])
   expect((await textsOf(pane)).join('\n')).not.toMatch(/PINS|KNOWLEDGE|TOKENS|SYNC|each injection|chunks/)
 })
@@ -2840,7 +2855,7 @@ test('no PINS, KNOWLEDGE, TOKENS USED or SYNC section is drawn, whatever the eng
 test('the tokens used are three rows under the memory counts, each kept to the pane', async ($, on) => {
   const { pane } = await synced($, on, { review: 2 }, { ...MEMORY_HOT, ...NOT_DRAWN, ...TOKENS_USED })
 
-  const texts = await textsOf(pane)
+  const texts = (await textsOf(pane)).filter((text: string) => text !== RULE)
   expect(texts.slice(texts.indexOf('MEMORY'))).toEqual([
     'MEMORY',
     '3 pins',
@@ -3170,7 +3185,7 @@ test('the pane draws the issues as links, between the other sections and the tas
     expect(rows.find((row: any) => row.text.includes(one.label))?.props.wrap).toBe('truncate-end')
   }
   // A link is not a button: the buttons are what they were.
-  expect(await buttonsOf(pane)).toEqual(['Bar', 'Compact', 'Hide', 'Clear'])
+  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Compact'], ['Clear']))
 })
 
 test('the pane draws the issues without an engine', async ($, on) => {
@@ -3182,8 +3197,9 @@ test('the pane draws the issues without an engine', async ($, on) => {
   const pane = await $.ui.mount(PANE)
 
   const texts = await textsOf(pane)
-  expect(texts.slice(0, 5)).toEqual(['waiting for the engine download · restart Claude if this stays', 'THIS SESSION', 'searches 0   used 0', 'stored 0', 'ISSUES'])
-  expect(texts).toHaveLength(7)
+  expect(texts.slice(0, 6)).toEqual(['waiting for the engine download · restart Claude if this stays', 'THIS SESSION', 'searches 0   used 0', 'stored 0', RULE, 'ISSUES'])
+  // Two issues, and the rule above the commands.
+  expect(texts).toHaveLength(9)
   expect(await pane.findAll({ type: 'Link' })).toHaveLength(2)
 })
 
@@ -4245,10 +4261,10 @@ const withDesk = async ($: any, on: any, attached = ['desktop']) => {
 
   return the
 }
-const onNow = async ($: any, on: any, attached?: string[]) => {
+const onNow = async ($: any, on: any, attached?: string[], at: any = DESK_PANE) => {
   const the = await withDesk($, on, attached)
   await recall($, the, hit('a', FIRST))
-  const pane = await $.ui.mount(DESK_PANE)
+  const pane = await $.ui.mount(at)
   const press = presser(the, pane)
   await press('view-now')
 
@@ -4265,9 +4281,8 @@ test('the desktop sidebar has the two views, Overview first, with the sections o
   const desktop = await $.ui.mount(DESK_PANE)
 
   expect(await buttonsOf(desktop)).toEqual([...VIEWS, 'Show as bar', 'Hide panel'])
-  expect(await buttonsOf(terminal)).toEqual(['Bar', 'Hide'])
-  // Only the rule above the commands is added.
-  expect(await textsOf(desktop)).toEqual([...await textsOf(terminal), RULE])
+  expect(await buttonsOf(terminal)).toEqual([...VIEWS, 'Show as bar', 'Hide panel'])
+  expect(await textsOf(desktop)).toEqual(await textsOf(terminal))
 })
 
 // Every button of a drawing as `label:how it is drawn`, in the order they are drawn.
@@ -4299,7 +4314,7 @@ test('Now has the view tabs and no command', async ($, on) => {
   await presser(the, pane)('view-now')
 
   expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Now:primary', 'Stats:secondary'])
-  expect((await styledButtons(await $.ui.mount(PANE))).every((one: string) => one.endsWith(':as-is'))).toBe(true)
+  expect(await styledButtons(await $.ui.mount(PANE))).toEqual(['Overview:secondary', 'Now:primary', 'Stats:secondary'])
 })
 
 test('a desktop on a build before 2.1.346 gets the order but neither style', async ($, on) => {
@@ -4311,19 +4326,121 @@ test('a desktop on a build before 2.1.346 gets the order but neither style', asy
   expect(await textsOf(pane)).toContain(RULE)
 })
 
-test('the terminal tree is the same whatever the session recalled, also with a desktop attached', async ($, on) => {
-  const { the, pane, press } = await onNow($, on, ['terminal', 'desktop'])
-  await press('view-overview')
-  const terminal = await $.ui.mount(PANE)
-  const before = JSON.stringify(await terminal.drawn())
-  expect(await buttonsOf(terminal)).not.toContain('Now')
-
+test('the terminal Now lists what was recalled and a row opens', async ($, on) => {
+  const { the, pane, press } = await onNow($, on, ['terminal', 'desktop'], PANE)
   the.surface.mcpAnswer = () => stored('a', FIRST)
-  await press('view-now')
   await press(ROW_A)
 
   expect(await textsOf(pane)).toContain(FIRST)
-  expect(JSON.stringify(await terminal.drawn())).toBe(before)
+})
+
+test('the terminal has the Search tab from the build that has the bars, and not before', async ($, on) => {
+  await docked($, on, { version: SEARCH_BUILD })
+
+  expect(await buttonsOf(await $.ui.mount(PANE))).toEqual(expect.arrayContaining(['Overview', 'Now', 'Search', 'Stats']))
+})
+
+test('a terminal before 2.1.355 has no Search tab', async ($, on) => {
+  await docked($, on, { version: '2.1.354' })
+
+  expect(await buttonsOf(await $.ui.mount(PANE))).not.toContain('Search')
+})
+
+test('a terminal row label fits its pane, and a desktop one runs a quarter longer', async ($, on) => {
+  const the = await withDesk($, on, ['terminal', 'desktop'])
+  await recall($, the, hit('a', 'word '.repeat(30)))
+  const terminal = await $.ui.mount(PANE)
+  await presser(the, terminal)('view-now')
+  const labelOf = async (ui: any) => (await ui.find({ type: 'Button', key: ROW_A }))!.text.length
+
+  expect(await labelOf(terminal)).toBeLessThanOrEqual(PANE.props.bodyColumns)
+  expect(await labelOf(await $.ui.mount(DESK_PANE))).toBeGreaterThan(PANE.props.bodyColumns)
+})
+
+test('the terminal commands keep their frames; the desktop ones are plain', async ($, on) => {
+  const the = await withDesk($, on, ['terminal', 'desktop'])
+  const commandsOf = async (ui: any) => (await styledButtons(ui)).filter((one: string) => /panel|bar/.test(one))
+
+  expect(await commandsOf(await $.ui.mount(PANE))).toEqual(['Show as bar:as-is', 'Hide panel:as-is'])
+  expect(await commandsOf(await $.ui.mount(DESK_PANE))).toEqual(['Show as bar:plain', 'Hide panel:plain'])
+})
+
+test('a narrow terminal says above the confirm that a delete reaches every machine', async ($, on) => {
+  // A machine joined to git sync: the delete reaches the others.
+  const the = await docked($, on, { run: joinedEngine().run })
+  await recall($, the, hit('a', FIRST))
+  const pane = await $.ui.mount(PANE)
+  const press = presser(the, pane)
+  await press('view-now')
+  the.surface.pinsAnswer = pinned(0)
+  serving(the, e => (e.tool === 'memory_get' ? stored('a', FIRST) : deleted()(e)))
+  await press(ROW_A)
+  await press('forget')
+
+  const said = await textsOf(pane)
+  const button = (await pane.find({ type: 'Button', key: 'confirm-forget' }))!.text
+  expect(`${said.join('\n')}\n${button}`).toContain('every machine')
+  expect(button.length + 4).toBeLessThanOrEqual(PANE.props.bodyColumns)
+})
+
+test('a tab pressed in the terminal switches the desktop too', async ($, on) => {
+  const the = await withDesk($, on, ['terminal', 'desktop'])
+  const terminal = await $.ui.mount(PANE)
+  await presser(the, terminal)('view-now')
+
+  expect(await buttonsOf(await $.ui.mount(DESK_PANE))).not.toContain('Show as bar')
+})
+
+test('a resized terminal sidebar keeps its tab and open row, its rules as wide as it is', async ($, on) => {
+  const { the, pane, press } = await onNow($, on, ['terminal'], PANE)
+  the.surface.mcpAnswer = () => stored('a', FIRST)
+  await press(ROW_A)
+  await pane.unmount()
+
+  for (const columns of [80, 24]) {
+    const wide = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: columns } })
+    const texts = await textsOf(wide)
+    expect(texts).toContain(FIRST)
+    expect(texts.filter((text: string) => /^─+$/.test(text))).toContain('─'.repeat(columns))
+    expect(texts).not.toContain(RULE)
+    await wide.unmount()
+  }
+})
+
+test('a terminal alone reads the pinned list on Now, not on Overview', async ($, on) => {
+  const the = await docked($, on)
+  const pane = await $.ui.mount(PANE)
+  await the.clock.settle()
+  expect(the.pinReads).toEqual([])
+
+  await presser(the, pane)('view-now')
+
+  expect(the.pinReads).not.toEqual([])
+})
+
+test('a minimized terminal pane on Now is the bar line', async ($, on) => {
+  const the = await docked($, on)
+  const pane = await $.ui.mount(PANE)
+  await presser(the, pane)('view-now')
+  await pane.unmount()
+
+  const small = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'widget' } })
+
+  expect(await buttonsOf(small)).toEqual([])
+  expect(await textsOf(small)).toEqual([FRESH])
+})
+
+test('a memory is forgotten from the terminal as from the desktop', async ($, on) => {
+  const { the, pane, press } = await onNow($, on, ['terminal'], PANE)
+  the.surface.pinsAnswer = pinned(0)
+  serving(the, e => (e.tool === 'memory_get' ? stored('a', FIRST) : deleted()(e)))
+  await press(ROW_A)
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+
+  expect(callsOf(the, 'memory_delete')).toHaveLength(1)
+  expect(await textsOf(pane)).toContain('nothing recalled yet')
 })
 
 test('a minimized pane has no view buttons', async ($, on) => {
@@ -5311,7 +5428,8 @@ const barsOf = async (ui: any) => {
     if (typeof node !== 'object' || node === null) return
     const [head, track] = node.children ?? []
     // A bar's track holds its fill; a tab's underline is on the same colour and holds nothing.
-    if (track?.props?.backgroundColor === 'promptBorder' && track.children?.length) {
+    // The terminal's track is another colour, a whole row high.
+    if (['promptBorder', 'userMessageBackground'].includes(track?.props?.backgroundColor) && track.children?.length) {
       const fill = track.children[0].props
       found.push(`${head.children[0]} ${fill.width} ${head.children[2].children[0]} ${fill.backgroundColor}`)
     }
@@ -5347,13 +5465,22 @@ test('the desktop Overview draws the bars above the commands, under a rule of th
   expect(await underLines(pane)).toHaveLength(2)
 })
 
-test('the terminal, the Now view and an older build have no bars', async ($, on) => {
+test('the terminal Overview draws the bars with character rules; the Now view has none', async ($, on) => {
   const { the } = await withUsage($, on, usageReading(), BARS_BUILD, ['terminal', 'desktop'])
-  expect(await barsOf(await $.ui.mount(PANE))).toEqual([])
-  const pane = await $.ui.mount(DESK_PANE)
-  await presser(the, pane)('view-now')
+  const terminal = await $.ui.mount(PANE)
+  expect(await barsOf(terminal)).toEqual(BARS)
+  expect(await underLines(terminal)).toHaveLength(0)
+  await presser(the, terminal)('view-now')
 
-  expect(await barsOf(pane)).toEqual([])
+  expect(await barsOf(terminal)).toEqual([])
+})
+
+test('a terminal before 2.1.355 has the tabs and no bars', async ($, on) => {
+  await docked($, on, { version: '2.1.354', usage: usageReading() })
+  const terminal = await $.ui.mount(PANE)
+
+  expect(await barsOf(terminal)).toEqual([])
+  expect(await buttonsOf(terminal)).toEqual(expect.arrayContaining(VIEWS))
 })
 
 test('a build before 2.1.355 draws no bars and one rule', async ($, on) => {
@@ -5470,13 +5597,13 @@ const deskWith = async ($: any, on: any, seed: Record<string, unknown>) => {
   return the
 }
 
-test('the desktop Overview has a rule above ISSUES and above TASKS, none above PRS, and the terminal none', async ($, on) => {
+test('the desktop Overview has a rule above ISSUES and above TASKS, none above PRS, and the terminal the same', async ($, on) => {
   await deskWith($, on, { issues: issuesStored(), pulls: pullsStored() })
   const desktop = await $.ui.mount(DESK_PANE)
 
   // The last rule is the one above the commands.
   expect((await underRules(desktop)).slice(0, -1)).toEqual(['ISSUES', 'TASKS'])
-  expect(await textsOf(await $.ui.mount(PANE))).not.toContain(RULE)
+  expect((await underRules(await $.ui.mount(PANE))).slice(0, -1)).toEqual(['ISSUES', 'TASKS'])
 })
 
 test('without issues the rule moves above PRS', async ($, on) => {
@@ -6065,13 +6192,13 @@ const USED_UP = { tokens: {
   today: { in: 12000, out: null }, week: { in: 6400000, out: 210000 }, month: { in: null, out: null }, countedAt: 1,
 } }
 const onStats = async (
-  $: any, on: any, { status = {}, over = {}, version = '2.1.346', attached = ['desktop'] }: any = {},
+  $: any, on: any, { status = {}, over = {}, version = '2.1.346', attached = ['desktop'], at = DESK_PANE }: any = {},
 ) => {
   const run = answering(() => JSON.stringify({ ...JSON.parse(FULL), ...status }))
   const the = await onDesktop($, on, { run, version }, attached)
   await band($, the, deskBand(true))
   reporting(the, over)
-  const pane = await $.ui.mount(DESK_PANE)
+  const pane = await $.ui.mount(at)
   const press = presser(the, pane)
   await press('view-stats')
 
@@ -6127,16 +6254,15 @@ test('from 2.1.355 Stats draws lines between its sections and insets each', asyn
   expect(await tabLines(pane)).toEqual(['promptBorder', 'promptBorder', 'promptBorder', 'claude'])
 })
 
-test('the terminal tree is the same whatever Stats read, also with a desktop attached', async ($, on) => {
-  const { the, press } = await onStats($, on, { attached: ['terminal', 'desktop'] })
-  const terminal = await $.ui.mount(PANE)
-  const before = JSON.stringify(await terminal.drawn())
-  expect(await buttonsOf(terminal)).not.toContain('Stats')
+test('the terminal Stats draws the figures and scans on a press', async ($, on) => {
+  const { the, pane, press } = await onStats($, on, { status: USED_UP, attached: ['terminal'], at: PANE })
+  expect(await textsOf(pane)).toContain('RECALL, LAST 7 DAYS')
+  expect(callsOf(the, 'insights')).toHaveLength(0)
 
   await press('scan')
-  await press(DUP_A)
-  expect(callsOf(the, 'memory_get')).toHaveLength(1)
-  expect(JSON.stringify(await terminal.drawn())).toBe(before)
+
+  expect(callsOf(the, 'insights')).toHaveLength(1)
+  expect(await dupRows(pane)).not.toEqual([])
 })
 
 test('the recall figures are read at a main turn\'s end and each minute, only with Stats on show', async ($, on) => {
@@ -6510,8 +6636,9 @@ const passage = (extra = {}) => ({
   id: 7, session: 'claude-code:abc', project: 'o/r', ts: '2026-12-01T10:00:00Z', text: 'User: the cache\nis stale', ...extra,
 })
 // A desktop on the Search view; `memory_get` answers the memory asked for unless `over` says else.
-const onSearch = async ($: any, on: any, over: Record<string, (e: any) => unknown> = {}, options: any = {}) => {
-  const the = await onDesktop($, on, { version: SEARCH_BUILD, ...options })
+const onSearch = async ($: any, on: any, over: Record<string, (e: any) => unknown> = {}, options: any = {}, at: any = DESK_PANE) => {
+  const { attached, ...rest } = options
+  const the = await onDesktop($, on, { version: SEARCH_BUILD, ...rest }, attached)
   await band($, the, deskBand(true))
   const answering = {
     panel_search: () => found(result('a'), result('b')),
@@ -6520,7 +6647,7 @@ const onSearch = async ($: any, on: any, over: Record<string, (e: any) => unknow
     ...over,
   } as Record<string, (e: any) => unknown>
   the.surface.mcpAnswer = (e: any) => answering[e.tool]?.(e)
-  const pane = await $.ui.mount(DESK_PANE)
+  const pane = await $.ui.mount(at)
   const press = presser(the, pane)
   await press('view-search')
   const submit = async (value: string) => {
@@ -6559,20 +6686,12 @@ test('a build before 2.1.355 draws no Search tab', async ($, on) => {
   expect(await buttonsOf(pane)).not.toContain('Search')
 })
 
-test('the terminal tree is the same whatever was searched', async ($, on) => {
-  const shown = await onSearch($, on, {}, {})
-  shown.the.surface.attached = ['terminal', 'desktop']
-  await shown.press('view-overview')
-  const terminal = await $.ui.mount(PANE)
-  const before = JSON.stringify(await terminal.drawn())
-  expect(await buttonsOf(terminal)).not.toContain('Search')
-
-  await shown.press('view-search')
+test('the terminal searches and opens a result', async ($, on) => {
+  const shown = await onSearch($, on, {}, { attached: ['terminal'] }, PANE)
   await shown.submit('cache')
   await shown.press('row:results:a')
 
-  expect(await saidOf(shown.pane)).toContain('whole a')
-  expect(JSON.stringify(await terminal.drawn())).toBe(before)
+  expect(await textsOf(shown.pane)).toContain('whole a')
 })
 
 test('a submit searches the memories as the app and draws the rows with their project', async ($, on) => {

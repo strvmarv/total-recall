@@ -1257,12 +1257,12 @@ export const register: Register = (on, options) => {
         running: isDesktop && isDrawingBars ? await runningModel($) : null,
       })
 
-      // Only the desktop app has the other views. They read what the terminal's drawing does not, so
-      // that nothing there draws the terminal again.
+      // The terminal and the desktop app have the other views; the thin lines are the desktop's alone.
+      const isLined = isDesktop && isDrawingBars
       let views: SidebarViews | null = null
-      if (isDesktop) {
+      if (isTerminal || isDesktop) {
         // A pane placed late is first known of here.
-        if (isDrawingBars) $.clock.after(0, () => void readIfUnread($, agentsShown($)))
+        if (isDesktop && isDrawingBars) $.clock.after(0, () => void readIfUnread($, agentsShown($)))
         // A call may outlive the press, so a timer starts it.
         const toView = (view: PanelNow['view']) => () => {
           $.clock.after(0, () => void pressView($, view))
@@ -1279,6 +1279,9 @@ export const register: Register = (on, options) => {
         const store = {
           storage: told?.storage ?? known?.status?.storage ?? null,
           hasStatus: known?.state === 'ready' && known.status !== null,
+          // A terminal's columns are exact; the desktop's font fits more.
+          isTerminal,
+          columns: e.props.bodyColumns,
           sync: known?.status?.sync ?? null,
         }
         const width = e.props.bodyColumns
@@ -1287,16 +1290,19 @@ export const register: Register = (on, options) => {
           bars: isDrawingBars ? usageBars(kept, await $.clock.now()) : [],
           current: view,
           width,
-          isLined: isDrawingBars,
+          isLined,
+          hasSearch: isDrawingBars,
+          isPlain: isDesktop,
           press: { overview: toView('overview'), now: toView('now'), search: toView('search'), stats: toView('stats') },
           body: null,
         }
         // As the tabs: the styles go with the builds that take a box that scrolls.
-        const style = { isScrolling, isStyled: isScrolling, isLined: isDrawingBars, width }
+        const style = { isScrolling, isStyled: isScrolling, isLined, width }
         if (view === 'now') {
           views.body = drawNow({ Box, Button, Text }, await nowDrawing($, width, store), pressRows, style)
         } else if (view === 'search') {
-          // Taken here: only the surfaces that have the view have a field and a choice.
+          // Taken here: only the surfaces that have the view have a field and a choice; the terminal's
+            // table has them too.
           const { Input, Select } = $.ui.resolve(e) as Elements['desktop']
           views.body = drawSearch(
             { Box, Button, Input, Select, Text },
