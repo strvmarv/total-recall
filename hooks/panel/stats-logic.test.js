@@ -240,7 +240,7 @@ test('only the pressed duplicate is open, with its project', () => {
   const dups = found([['a', 'b']]);
   const [first, second] = model({ dups, open: opened() }).dups.groups[0].rows;
   assert.deepEqual(first.open, {
-    meta: 'memory · o/r', text: 'whole', notice: null, buttons: ['forget'], confirmLabel: 'Confirm forget',
+    meta: 'memory · o/r', text: 'whole', notice: null, buttons: ['forget'], confirm: { warning: null, button: 'Confirm forget' },
   });
   assert.equal(second.open, null);
   assert.equal(model({ dups, open: opened({ list: 'pinned' }) }).dups.groups[0].rows[0].open, null);

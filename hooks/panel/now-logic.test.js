@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordResult, withoutResult, withResultText,
   EMPTY_NOW, PAGE, PINS_MAX, TEXT_MAX, serverNameOf, recordCall, withoutId, changesPins, changesEntry, textOfAnswer,
-  readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, nowModel,
+  readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, confirmParts, nowModel,
   withoutDup, withDupText, recordDup, rowOf, labelWidthOf,
 } from './now-logic.js';
 
@@ -382,7 +382,7 @@ test('only the row of the open list and id is open', () => {
 
 test('an open row: its kind and project, its text or what stands for it', () => {
   assert.deepEqual(openOf({}), {
-    meta: 'memory', text: 'whole', notice: null, buttons: ['forget'], confirmLabel: 'Confirm forget',
+    meta: 'memory', text: 'whole', notice: null, buttons: ['forget'], confirm: { warning: null, button: 'Confirm forget' },
   });
   assert.equal(openOf({ project: 'o/r' }).meta, 'memory · o/r');
   assert.equal(openOf({ notice: 'could not pin' }).notice, 'could not pin');
@@ -402,7 +402,7 @@ test('the buttons of an open memory', () => {
   }
   assert.deepEqual(openOf({ type: 'knowledge' }, pinsIn(ready(['a']))).buttons, []);
   assert.deepEqual(openOf({}, { storage: 'sqlite (git failed)' }).buttons, []);
-  assert.equal(openOf({}, { storage: 'cortex' }).confirmLabel, 'Confirm forget on every machine');
+  assert.equal(openOf({}, { storage: 'cortex' }).confirm.button, 'Confirm forget on every machine');
 });
 
 test('a project of combining marks is cut before it is measured', () => {
@@ -483,7 +483,9 @@ test("an agent's delete or update of a duplicate changes the scan's result, and 
 });
 
 test('the label width follows the pane, within its bounds', () => {
-  assert.deepEqual([4, 24, 40, 500].map(labelWidthOf), [10, 30, 50, 70]);
+  assert.deepEqual([4, 24, 40, 500].map((width) => labelWidthOf(width)), [10, 30, 50, 70]);
+  // A terminal's columns are exact.
+  assert.deepEqual([4, 24, 40, 500].map((width) => labelWidthOf(width, true)), [10, 24, 40, 70]);
 });
 
 const searchOf = () => ({
@@ -531,4 +533,13 @@ test('an update of the project alone rewrites a memory note and keeps its line',
   const memory = update('a').rows[0];
   assert.deepEqual([memory.preview, memory.project, memory.note], ['of a', 'o/r', 'o/r']);
   assert.equal(update('k').rows[1].note, 'docs/a.md');
+});
+
+test('a confirm label too wide for its button moves the reach into a warning above', () => {
+  const long = 'Confirm forget on every machine';
+  const split = { warning: 'Deletes on every machine.', button: 'Confirm forget' };
+  // A terminal draws the button as `[ label ]`: four columns more.
+  assert.deepEqual(confirmParts(long, 34), split);
+  assert.deepEqual(confirmParts(long, 35), { warning: null, button: long });
+  assert.deepEqual(confirmParts('Confirm forget', 10), { warning: null, button: 'Confirm forget' });
 });

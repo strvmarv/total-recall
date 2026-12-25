@@ -323,6 +323,18 @@ export function confirmLabel({ hasStatus, storage, sync }) {
   return isShared ? 'Confirm forget on every machine' : 'Confirm forget';
 }
 
+/**
+ * How the delete confirm is drawn in a pane of `columns`: `{ warning, button }`, where `warning` is a
+ * line of its own that wraps above the button, or null. `label` is confirmLabel's answer. A terminal
+ * draws the button as `[ label ]`, and a button never wraps or shrinks, so a label wider than the
+ * pane is cut and the person may not see that the delete reaches other machines.
+ */
+export function confirmParts(label, columns) {
+  const short = 'Confirm forget';
+  if (label === short || label.length + 4 <= columns) return { warning: null, button: label };
+  return { warning: 'Deletes on every machine.', button: short };
+}
+
 const LISTS = [
   ['recalled', 'RECALLED THIS SESSION', 'nothing recalled yet'],
   ['stored', 'STORED THIS SESSION', 'nothing stored yet'],
@@ -369,25 +381,25 @@ const buttonsOf = (open, pins, isFallback) => {
 };
 
 /** The columns a row's label takes in a pane of `width`. */
-export function labelWidthOf(width) {
-  return Math.min(LABEL_MAX, Math.max(10, Math.floor(width * LABEL_STRETCH)));
+export function labelWidthOf(width, isTerminal = false) {
+  return Math.min(LABEL_MAX, Math.max(10, Math.floor(width * (isTerminal ? 1 : LABEL_STRETCH))));
 }
 
-/** What is drawn under the open row; `store` is `{ storage, hasStatus, sync }`. */
+/** What is drawn under the open row; `store` is `{ storage, hasStatus, sync, isTerminal, columns }`. */
 export function openModel(open, pins, store) {
   return {
     meta: open.project ? `${open.type} · ${open.project}` : open.type,
     text: open.state === 'shown' ? open.text : null,
     notice: open.state === 'reading' ? 'reading…' : open.notice,
     buttons: buttonsOf(open, pins, isFallbackStore(store.storage)),
-    confirmLabel: confirmLabel(store),
+    confirm: confirmParts(confirmLabel(store), store.isTerminal ? store.columns : Infinity),
   };
 }
 
 /** What the Memory view draws. `open` is the open row or null; `gone` is the list whose opened entry was gone. */
-export function nowModel({ now, open, gone, width, storage, hasStatus, sync }) {
+export function nowModel({ now, open, gone, width, isTerminal, storage, hasStatus, sync }) {
   const isFallback = isFallbackStore(storage);
-  const labelWidth = labelWidthOf(width);
+  const labelWidth = labelWidthOf(width, isTerminal);
   return {
     lists: LISTS.map(([key, title, empty]) => {
       const { rows, notice, more, title: counted = title, showsProject = false } = key === 'pinned'
@@ -403,7 +415,7 @@ export function nowModel({ now, open, gone, width, storage, hasStatus, sync }) {
           id: row.id,
           label: cutToWidth(`› ${row.preview}`, labelWidth),
           project: showsProject ? row.project : null,
-          open: open?.list === key && open.id === row.id ? openModel(open, now.pins, { storage, hasStatus, sync }) : null,
+          open: open?.list === key && open.id === row.id ? openModel(open, now.pins, { storage, hasStatus, sync, isTerminal, columns: width }) : null,
         })),
         more,
       };
