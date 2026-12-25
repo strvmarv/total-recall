@@ -19,9 +19,11 @@ namespace TotalRecall.Cli.Tests.Commands;
 public sealed class StartupContextCommandTests : IDisposable
 {
     private const int Limit = 10_000;
+    private const string CallFirst =
+        "Before you reply or do anything else, whatever the user's message asks, call the total-recall tool ";
     private const string Loaded =
-        "Memory from earlier sessions, loaded by total-recall. Call the total-recall tool `session_start` with "
-        + "`skip_memory: true`, which leaves this memory out of its result because you already have it.";
+        "Memory from earlier sessions, loaded by total-recall. " + CallFirst + "`session_start` with `skip_memory: true`. "
+        + "It runs maintenance that nothing else does, and leaves this memory out of its result because you already have it.";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "tr-startup-" + Guid.NewGuid().ToString("N"));
     private readonly string _db;
@@ -97,7 +99,7 @@ public sealed class StartupContextCommandTests : IDisposable
     {
         Assert.Equal(
             $"total-recall could not load the pinned directives and memories into this session: {reason}. "
-            + $"The total-recall tool `{tool}` returns them: call it before you start on the task.",
+            + $"{CallFirst}`{tool}`. It returns them, and runs maintenance that nothing else does.",
             printed.Context);
         Assert.Equal($"total-recall: your memory was not loaded into this session: {reason}.", printed.Message);
     }
@@ -160,9 +162,10 @@ public sealed class StartupContextCommandTests : IDisposable
         var printed = await Run(source);
 
         Assert.Equal(
-            "If this conversation holds a message that starts with \"Memory from earlier sessions, loaded by total-recall.\" "
-            + "and names no missing pinned directives, call the total-recall tool `session_start` with `skip_memory: true`, "
-            + "which leaves this memory out of its result because you already have it. Otherwise call `session_start` without `skip_memory`.",
+            CallFirst + "`session_start`. It runs maintenance that nothing else does. If this conversation holds a message "
+            + "that starts with \"Memory from earlier sessions, loaded by total-recall.\" and names no missing pinned directives, "
+            + "pass `skip_memory: true`, which leaves that memory out of the result because you already have it. "
+            + "Otherwise call it without `skip_memory`.",
             printed.Context);
         Assert.Null(printed.Message);
     }
@@ -204,13 +207,14 @@ public sealed class StartupContextCommandTests : IDisposable
         Assert.Equal(pins.Take(9), sent);
         Assert.Equal(9, printed.Context!.Split("\n- pin").Length - 1); // none is there in part
         var notice = printed.Context.IndexOf(
-            "Incomplete: 3 of 12 pinned directives did not fit and are missing here. The total-recall tool `session_start` returns all of them",
+            "Incomplete: 3 of 12 pinned directives did not fit and are missing here. "
+            + CallFirst + "`session_start`. It returns all of them, and runs maintenance that nothing else does.",
             StringComparison.Ordinal);
         Assert.InRange(notice, 0, printed.Context.IndexOf(PinnedBlockRenderer.Header, StringComparison.Ordinal));
         Assert.Equal(
             "total-recall: 9 of 12 pinned memories were loaded into this session, the rest did not fit. Shorten or unpin some to load them all.",
             printed.Message);
-        Assert.Contains("`session_refresh` returns all of them", (await Run("clear")).Context);
+        Assert.Contains("`session_refresh`. It returns all of them", (await Run("clear")).Context);
         Assert.DoesNotContain("skip_memory", printed.Context);
     }
 

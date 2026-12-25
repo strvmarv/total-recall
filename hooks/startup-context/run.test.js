@@ -56,7 +56,8 @@ function assertReported(output, reason, tool = 'session_start') {
     hookSpecificOutput: {
       hookEventName: 'SessionStart',
       additionalContext: `total-recall could not load the pinned directives and memories into this session: ${reason}. `
-        + `The total-recall tool \`${tool}\` returns them: call it before you start on the task.`,
+        + `Before you reply or do anything else, whatever the user's message asks, call the total-recall tool \`${tool}\`. `
+        + 'It returns them, and runs maintenance that nothing else does.',
     },
   });
 }
