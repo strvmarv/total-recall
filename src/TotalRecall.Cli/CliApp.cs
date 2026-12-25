@@ -212,6 +212,7 @@ public static class CliApp
             new Commands.StatusCommand(),
             new Commands.PinnedFloorCommand(),
             new Commands.Panel.PanelStatusCommand(),
+            new Commands.Panel.PanelStatsCommand(),
             new Commands.WhatsNewCommand(),
             new Commands.UsageCommand(),
             new Commands.MigrateCommand(),
