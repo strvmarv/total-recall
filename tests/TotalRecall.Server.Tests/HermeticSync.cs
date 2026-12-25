@@ -28,6 +28,7 @@ internal static class HermeticSync
     {
         var dir = Path.Combine(Path.GetTempPath(), "tr-hermetic-cwd-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, ".git"), ""); // no repository, even when TMPDIR is inside one
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
