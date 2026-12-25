@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.19.2](https://github.com/strvmarv/total-recall/compare/v4.19.1...v4.19.2) (2026-12-25)
+
+
+### Fixed
+
+* Reading an older transcript archive leaves it unchanged ([#333](https://github.com/strvmarv/total-recall/issues/333)) ([54da91f](https://github.com/strvmarv/total-recall/commit/54da91f52556f97806139877a19e9d6a72853a3a))
+
 ## [4.19.1](https://github.com/strvmarv/total-recall/compare/v4.19.0...v4.19.1) (2026-12-24)
 
 
