@@ -32,8 +32,8 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
 | MEMORY | Hot, warm and cold memory counts, at the right of the heading how many pinned directives apply to this project (`3 pins`), and under the counts three rows of tokens used, input and output, today, over 7 days and over 30 days (see [Tokens used](#tokens-used)) |
-| ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
-| PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, a draft marked `draft:`, and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
+| ISSUES | Only in a repository on GitHub that has open issues: the five most recently updated, each a link to its page, each starting with a [status mark](#status-marks) when `gh` is signed in, and `+<n> more on GitHub` when there are more open issues than that (see [Issues](#issues)) |
+| PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, each starting with a [status mark](#status-marks) (a draft's is 📝), and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
 | RUNNING | Desktop `Overview` only, and only while there is something to list: the session's agents and background tasks, at most 8 rows, then `+<n> more`; how many are running at the right of the heading (see [Running](#running-desktop)) |
 | TASKS | Only while a task is unfinished: up to five of the session's [unfinished tasks](#tasks), those in progress first, then `+<n> more`; how many are unfinished at the right of the heading; and `Clear` (which empties the panel's view only) |
 
@@ -145,7 +145,7 @@ With `gh` signed in, each pull request row starts with one mark, the first that 
 |---|---|
 | 📝 | draft |
 | ❌ | checks failed |
-| 💥 | merge conflict (nothing while GitHub is still working it out) |
+| 💥 | merge conflict (not shown while GitHub is still working it out) |
 | 🔁 | changes requested |
 | 🟠 | checks running |
 | ✅ | approved |
@@ -274,7 +274,7 @@ For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which
 
 Pressing a row of the [Now view](#the-now-view-desktop) or a duplicate of the [Stats view](#the-stats-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. `Stats` reads its recall figures with `eval_report`, and `Look for duplicates` calls `insights`. The [Search view](#the-search-view-desktop) calls `panel_search` (memories and knowledge) or `transcript_search` (past sessions), and opens a memory or local knowledge result with `memory_get`. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
-The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
+The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` from the plugin's directory and reads the list from GitHub, through `gh` with your login when it is signed in, else by a request without one, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 
 ## Known limits
 

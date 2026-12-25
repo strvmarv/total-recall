@@ -152,9 +152,10 @@ The [panel](docs/panel.md) is a mod: code that Claude Code runs inside itself (`
 | `<engine> panel status` | Reads the counts and warnings it shows |
 | `<engine> sync now` | Only when you press `Sync`: syncs memories and pins with the git repository you set up |
 | `git remote get-url origin` | Finds your project's GitHub repository, for the issues and pull requests lists |
-| `gh api --hostname github.com search/issues…` | Only if GitHub refuses or limits the request below; uses your `gh` login |
+| `gh api graphql --hostname github.com` | First, for each of those lists and its statuses; uses your `gh` login, public repositories included |
+| `gh api --hostname github.com search/issues…` | Only if the query above gives nothing and GitHub refuses or limits the request below; uses your `gh` login |
 
-**Network.** The mod itself contacts one host, `api.github.com`, to search the open issues and pull requests of your repository. The request names the repository and carries no memory, conversation or usage data.
+**Network.** The panel reads the open issues and pull requests of your repository from one host, `api.github.com`: through `gh` with your login when it is signed in, otherwise by a request of its own without one. Each request names the repository and carries no memory, conversation or usage data.
 
 **Environment variables.** It reads two, `TOTAL_RECALL_NO_UPDATE_CHECK` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, and only to switch those lists off.
 

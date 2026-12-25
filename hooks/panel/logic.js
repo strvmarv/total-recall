@@ -714,7 +714,6 @@ export function pullMark(node) {
   // Each writer's latest 'APPROVED' or 'CHANGES_REQUESTED'.
   const reviews = (node.latestOpinionatedReviews?.nodes ?? []).map((one) => one?.state);
 
-
   if (isDraft) return DRAFT_MARK;
   if (checks === 'FAILURE' || checks === 'ERROR') return '❌';
   if (mergeable === 'CONFLICTING') return '💥';
@@ -846,6 +845,9 @@ export function statusListOf(text, repo, kind = 'issue') {
     .filter(isRowData)
     .slice(0, ISSUES_SHOWN)
     .map((one) => rowOf(repo, which, one.number, one.title, markOf(one)));
+
+  // Items GitHub counts but gives no usable row for are not the same as nothing open.
+  if (rows.length === 0 && search.issueCount !== 0) return null;
 
   return rows.length === 0
     ? { issues: null, more: null }

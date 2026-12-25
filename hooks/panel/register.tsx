@@ -58,7 +58,7 @@ const NO_DOCK_DESKTOP = 'This app cannot dock the sidebar here.'
 const IN_DESKTOP = 'total-recall: the sidebar is shown in the desktop app'
 // The columns the sidebar's pane asks for.
 const PANE_COLUMNS = 34
-// The issues are asked of GitHub without a login: a name and a time limit, nothing else.
+// When gh gives nothing, the lists are asked of GitHub without a login: a name and a time limit, nothing else.
 const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'application/vnd.github+json' }
 const ISSUES_TIMEOUT_MS = 5000
 const GIT_TIMEOUT_MS = 5000

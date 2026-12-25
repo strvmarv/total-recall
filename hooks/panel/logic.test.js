@@ -1711,3 +1711,7 @@ test('a marked row stays within the issue width', () => {
     assert.equal(cutToWidth(label, ISSUE_WIDTH), label);
   }
 });
+
+test('statusListOf falls back when GitHub counts items it gives no usable row for', () => {
+  assert.equal(statusListOf(graph([null, {}], 5), MARKED_REPO), null);
+});
