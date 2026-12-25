@@ -12,7 +12,8 @@ using TotalRecall.Core;
 namespace TotalRecall.Infrastructure.Config;
 
 /// <summary>
-/// Raised when <c>TOTAL_RECALL_DB_PATH</c> fails validation. Mirrors the TS
+/// Raised when a data or database path setting fails validation (<c>TOTAL_RECALL_DB_PATH</c>,
+/// <c>transcripts.db_path</c>, or a data directory that names two places). Mirrors the TS
 /// <c>SqliteDbPathError</c> — callers can distinguish config-time failures
 /// from runtime SQLite errors via type.
 /// </summary>
@@ -56,16 +57,29 @@ public sealed class ConfigLoader : IConfigLoader
 {
     /// <summary>
     /// Returns the data directory for total-recall. Honors
-    /// <c>TOTAL_RECALL_HOME</c> if set, otherwise <c>$HOME/.total-recall</c>.
+    /// <c>TOTAL_RECALL_HOME</c> if set, otherwise <c>$HOME/.total-recall</c>. Throws
+    /// <see cref="SqliteDbPathException"/> when the value names two places (<see cref="TwoWayPath"/>).
     /// </summary>
     public static string GetDataDir()
     {
         var explicitHome = Environment.GetEnvironmentVariable("TOTAL_RECALL_HOME");
-        if (!string.IsNullOrEmpty(explicitHome)) return explicitHome;
-        var home = Environment.GetEnvironmentVariable("HOME")
-            ?? Environment.GetEnvironmentVariable("USERPROFILE")
-            ?? "~";
-        return Path.Combine(home, ".total-recall");
+        if (!string.IsNullOrEmpty(explicitHome))
+        {
+            TwoWayPath.Require(explicitHome, "TOTAL_RECALL_HOME");
+            return explicitHome;
+        }
+
+        var setting = "HOME";
+        var home = Environment.GetEnvironmentVariable("HOME");
+        if (home is null)
+        {
+            setting = "USERPROFILE";
+            home = Environment.GetEnvironmentVariable("USERPROFILE") ?? "~";
+        }
+
+        var dir = Path.Combine(home, ".total-recall");
+        TwoWayPath.Require(dir, setting);
+        return dir;
     }
 
     /// <summary>
@@ -141,6 +155,8 @@ public sealed class ConfigLoader : IConfigLoader
             throw new SqliteDbPathException(
                 $"{settingName} must be absolute or start with ~/. Got: \"{trimmed}\"");
         }
+
+        TwoWayPath.Require(expanded, settingName);
 
         return expanded;
     }
