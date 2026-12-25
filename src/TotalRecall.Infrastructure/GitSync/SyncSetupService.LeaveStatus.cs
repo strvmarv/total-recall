@@ -8,6 +8,9 @@ namespace TotalRecall.Infrastructure.GitSync;
 
 public sealed partial class SyncSetupService
 {
+    /// <summary>What <c>sync status</c> says of a git below 2.28.</summary>
+    internal const string GitTooOldText = "found, but older than 2.28";
+
     // ---- leave (decision 7) -----------------------------------------------------------------------------------
 
     /// <summary>
@@ -101,7 +104,7 @@ public sealed partial class SyncSetupService
                 var version = await client.VersionAsync(ct).ConfigureAwait(false);
                 git = version.IsOk
                     ? $"{version.Value.Major}.{version.Value.Minor}"
-                    : version.Failure.Failure is { IsGitTooOld: true } ? "found, but older than 2.28" : "found, but it did not report a version";
+                    : version.Failure.Failure is { IsGitTooOld: true } ? GitTooOldText : "found, but it did not report a version";
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
