@@ -112,7 +112,7 @@ export type PanelPins =
 
 /** `recall` is null until the eval report was read. */
 export type PanelNow = {
-  view: 'overview' | 'now' | 'search' | 'stats'
+  view: 'overview' | 'now' | 'search' | 'stats' | 'sync'
   recalled: PanelRows
   stored: PanelRows
   pins: PanelPins | null
@@ -211,6 +211,44 @@ export type StatsModel = {
   }
 }
 
+/** Git sync as `panel sync` told it. A null is unknown, or not configured. */
+export type PanelSyncGit =
+  | { state: 'notSetUp' }
+  | { state: 'notJoined'; remote: string | null; branch: string | null }
+  | { state: 'broken'; reason: string | null }
+  | { state: 'unavailable'; storage: string }
+  | {
+      state: 'joined'
+      remote: string | null
+      branch: string | null
+      lastSuccess: number | null
+      lastError: boolean
+      waiting: number | null
+      blocked: number | null
+    }
+
+/** The transcript archive as `panel sync` told it. */
+export type PanelSyncArchive =
+  | { enabled: boolean; supported: false }
+  | {
+      enabled: boolean
+      supported: true
+      counts: { sessions: number | null; chunks: number | null; waiting: number | null; failed: number | null } | null
+      /** Why there are no counts. */
+      uncounted: 'absent' | 'upgrade' | 'unreadable' | null
+      embedder: { ready: boolean; reason: string | null } | null
+      /** Null with no run yet; absent for one that could not be read. */
+      lastRun?: { at: number; embedded: number | null; how: string | null } | null
+    }
+
+/** The last `panel sync` read; a null section could not be read. `unavailable`: the engine lacks the command. */
+export type PanelSyncRead =
+  | { state: 'ready'; git: PanelSyncGit | null; archive: PanelSyncArchive | null }
+  | { state: 'failed' | 'unavailable' }
+
+/** The Sync view's last read, and how the panel's last sync ended. */
+export type PanelSyncTab = { read: PanelSyncRead | null; ending: string | null }
+
 /** What the usage bars are drawn from; `context` is null between a /clear and the next measurement. */
 export type PanelUsage = {
   context: { window: number; tokens?: number; percent?: number } | null
@@ -230,6 +268,7 @@ declare module 'claude-code' {
       now: PanelNow
       dups: PanelDups | null
       search: PanelSearch
+      syncTab: PanelSyncTab
       usage: PanelUsage | null
       running: PanelRunning | null
     }

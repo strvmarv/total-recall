@@ -41,7 +41,7 @@ A value that cannot be read is left out, never shown as 0. In `postgres` mode th
 
 ### Buttons with the view tabs
 
-In a terminal and in the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Memory`](#the-memory-view) above `STORED THIS SESSION` and `PINNED`, and in [`Stats`](#the-stats-view) above each section but the first. In the desktop app, from Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the view tabs, `Overview`, [`Memory`](#the-memory-view), [`Search`](#the-search-view) (from Claude Code 2.1.355) and [`Stats`](#the-stats-view). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need (in a terminal they scroll with the sections): `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Memory`, `Search` and `Stats` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+In a terminal and in the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Memory`](#the-memory-view) above `STORED THIS SESSION` and `PINNED`, in [`Stats`](#the-stats-view) above each section but the first, and in [`Sync`](#the-sync-view) above `TRANSCRIPTS`. In the desktop app, from Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the view tabs, `Overview`, [`Memory`](#the-memory-view), [`Search`](#the-search-view) (from Claude Code 2.1.355), [`Stats`](#the-stats-view) and [`Sync`](#the-sync-view) (from Claude Code 2.1.355). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need (in a terminal they scroll with the sections): `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Memory`, `Search`, `Stats` and `Sync` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
 ### Usage bars
 
@@ -57,7 +57,7 @@ The time left is rounded down: minutes under an hour, hours under 48 hours, then
 
 A bar with no reading is left out: all three before the first response of a session, `context` until the next response after a `/clear`, `/resume` or compaction, `5h` and `7d` without a subscription, and a limit whose reset time has passed since it was read. With no bar there is no second rule. Claude Code reports these figures to the panel; it makes no request of its own for them. The bars need Claude Code 2.1.355 or later.
 
-The line bar and the `Memory`, `Search` and `Stats` views have no bars.
+The line bar and the `Memory`, `Search`, `Stats` and `Sync` views have no bars.
 
 ### Tokens used
 
@@ -75,7 +75,7 @@ The first time the sidebar opens it shows a short card instead, until you press 
 
 ## Running (desktop)
 
-In the Claude desktop app's Code tab, `Overview` has a `RUNNING` section directly above TASKS. It lists the session's subagents and teammates, and after them its background tasks. It needs Claude Code 2.1.355 or later. The terminal sidebar, the line bar and the `Memory`, `Search` and `Stats` views have no such section. With nothing to list it is absent. No row can be pressed, and nothing from it is added to the conversation.
+In the Claude desktop app's Code tab, `Overview` has a `RUNNING` section directly above TASKS. It lists the session's subagents and teammates, and after them its background tasks. It needs Claude Code 2.1.355 or later. The terminal sidebar, the line bar and the `Memory`, `Search`, `Stats` and `Sync` views have no such section. With nothing to list it is absent. No row can be pressed, and nothing from it is added to the conversation.
 
 ```
 running general-purpose Review the parser
@@ -159,7 +159,7 @@ The marks are as old as the list, so up to about 10 minutes: 🟠 can stay after
 
 ## The Memory view
 
-In a terminal and in the desktop app's Code tab the sidebar has tabs at its top: `Overview`, the sidebar described above, which is shown first; `Memory`, which lists what this session worked with; [`Search`](#the-search-view) (from Claude Code 2.1.355); and [`Stats`](#the-stats-view). The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Memory` has none of the [command buttons](#buttons-with-the-view-tabs). With a terminal and the desktop app on one session they share the selected tab, so a tab pressed in one changes the other. Resizing the sidebar keeps the tab and the open memory.
+In a terminal and in the desktop app's Code tab the sidebar has tabs at its top: `Overview`, the sidebar described above, which is shown first; `Memory`, which lists what this session worked with; [`Search`](#the-search-view) (from Claude Code 2.1.355); [`Stats`](#the-stats-view); and [`Sync`](#the-sync-view) (from Claude Code 2.1.355). The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Memory` has none of the [command buttons](#buttons-with-the-view-tabs). With a terminal and the desktop app on one session they share the selected tab, so a tab pressed in one changes the other. Resizing the sidebar keeps the tab and the open memory.
 
 | List | What it holds |
 |---|---|
@@ -244,6 +244,37 @@ The recall figures are read when you press `Stats` (press it again to read them 
 
 **Where it is not available.** With the `postgres` storage, and when the storage fell back to another store at the start, RECALL and NEAR-DUPLICATES say `not available here`, as they do when the server cannot be reached or lacks the tool. While stored memories wait to be re-embedded after a change of the embedding model, NEAR-DUPLICATES says so and has no button, and an earlier result is dropped: look again once they are re-embedded.
 
+## The Sync view
+
+The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, and runs a sync. It needs Claude Code 2.1.355 or later.
+
+**GIT SYNC**
+
+| State | What is shown |
+|---|---|
+| joined | At the right of the heading the age of the last successful sync (`synced 4m`) or `not synced yet`; then `last try failed` when it did, the repository and branch, `<n> waiting for you` (pins, conflicts and held deletions) and `<n> held back` when above 0, and `Sync now` |
+| not joined | `not joined on this machine`, the repository when known, and the command `total-recall sync join <address>` |
+| not set up | One line on what sync does, and the commands `total-recall sync join <address>` and, for an empty repository, `total-recall sync init --url <address>` |
+| cannot run | `sync cannot run here` and the reason: no usable repository address or branch, no `git`, or a `git` older than 2.28 |
+| `postgres` or `cortex` storage | `git sync is not available with <storage> storage` |
+
+**TRANSCRIPTS**
+
+| Archive | What is shown |
+|---|---|
+| off | `off`, what it would store (your prompts and the replies, on this machine only, never synced), what is already stored when there is some, and the command `total-recall transcripts enable` |
+| on | `on`, the sessions and chunks stored, how many wait for embedding or could not be embedded when above 0, whether the embedder is ready or search is by words only and why, and the last embed run |
+| not counted | `on` or `off`, and why there are no figures: `nothing stored yet`, `not counted: needs an upgrade` or `not counted: could not be read` |
+| `postgres` storage | `not available with postgres storage` |
+
+The commands are for a terminal; `<address>` stands for your repository's address. On a plugin install `total-recall` is not on your PATH, and the line under them says to ask Claude for the command. A part the engine could not read says `unknown`, and a value it could not read is left out. No memory, review item or session is shown, and no error's text: `total-recall sync status` prints that.
+
+**When it reads.** When you press `Sync`, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync of the panel's, only while the view is shown and the sidebar is placed, one read at a time. Before the first answer the view says `reading…`. A read that fails keeps what was shown; with nothing to keep the view says `could not read the sync state`. An engine that lacks the command reads `not available here`. What was read is dropped on `/clear`, `/resume` and a reload of the panel.
+
+**Sync now** runs the same sync as the `Sync` command on `Overview`, never two at once. While it is out the section says `syncing…` and has no button. When it ends the panel says how, as a toast and as a line in the section that stays until the next run, `/clear`, `/resume` or a reload.
+
+The view differs from `total-recall sync status` in two cases: after the repository was recreated it says not joined, where `sync status` may still print `joined`; and with a `git` older than 2.28 it says sync cannot run.
+
 ## The line bar
 
 ```
@@ -270,13 +301,15 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats` and `Look for duplicates` only read. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab and `Look for duplicates` only read. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
 The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
 
 [`Stats`](#the-stats-view) runs a second command, `panel stats --json`, which reads the sizes of the database and the data folder, and counts memories and searches by day. It only reads and makes no network request.
+
+The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. `Sync now` runs `sync now`, which does talk to your repository.
 
 For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.
 
