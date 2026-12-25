@@ -12,9 +12,8 @@ using Xunit.Abstractions;
 namespace TotalRecall.Infrastructure.Tests.Transcripts;
 
 /// <summary>
-/// One-off measurements (sub-spec 2026-11-30, section 8, test 11): a prune of 2,000 sessions, a rescan of 20,000 chunks
-/// and the vector reset of a rebuild over 20,000 embedded chunks. No bound; the numbers are recorded in the PR. Skipped;
-/// run by hand by removing the Skip, and read the output. Generated data is never committed.
+/// One-off measurements (sub-spec 2026-11-30, section 8, test 11): a prune of 2,000 sessions and a rescan of 20,000 chunks.
+/// No bound; the numbers are recorded in the PR. Skipped; run by hand by removing the Skip, and read the output. Generated data is never committed.
 /// </summary>
 public sealed class TranscriptMaintenanceMeasurement
 {
@@ -22,7 +21,6 @@ public sealed class TranscriptMaintenanceMeasurement
     private const int ChunksPerSession = 10;
 
     private static readonly ArchiveFingerprint A = new("local", "model-a", "1", 384);
-    private static readonly ArchiveFingerprint B = new("local", "model-b", "1", 384);
     private static readonly DateTimeOffset Now = new(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Old = new(2020, 6, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly EmbedLeaseHolder Me = new("m", 100, "run-me");
@@ -32,18 +30,11 @@ public sealed class TranscriptMaintenanceMeasurement
     public TranscriptMaintenanceMeasurement(ITestOutputHelper output) => _out = output;
 
     [Fact(Skip = "measurement")]
-    public void Prune_2000Sessions() => Prune(embedded: true);
-
-    /// <summary>The same prune over chunks with no vector: the share of the time the vec0 deletes take.</summary>
-    [Fact(Skip = "measurement")]
-    public void Prune_2000Sessions_NoVectors() => Prune(embedded: false);
-
-    private void Prune(bool embedded)
+    public void Prune_2000Sessions()
     {
         using var db = new TranscriptTestDb();
         Build(db, redactionVersion: 1, plantEvery: 0);
-        if (embedded)
-            Embed(db, A);
+        Embed(db, A);
 
         var sw = Stopwatch.StartNew();
         var result = db.Store.PruneOlderThan(Now.AddDays(-30), budget: null);
@@ -52,7 +43,7 @@ public sealed class TranscriptMaintenanceMeasurement
         Assert.Equal(Sessions, result.Sessions);
         Assert.Equal(0, db.Scalar("SELECT count(*) FROM tx_chunk"));
         _out.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"prune of {result.Sessions} sessions ({result.Chunks} chunks, {(embedded ? Sessions * ChunksPerSession : 0)} vectors): " +
+            $"prune of {result.Sessions} sessions ({result.Chunks} chunks, {Sessions * ChunksPerSession} vectors): " +
             $"{sw.Elapsed.TotalMilliseconds:F0} ms, {result.Batches} batches, checkpointed {result.Checkpointed}, " +
             $"WAL truncated {result.WalTruncated}"));
     }
@@ -80,24 +71,6 @@ public sealed class TranscriptMaintenanceMeasurement
         Assert.Equal(0, again.Chunks);
         _out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"second rescan (nothing below the version, {Sessions} titles checked): {second.Elapsed.TotalMilliseconds:F0} ms"));
-    }
-
-    [Fact(Skip = "measurement")]
-    public void ResetVectorsForRebuild_20000Chunks()
-    {
-        using var db = new TranscriptTestDb();
-        Build(db, redactionVersion: 1, plantEvery: 0);
-        Embed(db, A);
-        Assert.Equal(Sessions * ChunksPerSession, db.Scalar("SELECT count(*) FROM tx_chunk_vec"));
-
-        var sw = Stopwatch.StartNew();
-        var kind = db.Store.ResetVectorsForRebuild(B, "m", Now, (_, _) => false);
-        sw.Stop();
-
-        Assert.Equal(RebuildResetKind.Reset, kind);
-        Assert.Equal(0, db.Scalar("SELECT count(*) FROM tx_chunk_vec"));
-        _out.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"ResetVectorsForRebuild over {Sessions * ChunksPerSession} embedded chunks: {sw.Elapsed.TotalMilliseconds:F0} ms"));
     }
 
     /// <summary>

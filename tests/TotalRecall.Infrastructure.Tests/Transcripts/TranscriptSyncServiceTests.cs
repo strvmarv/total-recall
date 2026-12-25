@@ -462,6 +462,7 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     {
         var plain = Path.Combine(Home.Root, "plain", "dir");
         Directory.CreateDirectory(plain);
+        File.WriteAllText(Path.Combine(Home.Root, ".git"), ""); // no repository, even when TMPDIR is inside one
 
         var result = Sync(Service(Adapter(), WorkingDir(() => "pi", () => plain)));
         Assert.Equal(CurrentKind.None, result.Current.Kind);

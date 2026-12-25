@@ -376,4 +376,37 @@ public sealed class TranscriptSyncHandlerTests : IDisposable
             Assert.Equal(Host + ":alpha-live", r.GetProperty("session").GetString());
         });
     }
+
+    private long CountRows(string table)
+    {
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(Db);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM " + table; // a literal table name from this file
+        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Cortex sync pushes what these two tables hold; archived transcript text must never reach them.</summary>
+    [Fact]
+    public async Task Cortex_TranscriptTools_QueueNothingForSync()
+    {
+        Setup("[transcripts]\nenabled = true\n" + OpenAiEmbedding);
+        var live = ReadFixtureHome.Place(_home, Alpha, "alpha-live",
+            ReadFixtureHome.Dialogue(2, n => $"Alpha zqxshared question {n}", n => $"Alpha answer {n}."));
+        Marker(live, FakeHostPid);
+        var h = Compose(new ArchivePassOptions(Sync: new TranscriptSyncOptions(
+            Ancestors: () => new[] { FakeHostPid },
+            ProcessStart: _ => null,
+            Adapters: () => new ITranscriptAdapter[] { new ClaudeCodeAdapter(_home.ProjectsDir) })), "cortex");
+
+        // Nothing is backfilled: the search's sync-on-read ingests the current session, then each tool reads it.
+        var search = await Call(h, "transcript_search", "{\"query\":\"zqxshared\"}");
+        var hit = search.GetProperty("results").EnumerateArray().First();
+        Assert.Equal(Host + ":alpha-live", hit.GetProperty("session").GetString());
+        await Call(h, "transcript_get", "{\"id\":" + hit.GetProperty("id").GetRawText() + "}");
+        var sessions = await Call(h, "transcript_sessions", "{}");
+        Assert.Contains(Host + ":alpha-live", sessions.GetRawText(), StringComparison.Ordinal);
+
+        Assert.Equal(0, CountRows("sync_queue"));
+        Assert.Equal(0, CountRows("skill_usage_events"));
+    }
 }

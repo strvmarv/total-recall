@@ -9,12 +9,22 @@ public sealed class TranscriptPrunedRowTests
     private const string Cutoff = "2026-05-01T00:00:00.0000000Z";
 
     private static void Pruned(TranscriptTestDb db, string host, string id, string at = Cutoff) =>
-        db.Exec("INSERT INTO tx_forgotten (kind, host, host_session_id, at, pruned) " +
-                $"VALUES ('session', '{host}', '{id}', '{at}', 1)");
+        Session(db, host, id, at, pruned: 1);
 
     private static void Forgotten(TranscriptTestDb db, string host, string id) =>
-        db.Exec("INSERT INTO tx_forgotten (kind, host, host_session_id, at) " +
-                $"VALUES ('session', '{host}', '{id}', '2026-06-01T00:00:00.0000000Z')");
+        Session(db, host, id, "2026-06-01T00:00:00.0000000Z", pruned: 0);
+
+    private static void Session(TranscriptTestDb db, string host, string id, string at, int pruned)
+    {
+        using var conn = db.Connect();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT INTO tx_forgotten (kind, host, host_session_id, at, pruned) VALUES ('session', $h, $i, $a, $p)";
+        cmd.Parameters.AddWithValue("$h", host);
+        cmd.Parameters.AddWithValue("$i", id);
+        cmd.Parameters.AddWithValue("$a", at);
+        cmd.Parameters.AddWithValue("$p", pruned);
+        cmd.ExecuteNonQuery();
+    }
 
     [Fact]
     public void IsExcluded_PrunedRow_False_ForgottenRow_True()

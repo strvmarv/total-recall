@@ -112,9 +112,11 @@ public sealed class TranscriptToolHermeticGuardTests
         Assert.True(MissesPiDirs(claudeOnly + "Set(\"PI_CODING_AGENT_SESSION_DIR\", b);\n"));
         Assert.False(MissesPiDirs(claudeOnly + "Set(\"PI_CODING_AGENT_DIR\", a);\nSet(\"PI_CODING_AGENT_SESSION_DIR\", b);\n"));
         Assert.False(MissesPiDirs("// a comment naming CLAUDE_CONFIG_DIR without quotes\n"));
+        Assert.True(MissesPiDirs("Run(\"CLAUDE_CONFIG_DIR=/x claude\");\n"));
     }
 
-    private static bool SetsClaudeConfigDir(string text) => text.Contains("\"CLAUDE_CONFIG_DIR\"", StringComparison.Ordinal);
+    // The name anywhere inside a one-line string literal, so "CLAUDE_CONFIG_DIR=/x" in a command line counts too.
+    private static bool SetsClaudeConfigDir(string text) => Regex.IsMatch(text, "\"[^\"\n]*CLAUDE_CONFIG_DIR[^\"\n]*\"");
 
     private static bool MissesPiDirs(string text) =>
         SetsClaudeConfigDir(text)

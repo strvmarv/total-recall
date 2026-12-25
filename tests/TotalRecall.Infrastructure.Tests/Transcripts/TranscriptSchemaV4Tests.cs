@@ -48,6 +48,8 @@ public sealed class TranscriptSchemaV4Tests
         TranscriptMigrationRunner.Run(conn, 3);
         Exec(conn, "INSERT INTO tx_forgotten (kind, host, host_session_id, at) VALUES ('session', 'pi', 's1', 't')");
         Exec(conn, "INSERT INTO tx_forgotten (kind, project_key, roots, at) VALUES ('project', 'o/r', '[]', 't')");
+        Assert.Equal(3, TranscriptMigrationRunner.CurrentVersion(conn));
+        Assert.Empty(Rows(conn, "SELECT name FROM pragma_table_info('tx_forgotten') WHERE name = 'pruned'"));
 
         TranscriptMigrationRunner.Run(conn);
 
