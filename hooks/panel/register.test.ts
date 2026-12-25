@@ -7315,6 +7315,39 @@ test('Sync now runs one sync, shows syncing… with no button, then the ending',
   expect(await textsOf(pane)).not.toContain(FINISHED)
 })
 
+test('a finished run stores its ending before another sync now can start', async ($, on) => {
+  let gate: Promise<unknown> | null = null
+  // Holds the next read of the tab's state: the one that stores the ending.
+  on('state.get', async ($$: any, e: any, next: any) => {
+    if (e.key === 'syncTab' && gate !== null) {
+      const held = gate
+      gate = null
+      await held
+    }
+
+    return next(e)
+  })
+  const { the, engine, pane, press, syncRuns } = await tabbed($, on)
+  await press('view-sync')
+  engine.isSyncHeld = true
+  await press('sync-now')
+
+  const held = withHeld()
+  gate = held.answer
+  engine.releaseSync()
+  await the.clock.settle()
+
+  // The run has ended and its ending is not stored yet: a redraw has no button to start another.
+  await press('view-sync')
+  expect(await buttonsOf(pane)).toEqual(TAB_VIEWS)
+  held.release(undefined)
+  await the.clock.settle()
+
+  expect(syncRuns()).toHaveLength(1)
+  expect(await textsOf(pane)).toContain(FINISHED)
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+})
+
 test('a sync that ends while a read is out is followed by another read', async ($, on) => {
   const { the, engine, pane, press, tabRuns } = await tabbed($, on)
   await press('view-sync')

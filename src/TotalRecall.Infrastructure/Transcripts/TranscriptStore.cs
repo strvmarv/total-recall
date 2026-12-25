@@ -56,7 +56,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
     private const int CheckpointRetries = 3;
     private const int CheckpointRetryDelayMs = 200;
     private const int CheckpointBusyTimeoutMs = 50;
-    private const int ReadOnlyTimeoutSeconds = 2; // the panel kills its command at 10 s
+    private const int ReadOnlyTimeoutSeconds = 2; // must fit inside the panel's time limit for its command
 
     private readonly MsSqliteConnection _conn;
     private readonly string _location;

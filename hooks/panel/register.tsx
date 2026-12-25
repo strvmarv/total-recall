@@ -716,21 +716,24 @@ async function submitSync($: EngineInterface) {
   const run = await startSyncRun($)
   let result = null
   try {
-    $.ui.toast('total-recall: syncing…')
-    $.ui.invalidate('ui.render')
-    const found = await findEngine($)
-    if (found.state === 'ready') {
-      result = await $.process.run([found.path, 'sync', 'now'], { timeoutMs: 600000 })
+    try {
+      $.ui.toast('total-recall: syncing…')
+      $.ui.invalidate('ui.render')
+      const found = await findEngine($)
+      if (found.state === 'ready') {
+        result = await $.process.run([found.path, 'sync', 'now'], { timeoutMs: 600000 })
+      }
+    } catch (error) {
+      logError($, error)
     }
-  } catch (error) {
-    logError($, error)
+    // While still syncing: a run started after this takes the ending away, never the reverse.
+    await setSyncEnding($, run, syncEndText(result))
   } finally {
     isSyncing = false
   }
 
   try {
     $.ui.toast(syncEndText(result))
-    await setSyncEnding($, run, syncEndText(result))
     void refreshSyncTab($)
     forceRead($)
     $.ui.invalidate('ui.render')
