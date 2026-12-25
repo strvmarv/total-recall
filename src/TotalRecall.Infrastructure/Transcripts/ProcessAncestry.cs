@@ -196,9 +196,18 @@ public static class ProcessAncestry
         public PsProcess(Process process)
         {
             _process = process;
-            process.StandardInput.Close();
-            _ = process.StandardError.ReadToEndAsync();   // drained so a full pipe cannot block it
-            _stdout = process.StandardOutput.ReadToEndAsync();
+            try
+            {
+                process.StandardInput.Close();
+                _ = process.StandardError.ReadToEndAsync();   // drained so a full pipe cannot block it
+                _stdout = process.StandardOutput.ReadToEndAsync();
+            }
+            catch
+            {
+                try { if (!process.HasExited) process.Kill(); } catch { /* already gone */ }
+                process.Dispose();
+                throw;
+            }
         }
 
         public bool WaitForExit(TimeSpan timeout) => _process.WaitForExit(timeout);
