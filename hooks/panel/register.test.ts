@@ -4305,6 +4305,25 @@ test('a terminal before 2.1.355 has no Search tab', async ($, on) => {
   expect(await buttonsOf(await $.ui.mount(PANE))).not.toContain('Search')
 })
 
+test('a terminal row label fits its pane, and a desktop one runs a quarter longer', async ($, on) => {
+  const the = await withDesk($, on, ['terminal', 'desktop'])
+  await recall($, the, hit('a', 'word '.repeat(30)))
+  const terminal = await $.ui.mount(PANE)
+  await presser(the, terminal)('view-now')
+  const labelOf = async (ui: any) => (await ui.find({ type: 'Button', key: ROW_A }))!.text.length
+
+  expect(await labelOf(terminal)).toBeLessThanOrEqual(PANE.props.bodyColumns)
+  expect(await labelOf(await $.ui.mount(DESK_PANE))).toBeGreaterThan(PANE.props.bodyColumns)
+})
+
+test('the terminal commands keep their frames; the desktop ones are plain', async ($, on) => {
+  const the = await withDesk($, on, ['terminal', 'desktop'])
+  const commandsOf = async (ui: any) => (await styledButtons(ui)).filter((one: string) => /panel|bar/.test(one))
+
+  expect(await commandsOf(await $.ui.mount(PANE))).toEqual(['Show as bar:as-is', 'Hide panel:as-is'])
+  expect(await commandsOf(await $.ui.mount(DESK_PANE))).toEqual(['Show as bar:plain', 'Hide panel:plain'])
+})
+
 test('a tab pressed in the terminal switches the desktop too', async ($, on) => {
   const the = await withDesk($, on, ['terminal', 'desktop'])
   const terminal = await $.ui.mount(PANE)

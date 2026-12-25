@@ -1260,6 +1260,8 @@ export const register: Register = (on, options) => {
         const store = {
           storage: told?.storage ?? known?.status?.storage ?? null,
           hasStatus: known?.state === 'ready' && known.status !== null,
+          // A terminal's columns are exact; the desktop's font fits more.
+          isTerminal,
           sync: known?.status?.sync ?? null,
         }
         const width = e.props.bodyColumns
@@ -1270,6 +1272,7 @@ export const register: Register = (on, options) => {
           width,
           isLined,
           hasSearch: isDrawingBars,
+          isPlain: isDesktop,
           press: { overview: toView('overview'), now: toView('now'), search: toView('search'), stats: toView('stats') },
           body: null,
         }

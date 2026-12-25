@@ -369,8 +369,8 @@ const buttonsOf = (open, pins, isFallback) => {
 };
 
 /** The columns a row's label takes in a pane of `width`. */
-export function labelWidthOf(width) {
-  return Math.min(LABEL_MAX, Math.max(10, Math.floor(width * LABEL_STRETCH)));
+export function labelWidthOf(width, isTerminal = false) {
+  return Math.min(LABEL_MAX, Math.max(10, Math.floor(width * (isTerminal ? 1 : LABEL_STRETCH))));
 }
 
 /** What is drawn under the open row; `store` is `{ storage, hasStatus, sync }`. */
@@ -385,9 +385,9 @@ export function openModel(open, pins, store) {
 }
 
 /** What the Now view draws. `open` is the open row or null; `gone` is the list whose opened entry was gone. */
-export function nowModel({ now, open, gone, width, storage, hasStatus, sync }) {
+export function nowModel({ now, open, gone, width, isTerminal, storage, hasStatus, sync }) {
   const isFallback = isFallbackStore(storage);
-  const labelWidth = labelWidthOf(width);
+  const labelWidth = labelWidthOf(width, isTerminal);
   return {
     lists: LISTS.map(([key, title, empty]) => {
       const { rows, notice, more, title: counted = title, showsProject = false } = key === 'pinned'

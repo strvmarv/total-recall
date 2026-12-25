@@ -84,13 +84,13 @@ const noticeOf = ({ state, notice, rows, older }) => {
 };
 
 /** What the Search view draws. `open` is the open row or null; `gone` is the list whose opened entry was gone. */
-export function searchModel({ search, pins, open, gone, width, storage, hasStatus, sync }) {
+export function searchModel({ search, pins, open, gone, width, isTerminal, storage, hasStatus, sync }) {
   // The tools answer from another store there.
   if (isFallbackStore(storage)) {
     return { isAvailable: false, kinds: [], kind: search.kind, query: '', notice: 'search is not available', rows: [] };
   }
   const kinds = kindsFor(storage);
-  const labelWidth = labelWidthOf(width);
+  const labelWidth = labelWidthOf(width, isTerminal);
   const said = [gone === 'results' ? 'no longer stored' : null, noticeOf(search)].filter((one) => one !== null);
   return {
     isAvailable: true,

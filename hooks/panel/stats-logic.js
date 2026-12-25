@@ -84,7 +84,7 @@ const withoutResult = (button, notice) => ({
   button, notices: notice === null ? [] : [notice], groups: [], more: null,
 });
 
-const dupsModel = ({ now, dups, open, gone, width, storage, hasStatus, sync, reembed, at }, isAvailable) => {
+const dupsModel = ({ now, dups, open, gone, width, isTerminal, storage, hasStatus, sync, reembed, at }, isAvailable) => {
   if (!isAvailable) return withoutResult(false, NOT_HERE);
   // Before a re-embed the vectors cannot be compared.
   if (reembed === true) return withoutResult(false, 'not available until stored memories are re-embedded');
@@ -96,7 +96,7 @@ const dupsModel = ({ now, dups, open, gone, width, storage, hasStatus, sync, ree
   const groups = dups.groups.filter((group) => group.length > 1);
   const emptyText = dups.found > 0 ? 'none left among those checked' : 'none found among those checked';
   const isPinsKnown = now.pins?.state === 'ready';
-  const labelWidth = labelWidthOf(width);
+  const labelWidth = labelWidthOf(width, isTerminal);
   const rowModel = (row) => ({
     key: `row:duplicates:${row.id}`,
     id: row.id,

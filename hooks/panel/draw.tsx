@@ -29,6 +29,8 @@ export type SidebarViews = {
   isLined: boolean
   // `Search` needs the build that draws the bars.
   hasSearch: boolean
+  // The desktop draws the commands without a frame.
+  isPlain: boolean
   press: Record<PanelNow['view'], Press>
   body: RenderNode | null
   bars: { label: string; percent: number; text: string; color: string }[]
@@ -89,7 +91,7 @@ export function drawSidebar(
     <Box flexDirection="row" flexWrap="wrap" columnGap={views === null ? 1 : 2}>
       {commands.map(([key, label]) => (
         <Box key={key} flexShrink={0}>
-          <Button key={key} label={label} onPress={press[key]} {...(isStyled ? { plain: true as const } : {})} />
+          <Button key={key} label={label} onPress={press[key]} {...(isStyled && views.isPlain ? { plain: true as const } : {})} />
         </Box>
       ))}
     </Box>
