@@ -165,7 +165,7 @@ The process-lifetime connection is owned by `ServerComposition.OpenSqlite()` →
 falls back to SQLite, setting `StorageMode` to `"sqlite (cortex failed)"`.
 
 `ReadOnlyStore.Open` (`Storage/ReadOnlyStore.cs`) opens the store of the configured mode for a caller that only reads:
-no migration, no fallback, and a fixed text when it can't. A new mode needs an entry there too. For `postgres` it replaces
+no migration, no fallback, and a fixed text when it can't. Each kind of database has its `IReadOnlyStoreOpener`; a new mode needs one and an entry in `Open`. For `postgres` it replaces
 the time limits of the connection string with short ones, and a database the server never set up counts as not migrated.
 
 ### Schema
