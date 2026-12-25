@@ -12,8 +12,8 @@ using Xunit.Abstractions;
 namespace TotalRecall.Infrastructure.Tests.Transcripts;
 
 /// <summary>
-/// One-off measurements (sub-spec 2026-11-30, section 8, test 11): a prune of 2,000 sessions and a rescan of 20,000 chunks. No bound; the numbers are recorded in the PR. Skipped;
-/// run by hand by removing the Skip, and read the output. Generated data is never committed.
+/// One-off measurements (sub-spec 2026-11-30, section 8, test 11): a prune of 2,000 sessions and a rescan of 20,000 chunks.
+/// No bound; the numbers are recorded in the PR. Skipped; run by hand by removing the Skip, and read the output. Generated data is never committed.
 /// </summary>
 public sealed class TranscriptMaintenanceMeasurement
 {
