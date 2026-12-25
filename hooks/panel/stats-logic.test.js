@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EMPTY_NOW, openModel, pinsOf, withoutDup } from './now-logic.js';
-import { GROUPS_MAX, MEMBERS_MAX, readRecall, readScan, statsModel } from './stats-logic.js';
+import {
+  GROUPS_MAX, MEMBERS_MAX, formatBytes, readHealth, readRecall, readScan, sparkline, statsModel,
+} from './stats-logic.js';
 
 const reply = (value, isError = false) => ({
   content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError,
@@ -14,14 +16,13 @@ const scan = (groups, extra = {}) => ({
 });
 const AT = 1_000_000_000;
 const found = (groups, extra) => readScan(reply(scan(groups, extra)), AT);
-const window_ = (into, out) => ({ in: into, out });
-const tokens = (today, week = window_(null, null), month = window_(null, null)) => ({ today, week, month, countedAt: 1 });
 const pins = (ids) => pinsOf([ids.map((id) => ({ id }))]);
 const model = (over = {}) => statsModel({
   now: EMPTY_NOW, dups: null, open: null, gone: null, width: 40, storage: 'sqlite', hasStatus: true, sync: null,
-  tokens: null, memory: null, reembed: false, at: AT, ...over,
+  reembed: false, at: AT, ...over,
 });
-const recallIn = (recall, over) => model({ now: { ...EMPTY_NOW, recall }, ...over }).recall;
+const recallIn = (recall, over) => model({ now: { ...EMPTY_NOW, recall }, ...over }).payoff[0];
+const healthIn = (health, over) => model({ now: { ...EMPTY_NOW, health }, ...over });
 
 test('the recall figures are ready only with a scored count and a rate', () => {
   assert.deepEqual(readRecall(reply({ hitRate: 0.4, scoredEvents: 30 })), { state: 'ready', scored: 30, hitRate: 0.4 });
@@ -41,10 +42,10 @@ test('events with none scored have no percentage', () => {
 });
 
 test('the recall line', () => {
-  assert.equal(recallIn(null), null);
-  assert.equal(recallIn({ state: 'ready', scored: 30, hitRate: 0.4 }), 'used in 40% of 30 searches');
-  assert.equal(recallIn({ state: 'ready', scored: 1, hitRate: 1 }), 'used in 100% of 1 search');
-  assert.equal(recallIn({ state: 'ready', scored: 3, hitRate: 2 / 3 }), 'used in 67% of 3 searches');
+  assert.equal(recallIn(null), 'reading…');
+  assert.equal(recallIn({ state: 'ready', scored: 30, hitRate: 0.4 }), 'used in 40% of 30 searches (7 days)');
+  assert.equal(recallIn({ state: 'ready', scored: 1, hitRate: 1 }), 'used in 100% of 1 search (7 days)');
+  assert.equal(recallIn({ state: 'ready', scored: 3, hitRate: 2 / 3 }), 'used in 67% of 3 searches (7 days)');
   assert.equal(recallIn({ state: 'failed' }), 'could not read the recall figures');
   assert.equal(recallIn({ state: 'unavailable' }), 'not available here');
   for (const storage of ['postgres', 'sqlite (cortex failed)']) {
@@ -52,21 +53,76 @@ test('the recall line', () => {
       assert.equal(recallIn(recall, { storage }), 'not available here');
     }
   }
-  assert.equal(recallIn({ state: 'ready', scored: 2, hitRate: 0.5 }, { storage: 'cortex' }), 'used in 50% of 2 searches');
+  assert.equal(recallIn({ state: 'ready', scored: 2, hitRate: 0.5 }, { storage: 'cortex' }), 'used in 50% of 2 searches (7 days)');
 });
 
-test('a token side nothing counted is left out, and a window with neither', () => {
-  const rows = (value) => model({ tokens: value }).tokens;
-  assert.deepEqual(rows(tokens(window_(12000, 3000), window_(38000, null), window_(null, 0))),
-    ['today   12k in · 3.0k out', '7 days  38k in', '30 days 0 out']);
-  assert.deepEqual(rows(tokens(window_(12000, null))), ['today   12k in']);
-  assert.equal(rows(tokens(window_(null, null))), null);
-  assert.equal(rows(null), null);
+const STORED = [0, 25, 5, 0, 0, 14, 7, 9, 13, 0, 0, 0, 19, 33];
+const SEARCHED = [0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 7, 8];
+const DAYS = STORED.map((stored, i) => ({ stored, searched: SEARCHED[i] }));
+const HEALTH = {
+  state: 'ready', databaseBytes: 89 * 1024 * 1024, folderBytes: 489 * 1024 * 1024,
+  warm: { total: 145, neverRecalled: 110 }, days: DAYS,
+};
+const NOT_HERE = ['not available here'];
+
+test('a sparkline is scaled to its own largest day, and no day above zero is drawn as zero', () => {
+  assert.equal(sparkline(Array(14).fill(0)), '▁'.repeat(14));
+  assert.equal(sparkline([0, 1, 1000]), '▁▂█');
+  assert.equal(sparkline(STORED), '▁▆▂▁▁▄▂▃▄▁▁▁▅█');
 });
 
-test('the memory line, and none without counts', () => {
-  assert.equal(model({ memory: { hot: 4, warm: 131, cold: 14189 } }).memory, '4 hot · 131 warm · 14189 cold');
-  assert.equal(model({ memory: null }).memory, null);
+test('bytes are read in the largest unit that fits', () => {
+  assert.equal(formatBytes(0), '0 B');
+  assert.equal(formatBytes(900), '900 B');
+  assert.equal(formatBytes(2048), '2 KB');
+  assert.equal(formatBytes(89 * 1024 * 1024), '89 MB');
+  assert.equal(formatBytes(1.5 * 1024 ** 3), '1.5 GB');
+});
+
+test('the health figures are read from the engine, and anything unreadable fails them', () => {
+  const printed = {
+    databaseBytes: 5, folderBytes: null, warm: { total: 3, neverRecalled: 2 },
+    days: [{ date: '2026-12-24', stored: 1, searched: 4 }],
+  };
+  assert.deepEqual(readHealth(JSON.stringify(printed)),
+    { state: 'ready', databaseBytes: 5, folderBytes: null, warm: printed.warm, days: [{ stored: 1, searched: 4 }] });
+  assert.deepEqual(readHealth(JSON.stringify({ databaseBytes: null, folderBytes: null, warm: null, days: null })),
+    { state: 'ready', databaseBytes: null, folderBytes: null, warm: null, days: null });
+  for (const bad of ['', 'oops', '[]', '{}', '{"databaseBytes":"5","folderBytes":null,"warm":null,"days":null}',
+    JSON.stringify({ ...printed, warm: { total: 3 } }), JSON.stringify({ ...printed, days: [{ stored: 1 }] })]) {
+    assert.deepEqual(readHealth(bad), { state: 'failed' }, bad);
+  }
+});
+
+test('the storage, activity and payoff sections', () => {
+  const recall = { state: 'ready', scored: 14, hitRate: 0.43 };
+  const made = model({ now: { ...EMPTY_NOW, health: HEALTH, recall } });
+  assert.deepEqual(made.storage, ['database 89 MB · data folder 489 MB']);
+  assert.deepEqual(made.activity, ['stored    ▁▆▂▁▁▄▂▃▄▁▁▁▅█  125', 'searched  ▁▂▁▁▁▂▂▁▁▁▁▁▇█  18']);
+  assert.deepEqual(made.payoff,
+    ['used in 43% of 14 searches (7 days)', '110 of 145 warm memories never recalled']);
+});
+
+test('a figure nothing read is left out, and a section with none says so', () => {
+  const only = (over) => healthIn({ ...HEALTH, ...over });
+  assert.deepEqual(only({ databaseBytes: null }).storage, ['data folder 489 MB']);
+  assert.deepEqual(only({ folderBytes: null }).storage, ['database 89 MB']);
+  assert.deepEqual(only({ databaseBytes: null, folderBytes: null }).storage, NOT_HERE);
+  assert.deepEqual(only({ days: null }).activity, NOT_HERE);
+  assert.equal(only({ warm: null }).payoff.length, 1);
+});
+
+test('the sections before the figures are read, and where there are none', () => {
+  assert.deepEqual([healthIn(null).storage, healthIn(null).activity], [['reading…'], null]);
+  const gone = [
+    [{ state: 'failed' }], [{ state: 'unavailable' }],
+    [HEALTH, { storage: 'postgres' }], [HEALTH, { storage: 'sqlite (cortex failed)' }],
+  ];
+  for (const [health, over] of gone) {
+    const made = healthIn(health, over);
+    assert.deepEqual([made.storage, made.activity], [NOT_HERE, NOT_HERE]);
+    assert.ok(!made.payoff.some((line) => line.includes('never recalled')));
+  }
 });
 
 test('a scan answer is read into rows', () => {

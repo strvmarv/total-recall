@@ -26,7 +26,7 @@ const idsOf = (list) => list.rows.map((one) => one.id);
 test('the constants and the empty view', () => {
   assert.deepEqual([PAGE, PINS_MAX, TEXT_MAX], [20, 200, 90000]);
   assert.deepEqual(EMPTY_NOW, {
-    view: 'overview', recalled: { rows: [], older: [] }, stored: { rows: [], older: [] }, pins: null, recall: null,
+    view: 'overview', recalled: { rows: [], older: [] }, stored: { rows: [], older: [] }, pins: null, recall: null, health: null,
   });
 });
 

@@ -22,7 +22,7 @@ const LABEL_MAX = 70;
 const LABEL_STRETCH = 1.25;
 
 const emptyRows = () => ({ rows: [], older: [] });
-export const EMPTY_NOW = { view: 'overview', recalled: emptyRows(), stored: emptyRows(), pins: null, recall: null };
+export const EMPTY_NOW = { view: 'overview', recalled: emptyRows(), stored: emptyRows(), pins: null, recall: null, health: null };
 
 // The server each tool-name prefix belongs to, in the order of TOOL_PREFIXES.
 const SERVERS = ['plugin:total-recall:total-recall', 'total-recall'];

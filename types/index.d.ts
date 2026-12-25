@@ -117,7 +117,19 @@ export type PanelNow = {
   stored: PanelRows
   pins: PanelPins | null
   recall: PanelRecall | null
+  health: PanelHealth | null
 }
+
+/** What `panel stats` printed. A figure the engine could not read is null. */
+export type PanelHealth =
+  | {
+      state: 'ready'
+      databaseBytes: number | null
+      folderBytes: number | null
+      warm: { total: number; neverRecalled: number } | null
+      days: { stored: number; searched: number }[] | null
+    }
+  | { state: 'failed' | 'unavailable' }
 
 /** The last 7 days' recall figures: the scored searches and the share whose results were used (0 to 1). */
 export type PanelRecall =
@@ -170,9 +182,9 @@ export type OpenRow = {
 
 /** What the Stats view draws; a null section is left out, and a null `recall` is not read yet. */
 export type StatsModel = {
-  tokens: string[] | null
-  recall: string | null
-  memory: string | null
+  storage: string[]
+  activity: string[] | null
+  payoff: string[]
   dups: {
     button: boolean
     notices: string[]
