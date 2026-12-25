@@ -27,7 +27,7 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 
 | Section | What it shows |
 |---|---|
-| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS, or in its heading [on the desktop](#buttons-on-the-desktop). The desktop app names and places them [differently](#buttons-on-the-desktop) |
+| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS, or in its heading [with the view tabs](#buttons-with-the-view-tabs). A terminal and the desktop app, which have the view tabs, name and place them [differently](#buttons-with-the-view-tabs); what is listed here is what other surfaces show |
 | Status line | `● ready`, the storage in use and when it was last read; on a machine joined to [git sync](configuration.md) also how the sync is doing, as `synced 12m` (the time since the last success), `not synced yet`, `last try failed` or `syncing…`; or `waiting for the engine download · restart Claude if this stays`, or `status unavailable` |
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
@@ -39,11 +39,11 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the MEMORY section is absent.
 
-### Buttons on the desktop
+### Buttons with the view tabs
 
-In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`, and in [`Stats`](#the-stats-view-desktop) above each section but the first. From Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the three view tabs, `Overview`, [`Now`](#the-now-view-desktop) and [`Stats`](#the-stats-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` and `Stats` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+In a terminal and in the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Now`](#the-now-view) above `STORED THIS SESSION` and `PINNED`, and in [`Stats`](#the-stats-view) above each section but the first. In the desktop app, from Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the three view tabs, `Overview`, [`Now`](#the-now-view) and [`Stats`](#the-stats-view). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need (in a terminal they scroll with the sections): `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` and `Stats` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
-### Usage bars (desktop)
+### Usage bars
 
 Between the last section and the commands, under a dim rule of their own, `Overview` draws up to three bars:
 
@@ -57,7 +57,7 @@ The time left is rounded down: minutes under an hour, hours under 48 hours, then
 
 A bar with no reading is left out: all three before the first response of a session, `context` until the next response after a `/clear`, `/resume` or compaction, `5h` and `7d` without a subscription, and a limit whose reset time has passed since it was read. With no bar there is no second rule. Claude Code reports these figures to the panel; it makes no request of its own for them. The bars need Claude Code 2.1.355 or later.
 
-The terminal sidebar, the line bar and the `Now` and `Stats` views have no bars.
+The line bar and the `Now` and `Stats` views have no bars.
 
 ### Tokens used
 
@@ -137,9 +137,9 @@ The panel reads the pull requests the same way as the issues and on a clock of i
 
 To turn it off, set the plugin's `pullRequests` option to false (`claude plugin configure total-recall`, or the plugin's options in Claude Code's settings); the `issues` option does not affect it, and it does not affect the issues. `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set to a value that is not empty, `0` or `false` turns off both lists. The `updates.check` setting does not apply, because the engine does not make these requests. What is sent, and to whom: [PRIVACY.md](../PRIVACY.md).
 
-## The Now view (desktop)
+## The Now view
 
-In the desktop app's Code tab the sidebar has three tabs at its top: `Overview`, the sidebar described above, which is shown first; `Now`, which lists what this session worked with; and [`Stats`](#the-stats-view-desktop). The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Now` has none of the [command buttons](#buttons-on-the-desktop). The terminal has only the first view and no such tabs.
+In a terminal and in the desktop app's Code tab the sidebar has three tabs at its top: `Overview`, the sidebar described above, which is shown first; `Now`, which lists what this session worked with; and [`Stats`](#the-stats-view). The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Now` has none of the [command buttons](#buttons-with-the-view-tabs). With a terminal and the desktop app on one session they share the selected tab, so a tab pressed in one changes the other. Resizing the sidebar keeps the tab and the open memory.
 
 | List | What it holds |
 |---|---|
@@ -170,9 +170,9 @@ Under the whole text of a memory are its buttons. Knowledge entries have none, a
 
 Limits: an answer so large that Claude Code sets it aside in a file is not listed. A text over 90,000 characters cannot be shown, and the row says `could not show this memory`. With a Cortex backend, knowledge results come from the remote server and cannot be opened here.
 
-## The Stats view (desktop)
+## The Stats view
 
-The third tab, `Stats`, shows how total-recall is used and which memories look like duplicates of each other. The terminal does not have it.
+The third tab, `Stats`, shows how total-recall is used and which memories look like duplicates of each other.
 
 | Section | What it shows |
 |---|---|
@@ -190,7 +190,7 @@ The recall figures are read when you press `Stats` (press it again to read them 
 - **With a remote embedding provider** (`openai`, `bedrock`) a press sends the texts of those memories to that service, and may take longer.
 - Duplicates are looked for within each tier: a hot copy and a warm copy of one text are not grouped.
 - At most 10 groups are listed, with 5 memories each, and the rest are counted (`+2 not shown`). A pinned memory has `pinned` on a dim line under it; `pins are not marked` means that the pinned list has not been, or could not be, read.
-- Press a memory to read its whole text as it is stored now, with its project. `Forget` works as in [`Now`](#the-now-view-desktop), with the same second press on `Confirm forget`. There is no `Pin` or `Unpin`. A forgotten memory leaves its group, and a group left with one memory goes. When the last group has gone the view says `none left among those checked`; `none found among those checked` means that the look found none.
+- Press a memory to read its whole text as it is stored now, with its project. `Forget` works as in [`Now`](#the-now-view), with the same second press on `Confirm forget`. There is no `Pin` or `Unpin`. A forgotten memory leaves its group, and a group left with one memory goes. When the last group has gone the view says `none left among those checked`; `none found among those checked` means that the look found none.
 - The result stays until you look again, or until `/clear`, `/resume` or a reload of the panel, which also give up a look that has not ended. What another session, the command line or a sync deleted meanwhile is still listed; opening it says `no longer stored`.
 - `could not look for duplicates` means that the look failed. Press the button to try again.
 
@@ -222,7 +222,7 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Now`, `Stats` and `Look for duplicates` only read. In the [Now view](#the-now-view-desktop), `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view-desktop)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Now`, `Stats` and `Look for duplicates` only read. In the [Now view](#the-now-view), `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
@@ -230,7 +230,7 @@ The panel runs the plugin's own engine as `panel status --json`, which only read
 
 For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.
 
-Pressing a row of the [Now view](#the-now-view-desktop) or a duplicate of the [Stats view](#the-stats-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. `Stats` reads its recall figures with `eval_report`, and `Look for duplicates` calls `insights`. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
+Pressing a row of the [Now view](#the-now-view) or a duplicate of the [Stats view](#the-stats-view) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. `Stats` reads its recall figures with `eval_report`, and `Look for duplicates` calls `insights`. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
 The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 
