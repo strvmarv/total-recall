@@ -2579,6 +2579,28 @@ test('an open answered as placed without a pane is tried once at that width', as
   expect(opens).toHaveLength(2)
 })
 
+// What `panel sync --json` prints for a joined machine with an archive that is on.
+const SYNC_GIT = {
+  state: 'joined',
+  remote: 'git@example.com:me/memories.git',
+  branch: 'main',
+  lastSuccess: 760_000,
+  lastError: false,
+  waiting: 2,
+  blocked: 0,
+}
+const SYNC_TAB = {
+  git: SYNC_GIT,
+  archive: {
+    enabled: true,
+    supported: true,
+    counts: { sessions: 3, chunks: 40, waiting: 0, failed: 0 },
+    uncounted: null,
+    embedder: { ready: true, reason: null },
+    lastRun: null,
+  },
+}
+
 // An engine of a machine joined to git sync, last synced 4 minutes before the clock's start. The test
 // sets what it answers; while a flag holds, that run is out until its `release` is called.
 const joinedEngine = (over: object = {}, extra: object = {}) => {
@@ -2598,8 +2620,20 @@ const joinedEngine = (over: object = {}, extra: object = {}) => {
     releaseStatus: () => {},
     isSyncHeld: false,
     releaseSync: () => {},
+    // What `panel sync` answers, for the Sync tab.
+    tab: () => ran(JSON.stringify(SYNC_TAB)) as any,
+    isTabHeld: false,
+    releaseTab: () => {},
     run(argv: readonly string[]) {
       if (argv[0] === 'node') return engine.lookup()
+      if (argv[1] === 'panel' && argv[2] === 'sync') {
+        const answer = engine.tab()
+        if (!engine.isTabHeld) return answer
+
+        return new Promise(resolve => {
+          engine.releaseTab = () => resolve(answer)
+        })
+      }
       const isSync = argv[1] === 'sync'
       const answer = isSync ? engine.syncEnd : ran(`${JSON.stringify({ storage: 'sqlite', ...extra, sync: engine.sync })}\n`)
       if (!(isSync ? engine.isSyncHeld : engine.isStatusHeld)) return answer
@@ -2629,7 +2663,7 @@ const synced = async ($: any, on: any, over: object = {}, extra: object = {}) =>
     pane,
     press,
     syncRuns: () => runsOf('sync'),
-    statusRuns: () => runsOf('panel'),
+    statusRuns: () => runsOf('panel').filter(one => one.argv[2] === 'status'),
   }
 }
 const SYNCING = 'total-recall: syncing…'
@@ -4334,11 +4368,11 @@ test('the terminal Memory lists what was recalled and a row opens', async ($, on
   expect(await textsOf(pane)).toContain(FIRST)
 })
 
-test('the terminal has no Search tab, on the build that gives the desktop one', async ($, on) => {
+test('the terminal has the Sync tab and no Search tab, on the build that gives the desktop both', async ($, on) => {
   await docked($, on, { version: SEARCH_BUILD })
   const buttons = await buttonsOf(await $.ui.mount(PANE))
 
-  expect(buttons).toEqual(expect.arrayContaining(['Overview', 'Memory', 'Stats']))
+  expect(buttons).toEqual(expect.arrayContaining(['Overview', 'Memory', 'Stats', 'Sync']))
   expect(buttons).not.toContain('Search')
 })
 
@@ -5675,12 +5709,12 @@ test('from 2.1.355 the view tabs are underlined, the line under the one on show 
   const pane = await $.ui.mount(DESK_PANE)
 
   expect(await styledButtons(pane)).toEqual(
-    ['Overview:plain', 'Memory:plain', 'Search:plain', 'Stats:plain', 'Show as bar:plain', 'Hide panel:plain'])
-  expect(await tabLines(pane)).toEqual(['claude', 'promptBorder', 'promptBorder', 'promptBorder'])
+    ['Overview:plain', 'Memory:plain', 'Search:plain', 'Stats:plain', 'Sync:plain', 'Show as bar:plain', 'Hide panel:plain'])
+  expect(await tabLines(pane)).toEqual(['claude', 'promptBorder', 'promptBorder', 'promptBorder', 'promptBorder'])
 
   await presser(the, pane)('view-now')
 
-  expect(await tabLines(pane)).toEqual(['promptBorder', 'claude', 'promptBorder', 'promptBorder'])
+  expect(await tabLines(pane)).toEqual(['promptBorder', 'claude', 'promptBorder', 'promptBorder', 'promptBorder'])
 })
 
 test('from 2.1.355 Clear is a dim word after the count in the tasks heading, and still clears', async ($, on) => {
@@ -6336,7 +6370,7 @@ test('from 2.1.355 Stats draws lines between its sections and insets each', asyn
   expect(under[1]!.next.text).toContain('PAYOFF')
   expect(under[2]!.next.text).toContain('NEAR-DUPLICATES')
   for (const { next } of under) expect(next.props.paddingRight).toBe(2)
-  expect(await tabLines(pane)).toEqual(['promptBorder', 'promptBorder', 'promptBorder', 'claude'])
+  expect(await tabLines(pane)).toEqual(['promptBorder', 'promptBorder', 'promptBorder', 'claude', 'promptBorder'])
 })
 
 test('the terminal Stats draws the figures and scans on a press', async ($, on) => {
@@ -6715,7 +6749,7 @@ test('the last group forgotten leaves none left, not none found', async ($, on) 
 // ---- The Search view (desktop, from 2.1.355) ----
 
 const SEARCH_BUILD = '2.1.355'
-const SEARCH_VIEWS = ['Overview', 'Memory', 'Search', 'Stats']
+const SEARCH_VIEWS = ['Overview', 'Memory', 'Search', 'Stats', 'Sync']
 const PANEL_SEARCH = 'panel_search'
 const found = (...results: unknown[]) => told(JSON.stringify({ results }))
 const result = (id: string, content = `text of ${id}`, extra = {}) =>
@@ -7109,4 +7143,279 @@ test('results all forgotten or deleted do not say nothing found', async ($, on) 
   await submit('again')
   await answered($, the, 'memory_delete', { deleted: true }, { id: 'a' })
   expect(await saidOf(pane)).toEqual([])
+})
+
+// ---- The Sync view (from 2.1.355) ----
+
+// A terminal's tabs: Search is the desktop's alone.
+const TAB_VIEWS = ['Overview', 'Memory', 'Stats', 'Sync']
+// The sidebar docked on a joined machine, on a build that has the Sync tab.
+const tabbed = async ($: any, on: any, version = '2.1.355') => {
+  const engine = joinedEngine()
+  const the = await docked($, on, { run: engine.run, version })
+  const pane = await $.ui.mount(PANE)
+  const tabRuns = () => the.engineRuns().filter(one => one.argv[1] === 'panel' && one.argv[2] === 'sync')
+  const syncRuns = () => the.engineRuns().filter(one => one.argv[1] === 'sync')
+
+  return { the, engine, pane, press: presser(the, pane), tabRuns, syncRuns }
+}
+const withGit = (over: object) => () => ran(JSON.stringify({ ...SYNC_TAB, git: { ...SYNC_GIT, ...over } }))
+const later = async (the: any, ms = 60_000) => {
+  await the.clock.advance(ms)
+  await the.clock.settle()
+}
+
+test('the Sync tab follows Stats on 2.1.355, and is not there before', async ($, on) => {
+  const { pane, press, tabRuns } = await tabbed($, on)
+
+  expect((await buttonsOf(pane)).slice(0, TAB_VIEWS.length)).toEqual(TAB_VIEWS)
+  await press('view-sync')
+
+  const texts = await textsOf(pane)
+  for (const text of ['GIT SYNC', 'synced 4m', 'git@example.com:me/memories.git · main', '2 waiting for you']) {
+    expect(texts).toContain(text)
+  }
+  for (const text of ['TRANSCRIPTS', 'on', '3 sessions, 40 chunks', 'embedder ready', 'no embed run yet']) {
+    expect(texts).toContain(text)
+  }
+  // The tabs and the one button: no command buttons.
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+  expect(tabRuns()).toEqual([{ argv: [ENGINE, 'panel', 'sync', '--json'], init: { timeoutMs: 15000 } }])
+})
+
+test('a terminal before 2.1.355 has no Sync tab', async ($, on) => {
+  const { pane } = await tabbed($, on, '2.1.346')
+
+  expect(await buttonsOf(pane)).toContain('Stats')
+  expect(await pane.find({ key: 'view-sync' })).toBeUndefined()
+})
+
+test('no panel sync run while another view is shown', async ($, on) => {
+  const { the, press, tabRuns } = await tabbed($, on)
+
+  for (const view of ['view-now', 'view-stats', 'view-overview']) {
+    await press(view)
+    await complete($)
+    await later(the)
+  }
+
+  expect(tabRuns()).toEqual([])
+})
+
+test('a press reads it once; a turn\'s end and a minute read again', async ($, on) => {
+  const { the, press, tabRuns } = await tabbed($, on)
+
+  await press('view-sync')
+  expect(tabRuns()).toHaveLength(1)
+  await complete($)
+  await the.clock.settle()
+  expect(tabRuns()).toHaveLength(2)
+  await later(the)
+  expect(tabRuns()).toHaveLength(3)
+})
+
+test('the Sync view is not read while the pane is closed, and is read as the sidebar opens with it', async ($, on) => {
+  const { the, press, tabRuns } = await tabbed($, on)
+  await press('view-sync')
+  await command($, 'line', WIDE)
+  await the.clock.settle()
+
+  await complete($)
+  await later(the)
+  expect(tabRuns()).toHaveLength(1)
+
+  await command($, 'sidebar', WIDE)
+  await the.clock.settle()
+  expect(tabRuns()).toHaveLength(2)
+})
+
+test('before the answer it says reading…', async ($, on) => {
+  const { engine, pane, press } = await tabbed($, on)
+  engine.isTabHeld = true
+
+  await press('view-sync')
+
+  expect(await textsOf(pane)).toContain('reading…')
+  expect(await buttonsOf(pane)).toEqual(TAB_VIEWS)
+})
+
+test('with nothing kept it says could not read the sync state, and a failed read keeps what was shown', async ($, on) => {
+  const { the, engine, pane, press } = await tabbed($, on)
+  engine.tab = () => ran('', 1)
+  await press('view-sync')
+  expect(await textsOf(pane)).toContain('could not read the sync state')
+
+  engine.tab = withGit({})
+  await later(the)
+  expect(await textsOf(pane)).toContain('synced 5m')
+
+  for (const failing of [() => ran('', 1), () => ran('not json'), () => ({ deny: 'private detail' })]) {
+    engine.tab = failing
+    await later(the)
+    const texts = await textsOf(pane)
+    expect(texts).toContain('2 waiting for you')
+    expect(texts).not.toContain('could not read the sync state')
+  }
+  expect(the.logs.map(one => one.text).join(' ')).not.toContain('private detail')
+})
+
+test('an engine without the command says not available here', async ($, on) => {
+  const { engine, pane, press } = await tabbed($, on)
+  engine.tab = () => ran('', 2)
+
+  await press('view-sync')
+
+  expect(await textsOf(pane)).toContain('not available here')
+  expect(await buttonsOf(pane)).toEqual(TAB_VIEWS)
+})
+
+test('the commands and the hint wrap, and are never truncated', async ($, on) => {
+  const { engine, pane, press } = await tabbed($, on)
+  engine.tab = () => ran(JSON.stringify({ git: { state: 'notSetUp' }, archive: null }))
+
+  await press('view-sync')
+
+  const all = await pane.findAll({ type: 'Text' })
+  for (const text of [
+    'total-recall sync join <address>',
+    'total-recall sync init --url <address>',
+    'not on your PATH on a plugin install: ask Claude for the command',
+  ]) {
+    expect(all.find((one: any) => one.text === text)?.props.wrap).toBe('wrap')
+  }
+})
+
+test('Sync now runs one sync, shows syncing… with no button, then the ending', async ($, on) => {
+  const { the, engine, pane, press, tabRuns, syncRuns } = await tabbed($, on)
+  await press('view-sync')
+  engine.isSyncHeld = true
+
+  await Promise.all([pane.press({ key: 'sync-now' }), pane.press({ key: 'sync-now' })])
+  expect(syncRuns()).toEqual([])
+  await the.clock.settle()
+
+  expect(syncRuns()).toEqual([{ argv: [ENGINE, 'sync', 'now'], init: { timeoutMs: 600000 } }])
+  expect(await textsOf(pane)).toContain('syncing…')
+  expect(await buttonsOf(pane)).toEqual(TAB_VIEWS)
+
+  engine.releaseSync()
+  await the.clock.settle()
+
+  expect(the.toasts).toEqual([SYNCING, FINISHED])
+  const texts = await textsOf(pane)
+  expect(texts).toContain(FINISHED)
+  expect(texts).not.toContain('syncing…')
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+  expect(tabRuns()).toHaveLength(2)
+
+  // The next run takes the ending away.
+  await press('sync-now')
+  expect(await textsOf(pane)).not.toContain(FINISHED)
+})
+
+test('a finished run stores its ending before another sync now can start', async ($, on) => {
+  let gate: Promise<unknown> | null = null
+  // Holds the next read of the tab's state: the one that stores the ending.
+  on('state.get', async ($$: any, e: any, next: any) => {
+    if (e.key === 'syncTab' && gate !== null) {
+      const held = gate
+      gate = null
+      await held
+    }
+
+    return next(e)
+  })
+  const { the, engine, pane, press, syncRuns } = await tabbed($, on)
+  await press('view-sync')
+  engine.isSyncHeld = true
+  await press('sync-now')
+
+  const held = withHeld()
+  gate = held.answer
+  engine.releaseSync()
+  await the.clock.settle()
+
+  // The run has ended and its ending is not stored yet: a redraw has no button to start another.
+  await press('view-sync')
+  expect(await buttonsOf(pane)).toEqual(TAB_VIEWS)
+  held.release(undefined)
+  await the.clock.settle()
+
+  expect(syncRuns()).toHaveLength(1)
+  expect(await textsOf(pane)).toContain(FINISHED)
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+})
+
+test('a sync that ends while a read is out is followed by another read', async ($, on) => {
+  const { the, engine, pane, press, tabRuns } = await tabbed($, on)
+  await press('view-sync')
+  engine.isTabHeld = true
+  await later(the)
+  expect(tabRuns()).toHaveLength(2)
+
+  await press('sync-now')
+  expect(tabRuns()).toHaveLength(2)
+
+  // The held run answers with what it read before the sync.
+  engine.isTabHeld = false
+  engine.tab = withGit({ waiting: 7 })
+  engine.releaseTab()
+  await the.clock.settle()
+
+  expect(tabRuns()).toHaveLength(3)
+  expect(await textsOf(pane)).toContain('7 waiting for you')
+})
+
+test('/clear while a read is out drops its answer and the ending', async ($, on) => {
+  const { the, engine, pane, press } = await tabbed($, on)
+  await press('view-sync')
+  await press('sync-now')
+  expect(await textsOf(pane)).toContain(FINISHED)
+  engine.isTabHeld = true
+  engine.tab = withGit({ waiting: 7 })
+  await later(the)
+  const releaseOld = engine.releaseTab
+
+  await end($, 'clear')
+  await the.clock.settle()
+  releaseOld()
+  await the.clock.settle()
+  await press('view-sync')
+
+  const texts = await textsOf(pane)
+  expect(texts).toContain('reading…')
+  expect(texts).not.toContain(FINISHED)
+  engine.releaseTab()
+  await the.clock.settle()
+  expect(await textsOf(pane)).not.toContain(FINISHED)
+})
+
+test('/clear while sync now is out drops its ending', async ($, on) => {
+  const { the, engine, pane, press } = await tabbed($, on)
+  await press('view-sync')
+  engine.isSyncHeld = true
+  await press('sync-now')
+
+  await end($, 'clear')
+  await the.clock.settle()
+  engine.releaseSync()
+  await the.clock.settle()
+  await press('view-sync')
+
+  const texts = await textsOf(pane)
+  expect(texts).toContain('GIT SYNC')
+  expect(texts).not.toContain(FINISHED)
+})
+
+test('the Sync tab submits nothing', async ($, on) => {
+  const { the, press } = await tabbed($, on)
+
+  await press('view-sync')
+  await press('sync-now')
+  await complete($)
+  await later(the)
+
+  expect(the.submits).toEqual([])
+  expect(the.mcp).toEqual([])
+  expect(the.pinReads).toEqual([])
 })

@@ -422,18 +422,9 @@ public static class ServerComposition
             ? cfg.GitSync.Value
             : Core.Config.GitSyncSettings.defaults;
 
-        if (!FSharpOption<string>.get_IsSome(settings.Remote))
-            throw new InvalidOperationException("[git_sync] remote is not set or is not a usable repository address");
-        var remote = settings.Remote.Value;
-
-        var valid = Core.SyncGit.validateRemote(OperatingSystem.IsWindows(), remote);
-        if (valid.IsError)
-            // the message is fixed text: SyncGit.validateRemote never carries the address (it may hold credentials)
-            throw new InvalidOperationException("[git_sync] remote: " + valid.ErrorValue);
-        if (!FSharpOption<string>.get_IsSome(settings.Branch))
-            throw new InvalidOperationException("[git_sync] branch is not a usable branch name");
-        if (Infrastructure.GitSync.GitExecutable.TryFind(pathVariable) is null)
-            throw new InvalidOperationException("no git executable was found on the PATH");
+        var problem = Infrastructure.GitSync.GitSyncStartupCheck.Problem(settings, OperatingSystem.IsWindows(), pathVariable);
+        if (problem is not null)
+            throw new InvalidOperationException(problem);
 
         foreach (var warning in settings.Warnings)
             Console.Error.WriteLine($"[total-recall] {warning}"); // normalise warnings never quote the remote

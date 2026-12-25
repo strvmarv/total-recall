@@ -3,10 +3,10 @@
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
 // hooks/hooks.json names it in `modules`. This file, now.ts (the Memory, Search and Stats views' state and
-// calls), agents.ts (the RUNNING section's record and reads) and pane.ts touch the mod API; the rules
-// are in logic.js, now-logic.js, search-logic.js, stats-logic.js and agents-logic.js, and the sidebar
-// is drawn by draw.tsx, now-draw.tsx, search-draw.tsx and stats-draw.tsx. A Claude Code build without
-// mod support ignores it.
+// calls), sync.ts (the Sync view's), agents.ts (the RUNNING section's record and reads) and pane.ts touch
+// the mod API; the rules are in logic.js, now-logic.js, search-logic.js, stats-logic.js, sync-logic.js and
+// agents-logic.js, and the sidebar is drawn by draw.tsx, now-draw.tsx, search-draw.tsx, stats-draw.tsx and
+// sync-draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
@@ -23,6 +23,8 @@ import { drawNow } from './now-draw'
 import type { NowPress, RowButton } from './now-draw'
 import { drawSearch } from './search-draw'
 import { drawStats } from './stats-draw'
+import { refreshSyncTab, resetSyncTab, setSyncEnding, startSyncRun, syncDrawing } from './sync'
+import { drawSync } from './sync-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
@@ -347,6 +349,7 @@ async function readRecalled($: EngineInterface) {
 async function pressView($: EngineInterface, view: PanelNow['view']) {
   await showView($, view)
   if (view === 'overview') return
+  if (view === 'sync') return void refreshSyncTab($)
   if (view === 'stats') {
     forceRead($)
     void readRecalled($)
@@ -581,6 +584,7 @@ async function tickMinute($: EngineInterface) {
     refreshLists($)
     void readPinned($)
     void readRecalled($)
+    void refreshSyncTab($)
     const last = (await read($, engine)) ?? latest
     if (last && isStale(last.at, await $.clock.now())) void refresh($)
   } catch (error) {
@@ -709,22 +713,28 @@ async function submitSync($: EngineInterface) {
   if (isSyncing) return
   isSyncing = true
 
+  const run = await startSyncRun($)
   let result = null
   try {
-    $.ui.toast('total-recall: syncing…')
-    $.ui.invalidate('ui.render')
-    const found = await findEngine($)
-    if (found.state === 'ready') {
-      result = await $.process.run([found.path, 'sync', 'now'], { timeoutMs: 600000 })
+    try {
+      $.ui.toast('total-recall: syncing…')
+      $.ui.invalidate('ui.render')
+      const found = await findEngine($)
+      if (found.state === 'ready') {
+        result = await $.process.run([found.path, 'sync', 'now'], { timeoutMs: 600000 })
+      }
+    } catch (error) {
+      logError($, error)
     }
-  } catch (error) {
-    logError($, error)
+    // While still syncing: a run started after this takes the ending away, never the reverse.
+    await setSyncEnding($, run, syncEndText(result))
   } finally {
     isSyncing = false
   }
 
   try {
     $.ui.toast(syncEndText(result))
+    void refreshSyncTab($)
     forceRead($)
     $.ui.invalidate('ui.render')
   } catch (error) {
@@ -758,6 +768,7 @@ async function openPane($: EngineInterface, surface: Docking) {
   refreshLists($)
   owePins()
   void readPinned($)
+  void refreshSyncTab($)
   void readAgents($, agentsShown($))
 }
 
@@ -869,6 +880,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await dropWarnings($)
     await resetNow($)
+    await resetSyncTab($)
     await resetRunning($)
     // Kept, not assigned: an app may have attached while this waited.
     const surfaces = await attached($)
@@ -988,6 +1000,7 @@ export const register: Register = (on, options) => {
     if (isMain) {
       void readPinned($)
       void readRecalled($)
+      void refreshSyncTab($)
     }
 
     return next(e)
@@ -1009,6 +1022,7 @@ export const register: Register = (on, options) => {
         logError($, error)
       }
       await resetNow($)
+      await resetSyncTab($)
       await resetRunning($)
 
       void refresh($, true)
@@ -1264,8 +1278,9 @@ export const register: Register = (on, options) => {
           },
         }
         // Search is the desktop's alone: its field does not work right in a terminal. The two share the
-        // view on show, so a terminal whose desktop is on Search draws the Overview.
+        // view on show, so a terminal whose desktop is on Search draws the Overview. Sync is in both.
         const hasSearch = isDesktop && isDrawingBars
+        const hasSync = isDrawingBars
         const chosen = await viewOf($)
         const view = chosen === 'search' && !hasSearch ? 'overview' : chosen
         const store = {
@@ -1284,8 +1299,12 @@ export const register: Register = (on, options) => {
           width,
           isLined,
           hasSearch,
+          hasSync,
           isPlain: isDesktop,
-          press: { overview: toView('overview'), now: toView('now'), search: toView('search'), stats: toView('stats') },
+          press: {
+            overview: toView('overview'), now: toView('now'), search: toView('search'),
+            stats: toView('stats'), sync: toView('sync'),
+          },
           body: null,
         }
         // As the tabs: the styles go with the builds that take a box that scrolls.
@@ -1311,6 +1330,13 @@ export const register: Register = (on, options) => {
             { Box, Button, Text },
             await statsDrawing($, width, { ...store, reembed }),
             { ...pressRows, scan: () => { $.clock.after(0, () => void pressScan($)) } },
+            style,
+          )
+        } else if (view === 'sync') {
+          views.body = drawSync(
+            { Box, Button, Text },
+            await syncDrawing($, isSyncing),
+            { sync: () => { $.clock.after(0, () => void submitSync($)) } },
             style,
           )
         }
