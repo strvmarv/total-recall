@@ -8,7 +8,7 @@ It is run by hand, uses your own Claude account and costs money. CI runs only it
 
 **Go on, but run the upkeep of `session_start` without the model before the hook is relied on in place of that call.** All pass marks were met with both models. A pinned rule that the hook loaded was followed in every run, also when the model never called `session_start`. Where the hook could not load it, the rule was often broken, and after a compaction and a resume the hook is not the only possible cause. The price is that models call `session_start` much less often (all below).
 
-Measured on 2026-12-25 with total-recall 4.17.3 and Claude Code 2.1.358 on Windows, with SQLite: 300 runs, $3.28, no refusal, error or timeout, and nothing imported from the machine. The build with the hook is commit `6c7a49c`, the one without it `main` at `47a0a8d` plus the import switch.
+Measured on 2026-12-25 with total-recall 4.17.3 and Claude Code 2.1.358 on Windows, with SQLite: 300 runs, $3.28, no refusal, error or timeout, and nothing imported from the machine. The build with the hook had the hook, `skip_memory` and the import switch, but not yet the reading from Postgres. The code of the hook has been tidied since, without a change to what it sends. The one without the hook is `main` at `47a0a8d` plus the import switch.
 
 ### Pass marks
 
