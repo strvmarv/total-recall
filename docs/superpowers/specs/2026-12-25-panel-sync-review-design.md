@@ -33,7 +33,7 @@ learn the `sync review` commands, ask the assistant or spend tokens.
 Two forms, both read-only as `panel sync` is (no write, migration, new file, lock or network), both exiting 0 whatever
 they could read:
 
-- `panel review --json`: the list. One entry per review item (the kinds, ids and order of `sync review list`: kind,
+- `panel review --json`: the list. All entries are given; the panel does the paging. One entry per review item (the kinds, ids and order of `sync review list`: kind,
   id, state, direction where it has one, arrival time) and one per held-back memory, all of them (id and reason),
   each with a one-line preview of its text. A list that could not be read is null, not empty.
 - `panel review show <id> --json`: everything held for one id, in full. For a review item: what `sync review show`
@@ -61,7 +61,11 @@ Under `GIT SYNC` in the `Sync` tab, when this machine is joined and there is som
 `HELD BACK (n)`. One line per item: a plain kind (`New pin`, `Pinned edit`, `Conflict`, `Held deletion`, or for a
 held-back memory its reason) and the preview, cut to the pane. A press opens the row under itself; one row is open at
 a time; pressing it again closes it. With nothing waiting neither heading is drawn. A list that could not be read says
-`could not read what is waiting`. An engine without the command keeps today's counts and says nothing more.
+`could not read what is waiting`. An engine without the command keeps today's counts and says nothing more, and there `Review` does what it does today.
+
+Each heading shows 50 rows at a time, in the list's order, with `Back` and `More` buttons and `<first>-<last> of <n>`
+when there are more, so every item can be reached and the drawing stays under the 100,000 characters Claude Code
+draws. The open row closes when its page is left. A read that leaves a page past the end shows the last one.
 
 The counts beside the headings are the items that still want an answer, so they match `GIT SYNC`'s figures. An
 accepted local deletion is listed as `accepted, removed at the next sync`, is not counted and has no button.
@@ -107,7 +111,8 @@ what was shown. Everything is dropped on `/clear`, `/resume` and a reload.
 ### `Overview`
 
 Where the `Sync` tab is drawn, `Review` (`Review sync items` among the commands) selects the tab and sends nothing to
-the assistant. Where it is not (earlier Claude Code, other surfaces, the line bar), it does what it does today. The
+the assistant. Where it is not (earlier Claude Code, other surfaces, the line bar), or once a list read has found that
+the engine lacks `panel review`, it does what it does today. The
 warnings are unchanged.
 
 ## Privacy and safety
