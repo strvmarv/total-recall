@@ -20,7 +20,7 @@ namespace TotalRecall.Infrastructure.Storage;
 /// </summary>
 public static class PostgresMigrationRunner
 {
-    private const int SchemaVersion = 7;
+    internal const int SchemaVersion = 7;
 
     private const string SchemaVersionDdl = """
         CREATE TABLE IF NOT EXISTS _schema_version (
