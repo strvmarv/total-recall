@@ -28,8 +28,12 @@ without leaving the session and without the assistant.
 nothing, creates nothing, migrates nothing, takes no lock and uses no network; a `git` call has the time limits
 `panel status` uses. The two sections fail independently. The plain-text form prints the same facts.
 
-It reuses the code behind `sync status` and `transcripts status`, moved where both can call it, so the tab and the
-commands cannot disagree. Their output does not change.
+It reuses the logic behind `sync status` and `transcripts status`, moved where both can call it, so the tab and the
+commands agree. Their output does not change. Every database is opened read-only, as `panel status` opens it, for the
+archive too: `transcripts status` opens its store read-write, so the archive figures need a read-only open (with
+`sqlite-vec` loaded, which the embedder fingerprint check needs). A database that cannot be opened that way (only one
+of its `-wal`/`-shm` files is left) is not counted. One known difference: a recorded "repository recreated" error
+reads as `notJoined` here, as in `panel status`, though `sync status` may still print `joined`.
 
 ### Git sync section
 
@@ -76,7 +80,9 @@ No session, project or path is listed.
 | `broken` | `sync cannot run here` and the reason |
 | `unavailable` | `git sync is not available with <storage> storage` |
 
-`<address>` is that literal placeholder, never a filled-in address.
+`<address>` is that literal placeholder, never a filled-in address. Commands are shown in the short `total-recall …`
+form with one line under them: `not on your PATH on a plugin install: ask Claude for the command`. Parts 3 and 4
+show commands the same way.
 
 `Sync now` is the run `Overview`'s `Sync` starts, under the same one-at-a-time rule. While it is out the section says
 `syncing…` and has no button; when it ends the toast is as today and the section shows one line with the same
@@ -104,5 +110,7 @@ and that nothing is created or written. Panel: the model for each state, when a 
 
 ## Deviations from the parent design
 
+- The parent's done-when says the tab shows what `sync status` reports; the recreated-repository case differs, as
+  above.
 - The parent's Part 1 asks that a git setup that cannot work show why, and says `no answering, setup or upkeep
   buttons`. Shown commands for `notSetUp` and `notJoined` are text, not buttons; Part 3 replaces them. None other.
