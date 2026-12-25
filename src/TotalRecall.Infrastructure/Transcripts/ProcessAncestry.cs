@@ -137,7 +137,13 @@ public static class ProcessAncestry
         return static (_, _) => null;
     }
 
-    private static string? RunPs(int pid, TimeSpan timeout)
+    private static string? RunPs(int pid, TimeSpan timeout) => RunPs(pid, timeout, Launch, TimeProvider.System);
+
+    /// <summary>
+    /// One <c>ps</c> call that never waits longer than <paramref name="timeout"/> in all: the wait for the exit and the
+    /// wait for the output share one deadline. <paramref name="launch"/> and <paramref name="time"/> are test seams.
+    /// </summary>
+    internal static string? RunPs(int pid, TimeSpan timeout, Func<ProcessStartInfo, IPsProcess?> launch, TimeProvider time)
     {
         var psi = new ProcessStartInfo("ps")
         {
@@ -152,28 +158,70 @@ public static class ProcessAncestry
         psi.ArgumentList.Add("-p");
         psi.ArgumentList.Add(pid.ToString(CultureInfo.InvariantCulture));
 
-        using var process = Process.Start(psi);
+        var start = time.GetTimestamp();
+        using var process = launch(psi);
         if (process is null) return null;
         try
         {
-            process.StandardInput.Close();
-            _ = process.StandardError.ReadToEndAsync();   // drained so a full pipe cannot block it
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            if (!process.WaitForExit(timeout))
+            if (!process.WaitForExit(Left()))
             {
                 try { process.Kill(); } catch { /* already gone */ }
                 return null;
             }
             if (process.ExitCode != 0) return null;
-            if (!stdout.Wait(timeout)) return null;
-            return stdout.Result;
+            return process.Output(Left());
         }
         catch
         {
-            try { if (!process.HasExited) process.Kill(); } catch { /* already gone */ }
+            try { process.Kill(); } catch { /* already gone */ }
             return null;
         }
+
+        // never negative: a wait of zero still takes what has already arrived
+        TimeSpan Left()
+        {
+            var left = timeout - time.GetElapsedTime(start);
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
     }
+
+    private static IPsProcess? Launch(ProcessStartInfo psi) =>
+        Process.Start(psi) is { } process ? new PsProcess(process) : null;
+
+    private sealed class PsProcess : IPsProcess
+    {
+        private readonly Process _process;
+        private readonly System.Threading.Tasks.Task<string> _stdout;
+
+        public PsProcess(Process process)
+        {
+            _process = process;
+            process.StandardInput.Close();
+            _ = process.StandardError.ReadToEndAsync();   // drained so a full pipe cannot block it
+            _stdout = process.StandardOutput.ReadToEndAsync();
+        }
+
+        public bool WaitForExit(TimeSpan timeout) => _process.WaitForExit(timeout);
+        public int ExitCode => _process.ExitCode;
+        public string? Output(TimeSpan timeout) => _stdout.Wait(timeout) ? _stdout.Result : null;
+        public void Kill()
+        {
+            if (!_process.HasExited) _process.Kill();
+        }
+        public void Dispose() => _process.Dispose();
+    }
+}
+
+/// <summary>A started <c>ps</c>: what <see cref="ProcessAncestry"/> needs of it, so a test can stand in for it.</summary>
+internal interface IPsProcess : IDisposable
+{
+    bool WaitForExit(TimeSpan timeout);
+    int ExitCode { get; }
+
+    /// <summary>The standard output, or null when it has not all arrived within <paramref name="timeout"/>.</summary>
+    string? Output(TimeSpan timeout);
+
+    void Kill();
 }
 
 /// <summary>

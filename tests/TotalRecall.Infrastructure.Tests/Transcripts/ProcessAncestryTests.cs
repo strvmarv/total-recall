@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -328,5 +329,57 @@ public sealed class ProcessAncestryTests
         Assert.Equal(new[] { 5 }, cached.Get());
         Assert.Equal(new[] { 5 }, cached.Get());
         Assert.Equal(1, calls);
+    }
+
+    /// <summary>A <c>ps</c> that takes <paramref name="exitAfter"/> to exit and whose output arrives later still.</summary>
+    private sealed class SlowPs(ManualClock clock, TimeSpan exitAfter, Task<string> output) : IPsProcess
+    {
+        public TimeSpan ExitWait { get; private set; }
+        public TimeSpan? OutputWait { get; private set; }
+        public bool Killed { get; private set; }
+
+        public bool WaitForExit(TimeSpan timeout)
+        {
+            ExitWait = timeout;
+            clock.Advance(exitAfter);
+            return exitAfter <= timeout;
+        }
+
+        public int ExitCode => 0;
+
+        public string? Output(TimeSpan timeout)
+        {
+            OutputWait = timeout;
+            return output.IsCompleted ? output.Result : null;
+        }
+
+        public void Kill() => Killed = true;
+        public void Dispose() { }
+    }
+
+    [Theory]
+    [InlineData(700, 300)]
+    [InlineData(1000, 0)]
+    public void RunPs_BothWaitsShareOneDeadline(int exitMs, int leftForOutputMs)
+    {
+        var clock = new ManualClock();
+        var ps = new SlowPs(clock, TimeSpan.FromMilliseconds(exitMs), Task.FromResult("42\n"));
+
+        var text = ProcessAncestry.RunPs(7, TimeSpan.FromSeconds(1), _ => ps, clock);
+
+        Assert.Equal("42\n", text);                       // output already there is read even with no time left
+        Assert.Equal(TimeSpan.FromSeconds(1), ps.ExitWait);
+        Assert.Equal(TimeSpan.FromMilliseconds(leftForOutputMs), ps.OutputWait);
+    }
+
+    [Fact]
+    public void RunPs_TimedOut_KillsTheProcess_AndAsksForNoOutput()
+    {
+        var clock = new ManualClock();
+        var ps = new SlowPs(clock, TimeSpan.FromSeconds(2), Task.FromResult("42"));
+
+        Assert.Null(ProcessAncestry.RunPs(7, TimeSpan.FromSeconds(1), _ => ps, clock));
+        Assert.True(ps.Killed);
+        Assert.Null(ps.OutputWait);
     }
 }
