@@ -2,23 +2,25 @@
 // above the prompt where it has not, and /total-recall-panel. The terminal and the desktop app's
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
-// hooks/hooks.json names it in `modules`. This file, now.ts (the Now and Stats views' state and calls),
-// agents.ts (the RUNNING section's record and reads) and pane.ts touch the mod API; the rules are in
-// logic.js, now-logic.js, stats-logic.js and agents-logic.js, and the sidebar is drawn by draw.tsx,
-// now-draw.tsx and stats-draw.tsx. A Claude Code build without mod support ignores it.
+// hooks/hooks.json names it in `modules`. This file, now.ts (the Now, Search and Stats views' state and
+// calls), agents.ts (the RUNNING section's record and reads) and pane.ts touch the mod API; the rules
+// are in logic.js, now-logic.js, search-logic.js, stats-logic.js and agents-logic.js, and the sidebar
+// is drawn by draw.tsx, now-draw.tsx, search-draw.tsx and stats-draw.tsx. A Claude Code build without
+// mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
 // model is asked only the fixed prompts of the Compact and Review buttons, when one is pressed.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, Timer } from 'claude-code'
+import type { Elements, EngineInterface, Register, Timer } from 'claude-code'
 
 import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, readIfUnread, resetRunning, runningModel, tickAgents } from './agents'
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
-import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshPins, refreshRecall, resetNow, scan, showView, statsDrawing, viewOf } from './now'
+import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshPins, refreshRecall, resetNow, runSearch, scan, searchDrawing, setKind, showView, statsDrawing, viewOf } from './now'
 import { drawNow } from './now-draw'
 import type { NowPress, RowButton } from './now-draw'
+import { drawSearch } from './search-draw'
 import { drawStats } from './stats-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
@@ -28,7 +30,7 @@ import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, c
 import { isPersonPrompt } from './agents-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
 import { changesPins } from './now-logic.js'
-import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelNow, PanelServer, PanelTask, PanelUsage } from '../../types'
+import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelNow, PanelServer, PanelTask, PanelUsage, SearchKind } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
 const engine = atom({ plugin: 'total-recall', key: 'engine' } as const, null)
@@ -354,6 +356,24 @@ async function pressScan($: EngineInterface) {
     const storage = await storageName($)
     const last = (await read($, engine)) ?? latest
     if (last?.status?.reembed !== true) await scan($, storage)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// Enter in the Search view's field. It never rejects.
+async function pressSearch($: EngineInterface, query: string) {
+  try {
+    await runSearch($, query, await storageName($))
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// A pick of what to search. It never rejects.
+async function pressKind($: EngineInterface, kind: SearchKind) {
+  try {
+    await setKind($, kind, await storageName($))
   } catch (error) {
     logError($, error)
   }
@@ -1249,13 +1269,26 @@ export const register: Register = (on, options) => {
           current: view,
           width,
           isLined: isDrawingBars,
-          press: { overview: toView('overview'), now: toView('now'), stats: toView('stats') },
+          press: { overview: toView('overview'), now: toView('now'), search: toView('search'), stats: toView('stats') },
           body: null,
         }
         // As the tabs: the styles go with the builds that take a box that scrolls.
         const style = { isScrolling, isStyled: isScrolling, isLined: isDrawingBars, width }
         if (view === 'now') {
           views.body = drawNow({ Box, Button, Text }, await nowDrawing($, width, store), pressRows, style)
+        } else if (view === 'search') {
+          // Taken here: only the surfaces that have the view have a field and a choice.
+          const { Input, Select } = $.ui.resolve(e) as Elements['desktop']
+          views.body = drawSearch(
+            { Box, Button, Input, Select, Text },
+            await searchDrawing($, width, store),
+            {
+              ...pressRows,
+              search: query => { $.clock.after(0, () => void pressSearch($, query)) },
+              kind: kind => { $.clock.after(0, () => void pressKind($, kind)) },
+            },
+            style,
+          )
         } else if (view === 'stats') {
           const { tokens = null, memory = null, reembed = null } = known?.status ?? {}
           views.body = drawStats(

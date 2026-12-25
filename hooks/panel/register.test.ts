@@ -5510,12 +5510,13 @@ test('from 2.1.355 the view tabs are underlined, the line under the one on show 
   await band($, the, deskBand(true))
   const pane = await $.ui.mount(DESK_PANE)
 
-  expect(await styledButtons(pane)).toEqual(['Overview:plain', 'Now:plain', 'Stats:plain', 'Show as bar:plain', 'Hide panel:plain'])
-  expect(await tabLines(pane)).toEqual(['claude', 'promptBorder', 'promptBorder'])
+  expect(await styledButtons(pane)).toEqual(
+    ['Overview:plain', 'Now:plain', 'Search:plain', 'Stats:plain', 'Show as bar:plain', 'Hide panel:plain'])
+  expect(await tabLines(pane)).toEqual(['claude', 'promptBorder', 'promptBorder', 'promptBorder'])
 
   await presser(the, pane)('view-now')
 
-  expect(await tabLines(pane)).toEqual(['promptBorder', 'claude', 'promptBorder'])
+  expect(await tabLines(pane)).toEqual(['promptBorder', 'claude', 'promptBorder', 'promptBorder'])
 })
 
 test('from 2.1.355 Clear is a dim word after the count in the tasks heading, and still clears', async ($, on) => {
@@ -6082,7 +6083,7 @@ test('from 2.1.355 Stats draws lines between its sections and insets each', asyn
   expect(under[0]!.next.text).toContain('MEMORY')
   expect(under[1]!.next.text).toContain('NEAR-DUPLICATES')
   for (const { next } of under) expect(next.props.paddingRight).toBe(2)
-  expect(await tabLines(pane)).toEqual(['promptBorder', 'promptBorder', 'claude'])
+  expect(await tabLines(pane)).toEqual(['promptBorder', 'promptBorder', 'promptBorder', 'claude'])
 })
 
 test('the terminal tree is the same whatever Stats read, also with a desktop attached', async ($, on) => {
@@ -6454,4 +6455,409 @@ test('the last group forgotten leaves none left, not none found', async ($, on) 
   const texts = await textsOf(pane)
   expect(texts).toContain('none left among those checked')
   expect(texts).not.toContain('none found among those checked')
+})
+
+// ---- The Search view (desktop, from 2.1.355) ----
+
+const SEARCH_BUILD = '2.1.355'
+const SEARCH_VIEWS = ['Overview', 'Now', 'Search', 'Stats']
+const PANEL_SEARCH = 'panel_search'
+const found = (...results: unknown[]) => told(JSON.stringify({ results }))
+const result = (id: string, content = `text of ${id}`, extra = {}) =>
+  ({ id, content_type: 'memory', tier: 'warm', score: 1, preview: content, ...extra })
+const passage = (extra = {}) => ({
+  id: 7, session: 'claude-code:abc', project: 'o/r', ts: '2026-12-01T10:00:00Z', text: 'User: the cache\nis stale', ...extra,
+})
+// A desktop on the Search view; `memory_get` answers the memory asked for unless `over` says else.
+const onSearch = async ($: any, on: any, over: Record<string, (e: any) => unknown> = {}, options: any = {}) => {
+  const the = await onDesktop($, on, { version: SEARCH_BUILD, ...options })
+  await band($, the, deskBand(true))
+  const answering = {
+    panel_search: () => found(result('a'), result('b')),
+    transcript_search: () => told(JSON.stringify({ enabled: true, results: [passage()] })),
+    memory_get: (e: any) => stored(e.args.id, `whole ${e.args.id}`),
+    ...over,
+  } as Record<string, (e: any) => unknown>
+  the.surface.mcpAnswer = (e: any) => answering[e.tool]?.(e)
+  const pane = await $.ui.mount(DESK_PANE)
+  const press = presser(the, pane)
+  await press('view-search')
+  const submit = async (value: string) => {
+    await pane.input({ key: 'search-query', text: value })
+    await the.clock.settle()
+  }
+  const choose = async (value: string) => {
+    await pane.select({ key: 'search-kind', value })
+    await the.clock.settle()
+  }
+
+  return { the, pane, press, submit, choose }
+}
+const searchesOf = (the: any) => the.mcp.filter((one: any) => /_search$/.test(one.tool))
+  .map(({ tool, args }: any) => ({ tool, args }))
+const resultRows = async (pane: any) => (await buttonsOf(pane)).filter((one: string) => one.startsWith('› '))
+// The texts below the tabs, which on this build draw their labels as texts.
+const saidOf = async (ui: any) => (await textsOf(ui)).slice(SEARCH_VIEWS.length)
+const fieldOf = async (pane: any) => (await pane.find({ type: 'Input', key: 'search-query' }))?.props.value
+
+test('from 2.1.355 the desktop has a Search tab between Now and Stats; an older build has not', async ($, on) => {
+  const { pane } = await onSearch($, on)
+
+  expect(await buttonsOf(pane)).toEqual(SEARCH_VIEWS)
+  const select = await pane.find({ type: 'Select', key: 'search-kind' })
+  expect(select?.props.options.map((one: any) => one.label)).toEqual(['Memories', 'Knowledge', 'Past sessions'])
+  expect(select?.props.value).toBe('memory')
+  expect((await pane.find({ type: 'Input', key: 'search-query' }))?.props.submitLabel).toBe('search')
+})
+
+test('a build before 2.1.355 draws no Search tab', async ($, on) => {
+  const the = await onDesktop($, on, { version: '2.1.346' })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+
+  expect(await buttonsOf(pane)).not.toContain('Search')
+})
+
+test('the terminal tree is the same whatever was searched', async ($, on) => {
+  const shown = await onSearch($, on, {}, {})
+  shown.the.surface.attached = ['terminal', 'desktop']
+  await shown.press('view-overview')
+  const terminal = await $.ui.mount(PANE)
+  const before = JSON.stringify(await terminal.drawn())
+  expect(await buttonsOf(terminal)).not.toContain('Search')
+
+  await shown.press('view-search')
+  await shown.submit('cache')
+  await shown.press('row:results:a')
+
+  expect(await saidOf(shown.pane)).toContain('whole a')
+  expect(JSON.stringify(await terminal.drawn())).toBe(before)
+})
+
+test('a submit searches the memories as the app and draws the rows with their project', async ($, on) => {
+  const seen: unknown[] = []
+  const { the, pane, submit } = await onSearch($, on, {
+    panel_search: (e: any) => {
+      seen.push(e.asApp)
+
+      return found(result('a', 'first\nsecond', { project: 'o/r' }), result('b'))
+    },
+  })
+  await submit('cache')
+
+  expect(searchesOf(the)).toEqual([{ tool: PANEL_SEARCH, args: { query: 'cache', kind: 'memory' } }])
+  expect(seen).toEqual([true])
+  expect(await resultRows(pane)).toEqual(['› first second', '› text of b'])
+  expect(await saidOf(pane)).toEqual(['o/r', 'global'])
+  expect(await fieldOf(pane)).toBe('cache')
+})
+
+test('a knowledge result names its source under the row', async ($, on) => {
+  const { the, pane, submit, choose } = await onSearch($, on, {
+    panel_search: () => found(result('k', 'how to', { content_type: 'knowledge', source: 'docs/a.md' })),
+  })
+  await choose('knowledge')
+  await submit('cache')
+
+  expect(searchesOf(the)).toEqual([{ tool: PANEL_SEARCH, args: { query: 'cache', kind: 'knowledge' } }])
+  expect(await saidOf(pane)).toEqual(['docs/a.md'])
+})
+
+test('a blank submit makes no call, and a choice with nothing searched searches nothing', async ($, on) => {
+  const { the, pane, submit, choose } = await onSearch($, on)
+  await submit('')
+  await submit('   ')
+  await choose('knowledge')
+
+  expect(the.mcp).toEqual([])
+  expect(await saidOf(pane)).toEqual([])
+  expect((await pane.find({ type: 'Select', key: 'search-kind' }))?.props.value).toBe('knowledge')
+})
+
+test('a search out says searching, none found says so, and a failed one says failed', async ($, on) => {
+  const { the, pane, submit } = await onSearch($, on)
+  const { answer, release } = withHeld()
+  the.surface.mcpAnswer = () => answer
+  await submit('cache')
+  expect(await saidOf(pane)).toEqual(['searching…'])
+
+  release(found())
+  await the.clock.settle()
+  expect(await saidOf(pane)).toEqual(['nothing found'])
+
+  the.surface.mcpAnswer = () => told('Cortex is unreachable.', true)
+  await submit('again')
+  expect(await saidOf(pane)).toEqual(['search failed'])
+})
+
+test('a new choice searches again, and a slower first answer is dropped', async ($, on) => {
+  const first = withHeld()
+  const { the, pane, submit, choose } = await onSearch($, on, {
+    panel_search: (e: any) => (e.args.kind === 'memory' ? first.answer : found(result('k', 'of knowledge', { content_type: 'knowledge' }))),
+  })
+  await submit('cache')
+  await choose('knowledge')
+
+  expect(searchesOf(the).map((one: any) => one.args)).toEqual([
+    { query: 'cache', kind: 'memory' }, { query: 'cache', kind: 'knowledge' },
+  ])
+  first.release(found(result('a')))
+  await the.clock.settle()
+
+  expect(await resultRows(pane)).toEqual(['› of knowledge'])
+})
+
+test('past sessions are searched across all projects, and a passage opens with no buttons', async ($, on) => {
+  const { the, pane, press, submit, choose } = await onSearch($, on)
+  await choose('session')
+  await submit('cache')
+
+  expect(searchesOf(the)).toEqual([{ tool: 'transcript_search', args: { query: 'cache', scope: 'all', top_k: 10 } }])
+  expect(await resultRows(pane)).toEqual(['› User: the cache'])
+  expect(await saidOf(pane)).toEqual(['o/r · 2026-12-01'])
+
+  await press('row:results:7')
+
+  expect(await saidOf(pane)).toContain('User: the cache\nis stale')
+  expect(await buttonsOf(pane)).toEqual([...SEARCH_VIEWS, '› User: the cache'])
+  expect(the.mcp.map((one: any) => one.tool)).toEqual(['transcript_search'])
+})
+
+test('an archive that is off says what the engine says', async ($, on) => {
+  const hint = 'Run `total-recall transcripts enable` in a terminal to turn the archive on.'
+  const { pane, submit, choose } = await onSearch($, on, {
+    transcript_search: () => told(JSON.stringify({ enabled: false, hint })),
+  })
+  await choose('session')
+  await submit('cache')
+
+  expect(await saidOf(pane)).toEqual([hint])
+})
+
+test('a remote knowledge result shows the text the search returned', async ($, on) => {
+  const { the, pane, press, submit, choose } = await onSearch($, on, {
+    panel_search: () => found(result('k', 'remote', { content_type: 'knowledge', remote: true, content: 'all of it', cut: true })),
+  })
+  await choose('knowledge')
+  await submit('cache')
+  await press('row:results:k')
+
+  expect(await saidOf(pane)).toContain('all of it\ncut')
+  expect(await buttonsOf(pane)).toEqual([...SEARCH_VIEWS, '› remote'])
+  expect(the.mcp.map((one: any) => one.tool)).toEqual([PANEL_SEARCH])
+})
+
+test('postgres offers no past sessions', async ($, on) => {
+  const run = answering(() => JSON.stringify({ storage: 'postgres' }))
+  const { pane } = await onSearch($, on, {}, { run })
+
+  const select = await pane.find({ type: 'Select', key: 'search-kind' })
+  expect(select?.props.options.map((one: any) => one.value)).toEqual(['memory', 'knowledge'])
+})
+
+test('an engine without panel_search says not available here, and no other search is tried', async ($, on) => {
+  const { the, pane, submit } = await onSearch($, on, { panel_search: () => ({ deny: 'no such tool' }) })
+  await submit('cache')
+
+  expect(await saidOf(pane)).toEqual(['not available here'])
+  expect(new Set(the.mcp.map((one: any) => one.tool))).toEqual(new Set([PANEL_SEARCH]))
+  expect(the.logs.map((one: any) => one.text)).toContain('total-recall panel: panel_search failed')
+  expect(the.logs.some((one: any) => one.text.includes('cache'))).toBe(false)
+})
+
+test('opening a memory result reads it whole and offers Pin and Forget', async ($, on) => {
+  const { the, pane, press, submit } = await onSearch($, on)
+  await submit('cache')
+  await press('row:results:a')
+
+  expect(the.mcp.filter((one: any) => one.tool === 'memory_get').map((one: any) => one.args)).toEqual([{ id: 'a' }])
+  expect(await saidOf(pane)).toContain('whole a')
+  expect(await actionsOf(pane)).toEqual(['Pin', 'Forget'])
+  // The row's line follows the text the store has now.
+  expect(await resultRows(pane)).toEqual(['› whole a', '› text of b'])
+})
+
+test('a local knowledge result is read with memory_get and has no buttons', async ($, on) => {
+  const { pane, press, submit, choose } = await onSearch($, on, {
+    panel_search: () => found(result('k', 'how to', { content_type: 'knowledge', source: 'docs/a.md' })),
+    memory_get: () => stored('k', 'the whole chunk', 'knowledge'),
+  })
+  await choose('knowledge')
+  await submit('cache')
+  await press('row:results:k')
+
+  expect(await saidOf(pane)).toContain('the whole chunk')
+  expect(await actionsOf(pane)).toEqual([])
+})
+
+test('a result memory_get says is gone says no longer stored and leaves the results', async ($, on) => {
+  const { pane, press, submit } = await onSearch($, on, { memory_get: () => told('null') })
+  await submit('cache')
+  await press('row:results:a')
+
+  expect(await saidOf(pane)).toEqual(['no longer stored', 'global'])
+  expect(await resultRows(pane)).toEqual(['› text of b'])
+})
+
+test('pin and forget work on a result', async ($, on) => {
+  const { the, pane, press, submit } = await onSearch($, on, {
+    memory_pin: done, memory_delete: deleted(),
+  })
+  await submit('cache')
+  await press('row:results:a')
+  await press('pin')
+  expect(writesOf(the).filter((one: any) => !/_search$/.test(one.tool))).toEqual([{ tool: 'memory_pin', args: { id: 'a' } }])
+
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+
+  expect(await resultRows(pane)).toEqual(['› text of b'])
+})
+
+test('a delete or an update by the assistant removes or rewrites the result row', async ($, on) => {
+  const { the, pane, submit } = await onSearch($, on)
+  await submit('cache')
+  await answered($, the, 'memory_update', { updated: true }, { id: 'a', content: 'rewritten', project: 'o/r' })
+
+  expect(await resultRows(pane)).toEqual(['› rewritten', '› text of b'])
+  expect(await saidOf(pane)).toEqual(['o/r', 'global'])
+
+  await answered($, the, 'memory_delete', { deleted: true }, { id: 'b' })
+  expect(await resultRows(pane)).toEqual(['› rewritten'])
+})
+
+test('under a fallback store the view says search is not available and draws no field', async ($, on) => {
+  const run = answering(() => JSON.stringify({ storage: 'sqlite (cortex failed)' }))
+  const { pane } = await onSearch($, on, {}, { run })
+
+  expect(await saidOf(pane)).toEqual(['search is not available'])
+  expect(await pane.find({ type: 'Input' })).toBeUndefined()
+  expect(await pane.find({ type: 'Select' })).toBeUndefined()
+})
+
+test('a search adds nothing to the Overview counts and submits no prompt', async ($, on) => {
+  const { the, pane, press, submit } = await onSearch($, on)
+  await press('view-overview')
+  const before = await textsOf(pane)
+  await press('view-search')
+  await submit('cache')
+  await press('row:results:a')
+  await press('view-overview')
+
+  expect(await textsOf(pane)).toEqual(before)
+  expect(the.submits).toEqual([])
+})
+
+test('the query and the results are kept while moving between the views', async ($, on) => {
+  const { the, pane, press, submit } = await onSearch($, on)
+  await submit('cache')
+  await press('view-now')
+  await press('view-search')
+
+  expect(await fieldOf(pane)).toBe('cache')
+  expect(await resultRows(pane)).toEqual(['› text of a', '› text of b'])
+  expect(searchesOf(the)).toHaveLength(1)
+})
+
+for (const reason of ['clear', 'resume', 'start']) {
+  test(`a ${reason} from the Overview with empty Now lists still empties the search`, async ($, on) => {
+    const { the, pane, press, submit } = await onSearch($, on)
+    await submit('cache')
+    await press('view-overview')
+    await again(reason)($)
+    await the.clock.settle()
+    await press('view-search')
+
+    expect(await fieldOf(pane)).toBe('')
+    expect(await resultRows(pane)).toEqual([])
+  })
+}
+
+test('an answer that lands after a clear is dropped', async ($, on) => {
+  const { answer, release } = withHeld()
+  const { the, pane, press, submit } = await onSearch($, on, { panel_search: () => answer })
+  await submit('cache')
+  await end($, 'clear')
+  release(found(result('a')))
+  await the.clock.settle()
+  await press('view-search')
+
+  expect(await resultRows(pane)).toEqual([])
+  expect(await saidOf(pane)).toEqual([])
+})
+
+test('results with no memory among them read no pinned list', async ($, on) => {
+  const { the, submit, choose } = await onSearch($, on, {
+    panel_search: () => found(result('k', 'how to', { content_type: 'knowledge', source: 'a.md' })),
+  })
+  await choose('knowledge')
+  await submit('cache')
+  expect(the.pinReads).toEqual([])
+
+  await choose('session')
+  expect(the.pinReads).toEqual([])
+})
+
+test('a memory among the results reads the pinned list', async ($, on) => {
+  const { the, submit } = await onSearch($, on)
+  await submit('cache')
+
+  expect(the.pinReads).toHaveLength(1)
+})
+
+test('a query is cut to 2,000 characters, never through a surrogate pair', async ($, on) => {
+  const { the, pane, submit } = await onSearch($, on)
+  await submit('x'.repeat(2001))
+  await submit(`${'y'.repeat(1999)}\u{1f600}`)
+
+  expect(searchesOf(the).map((one: any) => one.args.query)).toEqual(['x'.repeat(2000), 'y'.repeat(1999)])
+  expect(await fieldOf(pane)).toBe('y'.repeat(1999))
+})
+
+test('a delete or an update made while a search is out applies to its answer', async ($, on) => {
+  const { answer, release } = withHeld()
+  const { the, pane, submit } = await onSearch($, on, { panel_search: () => answer })
+  await submit('cache')
+  await answered($, the, 'memory_delete', { deleted: true }, { id: 'a' })
+  await answered($, the, 'memory_update', { updated: true }, { id: 'b', content: 'rewritten' })
+  release(found(result('a'), result('b')))
+  await the.clock.settle()
+
+  expect(await resultRows(pane)).toEqual(['› rewritten'])
+})
+
+test('a memory forgotten in Now while a search is out stays out of its answer', async ($, on) => {
+  const { answer, release } = withHeld()
+  const { the, pane, press, submit } = await onSearch($, on, { panel_search: () => answer, memory_delete: deleted() })
+  await recall($, the, hit('a', FIRST))
+  await submit('cache')
+  await press('view-now')
+  await press(ROW_A)
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+  release(found(result('a'), result('b')))
+  await the.clock.settle()
+  await press('view-search')
+
+  expect(await resultRows(pane)).toEqual(['› text of b'])
+})
+
+test('results all forgotten or deleted do not say nothing found', async ($, on) => {
+  const { the, pane, press, submit } = await onSearch($, on, {
+    panel_search: () => found(result('a')), memory_delete: deleted(),
+  })
+  await submit('cache')
+  await press('row:results:a')
+  await press('forget')
+  await pause(the)
+  await press('confirm-forget')
+
+  expect(await resultRows(pane)).toEqual([])
+  expect(await saidOf(pane)).toEqual([])
+
+  await submit('again')
+  await answered($, the, 'memory_delete', { deleted: true }, { id: 'a' })
+  expect(await saidOf(pane)).toEqual([])
 })

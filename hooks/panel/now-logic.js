@@ -11,8 +11,8 @@ export const TEXT_MAX = 90000;
 // The most ids one of the session's two lists remembers, shown or not.
 const IDS_MAX = 200;
 const ID_LENGTH = 128;
-const PREVIEW_HEAD = 1000;
-const PREVIEW_WIDTH = 200;
+export const PREVIEW_HEAD = 1000;
+export const PREVIEW_WIDTH = 200;
 const PROJECT_HEAD = 200;
 const PROJECT_WIDTH = 60;
 // The most columns a row's label takes: sixty of them must fit, beside an open text, in what is drawn.
@@ -42,7 +42,7 @@ const isType = (type) => type === 'memory' || type === 'knowledge';
 
 // The start of a text as one plain line. Marks have no width, so the length is cut as well, and that
 // cut must not leave half of a surrogate pair.
-const lineOf = (text, length, width) =>
+export const lineOf = (text, length, width) =>
   cutToWidth(plainTitle(text.slice(0, length).replace(/[\ud800-\udbff]$/, '')), width);
 
 // A project is free text and is drawn.
@@ -140,6 +140,47 @@ export function withDupText(dups, id, content) {
   return inGroups(dups, (row) => (row.id !== id || row.preview === preview ? row : { ...row, preview }));
 }
 
+// The search's results with `change` applied to the rows as a list of the Now view. A passage of a past
+// session has an id of its own, so a change of a memory never means it. `search` itself when
+// nothing changed.
+const inResults = (search, id, change) => {
+  if (!search.rows.some((one) => one.id === id && one.type !== 'session')) return search;
+  const rows = change(search.rows);
+  return rows.length === search.rows.length && rows.every((row, i) => row === search.rows[i])
+    ? search
+    : { ...search, rows };
+};
+
+/**
+ * The search with the id gone from its results, and kept in `older`: an answer emptied this way is not
+ * one that found nothing. `search` itself when it is not listed.
+ */
+export function withoutResult(search, id) {
+  const left = inResults(search, id, (rows) => rows.filter((one) => one.id !== id));
+  return left === search ? search : { ...left, older: [...search.older, id] };
+}
+
+/** The search with the preview of `content` and that project for the id; an undefined one is kept. */
+export function withResultText(search, id, content, project) {
+  return inResults(search, id, (rows) => rows.map((row) => {
+    if (row.id !== id) return row;
+    const preview = content === undefined ? row.preview : previewOf(content);
+    const next = project === undefined ? row.project : projectOf(project);
+    if (row.preview === preview && row.project === next) return row;
+    // A memory's note is its project; a knowledge entry's is its source.
+    return { ...row, preview, project: next, note: row.type === 'memory' ? next ?? 'global' : row.note };
+  }));
+}
+
+/** The search after a tool call of any agent; `search` itself when the call changed no result. */
+export function recordResult(search, tool, input, ran) {
+  if (!changesEntry(tool, input, ran, input?.id)) return search;
+  if (nameOf(tool) === 'memory_delete') return withoutResult(search, input?.id);
+  const content = typeof input?.content === 'string' ? input.content : undefined;
+  const project = typeof input?.project === 'string' ? input.project : undefined;
+  return content === undefined && project === undefined ? search : withResultText(search, input.id, content, project);
+}
+
 const searched = (answer, isKb) => (Array.isArray(answer?.results) ? answer.results : []).map((one) => {
   const entry = one?.entry;
   // Only the engine's cortex path writes a time of 0, and the local store cannot read such a row.
@@ -215,7 +256,7 @@ export function textOfAnswer(answer) {
 const answerObject = (answer) => jsonObject(textOfAnswer(answer));
 
 // Claude Code refuses a whole drawing over one control character; a text keeps its lines and tabs.
-const drawable = (text) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
+export const drawable = (text) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 
 /** What `memory_get` answered for `id`: the entry, that it is gone, or nothing that can be shown. */
 export function readEntry(answer, id) {

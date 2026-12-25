@@ -299,6 +299,9 @@ public static class ServerComposition
         registry.Register(new MemoryImportHandler(store, vectors, embedder));
         registry.Register(new MemoryExtractHandler(store, embedder, scopeDefault));
 
+        // Read-only search for the desktop panel (#280): no retrieval log and no sync queue, so it records nothing.
+        registry.Register(new PanelSearchHandler(embedder, hybrid, remoteBackend, scopeDefault));
+
         // ---- KB (8) ----
         registry.Register(new KbSearchHandler(embedder, hybrid, remoteBackend, scopeDefault, retrievalLog, syncQueue, querySource, configSnapshot));
         registry.Register(new KbIngestFileHandler(fileIngester, scopeDefault));

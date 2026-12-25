@@ -16,12 +16,17 @@ namespace TotalRecall.Infrastructure.Search;
 /// <see cref="FtsWeight"/> defaults to <c>0.3</c> when null — see
 /// <c>DEFAULT_FTS_WEIGHT</c> in the TS reference.
 /// </para>
+/// <para>
+/// <see cref="Touch"/> false leaves <c>access_count</c> and
+/// <c>last_accessed_at</c> of what is found as they are.
+/// </para>
 /// </summary>
 public sealed record HybridSearchOpts(
     int TopK,
     double? MinScore = null,
     double? FtsWeight = null,
-    IReadOnlyList<string>? Scopes = null);
+    IReadOnlyList<string>? Scopes = null,
+    bool Touch = true);
 
 /// <summary>
 /// Orchestration layer that fuses vector and FTS5 search across one or more
@@ -37,7 +42,7 @@ public sealed record HybridSearchOpts(
 /// </para>
 ///
 /// <para>
-/// <b>Side effect:</b> every resolved entry is "touched"
+/// <b>Side effect:</b> unless <see cref="HybridSearchOpts.Touch"/> is false, every resolved entry is "touched"
 /// (<see cref="UpdateEntryOpts.Touch"/>) via <see cref="IStore.Update"/>,
 /// bumping <c>access_count</c> and <c>last_accessed_at</c>. This matches the
 /// TS behaviour where reads update LRU metadata.
@@ -86,7 +91,7 @@ public sealed class HybridSearch : IHybridSearch
     /// resulting scores are fused via F# Core's <c>Ranking.hybridScore</c>,
     /// sorted descending, truncated to <see cref="HybridSearchOpts.TopK"/>,
     /// resolved to <see cref="Entry"/> rows from <see cref="IStore"/>,
-    /// touched in the store, and returned with ranks <c>1..N</c>.
+    /// touched in the store (see <see cref="HybridSearchOpts.Touch"/>), and returned with ranks <c>1..N</c>.
     /// </summary>
     public IReadOnlyList<SearchResult> Search(
         IReadOnlyList<(Tier Tier, ContentType Type)> tiers,
@@ -195,11 +200,14 @@ public sealed class HybridSearch : IHybridSearch
             if (scopeSet is not null && !scopeSet.Contains(entry.Scope))
                 continue;
 
-            _store.Update(
-                c.Tier,
-                c.Type,
-                c.Id,
-                new UpdateEntryOpts { Touch = true });
+            if (opts.Touch)
+            {
+                _store.Update(
+                    c.Tier,
+                    c.Type,
+                    c.Id,
+                    new UpdateEntryOpts { Touch = true });
+            }
 
             merged.Add(new SearchResult(
                 entry,

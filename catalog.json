@@ -638,6 +638,39 @@
       }
     },
     {
+      "name": "panel_search",
+      "description": "Search for the desktop panel: reads memories or knowledge without recording a retrieval or counting an access",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "memory",
+              "knowledge"
+            ],
+            "description": "What to search"
+          }
+        },
+        "required": [
+          "query",
+          "kind"
+        ]
+      },
+      "_meta": {
+        "anthropic/maxResultSizeChars": 500000,
+        "ui": {
+          "visibility": [
+            "app"
+          ]
+        }
+      }
+    },
+    {
       "name": "kb_search",
       "description": "Search the knowledge base (cold/knowledge tier)",
       "inputSchema": {

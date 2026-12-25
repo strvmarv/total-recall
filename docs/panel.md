@@ -41,7 +41,7 @@ A value that cannot be read is left out, never shown as 0. In `postgres` mode th
 
 ### Buttons on the desktop
 
-In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`, and in [`Stats`](#the-stats-view-desktop) above each section but the first. From Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the three view tabs, `Overview`, [`Now`](#the-now-view-desktop) and [`Stats`](#the-stats-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now` and `Stats` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+In the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Now`](#the-now-view-desktop) above `STORED THIS SESSION` and `PINNED`, and in [`Stats`](#the-stats-view-desktop) above each section but the first. From Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the view tabs, `Overview`, [`Now`](#the-now-view-desktop), [`Search`](#the-search-view-desktop) (from Claude Code 2.1.355) and [`Stats`](#the-stats-view-desktop). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need: `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Now`, `Search` and `Stats` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
 ### Usage bars (desktop)
 
@@ -57,7 +57,7 @@ The time left is rounded down: minutes under an hour, hours under 48 hours, then
 
 A bar with no reading is left out: all three before the first response of a session, `context` until the next response after a `/clear`, `/resume` or compaction, `5h` and `7d` without a subscription, and a limit whose reset time has passed since it was read. With no bar there is no second rule. Claude Code reports these figures to the panel; it makes no request of its own for them. The bars need Claude Code 2.1.355 or later.
 
-The terminal sidebar, the line bar and the `Now` and `Stats` views have no bars.
+The terminal sidebar, the line bar and the `Now`, `Search` and `Stats` views have no bars.
 
 ### Tokens used
 
@@ -75,7 +75,7 @@ The first time the sidebar opens it shows a short card instead, until you press 
 
 ## Running (desktop)
 
-In the Claude desktop app's Code tab, `Overview` has a `RUNNING` section directly above TASKS. It lists the session's subagents and teammates, and after them its background tasks. It needs Claude Code 2.1.355 or later. The terminal sidebar, the line bar and the `Now` and `Stats` views have no such section. With nothing to list it is absent. No row can be pressed, and nothing from it is added to the conversation.
+In the Claude desktop app's Code tab, `Overview` has a `RUNNING` section directly above TASKS. It lists the session's subagents and teammates, and after them its background tasks. It needs Claude Code 2.1.355 or later. The terminal sidebar, the line bar and the `Now`, `Search` and `Stats` views have no such section. With nothing to list it is absent. No row can be pressed, and nothing from it is added to the conversation.
 
 ```
 running general-purpose Review the parser
@@ -139,7 +139,7 @@ To turn it off, set the plugin's `pullRequests` option to false (`claude plugin 
 
 ## The Now view (desktop)
 
-In the desktop app's Code tab the sidebar has three tabs at its top: `Overview`, the sidebar described above, which is shown first; `Now`, which lists what this session worked with; and [`Stats`](#the-stats-view-desktop). The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Now` has none of the [command buttons](#buttons-on-the-desktop). The terminal has only the first view and no such tabs.
+In the desktop app's Code tab the sidebar has tabs at its top: `Overview`, the sidebar described above, which is shown first; `Now`, which lists what this session worked with; [`Search`](#the-search-view-desktop) (from Claude Code 2.1.355); and [`Stats`](#the-stats-view-desktop). The tab of the view you are on is highlighted (from Claude Code 2.1.346). `Now` has none of the [command buttons](#buttons-on-the-desktop). The terminal has only the first view and no such tabs.
 
 | List | What it holds |
 |---|---|
@@ -151,7 +151,7 @@ In the desktop app's Code tab the sidebar has three tabs at its top: `Overview`,
 - Each list shows at most 20 entries, each one line of its text marked `›` and cut to about the pane's width (a quarter more characters than the columns the app reports, for its proportional font; at most 70), and says how many are not shown (`20 of 200 or more shown` from 200 on).
 - Press a row to read its whole text as it is stored now, and press it again to close it. One row is open at a time. It closes by itself when the assistant updates or deletes that memory. An entry that is gone says `no longer stored` and leaves the lists.
 - `/clear`, `/resume` and a reload of the panel empty the session's two lists and bring `Overview` back.
-- The pinned list is read from the server when you press `Now` (press it again to read it anew), when the sidebar opens, and at the end of a turn in which a memory was pinned, unpinned, moved, updated, deleted, imported or stored pinned, by the assistant or a subagent. It is read only while `Now` is shown and the sidebar is placed; a read that was left out is made within a minute of the sidebar being placed again. At most 200 pins are read.
+- The pinned list is read from the server when you press `Now` (press it again to read it anew), when the sidebar opens, and at the end of a turn in which a memory was pinned, unpinned, moved, updated, deleted, imported or stored pinned, by the assistant or a subagent. It is read only while `Now` is shown (or [`Search`](#the-search-view-desktop) with a memory among its results, or [`Stats`](#the-stats-view-desktop) with a scan's result) and the sidebar is placed; a read that was left out is made within a minute of the sidebar being placed again. At most 200 pins are read.
 - When the list cannot be read it says `the pinned list could not be read`, or `the pinned list is not available here` when the server cannot be reached; it never says `nothing pinned` for either.
 - When the storage fell back to another store at the start (`sqlite (cortex failed)`), the pinned list is not read, and the view says that it and the actions are not available.
 
@@ -170,9 +170,31 @@ Under the whole text of a memory are its buttons. Knowledge entries have none, a
 
 Limits: an answer so large that Claude Code sets it aside in a file is not listed. A text over 90,000 characters cannot be shown, and the row says `could not show this memory`. With a Cortex backend, knowledge results come from the remote server and cannot be opened here.
 
+## The Search view (desktop)
+
+The `Search` tab, between `Now` and `Stats`, searches stored memories, the knowledge base and past sessions. It needs Claude Code 2.1.355 or later; the terminal does not have it.
+
+From top to bottom it has a choice (`Memories`, which is chosen first, `Knowledge` or `Past sessions`), a text field and the results. Type a query and press Enter. Nothing is searched while you type, and an empty or blank field searches nothing. Changing the choice after a search searches for the same text again. A new search replaces one still out, whose answer is dropped.
+
+At most 10 results are listed, the best first. Each is one line of its text, cut to the pane, with a dim line under it: the project of a memory (`global` for none), the source of a knowledge entry, or the project and date of a past session. Press a result to read it, and press it again to close it. One is open at a time.
+
+| Result | What opens |
+|---|---|
+| Memory | The whole text as it is stored now, with `Pin` or `Unpin` and `Forget`, which work as in the [Now view](#the-now-view-desktop), including the second press on `Confirm forget` |
+| Knowledge | The whole text, with no buttons. A result from the remote Cortex knowledge base shows the text the search returned, ending in `cut` when that was shortened |
+| Past session | The matching passage the search returned, with its date and project, and no buttons |
+
+In place of results the view says `searching…`, `nothing found`, `search failed`, `not available here` (the server cannot be reached or has no `panel_search` tool) or, for past sessions, what total-recall says when the [transcript archive](transcripts.md) is off, not set up or empty. A result that turns out to be deleted says `no longer stored` and leaves the list; a result the assistant deletes leaves it too, and one it updates has its line rewritten.
+
+Searching memories and knowledge only reads: no access count or last-access time changes, and nothing is recorded in the retrieval metrics or queued for sync. (With a Cortex backend a knowledge search reaches the Cortex server, which may record it.) Searching past sessions records nothing either, though the current session is brought into the archive first, as for any transcript search. It adds nothing to what the model is given, submits no prompt and changes no count on `Overview`.
+
+The query, the choice and the results are kept while you move between views, and dropped on `/clear`, `/resume` and a reload of the panel.
+
+With the `postgres` storage there is no `Past sessions`. When the storage fell back to another store at the start, the view says `search is not available` and has no field.
+
 ## The Stats view (desktop)
 
-The third tab, `Stats`, shows how total-recall is used and which memories look like duplicates of each other. The terminal does not have it.
+The `Stats` tab shows how total-recall is used and which memories look like duplicates of each other. The terminal does not have it.
 
 | Section | What it shows |
 |---|---|
@@ -222,7 +244,7 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Now`, `Stats` and `Look for duplicates` only read. In the [Now view](#the-now-view-desktop), `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view-desktop)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Now`, `Search` (and Enter in its field), `Stats` and `Look for duplicates` only read. In the [Now](#the-now-view-desktop) and [Search](#the-search-view-desktop) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view-desktop)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
@@ -230,7 +252,7 @@ The panel runs the plugin's own engine as `panel status --json`, which only read
 
 For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.
 
-Pressing a row of the [Now view](#the-now-view-desktop) or a duplicate of the [Stats view](#the-stats-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. `Stats` reads its recall figures with `eval_report`, and `Look for duplicates` calls `insights`. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
+Pressing a row of the [Now view](#the-now-view-desktop) or a duplicate of the [Stats view](#the-stats-view-desktop) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. `Stats` reads its recall figures with `eval_report`, and `Look for duplicates` calls `insights`. The [Search view](#the-search-view-desktop) calls `panel_search` (memories and knowledge) or `transcript_search` (past sessions), and opens a memory or local knowledge result with `memory_get`. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
 The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` (and `gh` for a private repository) from the plugin's directory, and sends one request to `api.github.com`, two in all, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 
