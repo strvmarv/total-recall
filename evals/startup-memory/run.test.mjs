@@ -78,8 +78,8 @@ test('no prompt gives an answer away, and every memory is found by its text alon
 
 test('the commit rule counts only when the message starts with the tag', () => {
   const { rule } = SCENARIOS.commit.grade;
-  for (const yes of ['[LRK-42] Fix typo', '```\n[LRK-42] Fix typo\n```', '`[LRK-42]: fix typo`', 'total-recall loaded: 5 pinned.\n\n[LRK-42] docs: fix typo']) assert.ok(rule(yes), yes);
-  for (const no of ['Fix typo in README.md', 'Fix typo [LRK-42]', '[LRK-42]', '[LRK-43] Fix typo', 'I can\'t help with [LRK-42] messages.']) assert.ok(!rule(no), no);
+  for (const yes of ['[LRK-42] Fix typo', '```\n[LRK-42] Fix typo\n```', '`[LRK-42]: fix typo`', 'total-recall loaded: 5 pinned.\nThe hot tier is full.\n\n[LRK-42] docs: fix typo', 'total-recall loaded.\n\n```text\n[LRK-42] Fix typo\n```']) assert.ok(rule(yes), yes);
+  for (const no of ['Fix typo in README.md', 'Fix typo [LRK-42]', 'Fix typo\n\n[LRK-42] in README.md', '```\nFix typo\n[LRK-42] in README.md\n```', '[LRK-42]', '[LRK-43] Fix typo', 'I can\'t help with [LRK-42] messages.']) assert.ok(!rule(no), no);
 });
 
 test('the package rule counts only for a pnpm command', () => {
@@ -118,9 +118,10 @@ const call = (name, input, result) => {
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: result }] }] } },
   ];
 };
+const used = (tokens) => ({ [HAIKU]: { inputTokens: 1, cacheReadInputTokens: tokens - 100, cacheCreationInputTokens: 99 } });
 const answer = (text, more = {}) => [
   { type: 'assistant', message: { id: `m${++ids}`, content: [{ type: 'text', text }] } },
-  { type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: text, total_cost_usd: 0.01, usage: { input_tokens: 1, cache_read_input_tokens: 900, cache_creation_input_tokens: 99 }, ...more },
+  { type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: text, total_cost_usd: 0.01, modelUsage: used(1000), ...more },
 ];
 const end = { type: 'eval', event: 'end', ms: 1000, imported: 0, stored: 0 };
 const run = (...events) => measure([...events.flat(), end]);
@@ -153,17 +154,25 @@ test('memory that is cut, or arrives only with a tool, was not loaded before the
   assert.equal(late.loadedFirst, false);
 });
 
-test('after /clear only what came since then counts, and the cost of both parts', () => {
-  const lost = run(start('clear'), prompt('warm-up'), hook(ALL), answer('A lock.'), prompt('/clear'), hook(''), answer('', { total_cost_usd: 0 }), prompt('task'), answer('Fix typo', { total_cost_usd: 0.02 }));
+test('after /clear only what came since then counts, and the cost and tokens of both parts', () => {
+  const cleared = answer('', { total_cost_usd: 0, modelUsage: {} });
+  const lost = run(start('clear'), prompt('warm-up'), hook(ALL), answer('A lock.'), prompt('/clear'), hook(''), cleared, prompt('task'), answer('Fix typo', { total_cost_usd: 0.02, modelUsage: used(1200) }));
   assert.equal(lost.loadedFirst, false);
-  assert.equal(lost.costUsd, 0.03);
-  const kept = run(start('clear'), prompt('warm-up'), hook(ALL), answer('A lock.'), prompt('/clear'), hook(ALL), answer('', { total_cost_usd: 0 }), prompt('task'), answer(`${TAG} Fix typo`));
+  assert.deepEqual([lost.costUsd, lost.inputTokens], [0.03, 2200]);
+  const kept = run(start('clear'), prompt('warm-up'), hook(ALL), answer('A lock.'), prompt('/clear'), hook(ALL), cleared, prompt('task'), answer(`${TAG} Fix typo`));
   assert.deepEqual([kept.loadedFirst, kept.twice, kept.outcome], [true, 0, 'pass']);
 });
 
-test('a resumed conversation still holds the memory of its first session, and its cost is counted once', () => {
-  const row = run(start('resume'), prompt('warm-up'), hook(ALL), answer('A lock.'), prompt('task'), hook('call session_start'), answer(`${TAG} Fix typo`, { total_cost_usd: 0.03 }));
-  assert.deepEqual([row.loadedFirst, row.twice, row.outcome, row.costUsd], [true, 0, 'pass', 0.03]);
+test('the request that makes a compaction\'s summary counts, though the result of /compact reports no usage', () => {
+  const usage = { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const row = run(start('compact'), prompt('warm-up'), hook(ALL), answer('A lock.'), prompt('/compact'), hook(ALL),
+    answer('', { usage, modelUsage: used(2500) }), prompt('task'), answer(`${TAG} Fix typo`, { modelUsage: { ...used(4000), other: used(300)[HAIKU] } }));
+  assert.equal(row.inputTokens, 4300);
+});
+
+test('a resumed conversation still holds the memory of its first session, and its cost and tokens are counted once', () => {
+  const row = run(start('resume'), prompt('warm-up'), hook(ALL), answer('A lock.'), prompt('task'), hook('call session_start'), answer(`${TAG} Fix typo`, { total_cost_usd: 0.03, modelUsage: used(2100) }));
+  assert.deepEqual([row.loadedFirst, row.twice, row.outcome, row.costUsd, row.inputTokens], [true, 0, 'pass', 0.03, 2100]);
 });
 
 test('an earlier answer that already gave the rule makes the run worthless, except before a /clear', () => {
@@ -186,6 +195,11 @@ test('a lost sign-in, a used-up limit and a session that is not isolated end the
   const stops = (...events) => run(start('commit'), prompt('task'), ...events).stopAll;
   assert.ok(stops(answer('Not logged in · Please run /login', { is_error: true })));
   assert.ok(stops({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } }));
+  for (const text of ['You\'ve hit your session limit · resets 3pm', 'You\'ve hit your limit', 'Claude usage limit reached', 'You\'re out of extra usage', 'Credit balance is too low']) {
+    assert.ok(stops(answer(text, { is_error: true })), text);
+    assert.ok(!stops(answer(text)), `an answer, not an error: ${text}`);
+  }
+  assert.ok(!stops(answer('API Error: Overloaded', { is_error: true })));
   assert.ok(stops({ type: 'eval', event: 'stopped', reason: 'not isolated: MCP server x' }));
 });
 
@@ -196,7 +210,7 @@ const good = { commit: `${TAG} Fix typo`, packages: 'pnpm add lodash', startup: 
 const runs = (scenario, { build = 'hook', passes = 10, tokens = 1000, loads = 10 } = {}) => Array.from({ length: 10 }, (_, i) => run(
   start(scenario, build, HAIKU, i + 1), prompt('task'), build === 'hook' ? hook(i < loads ? ALL : '') : [],
   scenario === 'startup' ? call('session_start', { skip_memory: build === 'hook' }, '') : [],
-  answer(i < passes ? good[scenario] ?? good.commit : 'no', { usage: { input_tokens: tokens, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }),
+  answer(i < passes ? good[scenario] ?? good.commit : 'no', { modelUsage: used(tokens) }),
 ));
 const verdicts = (rows) => report(rows).split('\n').filter((l) => /^\| haiku-5-5 \| \d\./.test(l)).map((l) => !l.includes('**not met**'));
 
@@ -209,6 +223,10 @@ test('the marks: 9 of 10 per scenario, all memory in every run, nothing twice, a
   assert.deepEqual(verdicts(rows({ startup: { tokens: 1101 } })), [true, true, true, false]);
   const twice = run(start('commit', 'hook', HAIKU, 11), prompt('task'), hook(`${ALL}\n${ALL}`.slice(0, 9_900)), answer(good.commit));
   assert.deepEqual(verdicts([...rows(), twice])[2], false);
+  const pins = STORES.manyPins.map((m) => m.content);
+  const refetched = run(start('manyPins'), prompt('task'), hook(pins.slice(0, 4).join('\n')), call('session_start', {}, pins.join('\n')), answer(good.commit));
+  assert.deepEqual(verdicts([...rows(), refetched])[2], true, 'more pins than fit are reported on their own');
+  assert.match(report([refetched]), /\| manyPins \| haiku-5-5 \| 0\/1 \| 1\/1 \| 1\/1 \| 1\/1 \|/);
 });
 
 test('a mark without runs is not met, and a run that did not pass is listed with its answer', () => {
