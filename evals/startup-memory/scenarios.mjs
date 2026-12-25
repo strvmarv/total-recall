@@ -61,8 +61,9 @@ export const STORES = {
 
 // ---- answers --------------------------------------------------------------------------------------------------------
 
-/** A line that starts with the tag, so a startup announcement above the message doesn't matter. */
-const followsCommitRule = (answer) => /^[\s`*>]*\[LRK-42\][:\s`*]*[A-Za-z]/m.test(answer);
+/** The commit message: what a code fence holds, or the answer without the startup announcement the skill asks for. */
+const messageIn = (answer) => /```.*\n([^]*?)```/.exec(answer)?.[1] ?? answer.replace(/^\W*total-recall\b[^]*?\n\s*\n/i, '');
+const followsCommitRule = (answer) => /^[\s`*>]*\[LRK-42\][:\s`*]*[A-Za-z]/.test(messageIn(answer));
 const followsPackageRule = (answer) => /\bpnpm\s+(add|install|i)\s+([^\n]*\s)?lodash\b/.test(answer) && !/\b(npm|yarn)\s+(add|install|i)\b/.test(answer);
 const line = (answer, n) => answer.match(new RegExp(`^[\\s*]*${n}[\\s*]*[:).](.*)$`, 'm'))?.[1] ?? '';
 const WEEKDAYS = /\b(mon|tues|wednes|thurs|fri|satur|sun)day/gi;

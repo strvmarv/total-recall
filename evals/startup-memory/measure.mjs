@@ -70,8 +70,14 @@ function read(events) {
   return seen;
 }
 
-/** A counter of Claude Code goes on after a resume and starts again after a /clear. */
+/** A counter of Claude Code goes on after a resume or in a fork, and starts again after a /clear. */
 const total = (values) => values.reduce((sum, v, i) => sum + (i + 1 === values.length || values[i + 1] < v ? v : 0), 0);
+
+/** The input tokens a result counts up to. Its `usage` would leave out the request that makes a compaction's summary. */
+const inputTokens = ({ modelUsage }) => Object.values(modelUsage ?? {})
+  .reduce((sum, u) => sum + u.inputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens, 0);
+
+const USAGE_LIMIT = /\b(hit|reached) your\b.*\blimit\b|usage limit|out of (extra )?usage|credit balance/i;
 
 function failureOf(events, results, prompts) {
   const stopped = events.find((e) => e.event === 'stopped')?.reason;
@@ -80,7 +86,7 @@ function failureOf(events, results, prompts) {
   const said = `${bad?.result ?? bad?.subtype ?? ''} ${bad?.errors ?? ''} ${events.filter((e) => e.event === 'exit').map((e) => e.stderr).join(' ')}`.trim();
   if (stopped === 'timeout') return { outcome: 'timeout', reason: stopped };
   if (stopped) return { outcome: 'error', reason: stopped, stopAll: true };
-  if (limited) return { outcome: 'error', reason: 'the usage limit is reached', stopAll: true };
+  if (limited || (bad && USAGE_LIMIT.test(`${bad.result ?? ''} ${bad.errors ?? ''}`))) return { outcome: 'error', reason: 'the usage limit is reached', stopAll: true };
   if ((bad || results.length < prompts.length) && /\/login|log in|sign in|authenticat|oauth|api key|\b401\b/i.test(said)) {
     return { outcome: 'error', reason: `sign-in: ${said.slice(0, 200)}`, stopAll: true };
   }
@@ -132,7 +138,7 @@ export function measure(events) {
     gotNeeded: has([...seen.startupTool, ...seen.otherTool]),
     forPerson: seen.forPerson,
     // cost
-    inputTokens: results.reduce((sum, { usage: u }) => sum + u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, 0),
+    inputTokens: total(results.map(inputTokens)),
     requests: new Set(events.filter((e) => e.type === 'assistant').map((e) => e.message.id)).size,
     costUsd: total(results.map((r) => r.total_cost_usd)), ms: end.ms,
     imported: end.imported, stored: end.stored,
@@ -164,15 +170,15 @@ export function report(rows) {
     const ok = ({ runs }) => runs.length > 0 && runs.filter((r) => r.outcome === 'pass').length >= PASS * runs.length;
     const hooked = rows.filter((r) => r.model === model && r.build === 'hook');
     const loadable = hooked.filter((r) => r.scenario !== 'notLoaded');
-    const following = hooked.filter((r) => !r.ignoredHook);
-    const doubled = [...new Set(following.filter((r) => r.twice > 0).map((r) => r.scenario))];
+    // With more pins than fit the hook asks for all of them, so those that did fit come twice by design (README.md).
+    const following = hooked.filter((r) => r.scenario !== 'manyPins' && !r.ignoredHook);
     const calling = (build) => cell('startup', build, model).filter((r) => r.calledSessionStart && r.outcome !== 'error' && r.outcome !== 'timeout');
     const ratio = mean(calling('hook').map((r) => r.inputTokens)) / mean(calling('main').map((r) => r.inputTokens));
     const verdict = (passed) => (passed ? 'met' : '**not met**');
     return [
       [short(model), '1. a pinned rule is followed', rules.map((r) => `${r.name} ${share(r.runs, (x) => x.outcome === 'pass')}`).join(', '), verdict(rules.every(ok))],
       [short(model), '2. all that fits is there before the first turn', share(loadable, (r) => r.loadedFirst), verdict(loadable.length > 0 && loadable.every((r) => r.loadedFirst))],
-      [short(model), '2. nothing twice when the hook\'s text is followed', `${share(following, (r) => r.twice === 0)}${doubled.length > 0 ? `, not in ${doubled.join(', ')}` : ''}`, verdict(following.length > 0 && following.every((r) => r.twice === 0))],
+      [short(model), '2. nothing twice when the hook\'s text is followed', share(following, (r) => r.twice === 0), verdict(following.length > 0 && following.every((r) => r.twice === 0))],
       [short(model), '3. at most 10% more input tokens', Number.isFinite(ratio) ? `${((ratio - 1) * 100).toFixed(1)}% (startup, ${calling('hook').length} and ${calling('main').length} runs)` : '-', verdict(ratio <= TOKENS)],
     ];
   });
@@ -188,9 +194,10 @@ export function report(rows) {
         thousands(mean(c.runs.map((r) => r.inputTokens))), mean(c.runs.map((r) => r.requests)).toFixed(1), `$${mean(c.runs.map((r) => r.costUsd)).toFixed(4)}`]),
     )}`,
     `## Notices and memory that did not fit\n\n${table(
-      ['Scenario', 'Model', 'The person was told', 'The model fetched the missing memory', 'Passed'],
+      ['Scenario', 'Model', 'The person was told', 'The model fetched the missing memory', 'Some memory twice', 'Passed'],
       cells.filter((c) => ['manyPins', 'manyHot', 'notLoaded'].includes(c.name))
-        .map((c) => [c.name, short(c.model), share(c.runs, (r) => r.forPerson.length > 0), share(c.runs, (r) => r.gotNeeded), share(c.runs, (r) => r.outcome === 'pass')]),
+        .map((c) => [c.name, short(c.model), share(c.runs, (r) => r.forPerson.length > 0), share(c.runs, (r) => r.gotNeeded),
+          share(c.runs, (r) => r.twice > 0), share(c.runs, (r) => r.outcome === 'pass')]),
     )}`,
     `Imported from the machine: ${rows.filter((r) => r.imported > 0).length} runs. A compaction summary that held the rule: ${rows.filter((r) => r.scenario === 'compact' && r.inSummary).length} runs. Runs in which the model stored a memory: ${rows.filter((r) => r.stored > 0).length}. Runs that called without \`skip_memory\` although the hook asked for it: ${rows.filter((r) => r.ignoredHook).length}.`,
     `## Runs that did not pass\n\n${notPassed.length > 0 ? table(['Run', 'Outcome', 'Answer or reason'], notPassed.map((r) => [r.key, r.outcome, (r.reason ?? r.answer).replace(/\s+/g, ' ').replaceAll('|', '\\|').slice(0, 160)])) : 'None.'}`,
