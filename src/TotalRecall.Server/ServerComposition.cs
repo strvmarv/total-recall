@@ -975,7 +975,7 @@ public static class ServerComposition
             // Program.RunServeAsync starts the timer. Nothing is queued for Cortex in this mode, so the cortex fallback
             // gets no refresh: a stored event is never queued later, and its usage would never reach Cortex.
             const bool queueForCortex = false;
-            var usageRefresh = string.Equals(storageMode, "sqlite (cortex failed)", StringComparison.Ordinal)
+            var usageRefresh = ImportSwitch.ImportsOff || string.Equals(storageMode, "sqlite (cortex failed)", StringComparison.Ordinal)
                 ? null
                 : new Infrastructure.Usage.UsageRefreshScheduler(
                     host: currentHost.Get,
@@ -1518,12 +1518,14 @@ public static class ServerComposition
 
             // The usage refresh (see OpenSqlite); here each newly stored event is also queued for Cortex.
             const bool queueForCortex = true;
-            var usageRefresh = new Infrastructure.Usage.UsageRefreshScheduler(
-                host: currentHost.Get,
-                pass: ct => usageScans.RunIfFreeAsync(
-                    token => Infrastructure.Usage.UsageRefreshPass.RunAsync(
-                        resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, token),
-                    ct));
+            var usageRefresh = ImportSwitch.ImportsOff
+                ? null
+                : new Infrastructure.Usage.UsageRefreshScheduler(
+                    host: currentHost.Get,
+                    pass: ct => usageScans.RunIfFreeAsync(
+                        token => Infrastructure.Usage.UsageRefreshPass.RunAsync(
+                            resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, token),
+                        ct));
 
             return new ServerCompositionHandles(conn, registry, routingStore, storageMode, periodicSync, reindexProgress, reindexCts, skillAutoImportEnabled: autoImportEnabled, archivePass: archivePass, transcriptTasks: transcriptTasks, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex, reindexTask: reindexTask, loader: loader);
         }
@@ -1574,7 +1576,8 @@ public static class ServerComposition
             var queue = cortex is null ? null : new SyncQueue(conn);
             var writer = new SqliteImportWriter(store, queue);
             var usageIndexer = new Infrastructure.Usage.UsageIndexer(
-                [new Infrastructure.Usage.ClaudeCodeUsageImporter(), new Infrastructure.Usage.CopilotCliUsageImporter()],
+                ImportSwitch.Apply<Infrastructure.Usage.IUsageImporter>(
+                    [new Infrastructure.Usage.ClaudeCodeUsageImporter(), new Infrastructure.Usage.CopilotCliUsageImporter()]),
                 new UsageEventLog(conn), new UsageWatermarkStore(conn),
                 rollup: new UsageDailyRollup(conn), syncQueue: queue);
             var selfTest = BuildSmokeTest(

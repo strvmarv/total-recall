@@ -15,13 +15,13 @@ namespace TotalRecall.Infrastructure.Importers;
 /// <summary>The one list of the tools that can be imported from.</summary>
 public static class HostImporters
 {
-    /// <summary>Project docs last, after the tools' own memories and knowledge.</summary>
+    /// <summary>Project docs last, after the tools' own memories and knowledge. Empty when imports are off.</summary>
     public static IReadOnlyList<IImporter> Create(
         IStore store, IEmbedder embedder, IVectorSearch vectors, IImportLog importLog, IImportWriter writer)
     {
         var index = new HierarchicalIndex(store, embedder, vectors, writer);
         var docs = new FileIngester(index, new IngestValidator(embedder, vectors, store));
-        return
+        return ImportSwitch.Apply<IImporter>(
         [
             new ClaudeCodeImporter(store, embedder, vectors, importLog, writer: writer),
             new CopilotCliImporter(store, embedder, vectors, importLog, writer: writer),
@@ -30,7 +30,7 @@ public static class HostImporters
             new OpenCodeImporter(store, embedder, vectors, importLog, writer: writer),
             new HermesImporter(store, embedder, vectors, importLog, writer: writer),
             new ProjectDocsImporter(docs, index, importLog),
-        ];
+        ]);
     }
 }
 

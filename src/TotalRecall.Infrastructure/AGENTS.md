@@ -313,7 +313,8 @@ cortex) stores one batch (rows, vectors, sync queue rows and log row) in one tra
 docs store a collection and then one document per batch through `HierarchicalIndex`. Entries imported before content ids
 keep their random ids.
 
-**Adding a new importer**: implement `IImporter` and add it to `HostImporters.Create`.
+**Adding a new importer**: implement `IImporter` and add it to `HostImporters.Create`. The list is empty when
+`TOTAL_RECALL_NO_IMPORT` is set (isolated runs, `ImportSwitch.cs`).
 
 Current importers: `ClaudeCode`, `CopilotCli`, `Cursor`, `Cline`, `OpenCode`, `Hermes`, `ProjectDocs`.
 
