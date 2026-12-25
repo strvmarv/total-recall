@@ -600,7 +600,10 @@ public sealed class ArchivePass : IArchivePass, IDisposable
             if (inspected.Embedder is null || current is null)
                 return new EmbedRun(0, Waiting(store), 0, EmbedGate.NotReady("no embedder"), EmbedStopReason.Gate);
 
-            return new TranscriptEmbedWorker(store, inspected.Embedder, _time).Run(gate, current, _embedBudget, ct);
+            var worker = new TranscriptEmbedWorker(
+                store, inspected.Embedder, _time,
+                releaseFailed: LeaseReleaseRetry.InBackground(context.Location!, _time));
+            return worker.Run(gate, current, _embedBudget, ct);
         }
         finally
         {
