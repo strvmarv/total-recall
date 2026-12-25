@@ -76,7 +76,7 @@ Median per session, in thousands. In brackets is what the hook changes:
 
 ### Recommendation
 
-Go on with loading the memory by a hook. It makes pinned rules hold in new sessions, after `/clear` and in forks, where today they depend on the model calling `session_start`. The cost is that the call, and with it the upkeep, happens less often than today. So the first step below belongs to this change: until it is done, the hook adds to the call and doesn't replace it. In this order:
+Go on with loading the memory by a hook. It makes pinned rules hold in new sessions, after `/clear` and in forks, where today they depend on the model calling `session_start`. The cost is that the call, and with it the upkeep, happens less often than today. So the first step below belongs to this change: until it is done, the hook is meant to add to the call, not to replace it, although in these runs the models mostly skipped the call once they had the memory. In this order:
 
 1. Run the upkeep without the model, for example when a client connects to the MCP server, which has an unused callback for that (see the Non-goals of the design). It would also move the pins of an older version, the case tested in `notLoaded`.
 2. Make the notice of a failed load stronger for the causes that remain: with Haiku the rule was lost in 8 of 10 runs. The same goes for pins that don't fit.
