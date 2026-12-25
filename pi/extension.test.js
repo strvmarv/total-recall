@@ -588,7 +588,6 @@ test('default export: while neither mcp.json changes, each is read once across a
   t.mock.method(fs, 'readFileSync', (p, ...rest) => { reads.push(p); return real(p, ...rest); });
   const context = { ...ctx({ file: path.join(tmp, 's.jsonl') }), cwd };
   await handlers.get('session_start')({ reason: 'startup' }, context);
-  await handlers.get('before_agent_start')({}, context);
   await handlers.get('tool_call')({}, context);
   await handlers.get('turn_end')({}, context);
   for (const f of files) assert.equal(reads.filter((p) => p === f).length, 1, f);

@@ -93,9 +93,14 @@ function cached(fn) {
   const reads = [];
   const env = {};
   let fail = null;
+  let unstatable = null;
   const resolve = createUserServerResolver({
     env,
     homedir: tmp,
+    stat: (p) => {
+      if (unstatable === p) { const e = new Error('EACCES'); e.code = 'EACCES'; throw e; }
+      return fs.statSync(p);
+    },
     readFile: (p) => {
       reads.push(p);
       if (fail === p) { const e = new Error('EACCES'); e.code = 'EACCES'; throw e; }
@@ -105,7 +110,7 @@ function cached(fn) {
   const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
   const count = (file) => reads.filter((p) => p === file).length;
   try {
-    fn({ tmp, cwd, userFile, projectFile, env, resolve, put, count, failOn: (p) => { fail = p; } });
+    fn({ tmp, cwd, userFile, projectFile, env, resolve, put, count, failOn: (p) => { fail = p; }, failStatOn: (p) => { unstatable = p; } });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -123,6 +128,9 @@ test('cached resolver: a file that appears, changes or disappears is read again'
   assert.deepEqual(resolve(cwd).env, {});
   put(userFile, server('/a'));
   assert.equal(resolve(cwd).env.TOTAL_RECALL_HOME, '/a');
+  put(userFile, server('/a-two'));
+  assert.equal(resolve(cwd).env.TOTAL_RECALL_HOME, '/a-two');
+  put(userFile, server('/a'));
   put(projectFile, server('/project'));
   assert.equal(resolve(cwd).env.TOTAL_RECALL_HOME, '/project');
   put(projectFile, server('/project-two'));
@@ -151,5 +159,12 @@ test('cached resolver: a failed read of an existing file is tried again', () => 
   assert.deepEqual(resolve(cwd).env, {});
   failOn(null);
   assert.equal(resolve(cwd).env.TOTAL_RECALL_HOME, '/a');
+  assert.equal(count(userFile), 2);
+}));
+
+test('cached resolver: a file that cannot be stamped is read on every call', () => cached(({ cwd, userFile, resolve, put, count, failStatOn }) => {
+  put(userFile, server('/a'));
+  failStatOn(userFile);
+  for (let i = 0; i < 2; i++) assert.equal(resolve(cwd).env.TOTAL_RECALL_HOME, '/a');
   assert.equal(count(userFile), 2);
 }));
