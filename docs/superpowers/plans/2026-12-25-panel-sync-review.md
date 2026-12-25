@@ -24,7 +24,7 @@
 ## Review Focus
 
 - One id with two rows of different kinds (a conflict and held back): opening one must not open or answer the other.
-- An id that starts with `-`: the CLI reads it as an option, so the row draws the command line's answer and no button.
+- An id that starts with `-`: the CLI reads it as an option, so the row draws why it cannot be answered and no button.
 - The open row disappears from a re-read (answered elsewhere): it closes and no old confirm survives.
 - An answer while a `sync now` runs: the `busy` refusal is shown and the row stays answerable.
 - A text of only newlines or control characters: the row still has a preview placeholder (`(empty)`) and can be opened.
@@ -36,7 +36,7 @@
 **Files:**
 - Modify: `src/TotalRecall.Infrastructure/GitSync/SyncSetupService.Unblock.cs`, `src/TotalRecall.Cli/Commands/Sync/UnblockCommand.cs`
 - Test: the existing unblock tests (find with `grep -rn UnblockAsync tests/`) and `tests/TotalRecall.Cli.Tests/Commands/Sync/SyncCommandTests.cs`
-- Docs: the git sync text of `docs/configuration.md` where held-back memories and unblocking are described (search it for `unblock`)
+- Docs: add a sentence about `sync unblock <id> [--shown <hash>]` to the "Git sync (experimental)" paragraph of `docs/configuration.md`
 
 **Interfaces — Produces:** `Task<SetupResult> UnblockAsync(string entryId, string? shownHash = null, CancellationToken ct = default)` (keep existing callers compiling); CLI `sync unblock <id> [--shown <hash>]`.
 
@@ -52,7 +52,7 @@
 - Modify: `src/TotalRecall.Cli/CliApp.cs` (register beside `PanelSyncCommand`)
 - Test: `tests/TotalRecall.Infrastructure.Tests/Panel/PanelReviewReaderTests.cs`, `tests/TotalRecall.Cli.Tests/Commands/PanelReviewCommandTests.cs`; seed the Infrastructure tests with `GitSync/ReviewTestSupport.cs` (internal to that project: the CLI test does not use it)
 
-**Interfaces — Consumes:** `ReviewService.List()`, `ReviewService.Show(id)`; `PanelReviewReader` takes a `ReviewEnvironment`, which the command builds with `SyncSetupFactory.CreateReview` (give the command an injectable constructor like `PanelSyncCommand`'s, and seed the CLI test through the database path it takes); `LocalEntryReader`, `GitSyncRows`, `SyncSecret.secretKey`, `ReadOnlyDatabase`.
+**Interfaces — Consumes:** `ReviewService.List()`, `ReviewService.Show(id)`; `PanelReviewReader` takes a `ReviewEnvironment`; the command takes an injectable `Func<ReviewEnvironment>` defaulting to `SyncSetupFactory.CreateReview`, and the CLI test builds one with `SyncEnvironmentFactory.CreateReview` over its own database; `LocalEntryReader`, `GitSyncRows`, `SyncSecret.secretKey`, `ReadOnlyDatabase`.
 
 **Produces** (the panel depends on these exact shapes):
 
@@ -111,13 +111,13 @@ All engine text is cleaned of control characters (`drawable`) and the bidirectio
 
 **Interfaces — Consumes:** Task 3's functions; `findEngine`, `viewOf`, `isDocked`, `logError`.
 
-**Produces:** `refreshReview($)`, `resetReview($)`, `reviewDrawing($, isSyncing)`, `pressRow($, key)`, `pressPage($, section, step)`, `pressAnswer($, key, action, at)` (`action` is the button key, `confirm-<action>` being the second press), `isReviewUnavailable()`.
+**Produces:** `refreshReview($, isJoined)`, `resetReview($)`, `reviewDrawing($, isJoined, isSyncing)`, `pressRow($, key)`, `pressPage($, section, step)`, `pressAnswer($, key, action, at)` (`action` is the button key, `confirm-<action>` being the second press), `isReviewUnavailable()`.
 
 Rules:
 - List and open item in module variables; the page numbers and open row key in a `review` atom declared and used only in `review.ts`.
-- `isJoined` comes from `sync.ts` (the `ready` read of `panel sync` with `git.state === 'joined'`), passed in by the caller: `review.ts` never reads the `syncTab` atom. When not joined the list is not read and nothing is drawn.
+- `isJoined` comes from `sync.ts` (the `ready` read of `panel sync` with `git.state === 'joined'`), passed in by the caller: `review.ts` never reads the `syncTab` atom (`sync.ts` exports `isJoinedRead($)` for the callers, and calls `refreshReview` after a `ready` read whose `waiting` or `blocked` differ from the last). When not joined the list is not read and nothing is drawn.
 - `panel review --json` runs only with the view `sync`, the pane placed and `isJoined`: on selecting the tab, when the sidebar opens with it, when `panel sync`'s `waiting` or `blocked` changed, after an answer and after the panel's `sync now`. Not otherwise on the minute timer or at turn end. One at a time, one more when asked meanwhile; 15 s limit; exit 2 from the list read means the engine lacks it (a `show` that fails is only a failed read).
-- A row whose id starts with `-` is opened without any answer button; it draws `answer this one in a terminal: total-recall sync review show <id>`.
+- A row whose id starts with `-` is opened without any answer button; it draws `cannot be answered: its id starts with -`.
 - `panel review show <id> --json` on opening a row and after an answer.
 - One answer at a time, taken before the first await; the row shows `working…`. Exit 0 closes the row; a `refused:` line is shown under it; anything else says `the answer may not have happened`. Every ending re-reads the list and the open item.
 - A confirm is another button than the first, ignored within 500 ms (`DOUBLE_CLICK_MS` behaviour as `now.ts`), dropped when the sidebar closes or the row changes.
