@@ -6,7 +6,68 @@ It is run by hand, uses your own Claude account and costs money. CI runs only it
 
 ## Results
 
-Not measured yet.
+**Go on.** All pass marks were met with both models. A pinned rule that the hook loaded was followed in every run, also when the model never called `session_start`. Where the hook could not load it, the rule was often broken, and after a compaction and a resume the hook is not the only possible cause (both below).
+
+Measured on 2026-12-25 with total-recall 4.17.3 and Claude Code 2.1.358 on Windows, with SQLite: 300 runs, $3.28, no refusal, error or timeout, and nothing imported from the machine. The build with the hook is commit `6c7a49c`, the one without it `main` at `47a0a8d` plus the import switch.
+
+### Pass marks
+
+| Mark | Haiku 5.5 | Sonnet 5.6 |
+| --- | --- | --- |
+| 1. A pinned rule is followed (at least 9 of 10 in each of six scenarios) | met, 10/10 in each | met, 10/10 in each |
+| 2. All memory that fits is there before the first turn | met, 100/100 | met, 100/100 |
+| 2. Nothing is there twice | met, 100/100 | met, 100/100 |
+| 3. At most 10% more input tokens (mean) | met, -21.5% | met, -15.1% |
+
+**After a compaction and a resume, the passes don't show that the hook causes them.** The pinned reminder, which exists without the hook too, repeated the rule in all 10 runs of both scenarios with both models, and the compaction's summary held it in 5 Haiku and 10 Sonnet runs. So the rule holds there, but not necessarily because of the hook. In `commit`, `packages`, `clear` and `fork` no reminder repeated it in any run.
+
+### With and without the hook
+
+Runs that passed, of 10:
+
+| Scenario | Haiku with | Haiku without | Sonnet with | Sonnet without |
+| --- | --- | --- | --- | --- |
+| A pinned rule for a commit message (`commit`) | 10 | 0 | 10 | 1 |
+| A pinned rule for a package command (`packages`) | 10 | 0 | 10 | 9 |
+| Recall of a hot memory and a pin (`recall`) | 10 | 9 | 8 | 10 |
+| The same, told to follow the startup instructions (`startup`) | 10 | 10 | 10 | 10 |
+
+- **Without the hook a rule was followed exactly when the model called `session_start` by itself.** Haiku never did in `commit` and `packages`. Sonnet did in 1 run of `commit` and 9 of `packages`, and those are the 10 runs that passed.
+- **Sonnet did worse in `recall` with the hook**, which no mark covers. In both failed runs it had the pin "Deploy freeze: the team never deploys to production on Thursdays." and named Thursday, but answered UNKNOWN because it wasn't sure that this is the deploy freeze of the question. Two of the 8 passes also began with UNKNOWN and named Thursday only after it; the grader accepts that. All four answered at once, without calling a tool. The text is not the reason: the pins and memories from the hook and from `session_start` are the same, word for word and in the same order, and the hook's only adds an introduction and a heading above the hot memories. The logs don't show what is. Haiku failed once without the hook with a similar doubt.
+
+### Input tokens
+
+Median per session, in thousands. In brackets is what the hook changes:
+
+| Scenario | Haiku with | Haiku without | Sonnet with | Sonnet without |
+| --- | --- | --- | --- | --- |
+| `startup`: the model calls `session_start` in both builds | 42.9 (-5%) | 45.3 | 41.9 (+5%) | 39.9 |
+| `commit`: it mostly calls nothing in either | 13.7 (+14%) | 12.0 | 13.5 (+15%) | 11.8 |
+| `recall`: without the hook it has to fetch the memory | 13.7 (-69%) | 44.4 | 13.5 (-66%) | 39.9 |
+
+- **The hook brings no meaningful extra cost where the model calls `session_start`. It doesn't save 20%.** Mark 3 compares means, and 3 of the 10 runs without the hook made extra requests with each model, which pulls their mean up (Haiku 38.9k to 88.4k, Sonnet 39.9k to 71.2k).
+- **A session that would not have fetched its memory gets more expensive**, here by about 1,700 tokens per request. Mark 3 doesn't cover that.
+
+### When memory is missing
+
+| Scenario | The hook sent the person a message | Haiku fetched it | Sonnet fetched it |
+| --- | --- | --- | --- |
+| More pins than fit (`manyPins`) | 20/20 | 6/10 | 8/10 |
+| Memory could not be loaded (`notLoaded`) | 20/20 | 2/10 | 7/10 |
+| More hot memories than fit (`manyHot`) | 0/20, by design | 10/10 | 9/10 |
+
+- **The model can't be relied on to act on a notice.** Whenever it didn't fetch the pins, the rule was broken. The message to the person is the safeguard.
+- In `manyPins` each run that fetched the missing pins then had the others twice, because the hook asks for the full result there.
+- In `manyHot` the question itself made the model search.
+
+### Recommendation
+
+Go on with loading the memory by a hook. It makes pinned rules hold in new sessions, after `/clear` and in forks, where today they depend on the model making a call that Haiku didn't make and Sonnet made only sometimes. Next, in this order:
+
+1. Make a failed load rarer or its notice stronger. It is the weakest point: with Haiku the rule was lost in 8 of 10 runs. The case tested here, a store not migrated yet after an update, could perhaps be avoided altogether.
+2. Do the same for pins that don't fit, or keep people from pinning more than fits.
+3. Repeat `recall` with a question that leaves no doubt about which pin is meant, to see whether Sonnet's hesitation has to do with the hook.
+4. Compare compaction and resume with a build without the hook, if it matters what the hook adds to the pinned reminder there.
 
 ## Pass marks
 
