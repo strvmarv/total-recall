@@ -6121,6 +6121,27 @@ test('an engine without panel stats is said to have no figures', async ($, on) =
   expect((await textsOf(pane)).filter((one: string) => one === 'not available here')).toHaveLength(2)
 })
 
+test('a failed read of the health figures keeps the last ones, and a press on Stats tries again', async ($, on) => {
+  let printed = JSON.stringify(HEALTH)
+  const { the, pane, press } = await onStats($, on, { health: () => ran(printed) })
+  printed = 'cut off'
+  await the.clock.advance(301_000)
+  await the.clock.settle()
+  expect(healthRuns(the)).toHaveLength(2)
+  expect(await textsOf(pane)).toContain(NEVER)
+
+  printed = JSON.stringify({ ...HEALTH, warm: { total: 9, neverRecalled: 1 } })
+  await press('view-stats')
+  expect(healthRuns(the)).toHaveLength(3)
+  expect(await textsOf(pane)).toContain('1 of 9 warm memories never recalled')
+})
+
+test('a first read of the health figures that failed says they are not available', async ($, on) => {
+  const { pane } = await onStats($, on, { health: () => ran('cut off') })
+
+  expect((await textsOf(pane)).filter((one: string) => one === 'not available here')).toHaveLength(2)
+})
+
 test('health figures still out at a clear are dropped', async ($, on) => {
   const held = withHeld()
   let isFirst = true
@@ -6479,10 +6500,12 @@ test('a scan pressed just before the re-embed is known makes no call', async ($,
   await pane.press({ key: 'scan' })
   await the.clock.settle()
   reembed = true
-  const runs = the.engineRuns().length
+  // Status runs only: this engine's `panel stats` answer cannot be read, so the press reads it again.
+  const statusRuns = () => the.engineRuns().filter((one: any) => !JSON.stringify(one).includes('"stats"')).length
+  const runs = statusRuns()
   await pane.press({ key: 'view-stats' })
   await the.clock.settle()
-  expect(the.engineRuns()).toHaveLength(runs + 1)
+  expect(statusRuns()).toBe(runs + 1)
   held.release(undefined)
   await the.clock.settle()
 

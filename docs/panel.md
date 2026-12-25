@@ -205,7 +205,7 @@ The `Stats` tab shows how total-recall is used and which memories look like dupl
 
 The figures are of all projects. A section with nothing to show says `not available here`, also with `postgres` storage.
 
-The sizes, the sparklines and the never-recalled count come from the engine's `panel stats` command, which only reads. It runs when you press `Stats` and then at the end of a turn or once a minute, only while the view is shown and the sidebar is placed, and at most once in five minutes.
+The sizes, the sparklines and the never-recalled count come from the engine's `panel stats` command, which only reads. It runs when you press `Stats` and then at the end of a turn or once a minute, only while the view is shown and the sidebar is placed, and at most once in five minutes. A read that fails keeps the last figures, and pressing `Stats` tries again.
 
 The recall figures are read when you press `Stats` (press it again to read them anew), at the end of each turn and once a minute, only while the view is shown and the sidebar is placed. `could not read the recall figures` means that the report failed. A read that has not answered in five minutes is given up: the view keeps what it had, and the next read tries again.
 
@@ -248,7 +248,7 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats` and `Look for duplicates` only read. In the [Now](#the-memory-view-desktop) and [Search](#the-search-view-desktop) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view-desktop)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
+`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats` and `Look for duplicates` only read. In the [Memory](#the-memory-view-desktop) and [Search](#the-search-view-desktop) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view-desktop)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 

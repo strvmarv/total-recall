@@ -54,6 +54,8 @@ let recallOut: object | null = null
 // The read of the health figures that is out, and when the last one ended.
 let healthOut: object | null = null
 let healthAt: number | null = null
+// The last one failed, so a press on Stats reads again.
+let isHealthFailed = false
 // The figures walk the data folder, so they are read less often than the rest.
 const HEALTH_MS = 300_000
 // The search that is out, the newest: an answer of an older one, or of one a reset gave up, is dropped.
@@ -181,6 +183,7 @@ export async function resetNow($: EngineInterface) {
   recallOut = null
   healthOut = null
   healthAt = null
+  isHealthFailed = false
   // The list is not known now, and the next read of it begins after any write that has ended.
   isPinsStale = false
   await dropScan($)
@@ -197,6 +200,7 @@ export async function resetNow($: EngineInterface) {
 /** Shows a view, with no row open. It never rejects. */
 export async function showView($: EngineInterface, view: PanelNow['view']) {
   closeRow()
+  if (view === 'stats' && isHealthFailed) healthAt = null
   try {
     await update($, now, known => ({ ...known, view }))
     $.ui.invalidate('ui.render')
@@ -731,9 +735,18 @@ export async function refreshHealth($: EngineInterface, storage: string | null, 
     if (healthAt !== null && (await $.clock.now()) - healthAt < HEALTH_MS) return
     const health = await askHealth($, dir)
     if (health === null || healthOut !== mine) return
-    healthAt = await $.clock.now()
-    await update($, now, known =>
-      (healthOut !== mine || JSON.stringify(known.health) === JSON.stringify(health) ? known : { ...known, health }))
+    const at = await $.clock.now()
+    // A reset during that wait must not leave the next session waiting.
+    if (healthOut !== mine) return
+    healthAt = at
+    isHealthFailed = health.state === 'failed'
+    await update($, now, (known) => {
+      // A read that failed leaves the figures of an earlier one.
+      const isKept = health.state === 'failed' && known.health?.state === 'ready'
+      return healthOut !== mine || isKept || JSON.stringify(known.health) === JSON.stringify(health)
+        ? known
+        : { ...known, health }
+    })
     $.ui.invalidate('ui.render')
   } catch (error) {
     logError($, error)
