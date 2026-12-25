@@ -9,6 +9,9 @@ Bring to the terminal sidebar what was added for the desktop app: the `Now` view
 - The terminal sidebar has the `Overview`, `Now` and `Stats` tabs. `Now` and `Stats` do what they do on the desktop, including open, pin, unpin, forget and the duplicate search.
 - The terminal's `Overview` has the `context`, `5h` and `7d` bars.
 
+- Added after main gained it (#335), at the person's choice: the terminal has the `Search` view too.
+- A narrow terminal warns above a shorter `Confirm forget` that a delete reaches every machine.
+
 ## Non-goals
 
 - The `RUNNING` section stays desktop only.
