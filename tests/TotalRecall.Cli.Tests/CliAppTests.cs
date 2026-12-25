@@ -49,6 +49,32 @@ public class CliAppTests
         }
     }
 
+    private sealed class BadPathCommand : ICliCommand
+    {
+        public string Name => "bad-path";
+        public string? Group => null;
+        public string Description => "throws for a path setting";
+        public Task<int> RunAsync(string[] args) =>
+            throw new TotalRecall.Infrastructure.Config.SqliteDbPathException("TOTAL_RECALL_HOME is unusable");
+    }
+
+    [Fact]
+    public void Run_ACommandThatRefusesAPathSetting_PrintsTheMessageAndExitsOne()
+    {
+        CliApp.SetRegistryForTestsInternal(new ICliCommand[] { new BadPathCommand() });
+        try
+        {
+            var result = Capture(() => CliApp.Run(new[] { "bad-path" }));
+
+            Assert.Equal(1, result.ExitCode);
+            Assert.Equal("total-recall: TOTAL_RECALL_HOME is unusable" + Environment.NewLine, result.StdErr);
+        }
+        finally
+        {
+            CliApp.SetRegistryForTestsInternal(null);
+        }
+    }
+
     [Fact]
     public void Run_Version_ReturnsZero()
     {
