@@ -75,7 +75,7 @@ public sealed record TranscriptReadContext(TranscriptLocation Location);
 /// returns a window of exchanges within a token budget: the requested exchanges first, then context alternating before and after, an exchange whole or not at all
 /// (except a first requested exchange alone over the budget, which is cut and marked), with pointers to read on. The
 /// archive is opened per call with <c>create: false</c>, read in one <see cref="ITranscriptStore.BeginReads"/> and closed
-/// before returning; nothing is written (opening may apply a pending schema step), no embedder is used and the memory
+/// before returning; nothing is written (an archive at an older schema version is not upgraded: the answer says so), no embedder is used and the memory
 /// store is never touched.
 /// </summary>
 public sealed class TranscriptReadService
@@ -160,6 +160,7 @@ public sealed class TranscriptReadService
             "transcript_get",
             refusal => Failure(target.Unknown(anyChunk: true) + " (" + TranscriptSearchService.AbsentNote(refusal) + ")"),
             Failure,
+            Failure,
             store => Run(request, target, store, ct));
     }
 
@@ -168,7 +169,8 @@ public sealed class TranscriptReadService
     /// <paramref name="run"/> over it, answering every fault as <paramref name="failure"/> (logged under the tool's
     /// prefix) and an absent archive as <paramref name="absent"/> (given why it cannot be created, when it cannot). Arguments are checked by the caller before this runs.
     /// </summary>
-    private T Execute<T>(string tool, Func<string?, T> absent, Func<string, T> failure, Func<ITranscriptStore, T> run)
+    private T Execute<T>(
+        string tool, Func<string?, T> absent, Func<string, T> failure, Func<string, T> outdated, Func<ITranscriptStore, T> run)
     {
         var prefix = "[total-recall] " + tool;
         TranscriptReadContext? context;
@@ -189,6 +191,8 @@ public sealed class TranscriptReadService
         {
             case TranscriptOpenStatus.Absent:
                 return absent(open.Message);
+            case TranscriptOpenStatus.Outdated:
+                return outdated(TranscriptSearchService.OutdatedNote(open.Message));
             case TranscriptOpenStatus.Refused:
             case TranscriptOpenStatus.Failed:
             case TranscriptOpenStatus.Opened when open.Store is null:
@@ -340,6 +344,7 @@ public sealed class TranscriptReadService
             "transcript_sessions",
             refusal => SessionsAnswer(0, 0, 0, Array.Empty<SessionView>(), TranscriptSearchService.AbsentNote(refusal)),
             SessionsFailure,
+            note => SessionsAnswer(0, 0, 0, Array.Empty<SessionView>(), note),
             store =>
             {
                 using var reads = store.BeginReads();

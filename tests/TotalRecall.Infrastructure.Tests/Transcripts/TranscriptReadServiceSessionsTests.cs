@@ -278,4 +278,20 @@ public sealed class TranscriptReadServiceSessionsTests : IDisposable
         Assert.Empty(Ids(first).Intersect(Ids(second)));
         Assert.Equal(150, Ids(first).Concat(Ids(second)).Distinct().Count());
     }
+
+    [Fact]
+    public void Sessions_OlderArchive_IsEmptyWithTheNote_AndLeavesItAlone()
+    {
+        _db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+        const string expected =
+            "the transcript archive is at schema version 4 and this total-recall needs 5; it is updated at the next " +
+            "session start, or run total-recall transcripts backfill (which also archives your existing sessions)";
+
+        var r = Service(_db.Path).Sessions(Req(), default);
+
+        Assert.Null(r.Error);
+        Assert.Empty(r.Sessions);
+        Assert.Equal(expected, r.Note);
+        Assert.Equal(4, _db.Scalar("SELECT max(version) FROM tx_schema_version"));
+    }
 }

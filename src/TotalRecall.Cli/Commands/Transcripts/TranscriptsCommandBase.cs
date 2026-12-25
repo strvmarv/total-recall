@@ -577,7 +577,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
     /// </summary>
     protected ITranscriptStore? OpenExisting(TranscriptLocation location, string nothingToDo, out int exitCode)
     {
-        var result = TranscriptStore.Open(location, create: false);
+        var result = TranscriptStore.Open(location, create: false, migrate: true);
         switch (result.Status)
         {
             case TranscriptOpenStatus.Opened when result.Store is not null:
