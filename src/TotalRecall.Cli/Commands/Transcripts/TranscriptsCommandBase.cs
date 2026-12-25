@@ -371,7 +371,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
                 MemoryReindexRunning: false,
                 ServerPass: false));
             if (gate.CanEmbed && (inspected.Embedder is null || current is null))
-                gate = EmbedGate.NotReady(inspected.FactoryError ?? "no embedder");
+                gate = EmbedGate.NotReady(inspected.Error ?? "no embedder");
             return new EmbedCheck(gate, inspected, state, stored);
         }
         catch

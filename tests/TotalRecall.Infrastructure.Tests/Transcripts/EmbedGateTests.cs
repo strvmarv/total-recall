@@ -239,15 +239,15 @@ public sealed class EmbedGateTests
         FSharpOption<string>.None, FSharpOption<string>.None, FSharpOption<string>.None);
 
     [Fact]
-    public void Inspection_ThrowingFactory_NullEmbedder_FactoryError()
+    public void Inspection_ThrowingFactory_NullEmbedder_Error()
     {
         var res = EmbedderInspection.Inspect(Cfg("openai"));
         Assert.Null(res.Embedder);
         Assert.Null(res.Current);
         Assert.False(res.Readiness.Ready);
-        Assert.NotNull(res.FactoryError);
-        Assert.Contains("endpoint", res.FactoryError);
-        Assert.Equal(res.FactoryError, res.Readiness.Reason);
+        Assert.NotNull(res.Error);
+        Assert.Contains("endpoint", res.Error);
+        Assert.Equal(res.Error, res.Readiness.Reason);
     }
 
     private sealed class FakeEmbedder : IEmbedder
@@ -270,7 +270,7 @@ public sealed class EmbedGateTests
         var res = EmbedderInspection.Inspect(Cfg(null), 2, (c, t) => { seenThreads = t; return new FakeEmbedder(); });
         Assert.Equal(2, seenThreads);
         Assert.NotNull(res.Embedder);
-        Assert.Null(res.FactoryError);
+        Assert.Null(res.Error);
         Assert.True(res.Readiness.Ready);
         Assert.Equal(new ArchiveFingerprint("local", "fake", "r", 384), res.Current);
     }

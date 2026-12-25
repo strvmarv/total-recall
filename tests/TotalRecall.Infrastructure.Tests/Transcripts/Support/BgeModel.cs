@@ -30,7 +30,7 @@ public static class BgeModel
         {
             (result.Embedder as IDisposable)?.Dispose();
             throw new InvalidOperationException(
-                "the real bge-small embedder is not ready: " + (result.Readiness.Reason ?? result.FactoryError ?? "no embedder"));
+                "the real bge-small embedder is not ready: " + (result.Readiness.Reason ?? result.Error ?? "no embedder"));
         }
 
         var d = result.Embedder.Descriptor;
