@@ -1262,6 +1262,7 @@ export const register: Register = (on, options) => {
           hasStatus: known?.state === 'ready' && known.status !== null,
           // A terminal's columns are exact; the desktop's font fits more.
           isTerminal,
+          columns: e.props.bodyColumns,
           sync: known?.status?.sync ?? null,
         }
         const width = e.props.bodyColumns

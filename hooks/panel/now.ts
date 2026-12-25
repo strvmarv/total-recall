@@ -21,7 +21,7 @@ import type { SearchModel } from './search-draw'
 import type { ListKey, OpenRow, PanelDups, PanelEngine, PanelNow, PanelPins, PanelRecall, PanelResult, PanelRow, PanelSearch, PanelSync, SearchKind, StatsModel } from '../../types'
 
 /** What the panel knows of the store: the storage name the status line shows, and the engine's status. */
-export type Store = { storage: string | null; hasStatus: boolean; sync: PanelSync | null; isTerminal: boolean }
+export type Store = { storage: string | null; hasStatus: boolean; sync: PanelSync | null; isTerminal: boolean; columns: number }
 /** What the Stats view draws of the engine's status besides. */
 export type StatsStore = Store & Pick<NonNullable<PanelEngine['status']>, 'tokens' | 'memory' | 'reembed'>
 

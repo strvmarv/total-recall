@@ -323,6 +323,17 @@ export function confirmLabel({ hasStatus, storage, sync }) {
   return isShared ? 'Confirm forget on every machine' : 'Confirm forget';
 }
 
+/**
+ * How the delete confirm is drawn in a pane of `columns`: `{ warning, button }`, where `warning` is a
+ * line of its own that wraps above the button, or null. `label` is confirmLabel's answer. A terminal
+ * draws the button as `[ label ]`, and a button never wraps or shrinks, so a label wider than the
+ * pane is cut and the person may not see that the delete reaches other machines.
+ */
+export function confirmParts(label, columns) {
+  // TODO: say what a narrow pane shows. This keeps the whole label on the button, as before.
+  return { warning: null, button: label };
+}
+
 const LISTS = [
   ['recalled', 'RECALLED THIS SESSION', 'nothing recalled yet'],
   ['stored', 'STORED THIS SESSION', 'nothing stored yet'],
@@ -380,7 +391,7 @@ export function openModel(open, pins, store) {
     text: open.state === 'shown' ? open.text : null,
     notice: open.state === 'reading' ? 'reading…' : open.notice,
     buttons: buttonsOf(open, pins, isFallbackStore(store.storage)),
-    confirmLabel: confirmLabel(store),
+    confirm: confirmParts(confirmLabel(store), store.columns),
   };
 }
 

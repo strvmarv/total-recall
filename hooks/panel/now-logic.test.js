@@ -382,7 +382,7 @@ test('only the row of the open list and id is open', () => {
 
 test('an open row: its kind and project, its text or what stands for it', () => {
   assert.deepEqual(openOf({}), {
-    meta: 'memory', text: 'whole', notice: null, buttons: ['forget'], confirmLabel: 'Confirm forget',
+    meta: 'memory', text: 'whole', notice: null, buttons: ['forget'], confirm: { warning: null, button: 'Confirm forget' },
   });
   assert.equal(openOf({ project: 'o/r' }).meta, 'memory · o/r');
   assert.equal(openOf({ notice: 'could not pin' }).notice, 'could not pin');
@@ -402,7 +402,7 @@ test('the buttons of an open memory', () => {
   }
   assert.deepEqual(openOf({ type: 'knowledge' }, pinsIn(ready(['a']))).buttons, []);
   assert.deepEqual(openOf({}, { storage: 'sqlite (git failed)' }).buttons, []);
-  assert.equal(openOf({}, { storage: 'cortex' }).confirmLabel, 'Confirm forget on every machine');
+  assert.equal(openOf({}, { storage: 'cortex' }).confirm.button, 'Confirm forget on every machine');
 });
 
 test('a project of combining marks is cut before it is measured', () => {
@@ -483,7 +483,9 @@ test("an agent's delete or update of a duplicate changes the scan's result, and 
 });
 
 test('the label width follows the pane, within its bounds', () => {
-  assert.deepEqual([4, 24, 40, 500].map(labelWidthOf), [10, 30, 50, 70]);
+  assert.deepEqual([4, 24, 40, 500].map((width) => labelWidthOf(width)), [10, 30, 50, 70]);
+  // A terminal's columns are exact.
+  assert.deepEqual([4, 24, 40, 500].map((width) => labelWidthOf(width, true)), [10, 24, 40, 70]);
 });
 
 const searchOf = () => ({
