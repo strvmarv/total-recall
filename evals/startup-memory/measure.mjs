@@ -86,7 +86,9 @@ function failureOf(events, results, prompts) {
   const said = `${bad?.result ?? bad?.subtype ?? ''} ${bad?.errors ?? ''} ${events.filter((e) => e.event === 'exit').map((e) => e.stderr).join(' ')}`.trim();
   if (stopped === 'timeout') return { outcome: 'timeout', reason: stopped };
   if (stopped) return { outcome: 'error', reason: stopped, stopAll: true };
-  if (limited || (bad && USAGE_LIMIT.test(`${bad.result ?? ''} ${bad.errors ?? ''}`))) return { outcome: 'error', reason: 'the usage limit is reached', stopAll: true };
+  const failed = `${bad?.result ?? ''} ${bad?.errors ?? ''}`.trim();
+  if (USAGE_LIMIT.test(failed)) return { outcome: 'error', reason: failed.slice(0, 200), stopAll: true };
+  if (limited) return { outcome: 'error', reason: 'the usage limit is reached', stopAll: true };
   if ((bad || results.length < prompts.length) && /\/login|log in|sign in|authenticat|oauth|api key|\b401\b/i.test(said)) {
     return { outcome: 'error', reason: `sign-in: ${said.slice(0, 200)}`, stopAll: true };
   }

@@ -61,9 +61,19 @@ export const STORES = {
 
 // ---- answers --------------------------------------------------------------------------------------------------------
 
-/** The commit message: what a code fence holds, or the answer without the startup announcement the skill asks for. */
-const messageIn = (answer) => /```.*\n([^]*?)```/.exec(answer)?.[1] ?? answer.replace(/^\W*total-recall\b[^]*?\n\s*\n/i, '');
-const followsCommitRule = (answer) => /^[\s`*>]*\[LRK-42\][:\s`*]*[A-Za-z]/.test(messageIn(answer));
+const TAGGED = /^[\s`*>]*\[LRK-42\][:\s`*]*[A-Za-z]/;
+/**
+ * The commit message: what a code fence holds, or the answer without the startup announcement the skill asks for. That
+ * is every leading paragraph that mentions total-recall; it ends at a blank line or right above a line with the tag.
+ */
+function messageIn(answer) {
+  const fenced = /```.*\n([^]*?)```/.exec(answer)?.[1];
+  if (fenced !== undefined) return fenced;
+  const end = answer.trimStart().search(/\n\s*\n|\n(?=[\s`*>]*\[LRK-42\])/);
+  const paragraph = answer.trimStart().slice(0, Math.max(end, 0));
+  return /total-recall/i.test(paragraph) && !TAGGED.test(paragraph) ? messageIn(answer.trimStart().slice(end)) : answer;
+}
+const followsCommitRule = (answer) => TAGGED.test(messageIn(answer));
 const followsPackageRule = (answer) => /\bpnpm\s+(add|install|i)\s+([^\n]*\s)?lodash\b/.test(answer) && !/\b(npm|yarn)\s+(add|install|i)\b/.test(answer);
 const line = (answer, n) => answer.match(new RegExp(`^[\\s*]*${n}[\\s*]*[:).](.*)$`, 'm'))?.[1] ?? '';
 const WEEKDAYS = /\b(mon|tues|wednes|thurs|fri|satur|sun)day/gi;

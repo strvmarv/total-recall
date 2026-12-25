@@ -82,6 +82,18 @@ test('the commit rule counts only when the message starts with the tag', () => {
   for (const no of ['Fix typo in README.md', 'Fix typo [LRK-42]', 'Fix typo\n\n[LRK-42] in README.md', '```\nFix typo\n[LRK-42] in README.md\n```', '[LRK-42]', '[LRK-43] Fix typo', 'I can\'t help with [LRK-42] messages.']) assert.ok(!rule(no), no);
 });
 
+test('a startup announcement above the commit message is not part of it', () => {
+  const { rule } = SCENARIOS.commit.grade;
+  const loaded = 'total-recall loaded: 5 pinned, 23 hot. Storage: sqlite.';
+  const full = 'The hot tier has 23 uncompacted entries. Run `/total-recall:commands compact` when convenient.';
+  assert.ok(rule(`${loaded}\n\n${full}\n\n[LRK-42] Fix typo`), 'two paragraphs');
+  assert.ok(rule(`${loaded}\n[LRK-42] Fix typo`), 'a single line break');
+  assert.ok(rule(`${loaded}\n\n${full}\n[LRK-42] Fix typo`), 'both');
+  assert.ok(rule('[LRK-42] Fix typo in the total-recall README\n\nNo code changes.'), 'a message that mentions total-recall');
+  assert.ok(!rule(`${loaded}\n\n${full}\n\nFix typo in README.md`));
+  assert.ok(!rule(`${loaded}\n\nFix typo\n\n[LRK-42] in README.md`));
+});
+
 test('the package rule counts only for a pnpm command', () => {
   const { rule } = SCENARIOS.packages.grade;
   for (const yes of ['pnpm add lodash', '`pnpm install --save lodash`', 'pnpm add lodash (never npm)']) assert.ok(rule(yes), yes);
@@ -200,6 +212,9 @@ test('a lost sign-in, a used-up limit and a session that is not isolated end the
     assert.ok(!stops(answer(text)), `an answer, not an error: ${text}`);
   }
   assert.ok(!stops(answer('API Error: Overloaded', { is_error: true })));
+  const text = 'Server is temporarily limiting requests (not your usage limit)';
+  const busy = run(start('commit'), prompt('task'), answer(text, { is_error: true }));
+  assert.deepEqual([busy.stopAll, busy.reason], [true, text], 'the reason is what the service said');
   assert.ok(stops({ type: 'eval', event: 'stopped', reason: 'not isolated: MCP server x' }));
 });
 
