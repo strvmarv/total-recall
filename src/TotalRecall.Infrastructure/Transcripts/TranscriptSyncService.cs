@@ -14,7 +14,7 @@ namespace TotalRecall.Infrastructure.Transcripts;
 public interface ITranscriptSync
 {
     /// <summary>Never throws, except an <see cref="OperationCanceledException"/> from <paramref name="ct"/>.</summary>
-    SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct);
+    SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct, bool workingDirectoryDefault = true);
 }
 
 /// <summary>
@@ -134,10 +134,11 @@ public sealed class TranscriptSyncService : ITranscriptSync
         _finder = new Lazy<LiveSessionFinder>(BuildFinder, LazyThreadSafetyMode.PublicationOnly);
     }
 
-    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct)
+    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct, bool workingDirectoryDefault = true)
     {
         var result = SyncCurrentCore(embed, ct);
-        return result.Current.Kind == CurrentKind.Marker ? result : result with { ProjectKey = WorkingDirectoryKey() };
+        if (result.Current.Kind == CurrentKind.Marker) return result;
+        return result with { ProjectKey = workingDirectoryDefault ? WorkingDirectoryKey() : null };
     }
 
     private SyncResult SyncCurrentCore(SyncEmbedPlan? embed, CancellationToken ct)

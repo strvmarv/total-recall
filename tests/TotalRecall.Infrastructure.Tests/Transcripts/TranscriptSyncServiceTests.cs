@@ -497,6 +497,19 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     }
 
     [Fact]
+    public void Sync_NoProjectDefaultWanted_TheWorkingDirectoryIsNotLookedAt()
+    {
+        var sub = RepoSubdir();
+        var lookups = 0;
+        var service = Service(Adapter(), WorkingDir(() => "pi", () => { lookups++; return sub; }));
+
+        var result = service.SyncCurrent(null, CancellationToken.None, workingDirectoryDefault: false);
+
+        Assert.Null(result.ProjectKey);
+        Assert.Equal(0, lookups);
+    }
+
+    [Fact]
     public void Sync_HostPi_Marker_KeyIsTheSessions_NotTheWorkingDirectorys()
     {
         var sub = RepoSubdir();
