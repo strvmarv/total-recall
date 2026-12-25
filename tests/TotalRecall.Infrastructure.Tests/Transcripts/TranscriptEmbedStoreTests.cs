@@ -513,6 +513,19 @@ public sealed class TranscriptEmbedStoreTests : IDisposable
         Assert.StartsWith("host-b:9:run-2:", _db.Text("SELECT value FROM tx_state WHERE key = 'embed.lease'"));
     }
 
+    // A lease from the future (a clock set back, or another machine's clock ahead) stops counting after 1 minute.
+    [Theory]
+    [InlineData(60, false)]
+    [InlineData(61, true)]
+    [InlineData(86400, true)]
+    public void Lease_DatedInTheFuture_TakenOverOnlyBeyondTheSkew(int secondsAhead, bool taken)
+    {
+        var other = new EmbedLeaseHolder("host-b", 9, "run-2");
+        Assert.True(Store.TryAcquireEmbedLease(Me, T0.AddSeconds(secondsAhead), (_, _) => true));
+
+        Assert.Equal(taken, Store.TryAcquireEmbedLease(other, T0, (_, _) => true));
+    }
+
     [Fact]
     public void Lease_DeadPidSameMachine_TakenOver_LivePidOtherMachine_Not()
     {
