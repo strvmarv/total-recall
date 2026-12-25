@@ -124,7 +124,7 @@ assert.equal(formatBytes(1.5 * 1024 ** 3), '1.5 GB');
 
 For a ready health (the spec's example numbers): `storage` = `['database 89 MB · data folder 489 MB']`; `activity` = `['stored    ▁▆▂▁▁▄▂▃▄▁▁▁▅█  125', 'searched  ▁▂▁▁▁▂▂▁▁▁▁▁▆█  18']` (searched input `[0,1,0,0,0,1,1,0,0,0,0,0,7,8]`); `payoff` = `['used in 43% of 14 searches (7 days)', '110 of 145 warm memories never recalled']`.
 
-Also: a `null` value leaves its line or half line out; `health === null` gives `storage: ['reading…']`, `activity: null`; `failed`/`unavailable`, `postgres` and a `(... failed)` name give `storage: ['not available here']`, `activity: null`; the recall cases of the old `recall line` test now read `payoff[0]`, with ` (7 days)` appended to the two `used in` forms.
+Also: a `null` value leaves its line or half line out; `health === null` gives `storage: ['reading…']`, `activity: null` (section not drawn yet); `failed`/`unavailable`, `postgres` and a `(... failed)` name give `['not available here']` for both, as does a section of a ready health with no line left (`days: null`, or both sizes null); the recall cases of the old `recall line` test now read `payoff[0]`, with ` (7 days)` appended to the two `used in` forms.
 
 - [ ] **Step 2: Run** `node --test hooks/panel/stats-logic.test.js`. Expected: FAIL.
 - [ ] **Step 3: Implement.** `sparkline`: `0` → `▁`; else index `Math.max(1, Math.ceil(v / max * 7))`. `formatBytes`: 1024 steps, no decimals below GB, one at GB.
