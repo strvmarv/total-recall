@@ -30,6 +30,8 @@ public sealed class ReadOnlyStore : IDisposable
     public const string NotMigrated = "the database has not been migrated to this version yet";
     public const string Unreadable = "the database is locked or can't be read";
     public const string Unreachable = "the database server can't be reached or refused the connection";
+    /// <summary>Not worth a second try, and some servers lock out a client that repeats it.</summary>
+    public const string LoginRefused = "the database server refused the login";
     public const string BadConnectionString = "the Postgres connection string is missing or not valid";
 
     private readonly IDisposable? _connection;
@@ -150,6 +152,8 @@ public sealed class ReadOnlyStore : IDisposable
         catch (Exception ex)
         {
             ExceptionLogger.LogChain("[total-recall] the Postgres database could not be opened", ex);
+            if (ex is PostgresException { SqlState: PostgresErrorCodes.InvalidPassword or PostgresErrorCodes.InvalidAuthorizationSpecification })
+                failure = LoginRefused;
         }
         dataSource?.Dispose();
         return new ReadOnlyStore(failure: failure);

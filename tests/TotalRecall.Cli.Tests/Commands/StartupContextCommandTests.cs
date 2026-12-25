@@ -495,7 +495,7 @@ public sealed class StartupContextCommandTests : IDisposable
     }
 
     [PgFact]
-    public async Task ALockedPostgresTableOrAWrongPassword_IsReported()
+    public async Task ALockedPostgresTable_IsReported()
     {
         using var pg = new PgSchema();
         PostgresMigrationRunner.RunMigrations(pg.DataSource, 384);
@@ -506,9 +506,26 @@ public sealed class StartupContextCommandTests : IDisposable
             cmd.ExecuteNonQuery();
             AssertReported(await Run(config: Postgres(pg.ConnectionString)), "the database is locked or can't be read");
         }
+    }
 
-        var wrong = new NpgsqlConnectionStringBuilder(pg.ConnectionString) { Password = "wrong" }.ConnectionString;
-        AssertReported(await Run(config: Postgres(wrong)), "the database server can't be reached or refused the connection");
+    [PgFact]
+    public async Task ARefusedPostgresLogin_IsReportedWithoutARetry_AndAMissingDatabaseIsRetried()
+    {
+        var retryFor = TimeSpan.FromSeconds(3);
+        var settings = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("TOTAL_RECALL_TEST_PG_CONN")!);
+
+        settings.Password = "wrong";
+        var clock = Stopwatch.StartNew();
+        AssertReported(
+            await Run(config: Postgres(settings.ConnectionString), retryFor: retryFor), "the database server refused the login");
+        Assert.True(clock.Elapsed < retryFor, $"{clock.Elapsed}");
+
+        settings = new(Environment.GetEnvironmentVariable("TOTAL_RECALL_TEST_PG_CONN")!) { Database = "tr_no_such_database" };
+        clock.Restart();
+        AssertReported(
+            await Run(config: Postgres(settings.ConnectionString), retryFor: retryFor),
+            "the database server can't be reached or refused the connection");
+        Assert.True(clock.Elapsed >= retryFor, $"{clock.Elapsed}");
     }
 
     private static string Postgres(string connectionString) =>

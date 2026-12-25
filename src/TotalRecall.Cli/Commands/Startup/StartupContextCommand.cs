@@ -104,7 +104,7 @@ public sealed class StartupContextCommand : ICliCommand
             var (output, failure) = TryLoad(config, dbPath, cwd ?? Environment.CurrentDirectory, host.MaxChars, tool);
             if (failure is null)
                 return output;
-            if (clock.Elapsed >= _retryFor)
+            if (failure == ReadOnlyStore.LoginRefused || clock.Elapsed >= _retryFor)
                 return StartupOutput.NotLoaded(failure, tool);
             Thread.Sleep(RetryEvery);
         }
