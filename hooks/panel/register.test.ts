@@ -4218,7 +4218,7 @@ test('a terminal does not point at a desktop that cannot dock', async ($, on) =>
   expect(await textsOf(pane)).toEqual([])
 })
 
-// ---- The Now view (desktop) ----
+// ---- The Memory view (desktop) ----
 
 const hit = (id: string, content: string, extra = {}) =>
   ({ entry: { id, content, project: null, created_at: 5, ...extra }, content_type: 'memory', score: 1 })
@@ -4244,7 +4244,7 @@ const withHeld = () => {
 
   return { answer, release }
 }
-const VIEWS = ['Overview', 'Now', 'Stats']
+const VIEWS = ['Overview', 'Memory', 'Stats']
 const withoutViews = (labels: string[]) => labels.filter(one => !VIEWS.includes(one))
 const ROW_A = 'row:recalled:a'
 const RULE = '─'.repeat(PANE.props.bodyColumns)
@@ -4299,7 +4299,7 @@ test('the desktop Overview ends with every command, below the last section and a
   await the.clock.settle()
 
   expect(await styledButtons(pane)).toEqual(
-    ['Overview:primary', 'Now:secondary', 'Stats:secondary', 'Clear:as-is', ...COMMANDS.map(one => `${one}:plain`)])
+    ['Overview:primary', 'Memory:secondary', 'Stats:secondary', 'Clear:as-is', ...COMMANDS.map(one => `${one}:plain`)])
   const rule = (await pane.findAll({ type: 'Text' })).at(-1)!
   expect([rule.text, rule.props.dimColor]).toEqual([RULE, true])
   // Each keeps its key.
@@ -4308,13 +4308,13 @@ test('the desktop Overview ends with every command, below the last section and a
   }
 })
 
-test('Now has the view tabs and no command', async ($, on) => {
+test('Memory has the view tabs and no command', async ($, on) => {
   const the = await withDesk($, on, ['terminal', 'desktop'])
   const pane = await $.ui.mount(DESK_PANE)
   await presser(the, pane)('view-now')
 
-  expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Now:primary', 'Stats:secondary'])
-  expect(await styledButtons(await $.ui.mount(PANE))).toEqual(['Overview:secondary', 'Now:primary', 'Stats:secondary'])
+  expect(await styledButtons(pane)).toEqual(['Overview:secondary', 'Memory:primary', 'Stats:secondary'])
+  expect(await styledButtons(await $.ui.mount(PANE))).toEqual(['Overview:secondary', 'Memory:primary', 'Stats:secondary'])
 })
 
 test('a desktop on a build before 2.1.346 gets the order but neither style', async ($, on) => {
@@ -4322,11 +4322,11 @@ test('a desktop on a build before 2.1.346 gets the order but neither style', asy
   await band($, the, deskBand(true))
   const pane = await $.ui.mount(DESK_PANE)
 
-  expect(await styledButtons(pane)).toEqual(['Overview:as-is', 'Now:as-is', 'Stats:as-is', 'Show as bar:as-is', 'Hide panel:as-is'])
+  expect(await styledButtons(pane)).toEqual(['Overview:as-is', 'Memory:as-is', 'Stats:as-is', 'Show as bar:as-is', 'Hide panel:as-is'])
   expect(await textsOf(pane)).toContain(RULE)
 })
 
-test('the terminal Now lists what was recalled and a row opens', async ($, on) => {
+test('the terminal Memory lists what was recalled and a row opens', async ($, on) => {
   const { the, pane, press } = await onNow($, on, ['terminal', 'desktop'], PANE)
   the.surface.mcpAnswer = () => stored('a', FIRST)
   await press(ROW_A)
@@ -4337,7 +4337,7 @@ test('the terminal Now lists what was recalled and a row opens', async ($, on) =
 test('the terminal has the Search tab from the build that has the bars, and not before', async ($, on) => {
   await docked($, on, { version: SEARCH_BUILD })
 
-  expect(await buttonsOf(await $.ui.mount(PANE))).toEqual(expect.arrayContaining(['Overview', 'Now', 'Search', 'Stats']))
+  expect(await buttonsOf(await $.ui.mount(PANE))).toEqual(expect.arrayContaining(['Overview', 'Memory', 'Search', 'Stats']))
 })
 
 test('a terminal before 2.1.355 has no Search tab', async ($, on) => {
@@ -4407,7 +4407,7 @@ test('a resized terminal sidebar keeps its tab and open row, its rules as wide a
   }
 })
 
-test('a terminal alone reads the pinned list on Now, not on Overview', async ($, on) => {
+test('a terminal alone reads the pinned list on Memory, not on Overview', async ($, on) => {
   const the = await docked($, on)
   const pane = await $.ui.mount(PANE)
   await the.clock.settle()
@@ -4418,7 +4418,7 @@ test('a terminal alone reads the pinned list on Now, not on Overview', async ($,
   expect(the.pinReads).not.toEqual([])
 })
 
-test('a minimized terminal pane on Now is the bar line', async ($, on) => {
+test('a minimized terminal pane on Memory is the bar line', async ($, on) => {
   const the = await docked($, on)
   const pane = await $.ui.mount(PANE)
   await presser(the, pane)('view-now')
@@ -4451,7 +4451,7 @@ test('a minimized pane has no view buttons', async ($, on) => {
   expect(await buttonsOf(pane)).toEqual([])
 })
 
-test('Now lists what was recalled and stored, of subagents too, newest first', async ($, on) => {
+test('Memory lists what was recalled and stored, of subagents too, newest first', async ($, on) => {
   const { the, pane, press } = await onNow($, on)
   await recall($, the, hit('b', 'of b'), hit('c', 'of c'))
   await answered($, the, 'memory_get', hit('d', 'of d'), { id: 'd', agentId: 'sub' })
@@ -5465,7 +5465,7 @@ test('the desktop Overview draws the bars above the commands, under a rule of th
   expect(await underLines(pane)).toHaveLength(2)
 })
 
-test('the terminal Overview draws the bars with character rules; the Now view has none', async ($, on) => {
+test('the terminal Overview draws the bars with character rules; the Memory view has none', async ($, on) => {
   const { the } = await withUsage($, on, usageReading(), BARS_BUILD, ['terminal', 'desktop'])
   const terminal = await $.ui.mount(PANE)
   expect(await barsOf(terminal)).toEqual(BARS)
@@ -5612,7 +5612,7 @@ test('without issues the rule moves above PRS', async ($, on) => {
   expect((await underRules(await $.ui.mount(DESK_PANE))).slice(0, -1)).toEqual(['PRS', 'TASKS'])
 })
 
-test('Now has a rule above STORED and above PINNED', async ($, on) => {
+test('Memory has a rule above STORED and above PINNED', async ($, on) => {
   const { pane } = await onNow($, on)
 
   const under = await underRules(pane)
@@ -5651,7 +5651,7 @@ test('from 2.1.355 the Overview draws full-width lines, with each section inset 
   expect((await insetBoxes(pane)).some((one: any) => one.text.includes('MEMORY'))).toBe(true)
 })
 
-test('from 2.1.355 the Now view draws the same lines above its second and later lists', async ($, on) => {
+test('from 2.1.355 the Memory view draws the same lines above its second and later lists', async ($, on) => {
   const the = await onDesktop($, on, { version: BARS_BUILD })
   await band($, the, deskBand(true))
   const pane = await $.ui.mount(DESK_PANE)
@@ -5679,7 +5679,7 @@ test('from 2.1.355 the view tabs are underlined, the line under the one on show 
   const pane = await $.ui.mount(DESK_PANE)
 
   expect(await styledButtons(pane)).toEqual(
-    ['Overview:plain', 'Now:plain', 'Search:plain', 'Stats:plain', 'Show as bar:plain', 'Hide panel:plain'])
+    ['Overview:plain', 'Memory:plain', 'Search:plain', 'Stats:plain', 'Show as bar:plain', 'Hide panel:plain'])
   expect(await tabLines(pane)).toEqual(['claude', 'promptBorder', 'promptBorder', 'promptBorder'])
 
   await presser(the, pane)('view-now')
@@ -6191,10 +6191,23 @@ const callsOf = (the: any, tool: string) => the.mcp.filter((one: any) => one.too
 const USED_UP = { tokens: {
   today: { in: 12000, out: null }, week: { in: 6400000, out: 210000 }, month: { in: null, out: null }, countedAt: 1,
 } }
+const STORED = [0, 25, 5, 0, 0, 14, 7, 9, 13, 0, 0, 0, 19, 33]
+const SEARCHED = [0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 7, 8]
+const HEALTH = {
+  databaseBytes: 89 * 1024 * 1024, folderBytes: 489 * 1024 * 1024, warm: { total: 145, neverRecalled: 110 },
+  days: STORED.map((stored, i) => ({ date: 'd', stored, searched: SEARCHED[i] })),
+}
+const NEVER = '110 of 145 warm memories never recalled'
+const healthRuns = (the: any) => the.runs.filter((one: any) => one.argv[1] === 'panel' && one.argv[2] === 'stats')
 const onStats = async (
-  $: any, on: any, { status = {}, over = {}, version = '2.1.346', attached = ['desktop'], at = DESK_PANE }: any = {},
+  $: any, on: any,
+  {
+    status = {}, over = {}, version = '2.1.346', attached = ['desktop'], at = DESK_PANE,
+    health = () => ran(JSON.stringify(HEALTH)),
+  }: any = {},
 ) => {
-  const run = answering(() => JSON.stringify({ ...JSON.parse(FULL), ...status }))
+  const base = answering(() => JSON.stringify({ ...JSON.parse(FULL), ...status }))
+  const run = (argv: readonly string[]) => (argv[1] === 'panel' && argv[2] === 'stats' ? health() : base(argv))
   const the = await onDesktop($, on, { run, version }, attached)
   await band($, the, deskBand(true))
   reporting(the, over)
@@ -6217,11 +6230,13 @@ test('Stats reads the recall figures once as it opens, reads the status, and sca
   const { the, pane, press } = await onStats($, on, { status: USED_UP })
 
   expect(the.mcp.map(({ tool, args }: any) => ({ tool, args }))).toEqual([{ tool: 'eval_report', args: { days: 7 } }])
-  expect(the.engineRuns()).toHaveLength(2)
+  expect(healthRuns(the).map((one: any) => one.argv)).toEqual([
+    [ENGINE, 'panel', 'stats', '--json', '--project-dir', '/work'],
+  ])
   expect(await textsOf(pane)).toEqual([
-    'TOKENS USED', 'today   12k in', '7 days  6.4M in · 210k out',
-    RULE, 'RECALL, LAST 7 DAYS', 'used in 40% of 30 searches',
-    RULE, 'MEMORY', '2 hot · 103 warm · 0 cold',
+    'STORAGE', 'database 89 MB · data folder 489 MB',
+    RULE, 'LAST 14 DAYS', 'stored    ▁▆▂▁▁▄▂▃▄▁▁▁▅█  125', 'searched  ▁▂▁▁▁▂▂▁▁▁▁▁▇█  18',
+    RULE, 'PAYOFF', 'used in 40% of 30 searches (7 days)', NEVER,
     RULE, 'NEAR-DUPLICATES',
   ])
   expect(await buttonsOf(pane)).toEqual([...VIEWS, SCAN])
@@ -6232,31 +6247,106 @@ test('Stats reads the recall figures once as it opens, reads the status, and sca
   expect(await textsOf(pane)).toContain('THIS SESSION')
 })
 
-test('without token figures or counts Stats begins with the recall, and says it is being read', async ($, on) => {
+test('until the figures are read Stats says it is reading', async ($, on) => {
   const { answer, release } = withHeld()
-  const { the, pane } = await onStats($, on, { status: { memory: null }, over: { eval_report: () => answer } })
-  expect(await textsOf(pane)).toEqual(['RECALL, LAST 7 DAYS', 'reading…', RULE, 'NEAR-DUPLICATES'])
+  const held = withHeld()
+  const { the, pane } = await onStats($, on, { health: () => held.answer, over: { eval_report: () => answer } })
+  expect(await textsOf(pane)).toEqual(['STORAGE', 'reading…', RULE, 'PAYOFF', 'reading…', RULE, 'NEAR-DUPLICATES'])
 
   release(report(0, 0))
+  held.release(ran(JSON.stringify(HEALTH)))
   await the.clock.settle()
   expect(await textsOf(pane)).toContain('no scored searches in the last 7 days')
+  expect(await textsOf(pane)).toContain(NEVER)
+})
+
+test('the health figures are not read on the Overview', async ($, on) => {
+  const run = answering(() => FULL)
+  const the = await onDesktop($, on, { run }, ['desktop'])
+  await band($, the, deskBand(true))
+  reporting(the)
+  await $.ui.mount(DESK_PANE)
+  await complete($)
+  await the.clock.advance(360_000)
+  await the.clock.settle()
+
+  expect(healthRuns(the)).toEqual([])
+})
+
+test('the health figures are read at most once in five minutes', async ($, on) => {
+  const { the, press } = await onStats($, on)
+  await complete($)
+  await press('view-overview')
+  await press('view-stats')
+  expect(healthRuns(the)).toHaveLength(1)
+
+  await the.clock.advance(301_000)
+  await complete($)
+  await the.clock.settle()
+  expect(healthRuns(the)).toHaveLength(2)
+})
+
+test('an engine without panel stats is said to have no figures', async ($, on) => {
+  const { pane } = await onStats($, on, { health: () => ran('', 2) })
+
+  expect((await textsOf(pane)).filter((one: string) => one === 'not available here')).toHaveLength(2)
+})
+
+test('a failed read of the health figures keeps the last ones, and a press on Stats tries again', async ($, on) => {
+  let printed = JSON.stringify(HEALTH)
+  const { the, pane, press } = await onStats($, on, { health: () => ran(printed) })
+  printed = 'cut off'
+  await the.clock.advance(301_000)
+  await the.clock.settle()
+  expect(healthRuns(the)).toHaveLength(2)
+  expect(await textsOf(pane)).toContain(NEVER)
+
+  printed = JSON.stringify({ ...HEALTH, warm: { total: 9, neverRecalled: 1 } })
+  await press('view-stats')
+  expect(healthRuns(the)).toHaveLength(3)
+  expect(await textsOf(pane)).toContain('1 of 9 warm memories never recalled')
+})
+
+test('a first read of the health figures that failed says they are not available', async ($, on) => {
+  const { pane } = await onStats($, on, { health: () => ran('cut off') })
+
+  expect((await textsOf(pane)).filter((one: string) => one === 'not available here')).toHaveLength(2)
+})
+
+test('health figures still out at a clear are dropped', async ($, on) => {
+  const held = withHeld()
+  let isFirst = true
+  const health = () => {
+    if (!isFirst) return new Promise(() => {})
+    isFirst = false
+    return held.answer
+  }
+  const { the, pane, press } = await onStats($, on, { health })
+  await end($, 'clear')
+  held.release(ran(JSON.stringify(HEALTH)))
+  await the.clock.settle()
+  await press('view-stats')
+
+  expect(await textsOf(pane)).not.toContain(NEVER)
 })
 
 test('from 2.1.355 Stats draws lines between its sections and insets each', async ($, on) => {
   const { pane } = await onStats($, on, { version: BARS_BUILD })
   const under = await underLines(pane)
 
-  // None above the first, which without token figures is the recall.
-  expect(under).toHaveLength(2)
-  expect(under[0]!.next.text).toContain('MEMORY')
-  expect(under[1]!.next.text).toContain('NEAR-DUPLICATES')
+  // None above the first.
+  expect(under).toHaveLength(3)
+  expect(under[0]!.next.text).toContain('LAST 14 DAYS')
+  expect(under[1]!.next.text).toContain('PAYOFF')
+  expect(under[2]!.next.text).toContain('NEAR-DUPLICATES')
   for (const { next } of under) expect(next.props.paddingRight).toBe(2)
   expect(await tabLines(pane)).toEqual(['promptBorder', 'promptBorder', 'promptBorder', 'claude'])
 })
 
 test('the terminal Stats draws the figures and scans on a press', async ($, on) => {
   const { the, pane, press } = await onStats($, on, { status: USED_UP, attached: ['terminal'], at: PANE })
-  expect(await textsOf(pane)).toContain('RECALL, LAST 7 DAYS')
+  const texts = await textsOf(pane)
+  for (const text of ['STORAGE', 'LAST 14 DAYS', 'PAYOFF', NEVER]) expect(texts).toContain(text)
   expect(callsOf(the, 'insights')).toHaveLength(0)
 
   await press('scan')
@@ -6315,7 +6405,7 @@ for (const [what, answer, text] of [
     // Asked again, it is read again.
     reporting(the)
     await press('view-stats')
-    expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+    expect(await textsOf(pane)).toContain('used in 40% of 30 searches (7 days)')
   })
 }
 
@@ -6395,12 +6485,12 @@ test('a duplicate opens to Forget alone, and the confirm deletes it and drops it
   expect(callsOf(the, 'memory_delete')).toEqual([{ id: 'a' }])
   expect(await dupRows(pane)).toEqual(['› of c', '› of d', '› of e'])
   expect(await actionsOf(pane)).toEqual([])
-  // Now's list has lost it too.
+  // Memory's list has lost it too.
   await press('view-now')
   expect(await textsOf(pane)).toContain('nothing recalled yet')
 })
 
-test('a duplicate forgotten in Now leaves its group in Stats', async ($, on) => {
+test('a duplicate forgotten in Memory leaves its group in Stats', async ($, on) => {
   const { the, pane, press } = await onScan($, on)
   await recall($, the, hit('a', 'of a'))
   await press('view-now')
@@ -6489,7 +6579,7 @@ test('a recall report that never comes is given up at a clear', async ($, on) =>
   reporting(the)
   await press('view-stats')
 
-  expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+  expect(await textsOf(pane)).toContain('used in 40% of 30 searches (7 days)')
 })
 
 for (const storage of ['postgres', 'sqlite (cortex failed)']) {
@@ -6501,8 +6591,8 @@ for (const storage of ['postgres', 'sqlite (cortex failed)']) {
 
     expect(the.mcp).toEqual([])
     const texts = await textsOf(pane)
-    expect(texts.filter((one: string) => one === 'not available here')).toHaveLength(2)
-    expect(texts).toContain('today   12k in')
+    expect(texts.filter((one: string) => one === 'not available here')).toHaveLength(4)
+    expect(healthRuns(the)).toEqual([])
     expect(await buttonsOf(pane)).toEqual(VIEWS)
     await press('view-overview')
   })
@@ -6524,7 +6614,7 @@ test('while memories wait to be re-embedded there is no scan button and no earli
   await press('view-stats')
   expect((await textsOf(pane)).at(-1)).toBe('not available until stored memories are re-embedded')
   expect(await buttonsOf(pane)).toEqual(VIEWS)
-  expect(await textsOf(pane)).toContain('used in 40% of 30 searches')
+  expect(await textsOf(pane)).toContain('used in 40% of 30 searches (7 days)')
 
   // Re-embedded, the result from before it does not come back.
   reembed = false
@@ -6581,10 +6671,12 @@ test('a scan pressed just before the re-embed is known makes no call', async ($,
   await pane.press({ key: 'scan' })
   await the.clock.settle()
   reembed = true
-  const runs = the.engineRuns().length
+  // Status runs only: this engine's `panel stats` answer cannot be read, so the press reads it again.
+  const statusRuns = () => the.engineRuns().filter((one: any) => !JSON.stringify(one).includes('"stats"')).length
+  const runs = statusRuns()
   await pane.press({ key: 'view-stats' })
   await the.clock.settle()
-  expect(the.engineRuns()).toHaveLength(runs + 1)
+  expect(statusRuns()).toBe(runs + 1)
   held.release(undefined)
   await the.clock.settle()
 
@@ -6605,11 +6697,11 @@ test('a recall report that never comes is given up after five minutes, and its l
   await the.clock.advance(120_000)
   await the.clock.settle()
   expect(callsOf(the, 'eval_report').length).toBeGreaterThan(2)
-  expect(await textsOf(pane)).toContain('used in 50% of 10 searches')
+  expect(await textsOf(pane)).toContain('used in 50% of 10 searches (7 days)')
 
   release(report(99, 1))
   await the.clock.settle()
-  expect(await textsOf(pane)).toContain('used in 50% of 10 searches')
+  expect(await textsOf(pane)).toContain('used in 50% of 10 searches (7 days)')
 })
 
 test('the last group forgotten leaves none left, not none found', async ($, on) => {
@@ -6627,7 +6719,7 @@ test('the last group forgotten leaves none left, not none found', async ($, on) 
 // ---- The Search view (desktop, from 2.1.355) ----
 
 const SEARCH_BUILD = '2.1.355'
-const SEARCH_VIEWS = ['Overview', 'Now', 'Search', 'Stats']
+const SEARCH_VIEWS = ['Overview', 'Memory', 'Search', 'Stats']
 const PANEL_SEARCH = 'panel_search'
 const found = (...results: unknown[]) => told(JSON.stringify({ results }))
 const result = (id: string, content = `text of ${id}`, extra = {}) =>
@@ -6668,7 +6760,7 @@ const resultRows = async (pane: any) => (await buttonsOf(pane)).filter((one: str
 const saidOf = async (ui: any) => (await textsOf(ui)).slice(SEARCH_VIEWS.length)
 const fieldOf = async (pane: any) => (await pane.find({ type: 'Input', key: 'search-query' }))?.props.value
 
-test('from 2.1.355 the desktop has a Search tab between Now and Stats; an older build has not', async ($, on) => {
+test('from 2.1.355 the desktop has a Search tab between Memory and Stats; an older build has not', async ($, on) => {
   const { pane } = await onSearch($, on)
 
   expect(await buttonsOf(pane)).toEqual(SEARCH_VIEWS)
@@ -6921,7 +7013,7 @@ test('the query and the results are kept while moving between the views', async 
 })
 
 for (const reason of ['clear', 'resume', 'start']) {
-  test(`a ${reason} from the Overview with empty Now lists still empties the search`, async ($, on) => {
+  test(`a ${reason} from the Overview with empty Memory lists still empties the search`, async ($, on) => {
     const { the, pane, press, submit } = await onSearch($, on)
     await submit('cache')
     await press('view-overview')
@@ -6987,7 +7079,7 @@ test('a delete or an update made while a search is out applies to its answer', a
   expect(await resultRows(pane)).toEqual(['› rewritten'])
 })
 
-test('a memory forgotten in Now while a search is out stays out of its answer', async ($, on) => {
+test('a memory forgotten in Memory while a search is out stays out of its answer', async ($, on) => {
   const { answer, release } = withHeld()
   const { the, pane, press, submit } = await onSearch($, on, { panel_search: () => answer, memory_delete: deleted() })
   await recall($, the, hit('a', FIRST))

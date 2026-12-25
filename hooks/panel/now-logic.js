@@ -1,4 +1,4 @@
-// hooks/panel/now-logic.js — the pure rules of the panel's Now view: no I/O, no mod API.
+// hooks/panel/now-logic.js — the pure rules of the panel's Memory view: no I/O, no mod API.
 // What a tool's answer says, what the three lists hold and what the view draws. The Stats view
 // (stats-logic.js) opens its duplicates by the same rules.
 
@@ -22,7 +22,7 @@ const LABEL_MAX = 70;
 const LABEL_STRETCH = 1.25;
 
 const emptyRows = () => ({ rows: [], older: [] });
-export const EMPTY_NOW = { view: 'overview', recalled: emptyRows(), stored: emptyRows(), pins: null, recall: null };
+export const EMPTY_NOW = { view: 'overview', recalled: emptyRows(), stored: emptyRows(), pins: null, recall: null, health: null };
 
 // The server each tool-name prefix belongs to, in the order of TOOL_PREFIXES.
 const SERVERS = ['plugin:total-recall:total-recall', 'total-recall'];
@@ -140,7 +140,7 @@ export function withDupText(dups, id, content) {
   return inGroups(dups, (row) => (row.id !== id || row.preview === preview ? row : { ...row, preview }));
 }
 
-// The search's results with `change` applied to the rows as a list of the Now view. A passage of a past
+// The search's results with `change` applied to the rows as a list of the Memory view. A passage of a past
 // session has an id of its own, so a change of a memory never means it. `search` itself when
 // nothing changed.
 const inResults = (search, id, change) => {
@@ -396,7 +396,7 @@ export function openModel(open, pins, store) {
   };
 }
 
-/** What the Now view draws. `open` is the open row or null; `gone` is the list whose opened entry was gone. */
+/** What the Memory view draws. `open` is the open row or null; `gone` is the list whose opened entry was gone. */
 export function nowModel({ now, open, gone, width, isTerminal, storage, hasStatus, sync }) {
   const isFallback = isFallbackStore(storage);
   const labelWidth = labelWidthOf(width, isTerminal);

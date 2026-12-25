@@ -17,11 +17,14 @@ export type StatsPress = {
 // The styles are as drawNow's. The rule is above each section after the first one drawn.
 export function drawStats(
   { Box, Button, Text }: Table,
-  { tokens, recall, memory, dups }: StatsModel,
+  { storage, activity, payoff, dups }: StatsModel,
   press: StatsPress,
   { isScrolling, isStyled, isLined, width }: { isScrolling: boolean; isStyled: boolean; isLined: boolean; width: number },
 ) {
   const said = (text: string) => <Text dimColor wrap="wrap">{text}</Text>
+  const lines = (all: string[], wrap: 'wrap' | 'truncate-end') => (
+    <Box flexDirection="column">{all.map(line => <Text wrap={wrap}>{line}</Text>)}</Box>
+  )
   const section = (title: string, isFirst: boolean, body: RenderNode) => (
     <Box key={title} flexDirection="column" marginTop={1}>
       {!isFirst && drawRule({ Box, Text }, isLined, width)}
@@ -34,13 +37,10 @@ export function drawStats(
 
   return (
     <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
-      {tokens !== null && section('TOKENS USED', true, (
-        <Box flexDirection="column">
-          {tokens.map(row => <Text wrap="truncate-end">{row}</Text>)}
-        </Box>
-      ))}
-      {section('RECALL, LAST 7 DAYS', tokens === null, <Text wrap="wrap">{recall ?? 'reading…'}</Text>)}
-      {memory !== null && section('MEMORY', false, <Text wrap="truncate-end">{memory}</Text>)}
+      {section('STORAGE', true, lines(storage, 'wrap'))}
+      {/* A sparkline wrapped would not read as one. */}
+      {activity !== null && section('LAST 14 DAYS', false, lines(activity, 'truncate-end'))}
+      {section('PAYOFF', false, lines(payoff, 'wrap'))}
       {section('NEAR-DUPLICATES', false, (
         <Box flexDirection="column">
           {/* A box of its own keeps the button to its label's width. */}

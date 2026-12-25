@@ -2,7 +2,7 @@
 // above the prompt where it has not, and /total-recall-panel. The terminal and the desktop app's
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
-// hooks/hooks.json names it in `modules`. This file, now.ts (the Now, Search and Stats views' state and
+// hooks/hooks.json names it in `modules`. This file, now.ts (the Memory, Search and Stats views' state and
 // calls), agents.ts (the RUNNING section's record and reads) and pane.ts touch the mod API; the rules
 // are in logic.js, now-logic.js, search-logic.js, stats-logic.js and agents-logic.js, and the sidebar
 // is drawn by draw.tsx, now-draw.tsx, search-draw.tsx and stats-draw.tsx. A Claude Code build without
@@ -17,7 +17,8 @@ import type { Elements, EngineInterface, Register, Timer } from 'claude-code'
 import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, readIfUnread, resetRunning, runningModel, tickAgents } from './agents'
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
-import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshPins, refreshRecall, resetNow, runSearch, scan, searchDrawing, setKind, showView, statsDrawing, viewOf } from './now'
+import { findEngine } from './engine'
+import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshHealth, refreshPins, refreshRecall, resetNow, runSearch, scan, searchDrawing, setKind, showView, statsDrawing, viewOf } from './now'
 import { drawNow } from './now-draw'
 import type { NowPress, RowButton } from './now-draw'
 import { drawSearch } from './search-draw'
@@ -135,20 +136,6 @@ let minute: Timer | null = null
 let ticks = 0
 // The watch on an overdue sync, as trackStall keeps it; `isTried` once its confirming read is asked for.
 let stall: { lastSuccess: number; since: number; wait: number; isStalled: boolean; isTried?: boolean } | null = null
-
-// This plugin's provisioned engine, found by hooks/engine-path.js, and no other. It is run by
-// argument vector, so a path with spaces stays whole. Rejects when the lookup cannot run or finish.
-async function findEngine($: EngineInterface) {
-  // From the plugin's directory: a bare `node` must not be found in the project's.
-  const found = await $.process.run(['node', `${$.plugin.root}/hooks/engine-path.js`], {
-    cwd: $.plugin.root,
-  })
-  if (found.exitCode !== 0) return { state: 'failed' as const, path: '' }
-
-  const path = found.stdout.trim()
-
-  return path === '' ? { state: 'missing' as const, path } : { state: 'ready' as const, path }
-}
 
 // The engine's status of the project of `dir`. Rejects when a run cannot start or finish.
 async function runStatus($: EngineInterface, dir: string, flags: readonly string[]) {
@@ -344,16 +331,17 @@ async function readPinned($: EngineInterface) {
   }
 }
 
-// Reads the recall figures where Stats is on show. As readPinned, it never rejects.
+// Reads the recall and health figures where Stats is on show. As readPinned, it never rejects.
 async function readRecalled($: EngineInterface) {
   try {
-    await refreshRecall($, await storageName($))
+    const storage = await storageName($)
+    await Promise.all([refreshRecall($, storage), refreshHealth($, storage, await $.session.root())])
   } catch (error) {
     logError($, error)
   }
 }
 
-// A press on a view button. Now reads the pinned list anew, also when it is the view already: that is
+// A press on a view button. Memory reads the pinned list anew, also when it is the view already: that is
 // how a read that failed is tried again. Stats does the same with all it shows but the duplicates,
 // which are looked for on their own button; the pinned list is read there once they have a result.
 async function pressView($: EngineInterface, view: PanelNow['view']) {
@@ -1315,10 +1303,10 @@ export const register: Register = (on, options) => {
             style,
           )
         } else if (view === 'stats') {
-          const { tokens = null, memory = null, reembed = null } = known?.status ?? {}
+          const { reembed = null } = known?.status ?? {}
           views.body = drawStats(
             { Box, Button, Text },
-            await statsDrawing($, width, { ...store, tokens, memory, reembed }),
+            await statsDrawing($, width, { ...store, reembed }),
             { ...pressRows, scan: () => { $.clock.after(0, () => void pressScan($)) } },
             style,
           )
