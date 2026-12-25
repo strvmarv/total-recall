@@ -695,12 +695,65 @@ export const plainTitle = (title) => title
   .replace(/\s+/gu, ' ')
   .trim();
 
+// ---- The status mark that starts a row ----
+
+const DRAFT_MARK = '📝';
+
+/**
+ * The mark of an open pull request: the first that applies of 📝 draft, ❌ checks failed,
+ * 💥 merge conflict, 🔁 changes requested, 🟠 checks running, ✅ approved, 👀 waiting for review.
+ */
+export function pullMark(node) {
+  const isDraft = node.isDraft === true;
+  // 'SUCCESS', 'FAILURE', 'ERROR', 'PENDING', 'EXPECTED', or undefined when there are no checks.
+  const checks = node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state;
+  // 'MERGEABLE', 'CONFLICTING' or 'UNKNOWN' (GitHub still working it out).
+  const { mergeable } = node;
+  // 'APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED', or null when the repository requires no review.
+  const decision = node.reviewDecision ?? null;
+  // Each writer's latest 'APPROVED' or 'CHANGES_REQUESTED'.
+  const reviews = (node.latestOpinionatedReviews?.nodes ?? []).map((one) => one?.state);
+
+
+  if (isDraft) return DRAFT_MARK;
+  if (checks === 'FAILURE' || checks === 'ERROR') return '❌';
+  if (mergeable === 'CONFLICTING') return '💥';
+  if (decision === 'CHANGES_REQUESTED' || reviews.includes('CHANGES_REQUESTED')) return '🔁';
+  if (checks === 'PENDING' || checks === 'EXPECTED') return '🟠';
+  // With no review required there is no decision, and a writer's approval is all there is to go on.
+  if (decision === 'APPROVED' || (decision === null && reviews.includes('APPROVED'))) return '✅';
+
+  return '👀';
+}
+
+/** The mark of an open issue: 🔗 an open pull request will close it, else 👤 assigned, else ⚪. */
+export function issueMark(node) {
+  if (node.closedByPullRequestsReferences?.totalCount > 0) return '🔗';
+
+  return node.assignees?.totalCount > 0 ? '👤' : '⚪';
+}
+
+/** One row: `<mark> #<n> <title>` cut to the width, and a link built here, never taken from an answer. */
+function rowOf(repo, which, number, title, mark) {
+  const plain = plainTitle(title);
+  const head = mark === '' ? `#${number}` : `${mark} #${number}`;
+
+  return {
+    number,
+    label: cutToWidth(plain === '' ? head : `${head} ${plain}`, ISSUE_WIDTH),
+    href: `https://github.com/${repo}/${which.item}/${number}`,
+  };
+}
+
+const isRowData = (one) => isObject(one) && Number.isSafeInteger(one.number) && one.number >= 1
+  && typeof one.title === 'string';
+
 /**
  * The rows of the ISSUES section (or, for kind `pull`, the PRS section) from the text of a search
  * answer: at most five, in the answer's order, each `{number, label, href}`. An item of the other
  * kind (a pull request for issues, an issue for pull requests), and an entry without an integer number
  * and a string title, is dropped. A draft pull request (`draft` exactly true) is labelled
- * `#<n> draft: <title>`, and the marker comes before the cut, so a long title never takes it. The link
+ * `📝 #<n> <title>`, and the mark comes before the cut, so a long title never takes it. The link
  * is built here from the repository and the number, never taken from the answer. Null when nothing
  * readable is left, so an unreadable answer is not an empty list.
  */
@@ -719,19 +772,17 @@ export function issuesOf(text, repo, kind = 'issue') {
   for (const one of items) {
     if (issues.length === ISSUES_SHOWN) break;
     if (!isObject(one) || !which.isOne(one)) continue;
-    const { number, title } = one;
-    if (!Number.isSafeInteger(number) || number < 1 || typeof title !== 'string') continue;
-    const plain = plainTitle(title);
-    const head = kind === 'pull' && one.draft === true ? `#${number} draft:` : `#${number}`;
-    issues.push({
-      number,
-      label: cutToWidth(plain === '' ? head : `${head} ${plain}`, ISSUE_WIDTH),
-      href: `https://github.com/${repo}/${which.item}/${number}`,
-    });
+    if (!isRowData(one)) continue;
+    const mark = kind === 'pull' && one.draft === true ? DRAFT_MARK : '';
+    issues.push(rowOf(repo, which, one.number, one.title, mark));
   }
 
   return issues.length > 0 ? issues : null;
 }
+
+const moreOf = (total, shown, repo, which) => (Number.isSafeInteger(total) && total > shown
+  ? { count: total - shown, href: `https://github.com/${repo}/${which.list}` }
+  : null);
 
 /**
  * What a search answer says is left out of a list of `shown` issues (or pull requests, for kind
@@ -750,9 +801,55 @@ export function issuesMoreOf(text, repo, shown, kind = 'issue') {
   } catch {
     return null;
   }
-  if (!Number.isSafeInteger(total) || total <= shown) return null;
+  return moreOf(total, shown, repo, which);
+}
 
-  return { count: total - shown, href: `https://github.com/${repo}/${which.list}` };
+const STATUS_FIELDS = {
+  issue: '...on Issue{number title assignees{totalCount} closedByPullRequestsReferences(first:1){totalCount}}',
+  pull: '...on PullRequest{number title isDraft reviewDecision mergeable '
+    + 'latestOpinionatedReviews(first:10,writersOnly:true){nodes{state}} '
+    + 'commits(last:1){nodes{commit{statusCheckRollup{state}}}}}',
+};
+
+/**
+ * The `gh` argument vector that reads a list with its statuses in one GraphQL query, the search passed
+ * as a variable and pinned to github.com. Null when `issuesPath` would be null.
+ */
+export function statusArgv(repo, kind = 'issue') {
+  const which = kindOf(kind);
+  if (issuesPath(repo, kind) === null) return null;
+  const query = `query($q:String!){search(query:$q,type:ISSUE,first:${ISSUES_SHOWN}){issueCount nodes{${STATUS_FIELDS[kind]}}}}`;
+
+  return ['gh', 'api', 'graphql', '--hostname', 'github.com',
+    '-f', `q=repo:${repo} ${which.term} is:open sort:updated-desc`, '-f', `query=${query}`];
+}
+
+/**
+ * The marked rows and the rest of the count from the answer to `statusArgv`. Null when the answer
+ * cannot be used (errors, even beside data, or anything unreadable), which sends the read to the
+ * search endpoint; `{issues: null, more: null}` when it was read and nothing is open.
+ */
+export function statusListOf(text, repo, kind = 'issue') {
+  const which = kindOf(kind);
+  if (typeof text !== 'string' || text.length > MAX_ANSWER || issuesPath(repo, kind) === null) return null;
+  let answer;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const search = answer?.data?.search;
+  if (answer?.errors !== undefined || !Array.isArray(search?.nodes)) return null;
+
+  const markOf = kind === 'pull' ? pullMark : issueMark;
+  const rows = search.nodes
+    .filter(isRowData)
+    .slice(0, ISSUES_SHOWN)
+    .map((one) => rowOf(repo, which, one.number, one.title, markOf(one)));
+
+  return rows.length === 0
+    ? { issues: null, more: null }
+    : { issues: rows, more: moreOf(search.issueCount, rows.length, repo, which) };
 }
 
 // A setting is on unless it says no. `claude plugin configure --values-stdin` takes strings: the words

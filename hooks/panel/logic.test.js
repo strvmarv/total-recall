@@ -7,6 +7,7 @@ import {
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
   repoOf, issuesPath, issuesOf, issuesMoreOf, cutToWidth, ISSUE_WIDTH, isIssuesOn, isPullsOn,
   ISSUES_EVERY, isIssuesDue, countsAsOn, isTrafficOff, needsGh,
+  pullMark, issueMark, statusArgv, statusListOf,
 } from './logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -1444,9 +1445,9 @@ test('issuesOf for pull requests keeps only items that carry pull_request, and l
   assert.deepEqual(issuesOf(answer(many), PULL_REPO, 'pull').map((one) => one.number), [1, 2, 3, 4, 5]);
 });
 
-test('a draft pull request is labelled `draft: ` before the title, only when draft is true', () => {
+test('a draft pull request is marked before its number, only when draft is true', () => {
   const label = (extra) => issuesOf(answer([pull(23, 'Add the thing', extra)]), PULL_REPO, 'pull')[0].label;
-  assert.equal(label({ draft: true }), '#23 draft: Add the thing');
+  assert.equal(label({ draft: true }), '📝 #23 Add the thing');
   for (const draft of [false, 'true', 1, null, undefined, {}]) assert.equal(label({ draft }), '#23 Add the thing', String(draft));
   // An issue is never a draft, whatever the answer says.
   assert.equal(issuesOf(answer([item(23, 'Add the thing', { draft: true })]), PULL_REPO)[0].label, '#23 Add the thing');
@@ -1456,14 +1457,14 @@ test('the draft marker survives the cut of a long, a wide or an emoji title', ()
   const label = (title) => issuesOf(answer([pull(23, title, { draft: true })]), PULL_REPO, 'pull')[0].label;
   for (const title of ['x'.repeat(200), '日本語のとても長い題名'.repeat(6), '🚀'.repeat(40)]) {
     const text = label(title);
-    assert.ok(text.startsWith('#23 draft: '), text);
+    assert.ok(text.startsWith('📝 #23 '), text);
     assert.ok(text.endsWith('…'), text);
     assert.ok([...text].reduce((sum, ch) => sum + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\u{1f300}-\u{1faff}]/u.test(ch) ? 2 : 1), 0) <= ISSUE_WIDTH, text);
   }
   // A short draft is not cut.
-  assert.equal(label('Short'), '#23 draft: Short');
+  assert.equal(label('Short'), '📝 #23 Short');
   // A title that is empty after cleaning still names the draft.
-  assert.equal(label('\u202e\u200b'), '#23 draft:');
+  assert.equal(label('\u202e\u200b'), '📝 #23');
 });
 
 test('issuesMoreOf for pull requests links to the repository\'s pulls page', () => {
@@ -1501,7 +1502,7 @@ test('isPullsOn is on unless the pullRequests setting says no, and does not read
 });
 
 const PULL_ROWS = [
-  { number: 23, label: '#23 draft: Add the thing', href: 'https://github.com/strvmarv/total-recall/pull/23' },
+  { number: 23, label: '📝 #23 Add the thing', href: 'https://github.com/strvmarv/total-recall/pull/23' },
   { number: 9, label: '#9 Another', href: 'https://github.com/strvmarv/total-recall/pull/9' },
 ];
 const PULLS_MORE = { count: 3, href: 'https://github.com/strvmarv/total-recall/pulls' };
@@ -1515,7 +1516,7 @@ test('sidebarModel shows the pull requests as link rows after the issues and bef
     title: 'PRS',
     note: null,
     rows: [
-      { link: { label: '#23 draft: Add the thing', href: PULL_ROWS[0].href } },
+      { link: { label: '📝 #23 Add the thing', href: PULL_ROWS[0].href } },
       { link: { label: '#9 Another', href: PULL_ROWS[1].href } },
     ],
     button: null,
@@ -1637,4 +1638,76 @@ test('sidebarModel puts the running list directly above the tasks, and changes n
   assert.deepEqual(keys({ ...model, running }), ['session', 'memory', 'pulls', 'running', 'tasks']);
   assert.deepEqual(section({ ...model, running }, 'running'),
     { key: 'running', title: 'RUNNING', note: '1 running', rows: ['running Explore a'], button: null });
+});
+
+// ---- Status marks ----
+
+const MARKED_REPO = 'strvmarv/total-recall';
+
+const prNode = (more = {}) => ({ number: 7, title: 'T', isDraft: false, reviewDecision: null, mergeable: 'MERGEABLE',
+  latestOpinionatedReviews: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] }, ...more });
+const checks = (state) => ({ commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] } });
+const reviews = (...states) => ({ latestOpinionatedReviews: { nodes: states.map((state) => ({ state })) } });
+
+test('pullMark shows the first status that applies, blockers first', () => {
+  const all = { isDraft: true, ...checks('FAILURE'), mergeable: 'CONFLICTING', ...reviews('CHANGES_REQUESTED') };
+  assert.equal(pullMark(prNode(all)), '📝');
+  assert.equal(pullMark(prNode({ ...all, isDraft: false })), '❌');
+  assert.equal(pullMark(prNode(checks('ERROR'))), '❌');
+  assert.equal(pullMark(prNode({ mergeable: 'CONFLICTING', ...reviews('CHANGES_REQUESTED') })), '💥');
+  assert.equal(pullMark(prNode({ ...checks('PENDING'), ...reviews('APPROVED', 'CHANGES_REQUESTED') })), '🔁');
+  assert.equal(pullMark(prNode({ reviewDecision: 'CHANGES_REQUESTED' })), '🔁');
+  assert.equal(pullMark(prNode({ ...checks('PENDING'), reviewDecision: 'APPROVED' })), '🟠');
+  assert.equal(pullMark(prNode(checks('EXPECTED'))), '🟠');
+  assert.equal(pullMark(prNode({ reviewDecision: 'APPROVED' })), '✅');
+  assert.equal(pullMark(prNode(reviews('APPROVED'))), '✅');
+  assert.equal(pullMark(prNode({ reviewDecision: 'REVIEW_REQUIRED', ...reviews('APPROVED') })), '👀');
+  assert.equal(pullMark(prNode()), '👀');
+});
+
+test('pullMark says nothing it does not know', () => {
+  assert.equal(pullMark(prNode({ mergeable: 'UNKNOWN' })), '👀');
+  for (const more of [{ commits: { nodes: [] } }, { commits: null }, checks(undefined), { latestOpinionatedReviews: null }]) {
+    assert.equal(pullMark(prNode(more)), '👀');
+  }
+});
+
+test('issueMark: a linked PR, else an assignee, else neither', () => {
+  const issue = (linked, assigned) => ({ closedByPullRequestsReferences: { totalCount: linked }, assignees: { totalCount: assigned } });
+  assert.equal(issueMark(issue(1, 1)), '🔗');
+  assert.equal(issueMark(issue(0, 1)), '👤');
+  assert.equal(issueMark(issue(0, 0)), '⚪');
+});
+
+test('statusArgv passes the search as a variable, pinned to github.com', () => {
+  const argv = statusArgv(MARKED_REPO, 'pull');
+  assert.deepEqual(argv.slice(0, 5), ['gh', 'api', 'graphql', '--hostname', 'github.com']);
+  assert.ok(argv.includes(`q=repo:${MARKED_REPO} is:pr is:open sort:updated-desc`));
+  assert.ok(argv.some((one) => one.startsWith('query=query($q:String!)')));
+  assert.ok(statusArgv(MARKED_REPO).includes(`q=repo:${MARKED_REPO} is:issue is:open sort:updated-desc`));
+  assert.equal(statusArgv('not a repo'), null);
+  assert.equal(statusArgv(MARKED_REPO, 'other'), null);
+});
+
+const graph = (nodes, issueCount = nodes.length, extra = {}) => JSON.stringify({ data: { search: { issueCount, nodes } }, ...extra });
+
+test('statusListOf marks each row, builds its link and counts the rest', () => {
+  assert.deepEqual(statusListOf(graph([null, {}, prNode()], 9), MARKED_REPO, 'pull'), {
+    issues: [{ number: 7, label: '👀 #7 T', href: `https://github.com/${MARKED_REPO}/pull/7` }],
+    more: { count: 8, href: `https://github.com/${MARKED_REPO}/pulls` },
+  });
+});
+
+test('statusListOf tells nothing open from an answer it cannot use', () => {
+  assert.deepEqual(statusListOf(graph([]), MARKED_REPO), { issues: null, more: null });
+  for (const text of ['oops', '{}', '{"data":{"search":null}}', graph([prNode()], 1, { errors: [{}] }), 'x'.repeat(1100000)]) {
+    assert.equal(statusListOf(text, MARKED_REPO, 'pull'), null);
+  }
+});
+
+test('a marked row stays within the issue width', () => {
+  for (const title of ['x'.repeat(80), '日'.repeat(40), '🚀'.repeat(40)]) {
+    const { label } = statusListOf(graph([prNode({ title })]), MARKED_REPO, 'pull').issues[0];
+    assert.equal(cutToWidth(label, ISSUE_WIDTH), label);
+  }
 });
