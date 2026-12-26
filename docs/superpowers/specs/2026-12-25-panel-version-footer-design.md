@@ -46,5 +46,7 @@ reports the engine rather than the plugin and is absent until the engine is down
 
 The candidate is kept: a `minHeight` on a box inside the one that scrolls, and a growing spacer.
 The minimum is `bodyRows` less the header's rows, counted from the tabs and the status line as the
-pane's width wraps them (`headerRows`); a fixed 4 scrolled the version away for a long status line. Seen at the bottom of the pane in a terminal. **Not yet seen in the desktop app**,
-which gets the same layout.
+pane's width wraps them (`headerRows`); a fixed 4 scrolled the version away for a long status line.
+
+Checked by eye: at the bottom of the pane in a terminal (with the fixed 4-row header, before
+`headerRows`), and in the desktop app with the counted header.
