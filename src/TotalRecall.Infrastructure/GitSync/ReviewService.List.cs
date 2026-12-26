@@ -104,7 +104,7 @@ public sealed partial class ReviewService
     {
         if (env.Setup.LoadError is not null)
             return new ReviewListing([], env.Setup.LoadError);
-        var open = ReadOnlyDatabase.Open(env.Setup.DatabasePath);
+        var open = ReadOnlyDatabase.Open(env.Setup.DatabasePath, readTimeoutSeconds);
         if (open.Unknown is not null)
             return new ReviewListing([], open.Unknown);
         if (open.Connection is null)

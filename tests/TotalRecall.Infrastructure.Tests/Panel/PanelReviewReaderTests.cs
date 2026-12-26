@@ -143,6 +143,57 @@ public sealed class PanelReviewReaderTests : IDisposable
     }
 
     [Fact]
+    public void List_PinEditAndConflict_HaveTheStateAndThePreview()
+    {
+        PinEdit(Id);
+        Conflict(Id2);
+
+        var items = Reader().List()!;
+
+        Assert.Equal(
+            [("pin-edit", Id, "open", "A remote edit, held."), ("conflict", Id2, "open", "My edit.")],
+            items.Select(i => (i.Kind, i.Id, i.State!, i.Preview!)));
+    }
+
+    [Fact]
+    public void CorruptDatabase_IsNotRead()
+    {
+        var dir = Path.Combine(_rig.Scan.Dir, "corrupt");
+        Directory.CreateDirectory(dir);
+        var db = Path.Combine(dir, "total-recall.db");
+        File.WriteAllText(db, "this is not a database, only some text that is long enough to be read as a header\n");
+        var reader = Reader(Env(db));
+
+        Assert.Null(reader.List());
+        Assert.Equal(new PanelReviewDetail(null, null), reader.Show(Id));
+    }
+
+    [Fact]
+    public void LockedDatabase_IsGivenUpInsideThePanelsLimit()
+    {
+        var dir = Path.Combine(_rig.Scan.Dir, "locked");
+        Directory.CreateDirectory(dir);
+        var db = Path.Combine(dir, "total-recall.db");
+        using var writer = SyncDb.OpenMigrated(db);
+        Execute(writer, "PRAGMA journal_mode = WAL");
+        Execute(writer, "CREATE TABLE lock_probe (x)");
+        Execute(writer, "PRAGMA locking_mode = EXCLUSIVE");
+        Execute(writer, "INSERT INTO lock_probe VALUES (1)"); // the exclusive lock is taken here and kept
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Null(Reader(Env(db)).List());
+
+        Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(12));
+    }
+
+    private static void Execute(MsSqliteConnection connection, string sql)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    [Fact]
     public void List_PreviewIsCutAt60_WithoutSplittingASurrogate()
     {
         Add(Id, new string('a', 59) + "\U0001F600tail");
@@ -387,6 +438,18 @@ public sealed class PanelReviewReaderTests : IDisposable
         Assert.Null(held.Scope);
         Assert.Null(held.Hash);
         Assert.Empty(held.Tags);
+    }
+
+    [Fact]
+    public void HeldBack_AMarkInTheProject_IsNotShown()
+    {
+        _rig.Scan.Store.Insert(Tier.Warm, ContentType.Memory,
+            new InsertEntryOpts(Content: "a text", Id: Id, Project: "o/\u200Er", CreatedAt: 1_700_000_000_000L));
+        Block(Id);
+
+        var held = HeldBack(Id);
+
+        Assert.Equal(("not-shown", (string?)null, (string?)null), (held.State, held.Text, held.Project));
     }
 
     [Fact]

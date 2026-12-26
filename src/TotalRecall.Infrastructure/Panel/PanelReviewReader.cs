@@ -57,7 +57,7 @@ public sealed class PanelReviewReader(ReviewEnvironment env)
     {
         try
         {
-            using var service = new ReviewService(env);
+            using var service = new ReviewService(env, DatabaseTimeoutSeconds);
             var listing = service.ListUncut();
             if (listing.Failed is not null)
                 return Unread(listing.Failed);
@@ -88,7 +88,7 @@ public sealed class PanelReviewReader(ReviewEnvironment env)
         var unread = new PanelReviewDetail(null, null);
         try
         {
-            using var service = new ReviewService(env);
+            using var service = new ReviewService(env, DatabaseTimeoutSeconds);
             var listing = service.Show(id);
             if (listing.Failed is not null)
             {
