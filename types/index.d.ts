@@ -248,13 +248,13 @@ export type PanelSyncRead =
 
 /**
  * The Sync view's last read, how the panel's last sync ended, and its last setup run: `running` while
- * a join, start or leave is out, `lines` what it said once it ended.
+ * a join, start or leave is out, `lines` what it said once it ended, `isRefused` when it did not work.
  */
 export type PanelSyncTab = {
   read: PanelSyncRead | null
   ending: string | null
   /** Absent in a value an earlier version stored. */
-  setup?: { running: 'joining' | 'starting' | 'leaving' | null; lines: string[] } | null
+  setup?: { running: 'joining' | 'starting' | 'leaving' | null; lines: string[]; isRefused?: boolean } | null
 }
 
 /** A row of `panel review --json`: a review item, or a memory held back (`kind` `held-back`). */

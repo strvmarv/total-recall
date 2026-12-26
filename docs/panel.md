@@ -281,8 +281,8 @@ In the desktop app, a machine that is not set up or not joined has an address fi
 - While one runs the section says `joining…`, `starting…` or `leaving…` and has none of these buttons. One join, start, leave or sync of the panel's runs at a time. A run that has not ended after ten minutes is given up and shown as `did not finish`.
 - After a join or a start the section says `joined` or `started`, then `keep the repository private: it holds your memories in plain text` (the engine's other notices, such as that it could not check the repository, are not shown), and the panel at once runs the same sync as `Sync now`, which says how it ended. After a leave it says `left git sync`. The engine's `note:` lines are shown.
 - A refusal is shown as the engine gave it, its name, its text and its `note:` lines, as plain text with control and direction characters removed. `that is not a repository address` means the command did not accept what was typed, and `it failed` that it failed without a refusal line.
-- What was said stays until the next join, start or leave, `/clear`, `/resume` or a reload of the panel. The field keeps the address after a run that did not work.
-- After any of the three the tab and the status are read again, and after one that worked once more 15 seconds later, when the server has followed.
+- What was said stays until the next join, start or leave, `/clear`, `/resume` or a reload of the panel. A sync (`Sync now`) also takes away what a run that did not work said; what a join or a start that worked said stays through it. The field keeps the address after a run that did not work.
+- After any of the three, however it ended, the tab and the status are read again, and once more 15 seconds later, when the server has followed.
 
 A running session needs no restart: its server [follows the settings](configuration.md) and starts or stops background sync within about 10 seconds.
 

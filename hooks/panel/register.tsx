@@ -833,13 +833,12 @@ async function submitSetup($: EngineInterface, kind: SetupKind, address = '') {
   }
 
   try {
-    // The server follows the configuration some seconds after the run has written it.
-    if (ending.ok) {
-      $.clock.after(FOLLOW_MS, () => {
-        forceRead($)
-        void refreshSyncTab($)
-      })
-    }
+    // The server follows the configuration some seconds after it is written. A run that did not work
+    // may have written it too.
+    $.clock.after(FOLLOW_MS, () => {
+      forceRead($)
+      void refreshSyncTab($)
+    })
     // The guard is free by now, so the sync that follows a join takes it.
     if (isWanted && ending.ok && kind !== 'leave') void submitSync($)
     oweReviewRead()

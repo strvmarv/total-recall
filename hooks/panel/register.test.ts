@@ -8332,16 +8332,75 @@ test('a status is read again 15 s after a leave', async ($, on) => {
   expect([statusRuns(), tabRuns()]).toEqual([status + 1, tab + 1])
 })
 
-test('a refused leave brings no later read', async ($, on) => {
-  const { press, engine, the } = await deskTab($, on, withGit({}))
-  engine.answer = { value: { ...ran('', 1).value, stderr: 'refused: busy: a sync is running' } }
-  await press('sync-leave')
-  await the.clock.advance(500)
-  await press('sync-leave-confirm')
-  const before = the.engineRuns().length
+// The status and the tab's reads, after a setup run has ended and its own reads are done.
+const readsOf = (the: any) => [['panel', 'status'], ['panel', 'sync']].map(
+  ([first, second]) => the.engineRuns().filter((one: any) => one.argv[1] === first && one.argv[2] === second).length,
+)
+const readsAgainAfter15s = async (the: any) => {
+  const [status, tab] = readsOf(the)
 
-  await the.clock.advance(15_000)
+  await the.clock.advance(14_000)
+  await the.clock.settle()
+  expect(readsOf(the)).toEqual([status, tab])
+  await the.clock.advance(1_000)
   await the.clock.settle()
 
-  expect(the.engineRuns()).toHaveLength(before)
+  expect(readsOf(the)).toEqual([status! + 1, tab! + 1])
+}
+
+for (const [how, answer] of [['was refused', REFUSED], ['did not finish', { deny: 'cut off' }]] as const) {
+  test(`a status is read again 15 s after a leave that ${how}`, async ($, on) => {
+    const { press, engine, the } = await deskTab($, on, withGit({}))
+    engine.answer = answer
+    await press('sync-leave')
+    await the.clock.advance(500)
+    await press('sync-leave-confirm')
+
+    await readsAgainAfter15s(the)
+  })
+}
+
+test('a status is read again 15 s after a join', async ($, on) => {
+  const { type, the } = await deskTab($, on)
+
+  await type(ADDRESS)
+
+  await readsAgainAfter15s(the)
+})
+
+const PUBLIC = { value: { ...ran('', 1).value, stderr: 'refused: public: that repository is public\nnote: a note\n' } }
+
+test('a sync takes a shown refusal and its notes away', async ($, on) => {
+  const { engine, pane, press, type } = await deskTab($, on)
+  engine.answer = PUBLIC
+  await type(ADDRESS)
+  expect(await textsOf(pane)).toContain('public: that repository is public')
+  expect(await textsOf(pane)).toContain('note: a note')
+
+  // The machine was set up meanwhile, in a terminal.
+  engine.tab = withGit({})
+  await press('view-sync')
+  await press('sync-now')
+
+  const texts = await textsOf(pane)
+  expect(texts).toContain(FINISHED)
+  expect(texts).not.toContain('public: that repository is public')
+  expect(texts).not.toContain('note: a note')
+})
+
+test('a second status read while the server is being asked asks no second time', async ($, on) => {
+  const engine = joinedEngine()
+  const the = await following($, on, 'git', 'sqlite', { run: engine.run })
+  the.surface.storageAnswer = () => new Promise(() => {})
+  await readAgain($, the)
+  const statusRuns = () => the.engineRuns().filter(one => one.argv[2] === 'status').length
+  const before = statusRuns()
+  expect(the.storageReads).toHaveLength(1)
+
+  // A sync forces a status read well inside the first ask's time limit.
+  const pane = await $.ui.mount(PANE)
+  await presser(the, pane)('sync')
+
+  expect(statusRuns()).toBeGreaterThan(before)
+  expect(the.storageReads).toHaveLength(1)
 })

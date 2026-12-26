@@ -141,12 +141,23 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
   }
 }
 
-/** Takes the last ending away as a `sync now` starts, and returns what `setSyncEnding` takes. It never rejects. */
+/** Takes the last ending and any refusal away as a `sync now` starts, and returns what `setSyncEnding` takes. It never rejects. */
 export async function startSyncRun($: EngineInterface): Promise<number> {
   const run = resets
   await setSyncEnding($, run, null)
+  await dropRefusal($, run)
 
   return run
+}
+
+// What a setup run that did not work said goes with the next run. What one that worked said stays: a
+// sync follows it at once.
+async function dropRefusal($: EngineInterface, run: number) {
+  try {
+    if ((await read($, syncTab)).setup?.isRefused) await setSetup($, run, null)
+  } catch (error) {
+    logError($, error)
+  }
 }
 
 /** How the run ended, unless a reset came since it started. It never rejects. */
@@ -207,7 +218,7 @@ export async function endSetup($: EngineInterface, run: number, ending: { ok: bo
   if (run !== resets) return false
   // A field drawn again after a success starts from the repository known then.
   if (ending.ok) typed = null
-  await setSetup($, run, { running: null, lines: ending.lines })
+  await setSetup($, run, { running: null, lines: ending.lines, isRefused: !ending.ok })
 
   return run === resets
 }
