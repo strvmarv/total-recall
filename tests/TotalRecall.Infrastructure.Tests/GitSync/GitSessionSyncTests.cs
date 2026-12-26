@@ -50,6 +50,11 @@ public sealed class GitSessionSyncTests
 
         public Task<GitSyncRunResult> CycleResult { get; set; } = Task.FromResult(Done());
 
+        public TaskCompletionSource SecondStart { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>RunAfter gives null, as a retired runner does.</summary>
+        public bool DropsCycles { get; set; }
+
         public void Returns(Task<GitSyncRunResult> run, bool joined = false) => Next.Enqueue((run, joined));
 
         public Task<GitSyncRunResult> StartOrJoin(GitSyncRunMode mode, out bool joined)
@@ -57,6 +62,8 @@ public sealed class GitSessionSyncTests
             if (Throws is not null)
                 throw Throws;
             Starts.Add(mode);
+            if (Starts.Count == 2)
+                SecondStart.TrySetResult();
             var next = Next.Count > 1 ? Next.Dequeue() : Next.Peek();
             joined = next.Joined;
             return next.Run;
@@ -65,6 +72,8 @@ public sealed class GitSessionSyncTests
         public async Task<GitSyncRunResult?> RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone)
         {
             Afters.Add(onlyIfDone);
+            if (DropsCycles)
+                return null;
             var before = await previous;
             if (onlyIfDone && !before.Ending.IsDone)
             {
@@ -390,6 +399,85 @@ public sealed class GitSessionSyncTests
 
         Assert.Equal("done", start.Outcome.State);
         Assert.Equal([GitSyncRunMode.PullOnly, GitSyncRunMode.PullOnly], rig.Runner.Starts);
+    }
+
+    [Fact]
+    public async Task A_completed_paused_joined_run_starts_a_pull_after_a_network_error()
+    {
+        var rig = new Rig();
+        rig.Reader.Line = NetworkError;
+        rig.Runner.Returns(Task.FromResult(Paused()), joined: true);
+        rig.Runner.Returns(Pending().Task);
+
+        using var start = await rig.Sync().StartAsync(default);
+
+        Assert.Equal("continuing", start.Outcome.State);
+        Assert.Equal(2, rig.Runner.Starts.Count);
+    }
+
+    [Fact]
+    public async Task A_handed_over_joined_run_that_ends_paused_is_followed_by_a_held_pull_and_its_follow_up()
+    {
+        var rig = new Rig();
+        var timer = Pending();
+        var pull = Pending();
+        rig.Runner.Returns(timer.Task, joined: true);
+        rig.Runner.Returns(pull.Task);
+
+        var start = await rig.Sync(SessionStart.Background).StartAsync(default);
+        Assert.Equal("continuing", start.Outcome.State);
+        Assert.Single(rig.Runner.Starts);
+
+        timer.SetResult(Paused());
+        await rig.Runner.SecondStart.Task.WaitAsync(Safety);
+
+        Assert.Equal([GitSyncRunMode.PullOnly, GitSyncRunMode.PullOnly], rig.Runner.Starts);
+        Assert.NotNull(rig.Runner.Held);
+        start.Dispose();
+        Assert.Null(rig.Runner.Held);
+        Assert.False(rig.Runner.CycleRan.Task.IsCompleted);
+        pull.SetResult(Done());
+        Assert.True(await rig.Runner.AfterEnded.Task.WaitAsync(Safety));
+    }
+
+    [Fact]
+    public async Task A_cancel_of_the_request_during_the_start_wait_throws_and_holds_nothing()
+    {
+        var rig = new Rig();
+        rig.Runner.Returns(Pending().Task);
+        using var cts = new CancellationTokenSource();
+        rig.OnPoll = _ => cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rig.Sync().StartAsync(cts.Token));
+
+        Assert.Equal(0, rig.Runner.Holds);
+        Assert.Empty(rig.Runner.Afters);
+    }
+
+    [Fact]
+    public async Task A_cancel_of_the_request_during_the_end_wait_throws_and_the_cycle_stays_requested()
+    {
+        var rig = new Rig();
+        rig.Runner.Returns(Pending().Task, joined: true);
+        using var cts = new CancellationTokenSource();
+        rig.OnPoll = _ => cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rig.Sync().EndAsync(waitAllowed: true, cts.Token));
+
+        Assert.Equal([false], rig.Runner.Afters);
+    }
+
+    [Fact]
+    public async Task End_whose_cycle_never_started_is_skipped()
+    {
+        var rig = new Rig();
+        rig.Runner.Returns(Task.FromResult(Done()), joined: true);
+        rig.Runner.DropsCycles = true;
+
+        var outcome = await rig.Sync().EndAsync(waitAllowed: true, default);
+
+        Assert.Equal("skipped", outcome.State);
+        Assert.Equal("the sync settings changed", outcome.Reason);
     }
 
     [Fact]

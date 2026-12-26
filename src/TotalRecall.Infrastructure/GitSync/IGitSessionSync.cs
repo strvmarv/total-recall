@@ -5,8 +5,9 @@ namespace TotalRecall.Infrastructure.GitSync;
 // Git sync at session start and end (#184): what the session handlers use, implemented by GitSessionSync.
 
 /// <summary>
-/// The git sync of one server's sessions. No ending and no failure of a sync throws; only a cancel of the given token
-/// does. <see cref="ReadReport"/> and <see cref="ClearArrivals"/> use the request connection: call them only from a handler.
+/// The git sync of one server's sessions. In <see cref="StartAsync"/> and <see cref="EndAsync"/> no ending and no failure
+/// of a sync throws; only a cancel of the given token does. <see cref="ReadReport"/> and <see cref="ClearArrivals"/> may
+/// throw (a handler guards them); they use the request connection, so call them only from a handler.
 /// </summary>
 public interface IGitSessionSync
 {

@@ -55,8 +55,7 @@ internal sealed class GitSessionSync(
                 if (run.IsCompleted)
                 {
                     var result = await run.ConfigureAwait(false);
-                    // a timer run inside the network pause pulled nothing
-                    if (joined && result is { Cycle: null, Stop: null, Ending.IsSkipped: true })
+                    if (joined && PulledNothing(result))
                     {
                         run = _runner.StartOrJoin(GitSyncRunMode.PullOnly, out joined);
                         continue;
@@ -72,6 +71,9 @@ internal sealed class GitSessionSync(
 
             var outcome = StillRunning(waitStart, priorError);
             var pastSoft = PastSoft(waitStart);
+            // a joined run may yet end paused; the pull that then follows it is the one the follow-up waits for
+            if (joined)
+                run = PullIfPausedAsync(run);
             // last, so nothing that can fail leaves the run held without a start to release it
             Hold(ct, out var release);
             return new Start(this, outcome, pastSoft, run, release);
@@ -127,6 +129,28 @@ internal sealed class GitSessionSync(
     }
 
     public void Dispose() => (reader as IDisposable)?.Dispose();
+
+    // a timer run inside the network pause pulled nothing
+    private static bool PulledNothing(GitSyncRunResult result) =>
+        result is { Cycle: null, Stop: null, Ending.IsSkipped: true };
+
+    // for a joined run handed over before it ended: nobody waits for it, and it never faults
+    private async Task<GitSyncRunResult> PullIfPausedAsync(Task<GitSyncRunResult> run)
+    {
+        var result = await run.ConfigureAwait(false);
+        try
+        {
+            var joined = true;
+            while (joined && PulledNothing(result))
+                result = await _runner.StartOrJoin(GitSyncRunMode.PullOnly, out joined).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log("git sync after a paused run", ex);
+        }
+
+        return result;
+    }
 
     private static async Task<GitSyncRunResult?> Widen(Task<GitSyncRunResult> run) => await run.ConfigureAwait(false);
 
