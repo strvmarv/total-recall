@@ -33,7 +33,7 @@ public sealed class UnblockCommand : SyncCommandBase
                     return null;
                 }
             }
-            else if (a.StartsWith('-') && a.Length > 1)
+            else if (id is null && a.StartsWith('-') && a.Length > 1)
             {
                 // the text before an `=` only, as the other sync commands print an unknown option
                 var eq = a.IndexOf('=');

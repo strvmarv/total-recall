@@ -135,6 +135,7 @@ public sealed class SyncCommandTests : IDisposable
     [InlineData("unblock", "--shown", "0000000000000000000000000000000000000000000000000000000000000000")]
     [InlineData("unblock", "a", "--shown", "zzzzzzzz")]
     [InlineData("unblock", "a", "--shown", "abcdef12")]
+    [InlineData("unblock", "a", "--shown", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")]
     [InlineData("review")]
     [InlineData("review", "nope")]
     [InlineData("review", "list", "x")]
@@ -293,6 +294,14 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, await Run("unblock", "3f9c2a7e"));
         Assert.Equal(1, await Run("unblock", "3f9c2a7e"));
         Assert.StartsWith("refused: not-blocked: ", Err);
+    }
+
+    [Fact]
+    public async Task Unblock_ADashedArgumentAfterTheId_IsAnExtraArgument_AndIsNotEchoed()
+    {
+        Assert.Equal(2, await Run("unblock", "a", "--tokenSECRET"));
+        Assert.Contains("unexpected extra argument", Err);
+        Assert.DoesNotContain("tokenSECRET", Err);
     }
 
     [Fact]
