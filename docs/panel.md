@@ -41,7 +41,7 @@ A value that cannot be read is left out, never shown as 0. In `postgres` mode th
 
 ### Buttons with the view tabs
 
-In a terminal and in the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Memory`](#the-memory-view) above `STORED THIS SESSION` and `PINNED`, in [`Stats`](#the-stats-view) above each section but the first, and in [`Sync`](#the-sync-view) above `TRANSCRIPTS`. In the desktop app, from Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the view tabs, `Overview`, [`Memory`](#the-memory-view), [`Search`](#the-search-view) (desktop app only, from Claude Code 2.1.355), [`Stats`](#the-stats-view) and [`Sync`](#the-sync-view) (from Claude Code 2.1.355). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need (in a terminal they scroll with the sections): `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same. `Memory`, `Search`, `Stats` and `Sync` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
+In a terminal and in the Claude desktop app's Code tab a dim rule sits above ISSUES (above PRS when there are no issues), above [RUNNING](#running-desktop) and above TASKS, in [`Memory`](#the-memory-view) above `STORED THIS SESSION` and `PINNED`, in [`Stats`](#the-stats-view) above each section but the first, and in [`Sync`](#the-sync-view) above `TRANSCRIPTS`. In the desktop app, from Claude Code 2.1.355 each of these rules is a thin line across the whole pane, and what is under it stops short of the line's end. The view tabs are then labels with a line under each, coloured under the view on show, and `Clear` is a dim word after the count in the TASKS heading. The top of the sidebar holds only the view tabs, `Overview`, [`Memory`](#the-memory-view), [`Search`](#the-search-view) (desktop app only, from Claude Code 2.1.355), [`Stats`](#the-stats-view) and [`Sync`](#the-sync-view) (from Claude Code 2.1.355). The commands are at the bottom of `Overview`, below the last section and a dim rule, drawn without a button's frame and wrapping as they need (in a terminal they scroll with the sections): `Sync now`, `Compact hot tier`, `Review sync items`, `Show as bar` and `Hide panel`. Each appears under the same condition as `Sync`, `Compact`, `Review`, `Bar` and `Hide` above, and does the same, except that from Claude Code 2.1.355 `Review sync items` selects the [`Sync`](#answering-what-waits) tab and sends nothing to the assistant. `Memory`, `Search`, `Stats` and `Sync` have none of them. Claude Code before 2.1.346 gets the same layout with framed buttons.
 
 ### Usage bars
 
@@ -246,13 +246,13 @@ The recall figures are read when you press `Stats` (press it again to read them 
 
 ## The Sync view
 
-The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, and runs a sync. It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
+The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, runs a sync, and [answers what sync holds for you](#answering-what-waits). It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
 
 **GIT SYNC**
 
 | State | What is shown |
 |---|---|
-| joined | At the right of the heading the age of the last successful sync (`synced 4m`) or `not synced yet`; then `last try failed` when it did, the repository and branch, `<n> waiting for you` (pins, conflicts and held deletions) and `<n> held back` when above 0, and `Sync now` |
+| joined | At the right of the heading the age of the last successful sync (`synced 4m`) or `not synced yet`; then `last try failed` when it did, the repository and branch, `<n> waiting for you` (pins, conflicts and held deletions) and `<n> held back` when above 0, and `Sync now`; under the section, [what waits](#answering-what-waits) |
 | not joined | `not joined on this machine`, the repository when known, and the command `total-recall sync join <address>` |
 | not set up | One line on what sync does, and the commands `total-recall sync join <address>` and, for an empty repository, `total-recall sync init --url <address>` |
 | cannot run | `sync cannot run here` and the reason: no usable repository address or branch, no `git`, or a `git` older than 2.28 |
@@ -267,9 +267,46 @@ The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [t
 | not counted | `on` or `off`, and why there are no figures: `nothing stored yet`, `not counted: needs an upgrade` or `not counted: could not be read` |
 | `postgres` storage | `not available with postgres storage` |
 
-The commands are for a terminal; `<address>` stands for your repository's address. On a plugin install `total-recall` is not on your PATH, and the line under them says to ask Claude for the command. A part the engine could not read says `unknown`, and a value it could not read is left out. No memory, review item or session is shown, and no error's text: `total-recall sync status` prints that.
+The commands are for a terminal; `<address>` stands for your repository's address. On a plugin install `total-recall` is not on your PATH, and the line under them says to ask Claude for the command. A part the engine could not read says `unknown`, and a value it could not read is left out. No session is shown, no memory or review item outside [what waits](#answering-what-waits), and no error's text of a sync: `total-recall sync status` prints that.
 
-**When it reads.** When you press `Sync`, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync of the panel's, only while the view is shown and the sidebar is placed, one read at a time. Before the first answer the view says `reading…`. A read that fails keeps what was shown; with nothing to keep the view says `could not read the sync state`. An engine that lacks the command reads `not available here`. What was read is dropped on `/clear`, `/resume` and a reload of the panel.
+**When it reads.** When you press `Sync`, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync of the panel's, only while the view is shown and the sidebar is placed, one read at a time. Before the first answer the view says `reading…`. A read that fails keeps what was shown; with nothing to keep the view says `could not read the sync state`. [What waits](#answering-what-waits) is read less often. An engine that lacks the command reads `not available here`. What was read is dropped on `/clear`, `/resume` and a reload of the panel.
+
+### Answering what waits
+
+On a machine joined to git sync, what it holds for you is listed under GIT SYNC: `WAITING FOR YOU (n)` (new pins, edits of pinned memories, conflicts and held deletions), then `HELD BACK (n)` (memories not synced). With nothing waiting neither heading is there, and a list that could not be read says `could not read what is waiting`. Each line is a kind (`New pin`, `Pinned edit`, `Conflict`, `Held deletion`, or for a held-back memory `Looks like a secret` or the reason) and the start of the text. A heading shows 50 rows, with `Back` and `More` when there are more.
+
+Press a row to read what is held, in full and labelled by where each text comes from, and press it again to close it. One row is open at a time.
+
+| Item | Buttons | Asks a second time |
+|---|---|---|
+| New pin | `Approve`, `Decline` | no |
+| Pinned edit | `Approve`, `Decline` | `Decline` |
+| Conflict | `Keep current`, `Use loser <n>` | `Use loser <n>` |
+| Held deletion | `Delete`, `Restore` | both |
+| Held back, looks like a secret | `Unblock` | yes |
+| Held back for another reason | none; a line says what would fix it | |
+
+The second press is on another button, such as `Confirm delete`, under a line saying what will happen; one within half a second of the first press does nothing. For `Delete` and `Restore` that line depends on where the memory was deleted:
+
+| Deletion made | `Delete` | `Restore` |
+|---|---|---|
+| on this machine | Deletes it from the repository and your other machines | Brings it back on this machine, not pinned; nothing new is published. If it was pinned in the repository, it then waits as a new pin |
+| on another machine | Deletes it here | Keeps it and publishes it again |
+
+`Decline` of a pinned edit and `Use loser <n>` replace the other change in the repository and on your other machines where the memory is not pinned; where it is pinned, it is held there as an edit. After `Unblock` the memory is published, and the release holds [on this machine only](configuration.md). A deletion you accepted that is still to be sent stays listed as `accepted, removed at the next sync`, is not counted and has no button.
+
+Each answer runs the same `total-recall sync review` or `sync unblock` command you could type. What it leaves to be sent goes with the next sync; no answer starts one. While it is out the row says `working…`. When it works the row closes; when it is refused, for example because the item changed since it was shown, the reason appears under the row and you answer again; when it does not finish the row says `the answer may not have happened`. In every case the list is read again.
+
+Some rows cannot be answered here, and say why:
+
+- a held-back memory since deleted here (`deleted here`), or anything that `cannot be read here`;
+- a suspected secret whose text the panel cannot show as it is (hidden characters, or too long): the command `sync unblock <id>` is shown instead;
+- a review item too long to show: the command `sync review show <id>`;
+- an id that starts with `-`.
+
+Merging a conflict by hand, and answering every item at once, stay on the [command line](configuration.md).
+
+The list is read when you select `Sync`, when the sidebar opens on it, when the waiting or held-back count changes, after an answer and after a sync of the panel's, only while the view is shown and the sidebar is placed. An item is read when you open it. If the engine is too old to give the list, GIT SYNC shows the counts alone, and once that is known `Review` asks the assistant instead.
 
 **Sync now** runs the same sync as the `Sync` command on `Overview`, never two at once. While it is out the section says `syncing…` and has no button. When it ends the panel says how, as a toast and as a line in the section that stays until the next run, `/clear`, `/resume` or a reload.
 
@@ -292,8 +329,8 @@ When something needs attention, `! 2 need attention` takes the place of the pin 
 | `retrieval quality dropped` | Retrieval misses or latency rose after a settings change (the [`[regression]` settings](configuration.md)) |
 | `startup self-test failed` | The bundled retrieval smoke test did not pass |
 | `sync stopped on this machine` | Run `sync join` to resume |
-| `<n> sync items to review` | The `Review` button asks the assistant to list them; it answers none without your say-so |
-| `<n> memories held back` | Entries not synced, usually because they look like they hold a secret. `total-recall sync status` lists them. There is no button on purpose |
+| `<n> sync items to review` | The `Review` button selects the [`Sync`](#answering-what-waits) tab. Where there is no such tab, it asks the assistant to list them, and the assistant answers none without your say-so |
+| `<n> memories held back` | Entries not synced, usually because they look like they hold a secret. They are listed in the [`Sync`](#answering-what-waits) view and by `total-recall sync status`. The row has no button on purpose |
 | `sync failing for <n> days`, `sync has never succeeded`, `no sync for <n> days` | Run `total-recall sync status` for the error |
 | `<version> is available` | A newer release exists. Update it in `/plugin`; `/total-recall:commands update` gives the steps. There is no button |
 
@@ -301,7 +338,7 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact` and `Review` submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab and `Look for duplicates` only read. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
+`Compact`, and `Review` where there is no [`Sync`](#answering-what-waits) tab, submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab, a row under it and `Look for duplicates` only read. In the [`Sync` view](#answering-what-waits), `Approve`, `Decline`, `Keep current`, `Use loser`, `Delete`, `Restore` and `Unblock` change the store or what sync will send, again without the assistant. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
@@ -309,7 +346,7 @@ The panel runs the plugin's own engine as `panel status --json`, which only read
 
 [`Stats`](#the-stats-view) runs a second command, `panel stats --json`, which reads the sizes of the database and the data folder, and counts memories and searches by day. It only reads and makes no network request.
 
-The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. `Sync now` runs `sync now`, which does talk to your repository.
+The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository.
 
 For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.
 
