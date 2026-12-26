@@ -172,6 +172,27 @@ public sealed class SyncProgressTests
         Assert.Equal(new SyncProgressSnapshot(SyncPhase.Fetch, 4, 8, 0, Start + Second), progress.Snapshot());
     }
 
+    [Theory]
+    [InlineData(SyncPhase.Idle)]
+    [InlineData(SyncPhase.Lock)]
+    [InlineData(SyncPhase.Check)]
+    [InlineData(SyncPhase.Apply)]
+    public void FetchLine_OutsideTheFetch_ChangesNothing(SyncPhase phase)
+    {
+        var progress = New();
+        progress.Begin();
+        progress.Enter(phase, "another stage");
+        progress.Counted(4, 8);
+        var before = progress.Snapshot();
+        Advance(TimeSpan.FromSeconds(5));
+        _lines.Clear();
+
+        progress.FetchLine("Receiving objects:  45% (9/20), 1.20 MiB | 3.40 MiB/s");
+
+        Assert.Equal(before, progress.Snapshot());
+        Assert.Empty(_lines);
+    }
+
     [Fact]
     public async Task Snapshot_UnderConcurrentWriters_IsNeverTorn()
     {
@@ -181,8 +202,11 @@ public sealed class SyncProgressTests
         using var stop = new CancellationTokenSource();
 
         // Done equals Total in every write, so a snapshot mixing two writes shows Done above Total.
+        using var writing = new CountdownEvent(2);
         Task Writer(long size) => Task.Run(() =>
         {
+            progress.Counted(size, size);
+            writing.Signal();
             while (!stop.IsCancellationRequested)
             {
                 progress.Counted(size, size);
@@ -191,13 +215,24 @@ public sealed class SyncProgressTests
         });
         var writers = new[] { Writer(1), Writer(1000) };
 
-        for (var i = 0; i < 200_000; i++)
+        try
         {
-            var s = progress.Snapshot();
-            Assert.True(s.Total == 0 || s.Done <= s.Total, $"torn: {s.Done}/{s.Total}");
-        }
+            Assert.True(writing.Wait(TimeSpan.FromSeconds(30)), "the writers did not start");
+            var counted = 0;
+            for (var i = 0; i < 200_000; i++)
+            {
+                var s = progress.Snapshot();
+                Assert.True(s.Total == 0 || s.Done <= s.Total, $"torn: {s.Done}/{s.Total}");
+                if (s.Total > 0)
+                    counted++;
+            }
 
-        await stop.CancelAsync();
-        await Task.WhenAll(writers);
+            Assert.True(counted > 0, "no snapshot saw a count");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(writers);
+        }
     }
 }

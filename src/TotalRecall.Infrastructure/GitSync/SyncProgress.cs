@@ -67,7 +67,8 @@ public sealed class SyncProgress
 
     /// <summary>
     /// One segment of `git fetch --progress` standard error. A part the line does not have keeps its last value, and a
-    /// segment that is not a progress line still counts as progress.
+    /// segment that is not a progress line still counts as progress. Outside <see cref="SyncPhase.Fetch"/> it does
+    /// nothing: standard error can arrive late, when the counters already belong to another stage.
     /// </summary>
     public void FetchLine(string stderrSegment)
     {
@@ -79,7 +80,7 @@ public sealed class SyncProgress
             total = t.Value;
         }
 
-        Advance(done, total, line?.Bytes?.Value);
+        Advance(done, total, line?.Bytes?.Value, only: SyncPhase.Fetch);
     }
 
     public SyncProgressSnapshot Snapshot()
@@ -99,11 +100,13 @@ public sealed class SyncProgress
         }
     }
 
-    private void Advance(long? done, long? total, long? bytes)
+    private void Advance(long? done, long? total, long? bytes, SyncPhase? only = null)
     {
         string? text = null;
         lock (_gate)
         {
+            if (only is { } phase && _phase != phase)
+                return;
             _done = done ?? _done;
             _total = total ?? _total;
             _bytes = bytes ?? _bytes;
