@@ -163,6 +163,10 @@ let arrivalsTests =
             let a = empty |> updated (Some name)
             Expect.equal a.Machines [ "a b c d e f" ] "each became a space"
 
+        testCase "Machines_NonBmpFormatCharsBecomeSpaces_OtherNonBmpCharsStay" <| fun () ->
+            let a = empty |> updated (Some "a\U000E0001b\U0001D173c\U0001F600d")
+            Expect.equal a.Machines [ "a b c\U0001F600d" ] "format runes became one space each"
+
         testCase "Machines_CutOnASurrogatePair_KeepsNoLoneSurrogate" <| fun () ->
             let name = String.replicate 63 "a" + "\U0001F600" + "tail"
             let a = empty |> updated (Some name)

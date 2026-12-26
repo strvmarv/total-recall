@@ -69,19 +69,31 @@ let isEmpty (a: Arrivals) : bool =
     a.Hot = 0 && a.Warm = 0 && a.Cold = 0 && a.Updated = 0 && a.Removed = 0
     && List.isEmpty a.Machines && List.isEmpty a.Previews && a.PreviewsOmitted = 0
 
-/// A machine name as one line of at most `maxMachineChars` characters: control characters become spaces, the ends
-/// are trimmed, a cut never splits a surrogate pair. A blank name is `None`.
+/// A machine name as one line of at most `maxMachineChars` characters: control characters, line and paragraph
+/// separators and format characters (those outside the BMP too) become spaces, the ends are trimmed, a cut never
+/// splits a surrogate pair. A lone surrogate is left as it is. A blank name is `None`.
 let private cleanMachine (name: string) : string option =
     if isNull name then None
     else
-        let isBreak (c: char) =
-            Char.IsControl c
-            || (match Char.GetUnicodeCategory c with
+        let isBreak (r: Rune) =
+            Rune.IsControl r
+            || (match Rune.GetUnicodeCategory r with
                 | Globalization.UnicodeCategory.LineSeparator
                 | Globalization.UnicodeCategory.ParagraphSeparator
                 | Globalization.UnicodeCategory.Format -> true
                 | _ -> false)
-        let flat = String(name.ToCharArray() |> Array.map (fun c -> if isBreak c then ' ' else c)).Trim()
+        let sb = StringBuilder(name.Length)
+        let mutable i = 0
+        while i < name.Length do
+            let mutable r = Unchecked.defaultof<Rune>
+            if Rune.TryGetRuneAt(name, i, &r) then
+                if isBreak r then sb.Append(' ') |> ignore
+                else sb.Append(name, i, r.Utf16SequenceLength) |> ignore
+                i <- i + r.Utf16SequenceLength
+            else
+                sb.Append(name.[i]) |> ignore
+                i <- i + 1
+        let flat = sb.ToString().Trim()
         let cut =
             if flat.Length <= maxMachineChars then flat
             elif Char.IsHighSurrogate flat.[maxMachineChars - 1] then flat.Substring(0, maxMachineChars - 1)
