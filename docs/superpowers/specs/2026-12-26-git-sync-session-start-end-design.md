@@ -45,7 +45,8 @@ The person picked A.
 `GitSessionSync` (Infrastructure, `GitSync/`) implements a public `IGitSessionSync` over one long-lived `GitSyncRunner`. It is
 built where the scheduler is built (`ServerComposition`'s git plan), owned by the scheduler and reached through
 `IGitSyncScheduler.Session` (null by default). `GitSyncFollower.Session` returns the current scheduler's, so it is null outside exact git
-mode and follows a `config.toml` change. Each handler reads it once per call and uses that object for the whole call. 
+mode and follows a `config.toml` change. Each handler reads it once per call and uses that object for the whole call.
+
 Interface (names are the builder's):
 
 - start of session: wait per mode and return the outcome; the returned object is disposable and its disposal is "the response is
@@ -64,7 +65,8 @@ be joined. A published task completes before the gate is released to the next ru
 
 Only one full cycle waits behind the run under way. A `session_end` or follow-up that needs one while one is already pending and
 not started shares it, so Kiro's per-turn calls cannot pile up a backlog. A pending cycle that has started is not shared: a later
-caller gets the next one.
+caller gets the next one. A follow-up runs only if the pull ends `done`, a `session_end` cycle however the earlier run ends; a
+pending cycle that any `session_end` shares is unconditional.
 
 The runner also gains a task that completes when no run is under way or pending. The scheduler's `Completion` includes it (also
 with no timer), so shutdown waits for a session's run before the native libraries are torn down (root `AGENTS.md`, "Shutdown and
@@ -189,7 +191,7 @@ Added outside the 5-hint cap, only in git mode:
 |---|---|---|
 | `sync_waiting` | pins, conflicts or held deletions wait | how many; `total-recall sync review list` |
 | `sync_blocked` | blocked memories | how many; `total-recall sync status` |
-| `sync_stale` | a remote is configured and either an error was stored **before this call's pull**, or the last success is, **after the wait**, still over an hour old or missing | the age and the error |
+| `sync_stale` | a remote is configured and either an error was stored **before this call's pull**, or the last success is, **after the wait**, still over an hour old or missing | the age and the error; with `sync.state` `continuing` the age alone raises nothing, as a sync is under way |
 | `sync_not_joined` | state `not-joined` | `total-recall sync join <address>` |
 
 A pull-only run that ends `Done` clears the stored error and refreshes the last success although nothing was pushed
@@ -222,7 +224,9 @@ With a fake `IGitSessionSync` in the Server tests and fake runs, clock and delay
   change made after it started; it returns within `session_end_seconds`;
 - arrivals are reported once; an add between read and clear survives; hints appear for each row above;
 - a config change during a held session run cancels it, starts nothing more for the old settings and closes the old connection;
-- several `session_end` calls during a slow run queue one cycle, not several;
+- several `session_end` calls during a slow run queue one cycle, not several; one shared with a follow-up runs even when the pull
+  fails;
+- a `continuing` start with no stored error raises no `sync_stale`;
 - nothing of the follow-up cycle runs before the response is built;
 - a start after a gap over an hour whose pull succeeds raises no `sync_stale`, and one whose pull fails does;
 - the Kiro installer adds the variable to an old entry and keeps the other keys;
