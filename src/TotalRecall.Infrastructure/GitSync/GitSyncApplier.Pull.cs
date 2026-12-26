@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.FSharp.Collections;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Diagnostics;
 
 namespace TotalRecall.Infrastructure.GitSync;
 
@@ -139,6 +140,7 @@ public sealed partial class GitSyncApplier
         var blobReadFailed = false;
         var gitCancelled = false; // a git call that reported the git client's Cancelled kind
         var recordedEveryIssue = true;
+        var holdFailureLogged = false;
 
         for (var i = 0; i < ids.Count; i++)
         {
@@ -151,6 +153,32 @@ public sealed partial class GitSyncApplier
             {
                 everyIdProcessed = false;
                 break;
+            }
+
+            // #183, D5: every entry is held here, before anything of it is touched.
+            if (Pacing is { } pacing)
+            {
+                try
+                {
+                    // WaitAsync: a hold that ignores its token still ends with the run.
+                    await pacing(cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // the run was cancelled: the check below ends the pass
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // A defect in a hold neither wedges the sync nor leaves the pull incomplete: the entry goes ahead.
+                    if (!holdFailureLogged)
+                        ExceptionLogger.LogChain("[total-recall] sync apply hold", ex);
+                    holdFailureLogged = true;
+                }
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    everyIdProcessed = false;
+                    break;
+                }
             }
 
             var id = ids[i];
