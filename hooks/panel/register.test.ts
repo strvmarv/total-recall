@@ -65,6 +65,9 @@ const answers = (argv: readonly string[]) => {
   return ran(argv.includes('--json') ? `${STATUS}\n` : `${SUMMARY}\n`)
 }
 
+// A server that answers and names no storage, so that nothing is logged of asking it.
+const NAMES_NOTHING = () => ({ value: { content: [{ type: 'text', text: '{}' }], isError: false } })
+
 // Claude Code and the engine beneath the mod. `run` answers `$.process.run`. With `isNew` nothing has
 // marked the first-time card as seen.
 function world(
@@ -150,7 +153,14 @@ function world(
   const mcp: { server: string; tool: string; args: any }[] = []
   // Its reads of the pinned list, by their arguments. Nothing is pinned unless a test says so.
   const pinReads: any[] = []
+  // Its asks of the server's storage name. None can be reached unless a test says so.
+  const storageReads: any[] = []
   on('mcp.call', async (_: any, e: any) => {
+    if (e.tool === 'status') {
+      storageReads.push(e.args)
+
+      return (await surface.storageAnswer()) ?? { deny: 'no such server' }
+    }
     if (e.tool === 'memory_list') {
       pinReads.push(e.args)
 
@@ -232,6 +242,7 @@ function world(
     submitWait: 0,
     toolAnswer: null as null | ((e: any) => unknown),
     mcpAnswer: null as null | ((e: any) => unknown),
+    storageAnswer: (): unknown => undefined,
     agentsAnswer: (): any => ({ value: [] }),
     pinsAnswer: (_: any): unknown => ({ value: { content: [{ type: 'text', text: '{"entries":[]}' }], isError: false } }),
   }
@@ -274,7 +285,7 @@ function world(
     return { value: undefined }
   })
 
-  return { agentReads, usageReads, submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
+  return { agentReads, usageReads, submits, mcp, pinReads, storageReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
 }
 
 // Every `$.state` write; the kit takes one `state.set` hook from a test.
@@ -1417,6 +1428,7 @@ test('off and line close the pane; sidebar on the main screen says why it cannot
 
 test('a failing open leaves the bar, is tried once across several drawings, and again after a width change', async ($, on) => {
   const { clock, logs, opens, surface } = world(on)
+  surface.storageAnswer = NAMES_NOTHING
   await start($)
   await clock.settle()
   surface.isFailing = true
@@ -2529,7 +2541,11 @@ test('a pane drawn on another surface shows the content, starts no timer of its 
 })
 
 test('a tool result of an unexpected shape changes nothing and is returned unchanged', async ($, on) => {
-  const the = await docked($, on)
+  const the = world(on)
+  the.surface.storageAnswer = NAMES_NOTHING
+  await start($)
+  await the.clock.settle()
+  await draw($, the.clock, 160)
   the.surface.toolAnswer = tools
   const pane = await $.ui.mount(PANE)
   await create($, '1', 'brainstorm')
@@ -8179,4 +8195,153 @@ test('a list read in flight that shows the row changed does not clear its refusa
   await the.clock.settle()
 
   expect(await texts()).toContain('it changed')
+})
+
+// ---- The storage name follows the server ----
+
+const storageSays = (storage: string) => ({ value: { content: [{ type: 'text', text: JSON.stringify({ storage }) }], isError: false } })
+// A docked panel whose session named `held`, the server naming `now` when asked.
+const following = async ($: any, on: any, held: string | null, now: string, options?: Parameters<typeof world>[1]) => {
+  const the = await docked($, on, options)
+  the.surface.toolAnswer = tools
+  if (held !== null) await sessionStart($, held)
+  the.storageReads.length = 0
+  the.surface.storageAnswer = () => storageSays(now)
+
+  return the
+}
+// A status read at the next prompt, the last answer being old by then.
+const readAgain = async ($: any, the: ReturnType<typeof world>) => {
+  await the.clock.advance(6 * 60_000)
+  await prompt($)
+  await the.clock.settle()
+}
+const statusLine = async ($: any) => {
+  const pane = await $.ui.mount(PANE)
+  const texts = await textsOf(pane)
+  await pane.unmount()
+
+  return texts
+}
+
+test('a held git name becomes the name the server gives after the next status read', async ($, on) => {
+  const the = await following($, on, 'git', 'sqlite')
+
+  await readAgain($, the)
+
+  expect(the.storageReads.length).toBeGreaterThan(0)
+  expect((await statusLine($))[0]).toBe('● ready · sqlite')
+})
+
+test('a server name that fell back shows the warning, and it goes with the fallback', async ($, on) => {
+  const the = await following($, on, 'git', 'sqlite (git failed)')
+
+  await readAgain($, the)
+  const texts = await statusLine($)
+  expect(texts[0]).toBe('● ready · sqlite (git failed)')
+  expect(texts).toContain('! storage fell back to sqlite')
+
+  the.surface.storageAnswer = () => storageSays('git')
+  await readAgain($, the)
+  const after = await statusLine($)
+  expect(after[0]).toBe('● ready · git')
+  expect(after).not.toContain('! storage fell back to sqlite')
+})
+
+test('a failing status call keeps the held name', async ($, on) => {
+  const the = await following($, on, 'git', 'sqlite')
+  the.surface.storageAnswer = () => undefined
+
+  await readAgain($, the)
+
+  expect(the.storageReads.length).toBeGreaterThan(0)
+  expect((await statusLine($))[0]).toBe('● ready · git')
+})
+
+for (const held of ['cortex', 'postgres', 'sqlite (cortex failed)']) {
+  test(`a ${held} name asks the server nothing`, async ($, on) => {
+    const the = await following($, on, held, 'sqlite')
+
+    await readAgain($, the)
+
+    expect(the.storageReads).toHaveLength(0)
+    expect((await statusLine($))[0]).toBe(`● ready · ${held}`)
+  })
+}
+
+test('with nothing held and a git status the server name is used', async ($, on) => {
+  const the = await following($, on, null, 'sqlite (git failed)', {
+    run: answering(() => '{"storage":"git","pins":{"count":3,"tokens":157}}'),
+  })
+
+  await readAgain($, the)
+
+  const texts = await statusLine($)
+  expect(texts[0]).toBe('● ready · sqlite (git failed)')
+  expect(texts).toContain('! storage fell back to sqlite')
+})
+
+test('a status call that never answers does not stop the next status read', async ($, on) => {
+  const the = await following($, on, 'git', 'sqlite')
+  the.surface.storageAnswer = () => new Promise(() => {})
+  const statusRuns = () => the.engineRuns().filter(one => one.argv[2] === 'status').length
+
+  await readAgain($, the)
+  const [status, asks] = [statusRuns(), the.storageReads.length]
+  await readAgain($, the)
+
+  expect(statusRuns()).toBeGreaterThan(status)
+  // Given up after its time limit, so it was asked again.
+  expect(the.storageReads.length).toBeGreaterThan(asks)
+})
+
+for (const [what, between] of [
+  ['a newer session_start', ($: any) => sessionStart($, 'cortex')],
+  ['a clear', async ($: any) => { await end($, 'clear') }],
+] as const) {
+  test(`a status answer that arrives after ${what} is dropped`, async ($, on) => {
+    const the = await following($, on, 'git', 'sqlite')
+    const held = gate()
+    the.surface.storageAnswer = () => held.held.then(() => storageSays('sqlite'))
+    await readAgain($, the)
+
+    await between($)
+    await the.clock.settle()
+    held.release()
+    await the.clock.settle()
+
+    expect((await statusLine($))[0]).toBe(what === 'a clear' ? '● ready · git' : '● ready · cortex')
+  })
+}
+
+test('a status is read again 15 s after a leave', async ($, on) => {
+  const { press, the } = await deskTab($, on, withGit({}))
+  await press('sync-leave')
+  await the.clock.advance(500)
+  await press('sync-leave-confirm')
+  const statusRuns = () => the.engineRuns().filter(one => one.argv[2] === 'status').length
+  const tabRuns = () => the.engineRuns().filter(one => one.argv[2] === 'sync' && one.argv[1] === 'panel').length
+  const [status, tab] = [statusRuns(), tabRuns()]
+
+  await the.clock.advance(14_000)
+  await the.clock.settle()
+  expect([statusRuns(), tabRuns()]).toEqual([status, tab])
+  await the.clock.advance(1_000)
+  await the.clock.settle()
+
+  expect([statusRuns(), tabRuns()]).toEqual([status + 1, tab + 1])
+})
+
+test('a refused leave brings no later read', async ($, on) => {
+  const { press, engine, the } = await deskTab($, on, withGit({}))
+  engine.answer = { value: { ...ran('', 1).value, stderr: 'refused: busy: a sync is running' } }
+  await press('sync-leave')
+  await the.clock.advance(500)
+  await press('sync-leave-confirm')
+  const before = the.engineRuns().length
+
+  await the.clock.advance(15_000)
+  await the.clock.settle()
+
+  expect(the.engineRuns()).toHaveLength(before)
 })

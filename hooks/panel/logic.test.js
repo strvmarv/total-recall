@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canScroll, canDrawBars, usageBars, barColor,
-  parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
+  parseStatus, serverOf, sessionServer, followsStorage, withStorage, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount,
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
   repoOf, issuesPath, issuesOf, issuesMoreOf, cutToWidth, ISSUE_WIDTH, isIssuesOn, isPullsOn,
@@ -1715,4 +1715,20 @@ test('a marked row stays within the issue width', () => {
 
 test('statusListOf falls back when GitHub counts items it gives no usable row for', () => {
   assert.equal(statusListOf(graph([null, {}], 5), MARKED_REPO), null);
+});
+
+test('followsStorage: only a name the server runs on local storage', () => {
+  for (const name of ['sqlite', 'git', 'sqlite (git failed)']) assert.equal(followsStorage(name), true, name);
+  for (const name of [null, undefined, '', 'cortex', 'postgres', 'sqlite (cortex failed)', 'sqlite (postgres failed)']) {
+    assert.equal(followsStorage(name), false, String(name));
+  }
+});
+
+test('withStorage sets the name and its fallback, keeping the other warnings', () => {
+  assert.deepEqual(withStorage(null, 'sqlite (git failed)'),
+    { storage: 'sqlite (git failed)', isFallback: true, isRetrievalDropped: false, isSelfTestFailed: false });
+  assert.deepEqual(
+    withStorage({ storage: 'sqlite (git failed)', isFallback: true, isRetrievalDropped: true, isSelfTestFailed: true }, 'git'),
+    { storage: 'git', isFallback: false, isRetrievalDropped: true, isSelfTestFailed: true },
+  );
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { recordResult, withoutResult, withResultText,
   EMPTY_NOW, PAGE, PINS_MAX, TEXT_MAX, serverNameOf, recordCall, withoutId, changesPins, changesEntry, textOfAnswer,
   readEntry, readPinsPage, pinsOf, isDone, readDeleted, pinNotice, isFallbackStore, confirmLabel, confirmParts, nowModel,
-  withoutDup, withDupText, recordDup, rowOf, labelWidthOf,
+  withoutDup, withDupText, recordDup, rowOf, labelWidthOf, readStorage,
 } from './now-logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -542,4 +542,11 @@ test('a confirm label too wide for its button moves the reach into a warning abo
   assert.deepEqual(confirmParts(long, 34), split);
   assert.deepEqual(confirmParts(long, 35), { warning: null, button: long });
   assert.deepEqual(confirmParts('Confirm forget', 10), { warning: null, button: 'Confirm forget' });
+});
+
+test('readStorage takes the name from a status answer, else null', () => {
+  assert.equal(readStorage(reply('{"storage":"sqlite (git failed)","db":{}}')), 'sqlite (git failed)');
+  for (const answer of [reply('{"storage":"sqlite"}', true), reply('{}'), reply('{"storage":""}'), reply('{"storage":3}'), reply('nope'), undefined]) {
+    assert.equal(readStorage(answer), null);
+  }
 });

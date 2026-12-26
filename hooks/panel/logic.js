@@ -144,6 +144,19 @@ export function parseStatus(stdout) {
   };
 }
 
+// `sqlite (cortex failed)` and the like.
+const isFallbackName = (storage) => storage?.endsWith(' failed)') ?? false;
+
+/** Whether the server under this storage name follows the configuration, and so may change its name. */
+export function followsStorage(name) {
+  return name === 'sqlite' || name === 'git' || (name?.startsWith('sqlite (git') ?? false);
+}
+
+/** What is held of the server with `storage` as its name; `held` is null before anything was. */
+export function withStorage(held, storage) {
+  return { isRetrievalDropped: false, isSelfTestFailed: false, ...held, storage, isFallback: isFallbackName(storage) };
+}
+
 /**
  * What a `session_start` result's text says of the server: the storage it names and the three
  * conditions it warns of. Null when the text is not one JSON object.
@@ -154,8 +167,7 @@ export function serverOf(text) {
   const storage = textOf(value.storage);
   return {
     storage,
-    // `sqlite (cortex failed)` and the like.
-    isFallback: storage?.endsWith(' failed)') ?? false,
+    isFallback: isFallbackName(storage),
     isRetrievalDropped: Array.isArray(value.regressionAlerts) && value.regressionAlerts.length > 0,
     // A null `smokeTest` was not due.
     isSelfTestFailed: value.smokeTest?.passed === false,

@@ -258,6 +258,12 @@ const answerObject = (answer) => jsonObject(textOfAnswer(answer));
 // Claude Code refuses a whole drawing over one control character; a text keeps its lines and tabs.
 export const drawable = (text) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 
+/** The storage name a `status` answer gives, or null. */
+export function readStorage(answer) {
+  const storage = answerObject(answer)?.storage;
+  return typeof storage === 'string' && storage !== '' ? storage : null;
+}
+
 /** What `memory_get` answered for `id`: the entry, that it is gone, or nothing that can be shown. */
 export function readEntry(answer, id) {
   if (textOfAnswer(answer)?.trim() === 'null') return { kind: 'gone' };
