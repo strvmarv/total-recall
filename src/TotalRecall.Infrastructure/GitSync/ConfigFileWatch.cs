@@ -45,6 +45,19 @@ public sealed class ConfigFileWatch
         return true;
     }
 
+    /// <summary>
+    /// Whether the file still holds what <see cref="TryTake"/> gave. When it does not (or cannot be read), the next
+    /// stable look is taken whatever it holds.
+    /// </summary>
+    internal bool StillHolds(string? content)
+    {
+        var look = Read();
+        if (look is not null && string.Equals(look.Content, content, StringComparison.Ordinal))
+            return true;
+        _taken = null;
+        return false;
+    }
+
     /// <summary>The read error of the looks so far that was not handed out yet, once per distinct failure.</summary>
     internal string? TakeReadFailure()
     {

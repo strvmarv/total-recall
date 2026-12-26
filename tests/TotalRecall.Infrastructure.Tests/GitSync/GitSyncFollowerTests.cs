@@ -16,6 +16,7 @@ public sealed class GitSyncFollowerTests : IDisposable
     private readonly StringWriter _errors = new();
     private GitSyncPlan _next = null!;
     private Exception? _loadError;
+    private Action? _duringLoad;
     private int _loads;
 
     public void Dispose() => _file.Dispose();
@@ -30,6 +31,7 @@ public sealed class GitSyncFollowerTests : IDisposable
             () =>
             {
                 _loads++;
+                _duringLoad?.Invoke();
                 return _loadError is null ? _next : throw _loadError;
             },
             _clock.Delay,
@@ -190,7 +192,9 @@ public sealed class GitSyncFollowerTests : IDisposable
 
         Assert.True(second.Cancelled);
         Assert.Equal(1, second.Disposed);
-        Assert.False(follower.Completion.IsCompleted);
+        // long enough for the check loop to have ended: only the retired run is still waited for
+        await Assert.ThrowsAsync<TimeoutException>(
+            () => follower.Completion.WaitAsync(TimeSpan.FromMilliseconds(200)));
         first.Stop();
         await follower.Completion.WaitAsync(Guard);
         await run!.Completion.WaitAsync(Guard);
@@ -315,6 +319,68 @@ public sealed class GitSyncFollowerTests : IDisposable
         Assert.Equal(1, second.Disposed);
         Assert.Equal(1, first.Disposed);
         Assert.True(first.Cancelled);
+    }
+
+    [Fact]
+    public async Task DisposeFromAnotherThreadDuringSwap_LeavesNoLiveTimer()
+    {
+        var first = new FakeScheduler();
+        var second = new FakeScheduler();
+        var follower = Follower(Git("a", first));
+        using var run = follower.Start();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        _next = new GitSyncPlan("b", "git", () =>
+        {
+            entered.TrySetResult();
+            Assert.True(release.Wait(Guard));
+            return second;
+        }, Block, null);
+
+        _file.Write("x");
+        await _clock.Tick();
+        await _clock.Release();
+        await entered.Task.WaitAsync(Guard);
+        var dispose = Task.Run(follower.Dispose);
+        // Dispose waits for the swap
+        await Assert.ThrowsAsync<TimeoutException>(() => dispose.WaitAsync(TimeSpan.FromMilliseconds(200)));
+        release.Set();
+        await dispose.WaitAsync(Guard);
+        await run!.Completion.WaitAsync(Guard);
+
+        Assert.True(second.Cancelled);
+        Assert.Equal(1, second.Disposed);
+        Assert.True(first.Cancelled);
+        Assert.Equal(1, first.Disposed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteStartingDuringTheLoad_IsNotApplied(bool loadFails)
+    {
+        var first = new FakeScheduler();
+        var second = new FakeScheduler();
+        using var follower = Follower(Git("a", first));
+        using var run = follower.Start();
+        _next = Git("b", second);
+        _loadError = loadFails ? new InvalidDataException("half") : null;
+        _duringLoad = () => _file.Write("x, and more");
+
+        await Change("x");
+
+        Assert.Equal(1, _loads);
+        Assert.False(first.Cancelled);
+        Assert.Equal(0, second.Started);
+        Assert.Empty(Lines());
+
+        _duringLoad = null;
+        _loadError = null;
+        await _clock.Tick();
+        await _clock.Tick();
+
+        Assert.Equal(2, _loads);
+        Assert.Equal(1, second.Started);
     }
 
     [Fact]

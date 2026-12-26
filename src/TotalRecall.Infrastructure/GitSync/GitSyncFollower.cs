@@ -186,13 +186,22 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         if (!taken)
             return;
 
-        GitSyncPlan plan;
+        GitSyncPlan? plan = null;
+        Exception? error = null;
         try
         {
             plan = _loadPlan();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            error = ex;
+        }
+        // the load read the file again: a write that started in between may have been read half-written
+        if (!_watch.StillHolds(content))
+            return;
+        if (plan is null)
+        {
+            var ex = error!;
             // only an I/O message is safe: any other one may quote the file, which can hold credentials
             if (_failedContents.Add(content ?? ""))
                 Write("[total-recall] config.toml could not be applied: " + ex.GetType().Name
