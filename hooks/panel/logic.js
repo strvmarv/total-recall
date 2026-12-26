@@ -144,6 +144,19 @@ export function parseStatus(stdout) {
   };
 }
 
+// `sqlite (cortex failed)` and the like.
+const isFallbackName = (storage) => storage?.endsWith(' failed)') ?? false;
+
+/** Whether the server under this storage name follows the configuration, and so may change its name. */
+export function followsStorage(name) {
+  return name === 'sqlite' || name === 'git' || (name?.startsWith('sqlite (git') ?? false);
+}
+
+/** What is held of the server with `storage` as its name; `held` is null before anything was. */
+export function withStorage(held, storage) {
+  return { isRetrievalDropped: false, isSelfTestFailed: false, ...held, storage, isFallback: isFallbackName(storage) };
+}
+
 /**
  * What a `session_start` result's text says of the server: the storage it names and the three
  * conditions it warns of. Null when the text is not one JSON object.
@@ -154,8 +167,7 @@ export function serverOf(text) {
   const storage = textOf(value.storage);
   return {
     storage,
-    // `sqlite (cortex failed)` and the like.
-    isFallback: storage?.endsWith(' failed)') ?? false,
+    isFallback: isFallbackName(storage),
     isRetrievalDropped: Array.isArray(value.regressionAlerts) && value.regressionAlerts.length > 0,
     // A null `smokeTest` was not due.
     isSelfTestFailed: value.smokeTest?.passed === false,
@@ -525,7 +537,7 @@ const issueRowsOf = (issues, kind = 'issue') => (Array.isArray(issues)
  * What the sidebar draws: the status line, then the sections that have something to say. The storage
  * `server` names is the session's own, which wins over the configured one; `session` is always there.
  */
-export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, pulls, pullsMore, running, isStalled, isSyncing }) {
+export function sidebarModel({ engine, status, server, at, now, counts, tasks, issues, issuesMore, pulls, pullsMore, running, isStalled, isSyncing, isSettingUp }) {
   const known = engine === 'ready' ? status : null;
   const { searches, used, stored } = countsOf(counts);
   const sections = [];
@@ -571,7 +583,7 @@ export function sidebarModel({ engine, status, server, at, now, counts, tasks, i
     memory && memory.hot > 0 ? 'compact' : null,
     'hide',
     sync?.joined && sync.review > 0 ? 'review' : null,
-    sync?.joined && !isSyncing ? 'sync' : null,
+    sync?.joined && !isSyncing && !isSettingUp ? 'sync' : null,
   ].filter((key) => key !== null);
 
   return {

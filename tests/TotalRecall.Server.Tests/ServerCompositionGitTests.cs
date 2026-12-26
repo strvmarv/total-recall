@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
@@ -80,7 +81,7 @@ public sealed class ServerCompositionGitTests : IDisposable
         using var handles = Open(Remote);
 
         Assert.Equal("git", handles.StorageMode);
-        Assert.IsType<GitSyncScheduler>(handles.GitSync);
+        Assert.IsType<GitSyncScheduler>(Follower(handles).Scheduler);
         // nothing ran: no line, and no sync directory (the clone's home) beside the database
         Assert.Equal("", _err.ToString());
         Assert.False(Directory.Exists(Path.Combine(_root, "sync")));
@@ -111,41 +112,176 @@ public sealed class ServerCompositionGitTests : IDisposable
         Assert.NotEmpty(shared.Embed("probe"));
     }
 
+    private static GitSyncFollower Follower(ServerCompositionHandles handles) => Assert.IsType<GitSyncFollower>(handles.GitSync);
+
     [Fact]
-    public void TheFallbackLocalAndCatalogCompositions_BuildNoTimer()
+    public void LocalComposition_HasAFollower_NoScheduler()
     {
+        using (var local = Open("[storage]\nmode = \"local\"\n"))
+        {
+            Assert.Null(Follower(local).Scheduler);
+            Assert.Null(local.GitSyncEmbedderFactory);
+            Assert.Null(local.GitSyncSharedEmbedder);
+        }
+
         var emptyDir = Path.Combine(_root, "empty");
         Directory.CreateDirectory(emptyDir);
         using (var fallback = Open(Remote, pathVariable: emptyDir))
         {
             Assert.Equal("sqlite (git failed)", fallback.StorageMode);
-            Assert.Null(fallback.GitSync);
+            Assert.Equal("sqlite (git failed)", Follower(fallback).StorageName);
+            Assert.Null(Follower(fallback).Scheduler);
             Assert.Null(fallback.GitSyncEmbedderFactory);
             Assert.Null(fallback.GitSyncSharedEmbedder);
         }
 
-        using (var local = Open("[storage]\nmode = \"local\"\n"))
-        {
-            Assert.Null(local.GitSync);
-            Assert.Null(local.GitSyncEmbedderFactory);
-            Assert.Null(local.GitSyncSharedEmbedder);
-        }
-
         using (var catalog = ServerComposition.OpenLocalForCatalog(Db("catalog")))
         {
-            Assert.Null(catalog.GitSync);
+            Assert.Null(Follower(catalog).Scheduler);
             Assert.Null(catalog.GitSyncEmbedderFactory);
             Assert.Null(catalog.GitSyncSharedEmbedder);
         }
     }
 
     [Fact]
-    public void IntervalZero_BuildsATimerWhoseStartIsNull()
+    public void CortexFallback_HasNoFollower()
+    {
+        using var handles = Open("[storage]\nmode = \"cortex\"\n");
+
+        Assert.Equal("sqlite (cortex failed)", handles.StorageMode);
+        Assert.Null(handles.GitSync);
+    }
+
+    [Fact]
+    public void IntervalZero_BuildsAFollowerWithATimerWhoseStartIsNull()
     {
         using var handles = Open(Remote + "interval_seconds = 0\n");
 
-        Assert.NotNull(handles.GitSync);
-        Assert.Null(handles.GitSync!.Start());
+        Assert.Null(Follower(handles).Scheduler!.Start());
+    }
+
+    // The follower's delay, driven by hand: each Check lets one look at config.toml run and returns when it is done.
+    private sealed class Ticks
+    {
+        private readonly SemaphoreSlim _waiting = new(0);
+        private TaskCompletionSource _tick = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Delay(TimeSpan time, CancellationToken ct)
+        {
+            // the shutdown wait also comes through here, with no token
+            if (!ct.CanBeCanceled)
+                return Task.Delay(time, ct);
+            var tick = _tick = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiting.Release();
+            return tick.Task.WaitAsync(ct);
+        }
+
+        public async Task StartedAsync()
+        {
+            Assert.True(await _waiting.WaitAsync(TimeSpan.FromSeconds(30)), "the follower did not wait");
+            _waiting.Release();
+        }
+
+        public async Task CheckAsync()
+        {
+            Assert.True(await _waiting.WaitAsync(TimeSpan.FromSeconds(30)), "the follower did not wait");
+            _tick.SetResult();
+            await StartedAsync();
+        }
+    }
+
+    private void WriteUserConfig(string toml)
+    {
+        Directory.CreateDirectory(ConfigLoader.GetDataDir());
+        File.WriteAllText(Path.Combine(ConfigLoader.GetDataDir(), "config.toml"), toml);
+    }
+
+    private ServerCompositionHandles OpenFollowing(string toml, Ticks ticks)
+    {
+        WriteUserConfig(toml);
+        return ServerComposition.OpenConfigured(
+            new ConfigLoader().LoadEffectiveConfig(), Db(Guid.NewGuid().ToString("N")), "assistant", _gitDir,
+            followDelay: ticks.Delay);
+    }
+
+    private static string CallSessionStartStorage(ServerCompositionHandles handles)
+    {
+        Assert.True(handles.Registry.TryGet("session_start", out var handler));
+        var result = handler!.ExecuteAsync(null, CancellationToken.None).GetAwaiter().GetResult();
+        Assert.False(result.IsError ?? false);
+        return JsonDocument.Parse(result.Content[0].Text).RootElement.GetProperty("storage").GetString()!;
+    }
+
+    [Fact]
+    public async Task RewritingTheSameGitSettings_KeepsTheScheduler()
+    {
+        var ticks = new Ticks();
+        using var handles = OpenFollowing(Remote, ticks);
+        var follower = Follower(handles);
+        var first = follower.Scheduler;
+        Assert.IsType<GitSyncScheduler>(first);
+        using var run = follower.Start();
+        await ticks.StartedAsync();
+
+        WriteUserConfig(Remote + "# written again\n");
+        await ticks.CheckAsync();
+        await ticks.CheckAsync();
+        Assert.Same(first, follower.Scheduler);
+
+        WriteUserConfig(Remote + "interval_seconds = 600\n");
+        await ticks.CheckAsync();
+        await ticks.CheckAsync();
+        Assert.NotSame(first, follower.Scheduler);
+        Assert.IsType<GitSyncScheduler>(follower.Scheduler);
+        Assert.Equal("", _err.ToString());
+    }
+
+    [Fact]
+    public async Task StatusAndSessionStart_FollowAConfigChange()
+    {
+        // session_start imports from the host tools' directories: keep them out of the real home.
+        var names = new[]
+        {
+            "HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
+            "XDG_CONFIG_HOME", "XDG_DATA_HOME", "HERMES_HOME",
+        };
+        var saved = names.ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        try
+        {
+            var userHome = Path.Combine(_root, "user");
+            Directory.CreateDirectory(userHome);
+            foreach (var name in names)
+                Environment.SetEnvironmentVariable(name, userHome);
+
+            const string local = "[storage]\nmode = \"local\"\n";
+            var ticks = new Ticks();
+            using var handles = OpenFollowing(local, ticks);
+            using var run = Follower(handles).Start();
+            await ticks.StartedAsync();
+            Assert.Equal("sqlite", CallSessionStartStorage(handles));
+
+            WriteUserConfig(Remote);
+            await ticks.CheckAsync();
+            await ticks.CheckAsync();
+            var status = CallStatus(handles);
+            Assert.Equal("git", status.GetProperty("storage").GetString());
+            Assert.Equal("git@github.com:o/r.git", status.GetProperty("sync").GetProperty("remote").GetString());
+            Assert.Equal("git", CallSessionStartStorage(handles));
+
+            WriteUserConfig(local);
+            await ticks.CheckAsync();
+            await ticks.CheckAsync();
+            status = CallStatus(handles);
+            Assert.Equal("sqlite", status.GetProperty("storage").GetString());
+            Assert.Equal(JsonValueKind.Null, status.GetProperty("sync").ValueKind);
+            Assert.Equal("sqlite", CallSessionStartStorage(handles));
+            Assert.Null(Follower(handles).Scheduler);
+        }
+        finally
+        {
+            foreach (var (name, value) in saved)
+                Environment.SetEnvironmentVariable(name, value);
+        }
     }
 
     [Fact]

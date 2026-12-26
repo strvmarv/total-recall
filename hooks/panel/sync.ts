@@ -1,8 +1,8 @@
-// hooks/panel/sync.ts — the sidebar's Sync view: the last `panel sync` read and how the panel's last
-// `sync now` ended. The rules are in sync-logic.js.
+// hooks/panel/sync.ts — the sidebar's Sync view: the last `panel sync` read, how the panel's last
+// `sync now` ended, and the join, start or leave it runs. The rules are in sync-logic.js.
 //
 // The `syncTab` atom is read and written in this file alone: the mod loader refuses an imported one.
-// Nothing here reaches the model.
+// Nothing here reaches the model. The address typed is kept in a module variable and never logged.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
@@ -16,13 +16,18 @@ import type { SyncModel } from './sync-draw'
 import { readPanelSync, syncViewModel } from './sync-logic.js'
 import type { PanelArchiveRun, PanelSyncRead, PanelSyncTab } from '../../types'
 
-const EMPTY: PanelSyncTab = { read: null, ending: null, offFailed: null }
+const EMPTY: PanelSyncTab = { read: null, ending: null, setup: null, offFailed: null }
 const syncTab = atom({ plugin: 'total-recall', key: 'syncTab' } as const, EMPTY)
 
 // The command's own limits on its git calls come to about 11 seconds.
 const TIMEOUT_MS = 15000
 // What the engine exits with for a command it does not know.
 const UNKNOWN_COMMAND = 2
+// Between Leave and its confirm, as between `Forget` and its own in now.ts.
+const DOUBLE_CLICK_MS = 500
+const RUNNING = { join: 'joining', start: 'starting', leave: 'leaving' } as const
+
+export type SetupKind = keyof typeof RUNNING
 
 // Counts the resets: a read or a run begun before one is dropped.
 let resets = 0
@@ -35,6 +40,25 @@ let isAgain = false
 // counts differ from those it was last read for.
 let isListDue = false
 let listed: string | null = null
+// What was typed into the address field, or null while it holds what it was drawn with.
+let typed: string | null = null
+// When Leave was pressed, while it waits for its second press.
+let askedAt: number | null = null
+
+/** A change of the address field. */
+export function noteAddress(value: string) {
+  typed = value
+}
+
+/** The address a press sends: what was typed, or what the field was `drawn` with. */
+export function addressOf(drawn: string) {
+  return typed ?? drawn
+}
+
+/** Takes a pending Leave back. */
+export function dropLeaveConfirm() {
+  askedAt = null
+}
 
 /** Asks for the list of what waits to be read after the next read here. */
 export function oweReviewRead() {
@@ -93,7 +117,7 @@ async function askSync($: EngineInterface): Promise<PanelSyncRead | null> {
 // it showed: what changed it since, such as `disable` in a terminal, was no failure.
 function offFailedAfter(known: PanelSyncTab['offFailed'], isAfter: boolean, found: PanelSyncRead) {
   const enabled = found.state === 'ready' ? found.archive?.enabled : undefined
-  if (known === null || !isAfter || enabled === undefined) return known
+  if (!known || !isAfter || enabled === undefined) return known
   if (known.enabled === undefined) return { enabled }
 
   return known.enabled === enabled ? known : null
@@ -118,7 +142,8 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
       isAgain = false
       if ((await viewOf($)) !== 'sync' || !(await isDocked($)) || out !== mine) continue
       // Only a read begun after a failure of Turn off says what that failure left.
-      const failed = (await read($, syncTab)).offFailed
+      // A value an older panel stored has no such field.
+      const failed = (await read($, syncTab)).offFailed ?? null
       const ended = jobsEnded
       let found = await askSync($)
       if (found === null || out !== mine) continue
@@ -130,7 +155,7 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
         // Looked at as it is written: a job may have ended since the read began.
         if (ended !== jobsEnded) found = withoutRunning(found)
 
-        return { ...known, read: found, offFailed: offFailedAfter(known.offFailed, failed !== null, found) }
+        return { ...known, read: found, offFailed: offFailedAfter(known.offFailed ?? null, failed !== null, found) }
       })
       $.ui.invalidate('ui.render')
       if (out === mine) await readDueList($)
@@ -143,12 +168,23 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
   }
 }
 
-/** Takes the last ending away as a `sync now` starts, and returns what `setSyncEnding` takes. It never rejects. */
+/** Takes the last ending and any refusal away as a `sync now` starts, and returns what `setSyncEnding` takes. It never rejects. */
 export async function startSyncRun($: EngineInterface): Promise<number> {
   const run = resets
   await setSyncEnding($, run, null)
+  await dropRefusal($, run)
 
   return run
+}
+
+// What a setup run that did not work said goes with the next run. What one that worked said stays: a
+// sync follows it at once.
+async function dropRefusal($: EngineInterface, run: number) {
+  try {
+    if ((await read($, syncTab)).setup?.isRefused) await setSetup($, run, null)
+  } catch (error) {
+    logError($, error)
+  }
 }
 
 /** How the run ended, unless a reset came since it started. It never rejects. */
@@ -157,6 +193,66 @@ export async function setSyncEnding($: EngineInterface, run: number, ending: str
     const known = await read($, syncTab)
     if (run !== resets || known.ending === ending) return
     await update($, syncTab, (kept) => (run === resets ? { ...kept, ending } : kept))
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+/**
+ * A press of `Leave`, or of its confirm (`isSecond`). Whether it is time to leave: the confirm, pressed
+ * late enough after the first press. It never rejects.
+ */
+export async function pressLeave($: EngineInterface, isSecond: boolean): Promise<boolean> {
+  try {
+    const at = await $.clock.now()
+    if (!isSecond) askedAt = at
+    else if (askedAt === null) return false
+    // Another click of the same run: the wait starts again, as `Forget`'s does.
+    else if (at - askedAt < DOUBLE_CLICK_MS) {
+      askedAt = at
+
+      return false
+    } else {
+      askedAt = null
+
+      return true
+    }
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  }
+
+  return false
+}
+
+/** Shows a setup run as out, in the place of what the last one said, and returns what `endSetup` takes. */
+export async function startSetup($: EngineInterface, kind: SetupKind): Promise<number> {
+  const run = resets
+  askedAt = null
+  // How an earlier sync ended goes too: it is not this run's.
+  await setSyncEnding($, run, null)
+  await setSetup($, run, { running: RUNNING[kind], lines: [] })
+
+  return run
+}
+
+/**
+ * Shows how a setup run ended, unless a reset came since it started. Whether none came, and so whether
+ * what follows the run is still wanted. It never rejects.
+ */
+export async function endSetup($: EngineInterface, run: number, ending: { ok: boolean; lines: string[] }) {
+  if (run !== resets) return false
+  // A field drawn again after a success starts from the repository known then.
+  if (ending.ok) typed = null
+  await setSetup($, run, { running: null, lines: ending.lines, isRefused: !ending.ok })
+
+  return run === resets
+}
+
+async function setSetup($: EngineInterface, run: number, setup: PanelSyncTab['setup']) {
+  try {
+    await update($, syncTab, (kept) => (run === resets ? { ...kept, setup } : kept))
     $.ui.invalidate('ui.render')
   } catch (error) {
     logError($, error)
@@ -181,7 +277,7 @@ export async function dropArchiveRunning($: EngineInterface): Promise<void> {
 /** Says that the last Turn off failed, or takes that back. It never rejects. */
 export async function setOffFailed($: EngineInterface, isFailed: boolean): Promise<void> {
   try {
-    if (!isFailed && (await read($, syncTab)).offFailed === null) return
+    if (!isFailed && ((await read($, syncTab)).offFailed ?? null) === null) return
     await update($, syncTab, (kept) => ({ ...kept, offFailed: isFailed ? {} : null }))
     $.ui.invalidate('ui.render')
   } catch (error) {
@@ -196,20 +292,32 @@ export async function resetSyncTab($: EngineInterface): Promise<void> {
   isAgain = false
   isListDue = false
   listed = null
+  typed = null
+  askedAt = null
   try {
     // An empty one is not written again: a write draws the pane again.
     const known = await read($, syncTab)
-    if (known.read === null && known.ending === null && known.offFailed === null) return
+    if (known.read === null && known.ending === null && !known.setup && !known.offFailed) return
     await update($, syncTab, () => EMPTY)
   } catch (error) {
     logError($, error)
   }
 }
 
-/** What the Sync view draws; `isSyncing` while a `sync now` of the panel's is out, `archiveRun` from archive.ts. */
-export async function syncDrawing($: EngineInterface, isSyncing: boolean, archiveRun: PanelArchiveRun): Promise<SyncModel> {
-  const { read: found, ending, offFailed } = await read($, syncTab)
-  const run = { ...archiveRun, isOffFailed: offFailed !== null }
+/**
+ * What the Sync view draws; `isSyncing` and `isSettingUp` while such a run of the panel's is out, `archiveRun`
+ * from archive.ts.
+ */
+export async function syncDrawing(
+  $: EngineInterface,
+  { isSyncing, isSettingUp, isDesktop, archiveRun }:
+    { isSyncing: boolean; isSettingUp: boolean; isDesktop: boolean; archiveRun: PanelArchiveRun },
+): Promise<SyncModel> {
+  const { read: found, ending, setup, offFailed } = await read($, syncTab)
+  const run = { ...archiveRun, isOffFailed: Boolean(offFailed) }
 
-  return syncViewModel({ read: found, ending, isSyncing, archiveRun: run, now: await $.clock.now() }) as SyncModel
+  return syncViewModel({
+    read: found, ending, setup, isSyncing, isSettingUp, isDesktop,
+    leaveConfirm: askedAt !== null, typed, archiveRun: run, now: await $.clock.now(),
+  }) as SyncModel
 }

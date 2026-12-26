@@ -19,19 +19,22 @@ import { archiveRunState, dropArchiveConfirm, keepArchiveMarker, pressTurnOff, r
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
 import { findEngine } from './engine'
-import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshHealth, refreshPins, refreshRecall, resetNow, runSearch, scan, searchDrawing, setKind, showView, statsDrawing, viewOf } from './now'
+import { act, askForget, dropConfirm, dropScan, nowDrawing, owePins, pressRow, recordNow, refreshHealth, refreshPins, refreshRecall, resetNow, runSearch, scan, searchDrawing, serverStorage, setKind, showView, statsDrawing, viewOf } from './now'
 import { drawNow } from './now-draw'
 import type { NowPress, RowButton } from './now-draw'
 import { drawSearch } from './search-draw'
 import { drawStats } from './stats-draw'
 import { dropReviewConfirm, isReviewUnavailable, pressAnswer, pressPage, pressRow as pressReviewRow, resetReview, reviewDrawing } from './review'
 import { drawReview } from './review-draw'
-import { isJoinedRead, isSyncUnavailable, oweReviewRead, refreshSyncTab, resetSyncTab, setSyncEnding, startSyncRun, syncDrawing } from './sync'
+import { addressOf, dropLeaveConfirm, endSetup, isJoinedRead, isSyncUnavailable, noteAddress, oweReviewRead, pressLeave, refreshSyncTab, resetSyncTab, setSyncEnding, startSetup, startSyncRun, syncDrawing } from './sync'
+import type { SetupKind } from './sync'
 import { drawSync } from './sync-draw'
+// @ts-ignore: plain JavaScript without declarations, tested by sync-logic.test.js
+import { setupArgv, setupEnding } from './sync-logic.js'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, choiceOnClose, countAfter, counterOf, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, statusArgv, statusListOf, syncEndText, tasksAfter, trackStall, usageBars } from './logic.js'
+import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, choiceOnClose, countAfter, counterOf, followsStorage, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, statusArgv, statusListOf, syncEndText, tasksAfter, trackStall, usageBars, withStorage } from './logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by agents-logic.test.js
 import { isPersonPrompt } from './agents-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
@@ -76,6 +79,8 @@ const NEXT_SESSION_MS = 1000
 // trying to download it.
 const ENGINE_RETRY_MS = 10000
 const ENGINE_RETRIES = 180
+// A running server has followed a join, start or leave after this long.
+const FOLLOW_MS = 15000
 // What the Compact button asks of the model: fixed, with nothing from memory in it.
 const COMPACT_PROMPT = 'Compact the total-recall hot tier: run /total-recall:commands compact.'
 
@@ -101,6 +106,8 @@ let isReviewDue = false
 let isForcedDue = false
 // A `sync now` of the panel's is out.
 let isSyncing = false
+// A join, start or leave of the panel's is out, until its process ends: a reset does not end it.
+let isSettingUp = false
 // The two lists read from GitHub: the open issues and the open pull requests. Each has its setting
 // (as the module was loaded with it), a flag that it is being read (another trigger waits for the
 // next), and its last read, kept here as well because /clear and /resume empty `$.state`.
@@ -115,6 +122,9 @@ let latest: PanelEngine | null = null
 // What the last `session_start` said of the server, kept here for the same reason: the server
 // process outlives a /clear or a /resume.
 let latestServer: PanelServer | null = null
+// The ask of the server's storage name that is out. Whatever makes its answer old sets null: a reset,
+// and a newer `session_start`.
+let storageOut: object | null = null
 // The account's limits, which also outlive one. The context fill does not.
 let latestLimits: PanelUsage['rateLimits'] = []
 // Moved on by whatever makes a reading older than it: a read still out is then dropped.
@@ -351,6 +361,7 @@ async function readRecalled($: EngineInterface) {
 // how a read that failed is tried again. Stats does the same with all it shows but the duplicates,
 // which are looked for on their own button; the pinned list is read there once they have a result.
 async function pressView($: EngineInterface, view: PanelNow['view']) {
+  dropLeaveConfirm()
   await showView($, view)
   await dropArchiveConfirm($)
   if (view === 'overview') return
@@ -451,6 +462,34 @@ async function dropWarnings($: EngineInterface) {
   }
 }
 
+// Asks the server for its storage name where it may have changed under the panel: it follows the
+// configuration, which anyone may edit. `reported` is the engine's word, used while nothing is held.
+// One ask at a time; a failed one leaves what was held. Callers do not await it, so it never rejects.
+async function followStorage($: EngineInterface, reported: string | null) {
+  if (storageOut !== null) return
+  // Taken before the first await: two reads start one ask.
+  const mine = {}
+  storageOut = mine
+
+  try {
+    if (!followsStorage((await lastServer($))?.storage ?? reported)) return
+    const name = await serverStorage($)
+    const held = await lastServer($)
+    if (name === null || storageOut !== mine) return
+    const told = withStorage(held, name) as PanelServer
+    if (held?.storage === told.storage && held.isFallback === told.isFallback) return
+
+    latestServer = told
+    await update($, server, known => (storageOut === mine ? told : known))
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  } finally {
+    // After a reset another may be out.
+    if (storageOut === mine) storageOut = null
+  }
+}
+
 // Callers do not await it, so it never rejects. `isEnding` is the run asked for at a session's end.
 // It asks however recent the last answer is. That call is cut short after 1.5 s, so a failure says
 // nothing about the engine: the earlier answer stays and the next prompt asks. `isTurnEnd` is a main
@@ -498,6 +537,7 @@ async function refresh($: EngineInterface, isEnding = false, isTurnEnd = false) 
     isOwed = false
     await update($, engine, () => answer)
     if (found.status?.reembed === true) await dropScan($)
+    if (!isEnding) void followStorage($, found.status?.storage ?? null)
   } catch (error) {
     if (isEnding) isOwed = true
     logError($, error)
@@ -743,8 +783,9 @@ function submitReview($: EngineInterface) {
 // starts it; nothing awaits it, so it never rejects. Its output only picks the toast's words.
 async function submitSync($: EngineInterface) {
   // Taken before the first await: two presses start one run.
-  if (isSyncing) return
+  if (isSyncing || isSettingUp) return
   isSyncing = true
+  dropLeaveConfirm()
 
   const run = await startSyncRun($)
   let result = null
@@ -774,6 +815,57 @@ async function submitSync($: EngineInterface) {
   } catch (error) {
     logError($, error)
   }
+}
+
+// One join, start or leave, ended as `submitSync`'s run is. Neither the address nor what the engine
+// said of it is logged. It never rejects.
+async function submitSetup($: EngineInterface, kind: SetupKind, address = '') {
+  const argv: string[] | null = kind === 'leave' ? ['sync', 'leave'] : setupArgv(kind, address)
+  // Taken before the first await: one setup run or sync at a time.
+  if (argv === null || isSyncing || isSettingUp) return
+  isSettingUp = true
+
+  let ending: { ok: boolean; lines: string[] }
+  let isWanted = false
+  try {
+    const run = await startSetup($, kind)
+    let result = null
+    try {
+      $.ui.invalidate('ui.render')
+      const found = await findEngine($)
+      if (found.state === 'ready') {
+        result = await $.process.run([found.path, ...argv], { timeoutMs: 600000 })
+      }
+    } catch (error) {
+      logError($, error)
+    }
+    ending = setupEnding(kind, result)
+    isWanted = await endSetup($, run, ending)
+  } finally {
+    isSettingUp = false
+  }
+
+  try {
+    // The server follows the configuration some seconds after it is written. A run that did not work
+    // may have written it too.
+    $.clock.after(FOLLOW_MS, () => {
+      forceRead($)
+      void refreshSyncTab($)
+    })
+    // The guard is free by now, so the sync that follows a join takes it.
+    if (isWanted && ending.ok && kind !== 'leave') void submitSync($)
+    oweReviewRead()
+    void refreshSyncTab($)
+    forceRead($)
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// A press of Leave or of its confirm. It never rejects.
+async function pressSyncLeave($: EngineInterface, isSecond: boolean) {
+  if (await pressLeave($, isSecond)) await submitSetup($, 'leave')
 }
 
 // The width an open is latched by: a desktop app may give none.
@@ -913,6 +1005,7 @@ export const register: Register = (on, options) => {
   isEnabled.pull = isPullsOn(options)
 
   on('session.start', async ($, e, next) => {
+    storageOut = null
     await dropWarnings($)
     await resetNow($)
     await resetSyncTab($)
@@ -1048,6 +1141,7 @@ export const register: Register = (on, options) => {
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
       usageTurn += 1
+      storageOut = null
       // A card that was drawn goes with its session; one still waiting for its pane stays due.
       if (isCardSeen) dismissCard($)
 
@@ -1094,6 +1188,7 @@ export const register: Register = (on, options) => {
       if (changesPins(tool, e, ran)) owePins()
       const told = sessionServer(tool, ran, isSubagent) as PanelServer | null
       if (told !== null) {
+        storageOut = null
         latestServer = told
         await update($, server, () => told)
       }
@@ -1298,6 +1393,7 @@ export const register: Register = (on, options) => {
         pullsMore: shownPulls?.more ?? null,
         isStalled: stall?.isStalled === true,
         isSyncing,
+        isSettingUp,
         running: isDesktop && isDrawingBars ? await runningModel($) : null,
       })
 
@@ -1385,11 +1481,18 @@ export const register: Register = (on, options) => {
             },
             { ...style, labelWidth: labelWidthOf(width, isTerminal) },
           )
+          // The address field is the desktop's alone, as Search's is.
+          const Input = isDesktop ? ($.ui.resolve(e) as Elements['desktop']).Input : undefined
           views.body = drawSync(
-            { Box, Button, Text },
-            await syncDrawing($, isSyncing, await archiveRunState($)),
+            { Box, Button, Input, Text },
+            await syncDrawing($, { isSyncing, isSettingUp, isDesktop, archiveRun: await archiveRunState($) }),
             {
               sync: () => { $.clock.after(0, () => void submitSync($)) },
+              type: noteAddress,
+              setup: (kind, drawn) => {
+                $.clock.after(0, () => void submitSetup($, kind, addressOf(drawn)))
+              },
+              leave: isSecond => { $.clock.after(0, () => void pressSyncLeave($, isSecond)) },
               backfill: () => { $.clock.after(0, () => void runArchiveJob($, 'backfill')) },
               embed: () => { $.clock.after(0, () => void runArchiveJob($, 'embed')) },
               off: () => { $.clock.after(0, () => void pressArchiveOff($)) },
@@ -1430,6 +1533,7 @@ export const register: Register = (on, options) => {
     isDockedAtTerminal = false
     dropConfirm()
     dropReviewConfirm()
+    dropLeaveConfirm()
     await dropArchiveConfirm($)
 
     try {

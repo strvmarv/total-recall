@@ -105,7 +105,8 @@ public sealed class StatusHandlerTests
         Func<SyncReport.Block>? gitSyncStatus)
     {
         var handler = new StatusHandler(
-            new FakeStore(), new FakeSessionLifecycle(), options, gitSyncStatus: gitSyncStatus);
+            new FakeStore(), new FakeSessionLifecycle(), options,
+            storage: gitSyncStatus is null ? null : () => (options.StorageMode, gitSyncStatus));
         var result = await handler.ExecuteAsync(null, CancellationToken.None);
         Assert.False(result.IsError ?? false);
         var text = result.Content[0].Text;
