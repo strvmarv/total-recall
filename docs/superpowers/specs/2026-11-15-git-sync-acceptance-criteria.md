@@ -339,6 +339,22 @@ items moved to 1b-iii, see that section):
 - [ ] Given a sync still running at shutdown, when the server stops, then no database connection is closed under the live run.
 - [ ] Given no `HOME` and no `SSH_AUTH_SOCK`, when a sync meets a repository that asks for credentials, then it ends `needs-auth` with no prompt and no hang.
 
+### 2 part 2. Pull-only mode, progress and apply order (#183)
+- [ ] Given a pull-only run, when it applies the repository, then it pushes nothing, and a later full run pushes the local change.
+- [ ] Given a remote whose head equals the last synced commit, when a pull runs, then it asks with one `ls-remote` and makes no fetch.
+- [ ] Given a pull cut off part-way, when it runs again, then it applies exactly the remainder: removed memories, then pins, hot, warm, cold and the rest.
+- [ ] Given more changed records than the 64 MiB pre-read bound holds, when a pull applies them, then those past the bound are visited in id order and still applied.
+- [ ] Given a running sync, when fetch progress arrives, a record is read ahead or an entry is visited, then its progress advances.
+- [ ] Given a sync lock held elsewhere, when a run waits for it, then its progress reads `lock`.
+- [ ] Given a large fetch, pre-read or apply, when `sync now` or the timer runs it, then `[total-recall]` progress lines go to standard error at most every 2 seconds, and a pull with nothing new prints none.
+- [ ] Given a holding pacing hook, when the apply reaches the next entry, then nothing more is applied until the hold is released, and the pass then finishes.
+- [ ] Given a held pass, when it is cancelled, then it ends `Cancelled` and records nothing further.
+- [ ] Given no pacing hook, when a pull applies, then nothing waits and each entry gets the decision it got before.
+- [ ] Given two pulls that bring in memories, when the arrivals are read, then their counts are added up and there are at most 50 previews.
+- [ ] Given a pass cancelled part-way, when the arrivals are read, then they hold what it applied.
+- [ ] Given the apply-order change, when the existing apply, pull, review and cycle tests run, then they pass unedited.
+- [ ] Given a memory removed and added again under a higher id with the same import origin, when a pull applies it, then the old one is deleted and the new one is inserted.
+
 ## 3. MCP progress
 - [ ] With a progress token, at least one notification per phase carries it, with non-decreasing progress,
       and none follows the response; without a token there are none.

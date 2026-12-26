@@ -69,6 +69,7 @@ public sealed partial class GitSyncCycle
     private readonly Func<DateTimeOffset> _clock;
     private readonly Func<long> _nowMs;
     private readonly GitSyncFetcher _fetcher;
+    private readonly SyncProgress? _progress;
 
     public GitSyncCycle(
         GitClient client,
@@ -78,7 +79,8 @@ public sealed partial class GitSyncCycle
         GitSyncPaths paths,
         CycleSettings settings,
         Func<DateTimeOffset> clock,
-        Func<long> nowMs)
+        Func<long> nowMs,
+        SyncProgress? progress = null)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
         ArgumentNullException.ThrowIfNull(guard);
@@ -106,10 +108,11 @@ public sealed partial class GitSyncCycle
         if (!string.Equals(pathsClone, Path.GetFullPath(client.CloneDirectory), comparison))
             throw new ArgumentException("the paths' clone directory is not the client's", nameof(paths));
 
-        _fetcher = new GitSyncFetcher(client, guard, store, settings.Branch);
+        _progress = progress;
+        _fetcher = new GitSyncFetcher(client, guard, store, settings.Branch, progress is null ? null : progress.FetchLine);
     }
 
-    /// <summary>Test seam, and the hook the later progress work will use: called with the name of each step as it begins.</summary>
+    /// <summary>Test seam: called with the name of each step as it begins.</summary>
     internal Action<string>? OnStep { get; set; }
 
     /// <summary>Test seam: called before each <c>_meta</c> write of the recording, with the key and the value (null: a delete).</summary>
@@ -124,8 +127,23 @@ public sealed partial class GitSyncCycle
     /// <summary>
     /// Runs one cycle. Under the lock, in order: the identity check, the removal of stale lock files, the scan, the clone
     /// check, the fetch, the apply, the push gate and the push (decisions 3 to 6), then the recording (decision 10).
+    /// <paramref name="run"/> null is a full run without waiting. The progress object, if there is one, is idle again
+    /// when this returns, however the run ended.
     /// </summary>
-    public async Task<CycleOutcome> RunAsync(CancellationToken cancellationToken = default)
+    public async Task<CycleOutcome> RunAsync(CancellationToken cancellationToken = default, CycleRunOptions? run = null)
+    {
+        _progress?.Begin();
+        try
+        {
+            return await RunOnceAsync(run ?? new CycleRunOptions(), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _progress?.End();
+        }
+    }
+
+    private async Task<CycleOutcome> RunOnceAsync(CycleRunOptions run, CancellationToken cancellationToken)
     {
         if (StoredCloneFailure() is { } stored)
             return stored;
@@ -135,6 +153,7 @@ public sealed partial class GitSyncCycle
         SyncLockHandle? handle;
         try
         {
+            _progress?.Enter(SyncPhase.Lock, "waiting for the lock");
             OnStep?.Invoke("lock");
             handle = await SyncLock.TryAcquireAsync(_paths.LockPath, _settings.LockWait, cancellationToken).ConfigureAwait(false);
         }
@@ -155,7 +174,8 @@ public sealed partial class GitSyncCycle
 
         using (handle)
         {
-            var outcome = await RunLockedAsync(cancellationToken).ConfigureAwait(false);
+            _progress?.Enter(SyncPhase.Check, "checking");
+            var outcome = await RunLockedAsync(run, cancellationToken).ConfigureAwait(false);
             Record(outcome);
             return outcome;
         }

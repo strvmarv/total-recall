@@ -112,6 +112,18 @@ public sealed partial class GitSyncApplier
         _nowMs = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
     }
 
+    /// <summary>The wait of the run this apply belongs to (#183), set by its caller; null: none.</summary>
+    internal ApplyPacing? Pacing { get; set; }
+
+    /// <summary>Where this apply reports how far it is (#183), set by its caller; null: nowhere.</summary>
+    internal SyncProgress? Progress { get; set; }
+
+    /// <summary>
+    /// The record bytes the pre-read holds before it stops reading ahead (#183, D6); the blob that crosses it is kept.
+    /// Settable for tests.
+    /// </summary>
+    internal long PreReadBoundBytes { get; set; } = 64L * 1024 * 1024;
+
     /// <summary>Test seam: called with the id before the decision's inputs are read.</summary>
     internal Action<string>? BeforeEntry { get; set; }
 
