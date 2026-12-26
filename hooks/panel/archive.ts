@@ -8,7 +8,7 @@ import type { EngineInterface, Timer } from 'claude-code'
 
 import { findEngine } from './engine'
 import { logError } from './pane'
-import { refreshSyncTab, setOffFailed } from './sync'
+import { dropArchiveRunning, refreshSyncTab, setOffFailed } from './sync'
 
 // @ts-ignore: plain JavaScript without declarations, tested by archive-logic.test.js
 import { cutOffText, endingText, readProgressLine, splitLines } from './archive-logic.js'
@@ -156,6 +156,7 @@ export async function runArchiveJob($: EngineInterface, kind: PanelArchiveKind):
     ending = endingText(kind, ran.end, ran.code)
     // While the job is still out: one started after this takes the ending away, never the reverse.
     await setDrawn($, { ending })
+    await dropArchiveRunning($)
   } finally {
     job = null
   }

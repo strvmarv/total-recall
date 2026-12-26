@@ -223,6 +223,25 @@ public sealed class EmbedCommandTests : IDisposable
     }
 
     [Fact]
+    public void Json_NothingWaiting_SomeGivenUp_CountsThem()
+    {
+        EnableArchive();
+        _h.SeedChunks(2);
+        using (var conn = _h.Connect())
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE tx_chunk SET embed_attempts = 3";
+            cmd.ExecuteNonQuery();
+        }
+
+        Assert.Equal(0, Embed("--progress", "json"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal(("done", null), Outcome(end));
+        Assert.Equal(2, end.GetProperty("couldNotEmbed").GetInt64());
+    }
+
+    [Fact]
     public void Json_LeaseHeld_Busy_Exit1()
     {
         EnableArchive();

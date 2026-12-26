@@ -26,6 +26,8 @@ const UNKNOWN_COMMAND = 2
 
 // Counts the resets: a read or a run begun before one is dropped.
 let resets = 0
+// Counts the panel's archive jobs that ended: a read begun before the last may say its job is still running.
+let jobsEnded = 0
 // The read that is out, and whether one was asked for meanwhile.
 let out: object | null = null
 let isAgain = false
@@ -49,6 +51,13 @@ export async function isJoinedRead($: EngineInterface) {
 /** Whether the last read found an engine without `panel sync`. */
 export async function isSyncUnavailable($: EngineInterface) {
   return (await read($, syncTab)).read?.state === 'unavailable'
+}
+
+// `found` with nothing said of an embed run.
+function withoutRunning(found: PanelSyncRead): PanelSyncRead {
+  if (found.state !== 'ready' || found.archive?.supported !== true) return found
+
+  return { ...found, archive: { ...found.archive, running: null } }
 }
 
 // By what is kept: a read that failed leaves an earlier one, and the list is still due.
@@ -110,13 +119,16 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
       if ((await viewOf($)) !== 'sync' || !(await isDocked($)) || out !== mine) continue
       // Only a read begun after a failure of Turn off says what that failure left.
       const failed = (await read($, syncTab)).offFailed
-      const found = await askSync($)
+      const ended = jobsEnded
+      let found = await askSync($)
       if (found === null || out !== mine) continue
       await update($, syncTab, (known) => {
         // A read that failed leaves what an earlier one gave.
         const isKept = found.state === 'failed' && known.read?.state === 'ready'
 
         if (out !== mine || isKept) return known
+        // Looked at as it is written: a job may have ended since the read began.
+        if (ended !== jobsEnded) found = withoutRunning(found)
 
         return { ...known, read: found, offFailed: offFailedAfter(known.offFailed, failed !== null, found) }
       })
@@ -146,6 +158,21 @@ export async function setSyncEnding($: EngineInterface, run: number, ending: str
     if (run !== resets || known.ending === ending) return
     await update($, syncTab, (kept) => (run === resets ? { ...kept, ending } : kept))
     $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+/**
+ * As a job of the panel's ends: what was read of an embed run may be that job, so it is dropped, and so is
+ * what a read already out says of it. It never rejects.
+ */
+export async function dropArchiveRunning($: EngineInterface): Promise<void> {
+  jobsEnded += 1
+  try {
+    const { read: found } = await read($, syncTab)
+    if (found?.state !== 'ready' || found.archive?.supported !== true || found.archive.running !== true) return
+    await update($, syncTab, kept => (kept.read === null ? kept : { ...kept, read: withoutRunning(kept.read) }))
   } catch (error) {
     logError($, error)
   }

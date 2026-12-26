@@ -167,6 +167,7 @@ public sealed class EmbedCommand : TranscriptsCommandBase
                 if (check.Gate.State == EmbedState.FingerprintMismatch)
                     return AfterMismatch(store, settings, check, end);
             }
+            end.CouldNotEmbed = counts.GaveUp;
             Out.WriteLine(counts.GaveUp > 0
                 ? $"nothing to embed; {N(counts.GaveUp)} could not be embedded ('--retry-failed' tries them again)"
                 : "nothing to embed");

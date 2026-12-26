@@ -7891,6 +7891,31 @@ test('an embed run of another process is said, and Embed is not offered', async 
   expect(await buttons()).toEqual(['Backfill', 'Turn off'])
 })
 
+test('a running flag read during a job is ignored until a read begun after it lands', async ($, on) => {
+  const { the, engine, press, line, exit, texts, buttons } = await upkeep($, on)
+  await press('archive-embed')
+  engine.tab = withArchive({ running: true })
+  await later(the)
+  // A second read is begun during the job and lands after it; the one behind it does not land.
+  engine.isTabHeld = true
+  await later(the)
+
+  await line(EMBED_END)
+  await exit()
+  expect(await texts()).not.toContain('embedding is already running')
+  expect(await buttons()).toEqual(UPKEEP)
+
+  engine.releaseTab()
+  await the.clock.settle()
+  expect(await texts()).not.toContain('embedding is already running')
+  expect(await buttons()).toEqual(UPKEEP)
+
+  // A read begun after the job is believed.
+  engine.releaseTab()
+  await the.clock.settle()
+  expect(await texts()).toContain('embedding is already running')
+})
+
 test('an archive that is off has no button', async ($, on) => {
   const { the, engine, buttons } = await upkeep($, on)
   engine.tab = withArchive({ enabled: false })
