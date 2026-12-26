@@ -103,6 +103,8 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
         _inner.ResetVectorsForRebuild(current, machine, now, holderIsAlive);
     public RebuildMarkers? ReadRebuildMarkers() => _inner.ReadRebuildMarkers();
     public RebuildProgress? ReadRebuildProgress() => _inner.ReadRebuildProgress();
+    public bool IsEmbedRunActive(string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive) =>
+        _inner.IsEmbedRunActive(machine, now, holderIsAlive);
     public bool ClearRebuildMarkersIfDone() => _inner.ClearRebuildMarkersIfDone();
     public EmbeddingCounts CountEmbedding()
     {
