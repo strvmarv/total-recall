@@ -100,6 +100,39 @@ public sealed class GitSyncApplierOrderTests : IDisposable
     private bool Has(string id) =>
         new[] { Tier.Hot, Tier.Warm, Tier.Cold }.Any(t => _rig.Store.Get(t, ContentType.Memory, id) is not null);
 
+    // ---- a removed record replaced by one with the same origin hash ----
+
+    [GitFact]
+    public Task RecordReplacedUnderAHigherId_SameOrigin_DeletesTheOldAndInsertsTheNew() => ReplacedRecord(old: A, replacement: D);
+
+    [GitFact]
+    public Task RecordReplacedUnderALowerId_SameOrigin_DeletesTheOldAndInsertsTheNew() => ReplacedRecord(old: D, replacement: A);
+
+    private async Task ReplacedRecord(string old, string replacement)
+    {
+        var hash = AliasTestSupport.Hash("host file");
+        Push(Rec(old, "Use bun.", originHash: hash));
+        await Pull();
+        Assert.True(Has(old));
+        Assert.Equal([hash], GitSyncAliases.HashesOf(_rig.Connection, old));
+        Forget();
+
+        _rig.Remove(PathOf(old));
+        Push(Rec(replacement, "Use bun.", originHash: hash));
+
+        var first = await Pull();
+        var visits = string.Join(",", _visits.Select(i => i[^2..]));
+        var afterFirst = $"old={Has(old)} new={Has(replacement)}";
+        var second = await Pull();
+
+        var state =
+            $"visits=[{visits}] first: {afterFirst} inserted={first.Inserted} updated={first.Updated} unchanged={first.Unchanged} " +
+            $"deleted=[{string.Join(",", first.Deleted.Select(i => i[^2..]))}] complete={first.Complete} " +
+            $"L==head:{_rig.Last == _rig.Head}; second: old={Has(old)} new={Has(replacement)} inserted={second.Inserted}; " +
+            $"aliases=[{string.Join(";", AliasTestSupport.AliasRows(_rig.Connection).Select(r => r.Replace(hash, "H").Replace("3f9c2a7e-0000-4000-8000-0000000000", "")))}]";
+        Assert.True(!Has(old) && Has(replacement), state);
+    }
+
     [GitFact]
     public async Task Visits_PinsHotWarmCold_ThenTheRest_OrdinalInsideEachGroup()
     {
