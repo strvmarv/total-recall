@@ -173,7 +173,12 @@ const warningOf = (action, review) => {
       ? 'this deletes the memory from the repository and your other machines'
       : 'this deletes the memory here';
   }
-  if (action === 'restore') return 'this keeps the memory and publishes it';
+  // A deletion made here restores what the repository already holds, and unpushes nothing.
+  if (action === 'restore') {
+    return review?.direction === 'local'
+      ? 'this brings the memory back on this machine, not pinned; nothing new is published'
+      : 'this keeps the memory and publishes it';
+  }
   if (action === 'unblock') return 'the memory will be published';
   return REVERT_WARNING;
 };

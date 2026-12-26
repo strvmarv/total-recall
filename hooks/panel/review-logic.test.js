@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   answerArgv, keptRead, needsConfirm, pageOf, readReviewItem, readReviewList, refusalOf, reviewViewModel, rowKey,
 } from './review-logic.js';
@@ -162,10 +163,20 @@ test('each confirm replaces the first buttons with its own and a warning', () =>
     [['confirm-accept'], 'this deletes the memory here']);
   assert.deepEqual(confirmed('held-delete', 'accept', { direction: 'local' }),
     [['confirm-accept'], 'this deletes the memory from the repository and your other machines']);
-  assert.deepEqual(confirmed('held-delete', 'restore'),
+  assert.deepEqual(confirmed('held-delete', 'restore', { direction: 'remote' }),
     [['confirm-restore'], 'this keeps the memory and publishes it']);
+  assert.deepEqual(confirmed('held-delete', 'restore', { direction: 'local' }),
+    [['confirm-restore'], 'this brings the memory back on this machine, not pinned; nothing new is published']);
   const unblock = backDetail('secret-detected', {}, { confirming: 'unblock' });
   assert.deepEqual([keys(unblock), unblock.warning], [['confirm-unblock'], 'the memory will be published']);
+});
+
+test('the revert warning is the command line\'s', () => {
+  const source = readFileSync(new URL(
+    '../../src/TotalRecall.Infrastructure/GitSync/ReviewService.Pins.cs', import.meta.url), 'utf8');
+  const literals = /const string RevertWarning =\s*((?:"[^"\\]*"\s*\+?\s*)+);/.exec(source)[1];
+  const engine = [...literals.matchAll(/"([^"]*)"/g)].map(([, part]) => part).join('');
+  assert.equal(reviewDetail({ kind: 'pin-edit' }, { confirming: 'decline' }).warning, engine);
 });
 
 test('a confirm for a button that is gone is not drawn', () => {
