@@ -92,9 +92,23 @@ export function backgroundOf(tasks, before = [], now = 0) {
     }));
 }
 
-// The description comes last, so cutting a long row cuts nothing else.
-const rowText = (status, type, description) => [status, plainTitle(type), cutToWidth(plainTitle(description), DESCRIPTION_WIDTH)]
-  .filter((part) => part !== '').join(' ');
+// A theme colour for the status word, or null for one drawn dim.
+const colorOf = (status) => {
+  if (BUSY.has(status)) return 'claude';
+  if (status === 'done' || status === 'completed') return 'success';
+
+  return status === 'failed' ? 'error' : null;
+};
+
+// A row in parts, so that the status alone is coloured. The description comes last, so cutting a long
+// row cuts nothing else.
+const rowOf = (indent, status, mark, type, description) => ({
+  indent,
+  status: `${plainTitle(status)}${mark}`,
+  color: colorOf(status),
+  rest: [plainTitle(type), cutToWidth(plainTitle(description), DESCRIPTION_WIDTH)]
+    .filter((part) => part !== '').map((part) => ` ${part}`).join(''),
+});
 
 // Busy first, then the newest; of equal age, the one seen later.
 const byRank = (a, b) => Number(b.isHot) - Number(a.isHot) || b.startedAt - a.startedAt || b.seen - a.seen;
@@ -121,7 +135,7 @@ function sortedRows(agents, background) {
     const under = nodesUnder(one.id, depth + 1);
 
     return {
-      text: `${'  '.repeat(depth)}${rowText(one.status, one.type, one.description)}`,
+      row: rowOf('  '.repeat(depth), one.status, '', one.type, one.description),
       isHot: isAgentBusy(one) || under.some((node) => node.isHot),
       startedAt: one.startedAt,
       seen,
@@ -129,7 +143,7 @@ function sortedRows(agents, background) {
     };
   });
   const tasks = background.map((one, seen) => ({
-    text: rowText(`${plainTitle(one.status)}*`, one.type, one.description),
+    row: rowOf('', one.status, '*', one.type, one.description),
     isHot: isAgentBusy(one),
     startedAt: one.startedAt,
     seen,
@@ -155,7 +169,7 @@ export function runningOf(record, background) {
 
   return {
     rows: [
-      ...rows.filter((row) => picked.has(row)).map((row) => row.text),
+      ...rows.filter((node) => picked.has(node)).map((node) => node.row),
       ...(total > picked.size ? [`+${total - picked.size} more`] : []),
       // The note carries the mark exactly when there is a background task, listed or cut by the cap.
       ...(mark ? [FOOTNOTE] : []),

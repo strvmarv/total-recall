@@ -86,6 +86,8 @@ running general-purpose Review the parser
 
 Busy rows (`pending`, `running`, `waiting`) come first, then the rest, each group newest first. An agent's children are sorted the same way under it, and an agent with a busy agent under it counts as busy. An agent's age is its start time in Claude Code's list (without one, the one the panel saw later is the newer). Claude Code gives no start time for a background task, so its age counts from when the panel first saw it, which is at a turn's end: it can sort above an agent started during that turn.
 
+The status word is coloured, in the theme's colours: orange while busy, green for `done`, red for `failed`, and dim for `idle`, `stopped` and `ended`.
+
 An agent's row is its status, type and description. An agent started by another agent is drawn under it, two spaces further in for each level; when the parent is not listed, it is drawn at the left. A background task's row is its status with `*`, type and description. Each row is one line, cut to the pane's width.
 
 The two kinds are not equally fresh:

@@ -11,6 +11,13 @@ const agent = (id, status, more = {}) => ({
 const statuses = (record) => record.map((one) => one.status);
 const task = (description, more = {}) => ({ id: description, type: 'shell', status: 'running', description, startedAt: 0, ...more });
 const FOOTNOTE = "* as of the last turn's end";
+// The rows as their words; the colours have a test of their own.
+const drawn = (record, background) => {
+  const model = runningOf(record, background);
+  const words = (row) => (typeof row === 'string' ? row : `${row.indent}${row.status}${row.rest}`);
+
+  return model && { ...model, rows: model.rows.map(words) };
+};
 
 test('recordAgents adds a new agent, and follows the list after that', () => {
   const first = recordAgents([], [info('a', 'running')]);
@@ -108,7 +115,7 @@ test('runningOf draws agents as a tree, then background tasks, with the footnote
     agent('c', 'done', { parentId: 'a' }),
     agent('d', 'waiting', { parentId: 'c' }),
   ];
-  assert.deepEqual(runningOf(record, [task('npm run test:shim', { startedAt: 1 })]), {
+  assert.deepEqual(drawn(record, [task('npm run test:shim', { startedAt: 1 })]), {
     rows: [
       'running* shell npm run test:shim',
       'running Explore Survey panel code',
@@ -119,8 +126,8 @@ test('runningOf draws agents as a tree, then background tasks, with the footnote
     ],
     note: '3 running*',
   });
-  assert.deepEqual(runningOf(record, []).note, '2 running');
-  assert.equal(runningOf(record, []).rows.includes(FOOTNOTE), false);
+  assert.deepEqual(drawn(record, []).note, '2 running');
+  assert.equal(drawn(record, []).rows.includes(FOOTNOTE), false);
 });
 
 test('runningOf draws a child of a missing, hidden or cyclic parent at the top level', () => {
@@ -133,22 +140,22 @@ test('runningOf draws a child of a missing, hidden or cyclic parent at the top l
     agent('e', 'running', { parentId: 'e' }),
   ];
   // Of equal age, the one seen later is the newer.
-  assert.deepEqual(runningOf(record, []).rows,
+  assert.deepEqual(drawn(record, []).rows,
     ['e', 'd', 'c', 'b', 'a'].map((id) => `running Explore agent ${id}`));
 });
 
 test('runningOf has no note without a busy agent or background task, and is null with nothing', () => {
-  assert.deepEqual(runningOf([agent('a', 'idle'), agent('b', 'done')], []).note, null);
-  assert.equal(runningOf([], []), null);
-  assert.equal(runningOf([agent('a', 'done', { isHidden: true })], []), null);
+  assert.deepEqual(drawn([agent('a', 'idle'), agent('b', 'done')], []).note, null);
+  assert.equal(drawn([], []), null);
+  assert.equal(drawn([agent('a', 'done', { isHidden: true })], []), null);
 });
 
 test('runningOf makes a description one plain line, and leaves the words before it intact', () => {
   const description = `first\nsecond\u0007\u200b ${'x'.repeat(1000)}`;
-  const [row] = runningOf([agent('a', 'running', { description })], []).rows;
+  const [row] = drawn([agent('a', 'running', { description })], []).rows;
   assert.match(row, /^running Explore first second x+…$/);
   assert.ok(row.length < 250);
-  const [background] = runningOf([], [task(description)]).rows;
+  const [background] = drawn([], [task(description)]).rows;
   assert.match(background, /^running\* shell first second x+…$/);
 });
 
@@ -172,7 +179,7 @@ test('runningOf lists busy rows first, then the rest, each newest first, agents 
     agent('new', 'waiting', { startedAt: 4 }),
     agent('last', 'failed', { startedAt: 5 }),
   ];
-  assert.deepEqual(runningOf(record, [task('mid', { startedAt: 3 })]).rows, [
+  assert.deepEqual(drawn(record, [task('mid', { startedAt: 3 })]).rows, [
     'waiting Explore agent new',
     'running* shell mid',
     'running Explore agent old',
@@ -189,7 +196,7 @@ test('runningOf sorts each parent\'s children, and raises a parent with a busy d
     agent('c2', 'running', { parentId: 'p', startedAt: 2 }),
     agent('q', 'done', { startedAt: 9 }),
   ];
-  assert.deepEqual(runningOf(record, []).rows, [
+  assert.deepEqual(drawn(record, []).rows, [
     'done Explore agent p',
     '  running Explore agent c2',
     '  done Explore agent c1',
@@ -203,7 +210,7 @@ test('runningOf keeps 8 rows, busy ones before newer ended ones', () => {
     ...Array.from({ length: 8 }, (_, i) => agent(`c${i}`, 'done', { parentId: 'p', startedAt: 20 + i })),
     agent('q', 'running', { startedAt: 1 }),
   ];
-  const { rows } = runningOf(record, []);
+  const { rows } = drawn(record, []);
   assert.deepEqual(rows, [
     'running Explore agent p',
     ...[7, 6, 5, 4, 3, 2].map((i) => `  done Explore agent c${i}`),
@@ -214,7 +221,7 @@ test('runningOf keeps 8 rows, busy ones before newer ended ones', () => {
 
 test('runningOf shows the footnote for a note that counts background tasks cut by the cap', () => {
   const record = Array.from({ length: 8 }, (_, i) => agent(`l${i}`, 'running', { startedAt: 2 }));
-  const { rows, note } = runningOf(record, [task('one', { startedAt: 1 })]);
+  const { rows, note } = drawn(record, [task('one', { startedAt: 1 })]);
   assert.equal(note, '9 running*');
   assert.deepEqual(rows.slice(8), ['+1 more', FOOTNOTE]);
 });
@@ -230,4 +237,15 @@ test('a later turn end rewrites a status an earlier one gave, but not one the li
   for (const record of [listed, recordAgents(listed, [])]) {
     assert.deepEqual(statuses(recordTurnEnd(record, 'a', 'error')), ['done']);
   }
+});
+
+test('runningOf colours the status alone: busy orange, done green, failed red, the rest dim', () => {
+  const words = ['pending', 'running', 'waiting', 'done', 'failed', 'idle', 'stopped', 'ended'];
+  const record = words.map((status, i) => agent(status, status, { startedAt: words.length - i }));
+  const rows = runningOf(record, [task('shell', { startedAt: 0, status: 'running' })]).rows.slice(0, 8);
+  assert.deepEqual(rows.map((row) => [row.status, row.color]), [
+    ['pending', 'claude'], ['running', 'claude'], ['waiting', 'claude'], ['running*', 'claude'],
+    ['done', 'success'], ['failed', 'error'], ['idle', null], ['stopped', null],
+  ]);
+  assert.deepEqual(rows[0], { indent: '', status: 'pending', color: 'claude', rest: ' Explore agent pending' });
 });
