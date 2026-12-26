@@ -15,11 +15,15 @@ export type SyncModel = {
 export function drawSync(
   { Box, Button, Text }: Table,
   { notice, sections }: SyncModel,
-  press: { sync(): unknown },
+  press: Record<'sync' | 'backfill' | 'embed' | 'off', () => unknown>,
   { isScrolling, isLined, width }: { isScrolling: boolean; isLined: boolean; width: number },
   // The review rows, which follow GIT SYNC.
   review: RenderNode | null = null,
 ) {
+  const onPress: Record<string, () => unknown> = {
+    'sync-now': press.sync, 'archive-backfill': press.backfill, 'archive-embed': press.embed, 'archive-off': press.off,
+  }
+
   return (
     <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
       {notice !== null && (
@@ -39,10 +43,7 @@ export function drawSync(
             {/* A box of its own keeps each button to its label's width. */}
             {buttons.length > 0 && (
               <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-                {buttons.map(button => (
-                  // Only Sync now is wired so far.
-                  <Button key={button.key} label={button.label} onPress={button.key === 'sync-now' ? press.sync : () => {}} />
-                ))}
+                {buttons.map(button => <Button key={button.key} label={button.label} onPress={onPress[button.key]!} />)}
               </Box>
             )}
           </Box>

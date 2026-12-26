@@ -14,7 +14,7 @@ import type { SyncModel } from './sync-draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by sync-logic.test.js
 import { readPanelSync, syncViewModel } from './sync-logic.js'
-import type { PanelSyncRead, PanelSyncTab } from '../../types'
+import type { PanelArchiveRun, PanelSyncRead, PanelSyncTab } from '../../types'
 
 const EMPTY: PanelSyncTab = { read: null, ending: null }
 const syncTab = atom({ plugin: 'total-recall', key: 'syncTab' } as const, EMPTY)
@@ -154,9 +154,9 @@ export async function resetSyncTab($: EngineInterface): Promise<void> {
   }
 }
 
-/** What the Sync view draws; `isSyncing` while a `sync now` of the panel's is out. */
-export async function syncDrawing($: EngineInterface, isSyncing: boolean): Promise<SyncModel> {
+/** What the Sync view draws; `isSyncing` while a `sync now` of the panel's is out, `archiveRun` from archive.ts. */
+export async function syncDrawing($: EngineInterface, isSyncing: boolean, archiveRun: PanelArchiveRun): Promise<SyncModel> {
   const { read: found, ending } = await read($, syncTab)
 
-  return syncViewModel({ read: found, ending, isSyncing, now: await $.clock.now() }) as SyncModel
+  return syncViewModel({ read: found, ending, isSyncing, archiveRun, now: await $.clock.now() }) as SyncModel
 }

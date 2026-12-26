@@ -87,6 +87,13 @@ function world(
 
     return run(e.argv)
   })
+  // The children spawned. Their pieces and end are the test's, through `surface.child`.
+  const spawns: any[] = []
+  on('process.spawn', async function* (_: any, e: any) {
+    spawns.push({ ...e, argv: [...e.argv] })
+
+    return { value: yield* surface.child(e) }
+  })
   let isStoreBroken = false
   const storeCalls: string[] = []
   on('store.get', async (_: any, e: any) => {
@@ -233,6 +240,9 @@ function world(
     toolAnswer: null as null | ((e: any) => unknown),
     mcpAnswer: null as null | ((e: any) => unknown),
     agentsAnswer: (): any => ({ value: [] }),
+    child: async function* (_: any): AsyncGenerator<any, any> {
+      return { code: 0, signal: null }
+    },
     pinsAnswer: (_: any): unknown => ({ value: { content: [{ type: 'text', text: '{"entries":[]}' }], isError: false } }),
   }
   const opens: any[] = []
@@ -274,7 +284,7 @@ function world(
     return { value: undefined }
   })
 
-  return { agentReads, usageReads, submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
+  return { agentReads, usageReads, submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, spawns, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
 }
 
 // Every `$.state` write; the kit takes one `state.set` hook from a test.
@@ -2622,6 +2632,8 @@ const joinedEngine = (over: object = {}, extra: object = {}) => {
     releaseSync: () => {},
     // What `panel sync` answers, for the Sync tab.
     tab: () => ran(JSON.stringify(SYNC_TAB)) as any,
+    // What `transcripts disable` answers.
+    disable: () => ran() as any,
     isTabHeld: false,
     releaseTab: () => {},
     // What `panel review`, `panel review show` and an answer give.
@@ -2635,6 +2647,7 @@ const joinedEngine = (over: object = {}, extra: object = {}) => {
     releaseAnswer: () => {},
     run(argv: readonly string[]) {
       if (argv[0] === 'node') return engine.lookup()
+      if (argv[1] === 'transcripts') return engine.disable()
       if (argv[1] === 'panel' && argv[2] === 'review') {
         if (argv[3] === 'show') return engine.shown(argv[4]!)
         const answer = engine.list()
@@ -7184,6 +7197,8 @@ test('results all forgotten or deleted do not say nothing found', async ($, on) 
 
 // A terminal's tabs: Search is the desktop's alone.
 const TAB_VIEWS = ['Overview', 'Memory', 'Stats', 'Sync']
+// The buttons of an archive that is on.
+const UPKEEP = ['Backfill', 'Embed', 'Turn off']
 // The sidebar docked on a joined machine, on a build that has the Sync tab.
 const tabbed = async ($: any, on: any, version = '2.1.355') => {
   const engine = joinedEngine()
@@ -7213,8 +7228,8 @@ test('the Sync tab follows Stats on 2.1.355, and is not there before', async ($,
   for (const text of ['TRANSCRIPTS', 'on', '3 sessions, 40 chunks', 'embedder ready', 'no embed run yet']) {
     expect(texts).toContain(text)
   }
-  // The tabs and the one button: no command buttons.
-  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+  // The tabs and the sections' own buttons: no command buttons.
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now', ...UPKEEP])
   expect(tabRuns()).toEqual([{ argv: [ENGINE, 'panel', 'sync', '--json'], init: { timeoutMs: 15000 } }])
 })
 
@@ -7331,7 +7346,7 @@ test('Sync now runs one sync, shows syncing… with no button, then the ending',
 
   expect(syncRuns()).toEqual([{ argv: [ENGINE, 'sync', 'now'], init: { timeoutMs: 600000 } }])
   expect(await textsOf(pane)).toContain('syncing…')
-  expect(await buttonsOf(pane)).toEqual(TAB_VIEWS)
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, ...UPKEEP])
 
   engine.releaseSync()
   await the.clock.settle()
@@ -7340,7 +7355,7 @@ test('Sync now runs one sync, shows syncing… with no button, then the ending',
   const texts = await textsOf(pane)
   expect(texts).toContain(FINISHED)
   expect(texts).not.toContain('syncing…')
-  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now', ...UPKEEP])
   expect(tabRuns()).toHaveLength(2)
 
   // The next run takes the ending away.
@@ -7372,13 +7387,13 @@ test('a finished run stores its ending before another sync now can start', async
 
   // The run has ended and its ending is not stored yet: a redraw has no button to start another.
   await press('view-sync')
-  expect(await buttonsOf(pane)).toEqual(TAB_VIEWS)
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, ...UPKEEP])
   held.release(undefined)
   await the.clock.settle()
 
   expect(syncRuns()).toHaveLength(1)
   expect(await textsOf(pane)).toContain(FINISHED)
-  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now', ...UPKEEP])
 })
 
 test('a sync that ends while a read is out is followed by another read', async ($, on) => {
@@ -7455,6 +7470,371 @@ test('the Sync tab submits nothing', async ($, on) => {
   expect(the.pinReads).toEqual([])
 })
 
+// ---- The archive's upkeep in the Sync view ----
+
+const withArchive = (over: object) => () =>
+  ran(JSON.stringify({ ...SYNC_TAB, archive: { ...SYNC_TAB.archive, ...over } }))
+const EMBED_END = { type: 'end', state: 'done', reason: null, embedded: 40, remaining: 0, couldNotEmbed: 0 }
+const BACKFILL_END = { ...EMBED_END, failedFiles: 0 }
+const CUT_OFF = 'the last backfill was cut off; press Backfill to continue'
+const NOT_FINISHED = 'backfill did not finish; run it again'
+
+// The sidebar docked on the Sync tab, with a child that writes and ends when the test says so.
+const upkeep = async ($: any, on: any) => {
+  const { the, engine, pane, press, tabRuns } = await tabbed($, on)
+  const queue: any[] = []
+  let wake = () => {}
+  the.surface.child = async function* () {
+    for (;;) {
+      while (queue.length > 0) {
+        const next = queue.shift()
+        if (next instanceof Error) throw next
+        if ('code' in next) return next
+        yield next
+      }
+      await new Promise<void>(resolve => {
+        wake = resolve
+      })
+    }
+  }
+  const give = async (next: unknown) => {
+    queue.push(next)
+    wake()
+    await the.clock.settle()
+  }
+  await press('view-sync')
+
+  return {
+    the, engine, pane, press, tabRuns, give,
+    line: (object: object) => give({ stream: 'stdout', text: `${JSON.stringify(object)}\n` }),
+    exit: (code: number | null = 0, signal: string | null = null) => give({ code, signal }),
+    texts: () => textsOf(pane),
+    buttons: async () => (await buttonsOf(pane)).filter((one: string) => !TAB_VIEWS.includes(one) && one !== 'Sync now'),
+    offRuns: () => the.engineRuns().filter(one => one.argv[1] === 'transcripts'),
+  }
+}
+
+test('Backfill runs once, shows its progress and says how it ended', async ($, on) => {
+  const { the, pane, tabRuns, line, exit, texts, buttons } = await upkeep($, on)
+  expect(await buttons()).toEqual(UPKEEP)
+
+  await Promise.all([pane.press({ key: 'archive-backfill' }), pane.press({ key: 'archive-backfill' })])
+  // A run this long belongs to a timer, not to the press.
+  expect(the.spawns).toEqual([])
+  await the.clock.settle()
+  expect(the.spawns).toEqual([{ argv: [ENGINE, 'transcripts', 'backfill', '--progress', 'json'] }])
+  expect(await texts()).toContain('backfilling…')
+  expect(await buttons()).toEqual(['Turn off'])
+
+  await line({ type: 'sessions', host: 'pi', done: 3, total: 12 })
+  expect(await texts()).toContain('backfilling… 3/12 sessions')
+
+  await the.clock.advance(1000)
+  await line({ type: 'embed', embedded: 16, total: 40, remaining: 24 })
+  expect(await texts()).toContain('backfilling… embedded 16 of 40')
+
+  await line(BACKFILL_END)
+  await exit()
+  expect(await texts()).toContain('backfill finished: 40 embedded')
+  expect((await texts()).join('\n')).not.toContain('backfilling…')
+  expect(the.toasts).toEqual(['total-recall: backfill finished: 40 embedded'])
+  expect(await buttons()).toEqual(UPKEEP)
+  expect(tabRuns()).toHaveLength(2)
+  expect(the.submits).toEqual([])
+  expect(the.mcp).toEqual([])
+})
+
+test('Embed runs the embed command; a line may come in pieces, and stderr is neither read nor logged', async ($, on) => {
+  const { the, press, give, exit, texts, buttons } = await upkeep($, on)
+  await press('archive-embed')
+  expect(the.spawns).toEqual([{ argv: [ENGINE, 'transcripts', 'embed', '--progress', 'json'] }])
+  expect(await texts()).toContain('embedding…')
+  expect(await buttons()).toEqual(['Turn off'])
+
+  const text = JSON.stringify(EMBED_END)
+  await give({ stream: 'stdout', text: text.slice(0, 20) })
+  await give({ stream: 'stderr', text: 'private detail\n' })
+  await give({ stream: 'stdout', text: 'not json\n' + text.slice(20) })
+  await exit()
+
+  // The mangled line is no end, so the run has none.
+  expect(await texts()).toContain('embed did not finish; run it again')
+  expect(the.logs.map(one => one.text).join(' ')).not.toContain('private detail')
+
+  await press('archive-embed')
+  await give({ stream: 'stdout', text: text.slice(0, 20) })
+  await give({ stream: 'stderr', text: 'private detail\n' })
+  // Its last line has no line end.
+  await give({ stream: 'stdout', text: text.slice(20) })
+  await exit()
+  expect(await texts()).toContain('embed finished: 40 embedded')
+})
+
+test('progress is redrawn at most once a second, and its last figure is drawn', async ($, on) => {
+  const { the, press, line, texts } = await upkeep($, on)
+  await press('archive-backfill')
+  await line({ type: 'sessions', done: 1, total: 12 })
+  const { redraws } = the.surface
+
+  for (const done of [2, 3, 4]) await line({ type: 'sessions', done, total: 12 })
+  expect(the.surface.redraws).toBe(redraws)
+
+  await the.clock.advance(1000)
+  await the.clock.settle()
+  expect(the.surface.redraws).toBe(redraws + 1)
+  expect(await texts()).toContain('backfilling… 4/12 sessions')
+})
+
+test('a new job takes the previous ending away', async ($, on) => {
+  const { press, line, exit, texts } = await upkeep($, on)
+  await press('archive-backfill')
+  await line(BACKFILL_END)
+  await exit()
+  expect(await texts()).toContain('backfill finished: 40 embedded')
+
+  await press('archive-embed')
+  expect(await texts()).not.toContain('backfill finished: 40 embedded')
+})
+
+test('a child that exits without an end did not finish, and leaves no cut-off line for later', async ($, on) => {
+  const { the, press, exit, texts } = await upkeep($, on)
+  await press('archive-backfill')
+  await exit(1)
+  expect(await texts()).toContain(NOT_FINISHED)
+  expect(the.toasts).toEqual([`total-recall: ${NOT_FINISHED}`])
+
+  await start($)
+  await the.clock.settle()
+  await press('view-sync')
+  expect(await texts()).toContain('TRANSCRIPTS')
+  expect(await texts()).not.toContain(NOT_FINISHED)
+  expect(await texts()).not.toContain(CUT_OFF)
+})
+
+for (const [how, last] of [
+  ['ended by a signal', { code: null, signal: 'SIGTERM' }], ['whose stream breaks', new Error('private detail')],
+] as const) {
+  test(`a child ${how} did not finish, and reads as cut off after a reload`, async ($, on) => {
+    const { the, press, line, give, exit, texts } = await upkeep($, on)
+    await press('archive-backfill')
+    await line({ type: 'sessions', done: 3, total: 12 })
+    await give(last)
+    expect(await texts()).toContain(NOT_FINISHED)
+
+    await start($)
+    await the.clock.settle()
+    await press('view-sync')
+    expect(await texts()).toContain(CUT_OFF)
+    expect(await texts()).not.toContain(NOT_FINISHED)
+    expect(the.logs.map(one => one.text).join(' ')).not.toContain('private detail')
+
+    // It is said once: the marker is gone, and a new job takes the line away.
+    await press('archive-backfill')
+    expect(await texts()).not.toContain(CUT_OFF)
+    await line(BACKFILL_END)
+    await exit()
+    await start($)
+    await the.clock.settle()
+    await press('view-sync')
+    expect(await texts()).not.toContain(CUT_OFF)
+  })
+}
+
+for (const [how, break_] of [
+  ['cannot start', (the: any) => {
+    the.surface.child = async function* () {
+      throw new Error('private detail')
+    }
+  }],
+  ['has no engine', (_: any, engine: any) => {
+    engine.lookup = () => ran('\n')
+  }],
+] as const) {
+  test(`a job that ${how} did not finish, and leaves no marker`, async ($, on) => {
+    const { the, engine, press, texts, buttons } = await upkeep($, on)
+    const { lookup } = engine
+    break_(the, engine)
+    await press('archive-backfill')
+    expect(await texts()).toContain(NOT_FINISHED)
+    expect(await buttons()).toEqual(UPKEEP)
+    expect(the.toasts).toEqual([`total-recall: ${NOT_FINISHED}`])
+
+    engine.lookup = lookup
+    await start($)
+    await the.clock.settle()
+    await press('view-sync')
+    expect(await texts()).toContain('TRANSCRIPTS')
+    expect(await texts()).not.toContain(CUT_OFF)
+  })
+}
+
+test('/clear during a job keeps it, and its marker comes back after the state is emptied', async ($, on) => {
+  const empty = emptiableState(on)
+  const { the, press, line, exit, texts, buttons } = await upkeep($, on)
+  await press('archive-backfill')
+  expect(empty.valueOf('archiveMarker')).toEqual({ kind: 'backfill' })
+
+  await end($, 'clear')
+  empty()
+  await the.clock.settle()
+  await press('view-sync')
+  expect(await texts()).toContain('backfilling…')
+  expect(await buttons()).toEqual(['Turn off'])
+  await the.clock.advance(1000)
+  await the.clock.settle()
+  expect(empty.valueOf('archiveMarker')).toEqual({ kind: 'backfill' })
+
+  // A piece of progress brings it back too.
+  empty()
+  await line({ type: 'sessions', done: 3, total: 12 })
+  expect(empty.valueOf('archiveMarker')).toEqual({ kind: 'backfill' })
+
+  await press('view-sync')
+  await line(BACKFILL_END)
+  await exit()
+  expect(await texts()).toContain('backfill finished: 40 embedded')
+  expect(empty.valueOf('archiveMarker')).toBeNull()
+})
+
+test('/clear after a job has ended drops its line and writes no marker', async ($, on) => {
+  const empty = emptiableState(on)
+  const { the, press, line, exit, texts } = await upkeep($, on)
+  await press('archive-backfill')
+  await line(BACKFILL_END)
+  await exit()
+  await end($, 'clear')
+  empty()
+  await the.clock.advance(1000)
+  await the.clock.settle()
+  await press('view-sync')
+
+  expect(await texts()).not.toContain('backfill finished: 40 embedded')
+  expect(empty.valueOf('archiveMarker') ?? null).toBeNull()
+})
+
+test('a session start while a job runs keeps the job and says nothing of a cut-off', async ($, on) => {
+  const { the, press, texts, buttons } = await upkeep($, on)
+  await press('archive-backfill')
+  await start($)
+  await the.clock.settle()
+  await press('view-sync')
+
+  expect(await texts()).toContain('backfilling…')
+  expect(await texts()).not.toContain(CUT_OFF)
+  expect(await buttons()).toEqual(['Turn off'])
+})
+
+const CONFIRM_OFF = 'what is stored is kept; press Turn off again'
+const NOT_OFF = 'did not fully turn off; press Turn off again'
+const LATER_OFF = 'off; the next engine start finishes turning it off'
+
+test('Turn off needs a second press half a second later, then turns the archive off once', async ($, on) => {
+  const { the, engine, pane, press, tabRuns, texts, buttons, offRuns } = await upkeep($, on)
+  await press('archive-off')
+  expect(await texts()).toContain(CONFIRM_OFF)
+  // Too soon, and each such press starts the wait again.
+  await the.clock.advance(400)
+  await press('archive-off')
+  await the.clock.advance(400)
+  await press('archive-off')
+  expect(offRuns()).toEqual([])
+
+  await pause(the)
+  engine.tab = withArchive({ enabled: false })
+  await Promise.all([pane.press({ key: 'archive-off' }), pane.press({ key: 'archive-off' })])
+  await the.clock.settle()
+
+  expect(offRuns()).toEqual([{ argv: [ENGINE, 'transcripts', 'disable'], init: { timeoutMs: 15000 } }])
+  expect(tabRuns()).toHaveLength(2)
+  expect(await texts()).toContain('off')
+  expect(await texts()).not.toContain(CONFIRM_OFF)
+  expect(await buttons()).toEqual([])
+  expect(the.submits).toEqual([])
+})
+
+test('leaving the view or closing the pane takes the first press back', async ($, on) => {
+  const { the, press, texts, offRuns } = await upkeep($, on)
+  await press('archive-off')
+  await press('view-overview')
+  await press('view-sync')
+  expect(await texts()).toContain('TRANSCRIPTS')
+  expect(await texts()).not.toContain(CONFIRM_OFF)
+
+  await press('archive-off')
+  await command($, 'line', WIDE)
+  await the.clock.settle()
+  await command($, 'sidebar', WIDE)
+  await the.clock.settle()
+  expect(await texts()).not.toContain(CONFIRM_OFF)
+
+  await pause(the)
+  await press('archive-off')
+  expect(offRuns()).toEqual([])
+})
+
+test('Turn off is offered while a job runs, and does not end it', async ($, on) => {
+  const { the, engine, press, line, exit, texts, offRuns } = await upkeep($, on)
+  await press('archive-backfill')
+  await press('archive-off')
+  await pause(the)
+  engine.tab = withArchive({ enabled: false })
+  await press('archive-off')
+
+  expect(offRuns()).toHaveLength(1)
+  expect(await texts()).toContain('backfilling…')
+  await line(BACKFILL_END)
+  await exit()
+  expect(await texts()).toContain('backfill finished: 40 embedded')
+})
+
+test('a Turn off that fails says so by what the next read shows, until one succeeds', async ($, on) => {
+  const { the, engine, press, tabRuns, texts } = await upkeep($, on)
+  let answer: any = { value: { ...ran('', 1).value, stderr: 'private detail' } }
+  engine.disable = () => answer
+  const turnOff = async () => {
+    await press('archive-off')
+    await pause(the)
+    await press('archive-off')
+  }
+
+  await turnOff()
+  expect(tabRuns()).toHaveLength(2)
+  expect(await texts()).toContain(NOT_OFF)
+
+  // A command that cannot run fails too.
+  answer = { deny: 'private detail' }
+  await turnOff()
+  expect(tabRuns()).toHaveLength(3)
+  expect(await texts()).toContain(NOT_OFF)
+  expect(the.logs.map(one => one.text).join(' ')).not.toContain('private detail')
+
+  answer = ran()
+  await turnOff()
+  expect(await texts()).not.toContain(NOT_OFF)
+
+  answer = ran('', 1)
+  engine.tab = withArchive({ enabled: false })
+  await turnOff()
+  expect(await texts()).toContain(LATER_OFF)
+})
+
+test('an embed run of another process is said, and Embed is not offered', async ($, on) => {
+  const { the, engine, texts, buttons } = await upkeep($, on)
+  engine.tab = withArchive({ running: true })
+  await later(the)
+
+  expect(await texts()).toContain('embedding is already running')
+  expect(await buttons()).toEqual(['Backfill', 'Turn off'])
+})
+
+test('an archive that is off has no button', async ($, on) => {
+  const { the, engine, buttons } = await upkeep($, on)
+  engine.tab = withArchive({ enabled: false })
+  await later(the)
+
+  expect(await buttons()).toEqual([])
+})
+
 // ---- Review rows in the Sync view ----
 
 const ROWS = [
@@ -7504,7 +7884,7 @@ test('the list is drawn under GIT SYNC, read once on selecting the tab', async (
   expect(all.indexOf('HELD BACK (1)')).toBeGreaterThan(all.indexOf('WAITING FOR YOU (1)'))
   expect(all.indexOf('TRANSCRIPTS')).toBeGreaterThan(all.indexOf('HELD BACK (1)'))
   expect(await buttons()).toEqual(
-    [...TAB_VIEWS, 'Sync now', '› New pin · pin me', '› Looks like a secret · token'])
+    [...TAB_VIEWS, 'Sync now', '› New pin · pin me', '› Looks like a secret · token', ...UPKEEP])
 })
 
 test('a machine that is not joined has no list read or drawn', async ($, on) => {

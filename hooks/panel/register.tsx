@@ -3,9 +3,9 @@
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
 // hooks/hooks.json names it in `modules`. This file, now.ts (the Memory, Search and Stats views' state and
-// calls), sync.ts and review.ts (the Sync view's), agents.ts (the RUNNING section's record and reads) and
+// calls), sync.ts, archive.ts and review.ts (the Sync view's), agents.ts (the RUNNING section's record and reads) and
 // pane.ts touch the mod API; the rules are in logic.js, now-logic.js, search-logic.js, stats-logic.js,
-// sync-logic.js, review-logic.js and agents-logic.js, and the sidebar is drawn by draw.tsx, now-draw.tsx,
+// sync-logic.js, archive-logic.js, review-logic.js and agents-logic.js, and the sidebar is drawn by draw.tsx, now-draw.tsx,
 // search-draw.tsx, stats-draw.tsx, sync-draw.tsx and review-draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
@@ -15,6 +15,7 @@ import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, Register, Timer } from 'claude-code'
 
 import { hideAtPrompt, keepBackground, markStretch, noteTurnEnd, readAgents, readIfUnread, resetRunning, runningModel, tickAgents } from './agents'
+import { archiveRunState, dropArchiveConfirm, keepArchiveMarker, pressTurnOff, recoverArchive, resetArchive, runArchiveJob } from './archive'
 import { drawCard, drawSidebar } from './draw'
 import type { SidebarViews } from './draw'
 import { findEngine } from './engine'
@@ -68,7 +69,8 @@ const GITHUB_HEADERS = { 'User-Agent': 'total-recall-panel', Accept: 'applicatio
 const ISSUES_TIMEOUT_MS = 5000
 const GIT_TIMEOUT_MS = 5000
 const GH_TIMEOUT_MS = 10000
-// The agents are read this long after a session's end, once the next session has taken its place.
+// The agents are read, and a running archive job's marker is written again, this long after a session's
+// end, once the next session has taken its place.
 const NEXT_SESSION_MS = 1000
 // A missing engine is looked for again this often, for half an hour: longer than the server keeps
 // trying to download it.
@@ -350,6 +352,7 @@ async function readRecalled($: EngineInterface) {
 // which are looked for on their own button; the pinned list is read there once they have a result.
 async function pressView($: EngineInterface, view: PanelNow['view']) {
   await showView($, view)
+  await dropArchiveConfirm($)
   if (view === 'overview') return
   dropReviewConfirm()
   if (view === 'sync') {
@@ -418,6 +421,16 @@ async function pressReviewAnswer($: EngineInterface, key: string, action: string
     if (!(await pressAnswer($, key, action, at))) return
     void refreshSyncTab($)
     forceRead($)
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// A press on the archive's Turn off. It never rejects.
+async function pressArchiveOff($: EngineInterface) {
+  try {
+    // Read first: what else the press waits for must not count as time between two clicks.
+    await pressTurnOff($, await $.clock.now())
   } catch (error) {
     logError($, error)
   }
@@ -903,6 +916,8 @@ export const register: Register = (on, options) => {
     await dropWarnings($)
     await resetNow($)
     await resetSyncTab($)
+    await resetArchive($)
+    await recoverArchive($)
     await resetReview($)
     await resetRunning($)
     // Kept, not assigned: an app may have attached while this waited.
@@ -1046,12 +1061,15 @@ export const register: Register = (on, options) => {
       }
       await resetNow($)
       await resetSyncTab($)
+      await resetArchive($)
       await resetReview($)
       await resetRunning($)
 
       void refresh($, true)
       // Not now: the engine may still answer for the session that is ending.
       $.clock.after(NEXT_SESSION_MS, () => void readAgents($, agentsShown($)))
+      // Nor now: the state is emptied once this has run.
+      $.clock.after(NEXT_SESSION_MS, () => void keepArchiveMarker($))
     }
 
     return next(e)
@@ -1369,8 +1387,13 @@ export const register: Register = (on, options) => {
           )
           views.body = drawSync(
             { Box, Button, Text },
-            await syncDrawing($, isSyncing),
-            { sync: () => { $.clock.after(0, () => void submitSync($)) } },
+            await syncDrawing($, isSyncing, await archiveRunState($)),
+            {
+              sync: () => { $.clock.after(0, () => void submitSync($)) },
+              backfill: () => { $.clock.after(0, () => void runArchiveJob($, 'backfill')) },
+              embed: () => { $.clock.after(0, () => void runArchiveJob($, 'embed')) },
+              off: () => { $.clock.after(0, () => void pressArchiveOff($)) },
+            },
             style,
             review,
           )
@@ -1407,6 +1430,7 @@ export const register: Register = (on, options) => {
     isDockedAtTerminal = false
     dropConfirm()
     dropReviewConfirm()
+    await dropArchiveConfirm($)
 
     try {
       const word = choiceOnClose(e.origin.kind) as 'line' | null
