@@ -46,8 +46,8 @@ export function mergeJsonConfig(configPath, key, entry, label) {
     const verdict = decide(existing, entry.args[1]);
     if (verdict === 'custom') {
       process.stderr.write(`[total-recall:postinstall] ${label} already has a custom total-recall entry — preserving user config.\n`);
+      return;
     }
-    if (verdict === 'custom') return;
     if (verdict === 'refresh') existing.args = [...entry.args];
     const added = addEnv(existing, entry.env);
     if (verdict !== 'refresh' && !added) return;
