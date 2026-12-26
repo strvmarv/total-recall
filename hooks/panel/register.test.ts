@@ -781,6 +781,19 @@ test('the other views draw no version', async ($, on) => {
   expect(await versionRow(ui)).toBeUndefined()
 })
 
+// The pane of these tests has 30 rows; the tabs and the status line above the sections take 4.
+test('the version footer asks for the rows left in the pane', async ($, on) => {
+  await docked($, on, { manifest: MANIFEST })
+  expect(JSON.stringify(await (await $.ui.mount(PANE)).drawn())).toContain('"minHeight":26')
+})
+
+test('a build whose sections do not scroll asks for no rows', async ($, on) => {
+  await docked($, on, { manifest: MANIFEST, version: '2.1.326' })
+  const ui = await $.ui.mount(PANE)
+  expect(await versionRow(ui)).toBe('v4.27.0')
+  expect(JSON.stringify(await ui.drawn())).not.toContain('"minHeight":26')
+})
+
 // A download the shim is still making, or a release not yet published: nothing else would ask again
 // before the next prompt.
 test('a missing engine is looked for every ten seconds until it is there', async ($, on) => {

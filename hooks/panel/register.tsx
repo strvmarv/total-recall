@@ -1526,7 +1526,7 @@ export const register: Register = (on, options) => {
           if (!hasReviewTab || isReviewUnavailable()) return submitReview($)
           $.clock.after(0, () => void pressView($, 'sync'))
         },
-      }, isScrolling, views, pluginVersion)
+      }, isScrolling, views, { version: pluginVersion, rows: e.props.scroll.bodyRows })
     } catch (error) {
       logError($, error)
 

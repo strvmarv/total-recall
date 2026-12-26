@@ -41,3 +41,9 @@ reports the engine rather than the plugin and is absent until the engine is down
   terminal and the desktop app, and see that it adds no scrolling to short content.
 - A surface or build where that does not work gets the footer directly under the commands. Say so.
 - Layout props newer than the oldest mod build are gated as `canScroll` gates the others.
+
+## As built
+
+The candidate is kept: `minHeight` of `bodyRows - 4` on a box inside the one that scrolls, and a
+growing spacer. Seen at the bottom of the pane in a terminal. **Not yet seen in the desktop app**,
+which gets the same layout.
