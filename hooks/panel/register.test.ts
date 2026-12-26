@@ -749,20 +749,20 @@ test('no engine reads as waiting for its download', async ($, on) => {
   expect(engineRuns()).toHaveLength(0)
 })
 
-const VERSION_ROW = /^v\d/
+const VERSION_ROW = /^total-recall v\d/
 const MANIFEST = '{"version":"4.27.0"}'
 const versionRow = async (ui: any) => (await ui.find({ type: 'Text', text: VERSION_ROW }))?.text
 
 test('the sidebar ends with the plugin version', async ($, on) => {
   await docked($, on, { manifest: MANIFEST })
   const ui = await $.ui.mount(PANE)
-  expect(await versionRow(ui)).toBe('v4.27.0')
-  expect((await ui.findAll({ type: 'Text' })).at(-1)?.text).toBe('v4.27.0')
+  expect(await versionRow(ui)).toBe('total-recall v4.27.0')
+  expect((await ui.findAll({ type: 'Text' })).at(-1)?.text).toBe('total-recall v4.27.0')
 })
 
 test('the version shows while the engine is missing', async ($, on) => {
   await docked($, on, { run: () => ran(''), manifest: MANIFEST })
-  expect(await versionRow(await $.ui.mount(PANE))).toBe('v4.27.0')
+  expect(await versionRow(await $.ui.mount(PANE))).toBe('total-recall v4.27.0')
 })
 
 test('an unreadable manifest draws no version', async ($, on) => {
@@ -802,7 +802,7 @@ test('a status line that wraps leaves the version fewer rows', async ($, on) => 
 test('a build whose sections do not scroll asks for no rows', async ($, on) => {
   await docked($, on, { manifest: MANIFEST, version: '2.1.326' })
   const ui = await $.ui.mount(PANE)
-  expect(await versionRow(ui)).toBe('v4.27.0')
+  expect(await versionRow(ui)).toBe('total-recall v4.27.0')
   expect(JSON.stringify(await ui.drawn())).not.toContain('"minHeight":26')
 })
 

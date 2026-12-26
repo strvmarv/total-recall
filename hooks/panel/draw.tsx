@@ -217,7 +217,7 @@ export function drawSidebar(
           {footer.version !== null && <Box flexGrow={1} />}
           {footer.version !== null && (
             <Box flexDirection="row" justifyContent="flex-end" marginTop={1} {...inset}>
-              <Text dimColor>{`v${footer.version}`}</Text>
+              <Text dimColor>{`total-recall v${footer.version}`}</Text>
             </Box>
           )}
         </Box>
