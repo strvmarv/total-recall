@@ -120,8 +120,13 @@ beside the blob, but the loop's decision stays exactly what it is today. The onl
 git reads; the count of reads per blob stays one. Groups, in this order: **pin** (the id has a pin item in any state, `pinIds`,
 whether or not it has an accepted record, or the incoming record is sticky), **hot**, **warm**, **cold** (the incoming
 `Placement.Tier`), and **the rest**: every other id with no accepted record, scan-skipped ids, ids whose blob could not be parsed,
-and ids beyond the bound. The visit list is the groups concatenated, ordinal inside each group, and **only the entry loop uses
-it**: `PrepareAliases` and `PreviewDeletions` keep the ordinal list they have today (alias detection depends on that order). The
+and ids beyond the bound. **Ahead of all of these comes the removed group**: every id the pulled tree no longer holds at all (no
+accepted record and not in `view.Present`, so a record that exists but was rejected is not one) and that the alias pass does not
+handle (`aliases.Excludes(id)` is false), whether or not it has a pin item. The loop's decision for such an id is unchanged (it may
+delete, hold or close), but it must be taken before any arrival is decided: an arriving record that shares an import origin with a
+memory this pull removes would otherwise be skipped as its alias and then lose it too (#183, found in review). The visit list is
+the groups concatenated, ordinal inside each group, built after `PrepareAliases`, and **only the entry loop uses it**:
+`PrepareAliases` and `PreviewDeletions` keep the ordinal list they have today (alias detection depends on that order). The
 pre-read keeps at most 64 MiB of blob bytes: it stops reading when the bytes held reach the bound (the blob that crosses it is
 kept), and the unread ids join the rest, so they are read in the loop as today. It reads only the visit set's accepted records,
 so a pull whose visit set is empty (a head equal to `L` with nothing waiting: no failed or deferred entry, held, pin or conflict
@@ -178,9 +183,11 @@ client; counting the client's commands) and, in a rig with nothing waiting (no f
 reads no blob, while one with an entry waiting reads its blob once; a pull cut off after k entries (`BeforeTransaction` or a cancelled token)
 resumes: the first pass's transactions plus the second's cover every entry once, the second pass's transactions and inserts are
 exactly the remainder in group order (the already applied ids are re-read and decide as no-ops, so the test asserts on
-transactions and inserts, never on which ids were visited), and a mixed repository (pins, hot, warm, cold, unreadable) is visited pins, hot, warm, cold,
-then the rest; past a lowered pre-read bound (an internal setting the test sets) the remainder is visited ordinal, read in the loop
-and applied, and no blob is read twice; progress: `Fetch` advances on fetch lines, `Counted` per pre-read blob and per applied
+transactions and inserts, never on which ids were visited), and a mixed repository (removed, pins, hot, warm, cold, unreadable) is visited removed, pins, hot, warm,
+cold, then the rest; past a lowered pre-read bound (an internal setting the test sets) the remainder is visited ordinal, read in the loop
+and applied, and no blob is read twice; a pull that removes a memory and adds a record with the same import origin under a
+higher id deletes the old one and inserts the new one, and the same under a lower id converges as before; a removed id with a pin
+item is visited in the removed group, and an id whose record is present but rejected is not; progress: `Fetch` advances on fetch lines, `Counted` per pre-read blob and per applied
 entry, `Phase` reads `Lock` while a second handle holds the lock file with a long `LockWait` (then `Check` once released), the lines
 obey the rate with a fake clock (never more than one per interval, none for a quick stage, none for a pull with nothing new); a holding pacing delegate stops the apply before the next entry's
 transaction (a recorded `BeforeTransaction` count stays flat), nothing is applied until it is released and then the pass finishes,
@@ -195,7 +202,7 @@ implements the interface, `Progress` is readable before the first run and ends `
 callback and the runner's progress object are the ones the cycle uses; an id with a pin item and no accepted record is visited in
 the pin group. **No existing test is edited** (Shared decision 11). The first build step is to run the existing `GitSyncApplier*` and
 `GitSyncCycle*` tests against the pre-read and record any that mix ids with and without an accepted record (a deletion sorts into the
-rest group, after the records) before the rest is built on D6; the ones the recon found assert order over ids of one tier, which the new
+removed group, ahead of the records) before the rest is built on D6; the ones the recon found assert order over ids of one tier, which the new
 rule leaves ordinal. If one fails for another reason, that is a defect to
 report in the PR, not a test to change. `GitSyncCycleCallerTests` stays as it is (no new file names the cycle or the pusher).
 Real git where it starts is `[GitFact]`-gated and runs under `TR_GITSYNC_TESTS=1`.
@@ -212,7 +219,12 @@ Real git where it starts is `[GitFact]`-gated and runs under `TR_GITSYNC_TESTS=1
    `SyncCycle.pushDecision` (reason `pull-only`)"; `pushDecision` takes three booleans and has a Core test, which stay unchanged.
    `pull-only` wins over `pull-incomplete`.
 4. **The runner's mode is a parameter beside `GitSyncRunKind`** (owner decision, 2026-12-18), not a new kind and not a second method.
-5. **"A remote whose head equals `L` costs one `ls-remote` and no fetch" already holds** (`GitSyncFetcher.cs:92-121`; the local
+5. **Removed entries are applied first, ahead of pins** (owner decision, 2026-12-25). The parent says "pins, then hot, warm, cold,
+   then the rest", which puts removals after arrivals; that loses a memory removed and re-added under a new id with the same
+   import origin. Removals are not arrivals, so the ticket's order for arrivals is unchanged. When two new records share an import
+   origin, the one visited first is inserted and the other skipped, so a hot or pinned higher id now wins over a lower one; this is
+   a state the alias design already reaches through arrival order, and is accepted.
+6. **"A remote whose head equals `L` costs one `ls-remote` and no fetch" already holds** (`GitSyncFetcher.cs:92-121`; the local
    `rev-parse`, identity check and proof run, no network call beyond the `ls-remote`). This part adds a test, no code.
 6. **Previews are for inserted entries; progress lines never print at stage start.** The parent says "previews" and "a bounded
    rate"; D7 and D3 fix both.
