@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`sync now` and the background sync report progress and apply the important memories first.** A large fetch or apply prints `[total-recall]` progress lines on standard error, and a pull applies removals first, then pinned, hot, warm and cold memories.
 
+## [4.29.0](https://github.com/strvmarv/total-recall/compare/v4.28.0...v4.29.0) (2026-12-26)
+
+
+### Added
+
+* List busy rows first and colour statuses in the panel's RUNNING section ([#380](https://github.com/strvmarv/total-recall/issues/380)) ([d4e60b8](https://github.com/strvmarv/total-recall/commit/d4e60b8e6fe1b23ca3538be71b60208126ad0b7a))
+* show the plugin version in the panel sidebar ([#382](https://github.com/strvmarv/total-recall/issues/382)) ([c169fd2](https://github.com/strvmarv/total-recall/commit/c169fd29c0501af929467bac4bda6d96fd95de0f))
+
 ## [4.28.0](https://github.com/strvmarv/total-recall/compare/v4.27.1...v4.28.0) (2026-12-26)
 
 
