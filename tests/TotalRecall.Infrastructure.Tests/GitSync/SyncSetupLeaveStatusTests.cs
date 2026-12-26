@@ -42,13 +42,13 @@ public sealed class SyncSetupLeaveStatusTests
         Assert.Equal("local", ((Tomlyn.Model.TomlTable)model["storage"])["mode"]);
         Assert.Equal(7L, ((Tomlyn.Model.TomlTable)((Tomlyn.Model.TomlTable)model["tiers"])["hot"])["max_entries"]);
         Assert.Equal(Remote, ((Tomlyn.Model.TomlTable)model["git_sync"])["remote"]);
-        Assert.Single(rig.Config.Renders); // only the local-mode key
-        Assert.Equal(("storage.mode", (object)"local"), rig.Config.Renders[0].Single());
+        Assert.Equal(("storage.mode", (object)"local"), Assert.Single(rig.Config.Sets).Single()); // only the local-mode key
         Assert.NotEqual(configBefore, File.ReadAllText(rig.ConfigPath));
 
         var after = Listing(rig.Root);
         after.Remove(Path.GetRelativePath(rig.Root, rig.ConfigPath));
         before.Remove(Path.GetRelativePath(rig.Root, rig.ConfigPath));
+        after.Remove(Path.GetRelativePath(rig.Root, rig.ConfigPath) + ".lock");
         Assert.Equal(before, after);
         Assert.Contains("untouched", string.Join(" ", result.Lines));
     }

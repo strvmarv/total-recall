@@ -58,10 +58,10 @@ public sealed class SyncSetupInitTests
         Assert.Equal("2026-11-16T10:30:00Z", manifest.Manifest.CreatedAt);
 
         // the config: the dry run and the final render, both with exactly the three keys; one write
-        Assert.Equal(2, rig.Config.Renders.Count);
+        Assert.Single(rig.Config.Renders); // the preflight
         Assert.Equal(
             [("storage.mode", (object)"git"), ("git_sync.remote", remote.Url), ("git_sync.branch", "main")],
-            rig.Config.Renders[^1]);
+            Assert.Single(rig.Config.Sets));
         Assert.Single(rig.Config.Writes);
 
         // the database

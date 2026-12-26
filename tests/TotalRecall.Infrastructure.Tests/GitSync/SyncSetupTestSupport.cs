@@ -15,6 +15,7 @@ internal sealed class FakeUserConfig(string path) : IUserConfigFile
 {
     public string Path { get; } = path;
     public List<IReadOnlyList<(string Key, object Value)>> Renders { get; } = [];
+    public List<IReadOnlyList<(string Key, object Value)>> Sets { get; } = [];
     public List<string> Writes { get; } = [];
     public Func<int, Exception?>? RenderFault { get; set; }
     public Func<int, Exception?>? WriteFault { get; set; }
@@ -27,13 +28,13 @@ internal sealed class FakeUserConfig(string path) : IUserConfigFile
         return ConfigWriter.RenderUserOverrides(Path, keys);
     }
 
-    public void Write(string text)
+    public void Set(IReadOnlyList<(string Key, object Value)> keys)
     {
         if (WriteFault?.Invoke(Writes.Count + 1) is { } ex)
             throw ex;
-        Writes.Add(text);
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-        File.WriteAllText(Path, text);
+        ConfigWriter.SaveUserOverrides(Path, keys);
+        Sets.Add(keys);
+        Writes.Add(File.ReadAllText(Path));
     }
 
     public string Current => File.Exists(Path) ? File.ReadAllText(Path) : "";

@@ -99,10 +99,10 @@ public sealed class SyncSetupJoinTests
         Assert.Equal(remote.Url, Meta(rig, SyncIdentity.MetaKeys.Remote));
         Assert.Equal(rig.Host.Fingerprint, Meta(rig, SyncIdentity.MetaKeys.Host));
         Assert.Matches("^[0-9a-f]{8}$", Meta(rig, SyncIdentity.MetaKeys.Machine));
-        Assert.Equal(2, rig.Config.Renders.Count);
+        Assert.Single(rig.Config.Renders); // the preflight
         Assert.Equal(
             [("storage.mode", (object)"git"), ("git_sync.remote", remote.Url), ("git_sync.branch", "main")],
-            rig.Config.Renders[^1]);
+            Assert.Single(rig.Config.Sets));
         Assert.Single(rig.Config.Writes);
         Assert.True(await IsJoinedAsync(rig, remote.Url));
         Assert.Equal("", ProtectiveRef(rig, Clone(rig, remote.Url)));
