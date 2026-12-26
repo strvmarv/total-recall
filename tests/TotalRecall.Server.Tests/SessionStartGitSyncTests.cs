@@ -174,6 +174,36 @@ public sealed class SessionStartGitSyncTests
         Assert.Equal("failed", root.GetProperty("sync").GetProperty("state").GetString());
         Assert.Equal("kaput", root.GetProperty("sync").GetProperty("reason").GetString());
         Assert.Contains("init", fake.Events);
+        Assert.Empty(fake.Cleared);
+    }
+
+    [Fact]
+    public async Task AThrowingRead_KeepsTheHintOfAStoredError()
+    {
+        var fake = new FakeGitSessionSync
+        {
+            Outcome = new("done", null, 0, null, null, "push failed"),
+            OnRead = () => throw new InvalidOperationException("kaput"),
+        };
+
+        var root = await Call(fake);
+
+        Assert.Equal(new[] { "sync_stale", "content" }, HintTypes(root));
+        Assert.Contains("last error: \"push failed\"", Single(root, "sync_stale").Summary);
+        Assert.Empty(fake.Cleared);
+    }
+
+    [Fact]
+    public async Task ArrivalsWithoutARawValue_ArePresented_AndNotCleared()
+    {
+        var fake = new FakeGitSessionSync();
+        fake.Report = FakeGitSessionSync.MakeReport(
+            FakeGitSessionSync.MakeBlock(), arrivals: SyncArrivals.removed(SyncArrivals.empty), raw: null);
+
+        var block = (await Call(fake)).GetProperty("syncArrivals");
+
+        Assert.Equal(1, block.GetProperty("counts").GetProperty("removed").GetInt32());
+        Assert.Empty(fake.Cleared);
     }
 
     [Fact]

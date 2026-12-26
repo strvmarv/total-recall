@@ -56,7 +56,7 @@ public static class SyncHints
             return null;
 
         var age = !readable ? "unknown" : last is null ? "never" : SyncReport.ageText(now, last.Value);
-        var error = outcome.PriorError is null ? "" : "; last error: " + outcome.PriorError;
+        var error = outcome.PriorError is null ? "" : "; last error: \"" + outcome.PriorError + "\"";
         return $"Git sync may be out of date: last success {age}{error}";
     }
 
