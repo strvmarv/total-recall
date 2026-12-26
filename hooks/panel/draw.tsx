@@ -2,6 +2,7 @@
 // elements and what each button does from register.tsx, and touches no mod API.
 import type { Elements, RenderNode } from 'claude-code'
 import type { PanelNow } from '../../types'
+import { headerRows } from './logic.js'
 
 type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link' | 'Progress'>
@@ -67,16 +68,21 @@ const VIEW_COMMANDS = [
   ['hide', 'Hide panel'],
 ] as const
 
+// The plugin's public repository, where the footer's two links go.
+const REPO_URL = 'https://github.com/strvmarv/total-recall'
+
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
 // says the build takes a box that scrolls. `views` is null where there is only this one view, and the
 // commands are then in the header. With views the header is their tabs, and the commands follow the
-// last section of the Overview.
+// last section of the Overview. `footer` is the plugin's version, drawn last or null, and the pane's
+// rows and columns: where the sections scroll, the version is pushed to the bottom of a pane they do not fill.
 export function drawSidebar(
   { Box, Button, Link, Progress, Text }: Table,
   { statusLine, buttons, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
   views: SidebarViews | null = null,
+  footer: { version: string | null; rows: number; columns: number } = { version: null, rows: 0, columns: 0 },
 ) {
   // A box of its own keeps a button to its label's width.
   const buttonRow = (key: 'clear') => (
@@ -99,10 +105,12 @@ export function drawSidebar(
       ))}
     </Box>
   )
+  const isTab = (key: PanelNow['view']) =>
+    (key !== 'search' || views?.hasSearch === true) && (key !== 'sync' || views?.hasSync === true)
   const viewButtons = views !== null && (
     <Box flexDirection="row" flexWrap="wrap" columnGap={views.isLined ? 3 : 1}>
       {/* Search needs a field and a choice, taken to be there from the same build as the bars. */}
-      {VIEWS.filter(([key]) => (key !== 'search' || views.hasSearch) && (key !== 'sync' || views.hasSync)).map(([key, label]) => (
+      {VIEWS.filter(([key]) => isTab(key)).map(([key, label]) => (
         <Box key={`view-${key}`} flexShrink={0}>
           {views.isLined ? (
             // The button is the label and the line under it: `plain` takes the app's own frame off.
@@ -139,6 +147,13 @@ export function drawSidebar(
 
   const isLined = views?.isLined === true
   const inset = insetOf(isLined)
+  // What is above the sections wraps with the pane's width and the status line's length.
+  const headerLabels = views === null
+    ? buttons.map(key => LABELS[key])
+    : VIEWS.filter(([key]) => isTab(key)).map(([, label]) => label)
+  const minRows = isScrolling && footer.version !== null
+    ? Math.max(footer.rows - headerRows(footer.columns, headerLabels, statusLine), 0)
+    : 0
 
   return (
     <Box flexDirection="column">
@@ -150,68 +165,82 @@ export function drawSidebar(
         {statusLine.checked !== null && <Text dimColor>{statusLine.checked}</Text>}
       </Box>
       <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
-        {sections.map(({ key, title, note, rows, button }) => (
-          <Box key={key} flexDirection="column" marginTop={1}>
-            {views !== null && isRuled(key) && drawRule({ Box, Text }, isLined, views.width)}
-            <Box flexDirection="column" {...inset}>
-              <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
-                <Text bold>{title}</Text>
-                {button !== null && isLined ? (
-                  <Box flexDirection="row" columnGap={2}>
-                    {note !== null && <Text>{note}</Text>}
-                    <Button key={button} label={LABELS[button]} onPress={press[button]} plain dimColor />
-                  </Box>
-                ) : (
-                  note !== null && <Text>{note}</Text>
-                )}
-              </Box>
-              {rows.map(row => {
-                if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
-                // Only the status is coloured; one with no colour of its own is dim.
-                if ('status' in row) {
+        {/* The box that scrolls takes no minimum height, so the one inside it does. */}
+        <Box flexDirection="column" {...(minRows > 0 ? { minHeight: minRows } : {})}>
+          {sections.map(({ key, title, note, rows, button }) => (
+            <Box key={key} flexDirection="column" marginTop={1}>
+              {views !== null && isRuled(key) && drawRule({ Box, Text }, isLined, views.width)}
+              <Box flexDirection="column" {...inset}>
+                <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+                  <Text bold>{title}</Text>
+                  {button !== null && isLined ? (
+                    <Box flexDirection="row" columnGap={2}>
+                      {note !== null && <Text>{note}</Text>}
+                      <Button key={button} label={LABELS[button]} onPress={press[button]} plain dimColor />
+                    </Box>
+                  ) : (
+                    note !== null && <Text>{note}</Text>
+                  )}
+                </Box>
+                {rows.map(row => {
+                  if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
+                  // Only the status is coloured; one with no colour of its own is dim.
+                  if ('status' in row) {
+                    return (
+                      <Text wrap="truncate-end">
+                        {row.indent}
+                        <Text {...(row.color === null ? { dimColor: true } : { color: row.color })}>{row.status}</Text>
+                        {row.rest}
+                      </Text>
+                    )
+                  }
+                  // The blank line is a margin on a box of its own, as in the first-time card.
+                  if ('text' in row) {
+                    return (
+                      <Box marginTop={1}>
+                        <Text wrap="truncate-end">{row.text}</Text>
+                      </Box>
+                    )
+                  }
+                  // The label is already cut to the pane; the Text keeps a link to one line.
                   return (
                     <Text wrap="truncate-end">
-                      {row.indent}
-                      <Text {...(row.color === null ? { dimColor: true } : { color: row.color })}>{row.status}</Text>
-                      {row.rest}
+                      <Link href={row.link.href}>{row.link.label}</Link>
                     </Text>
                   )
-                }
-                // The blank line is a margin on a box of its own, as in the first-time card.
-                if ('text' in row) {
-                  return (
-                    <Box marginTop={1}>
-                      <Text wrap="truncate-end">{row.text}</Text>
-                    </Box>
-                  )
-                }
-                // The label is already cut to the pane; the Text keeps a link to one line.
-                return (
-                  <Text wrap="truncate-end">
-                    <Link href={row.link.href}>{row.link.label}</Link>
-                  </Text>
-                )
-              })}
-              {button !== null && !isLined && buttonRow(button)}
+                })}
+                {button !== null && !isLined && buttonRow(button)}
+              </Box>
             </Box>
-          </Box>
-        ))}
-        {views !== null && views.bars.length > 0 && (
-          <Box flexDirection="column" marginTop={1}>
-            {drawRule({ Box, Text }, isLined, views.width)}
-            <Box flexDirection="column" {...inset}>
-              {views.bars.map(({ label, percent, text, color }) => (
-                <Progress key={label} label={label} value={percent} max={100} valueText={text} color={color} />
-              ))}
+          ))}
+          {views !== null && views.bars.length > 0 && (
+            <Box flexDirection="column" marginTop={1}>
+              {drawRule({ Box, Text }, isLined, views.width)}
+              <Box flexDirection="column" {...inset}>
+                {views.bars.map(({ label, percent, text, color }) => (
+                  <Progress key={label} label={label} value={percent} max={100} valueText={text} color={color} />
+                ))}
+              </Box>
             </Box>
-          </Box>
-        )}
-        {views !== null && (
-          <Box flexDirection="column" marginTop={1}>
-            {drawRule({ Box, Text }, isLined, views.width)}
-            <Box flexDirection="column" {...inset}>{commandRow(VIEW_COMMANDS.filter(([key]) => buttons.includes(key)))}</Box>
-          </Box>
-        )}
+          )}
+          {views !== null && (
+            <Box flexDirection="column" marginTop={1}>
+              {drawRule({ Box, Text }, isLined, views.width)}
+              <Box flexDirection="column" {...inset}>{commandRow(VIEW_COMMANDS.filter(([key]) => buttons.includes(key)))}</Box>
+            </Box>
+          )}
+          {footer.version !== null && <Box flexGrow={1} />}
+          {footer.version !== null && (
+            <Box flexDirection="row" justifyContent="flex-end" columnGap={1} marginTop={1} {...inset}>
+              <Text dimColor>
+                <Link href={REPO_URL}>total-recall</Link>
+              </Text>
+              <Text dimColor>
+                <Link href={`${REPO_URL}/releases`}>{`v${footer.version}`}</Link>
+              </Text>
+            </Box>
+          )}
+        </Box>
       </Box>
     </Box>
   )

@@ -76,6 +76,7 @@ function world(
     run = answers as (argv: readonly string[]) => any, stored = {}, isNew = false, now = 1_000_000,
     version = '2.1.346', usage = { context: { window: 200000 }, rateLimits: [] } as any,
     usageGate = undefined as Promise<void> | undefined,
+    manifest = '{}' as string | null,
   } = {},
 ) {
   // A test can make the clock refuse, which fails a draw of the panel's.
@@ -130,6 +131,10 @@ function world(
   let root = '/work'
   let cwd = '/work'
   let isRootBroken = false
+  // Only the plugin's own manifest can be read; `null` is one that cannot be.
+  on('fs.read', (_: any, e: any) =>
+    manifest !== null && e.path.endsWith('/.claude-plugin/plugin.json') ? { value: manifest } : { deny: 'private detail' },
+  )
   on('session.root', () => (isRootBroken ? { deny: 'aborted' } : { value: root }))
   on('session.cwd', () => ({ value: cwd }))
   on('session.version', () => ({ value: { version, base: version } }))
@@ -742,6 +747,65 @@ test('no engine reads as waiting for its download', async ($, on) => {
   expect(await bar($)).toBe('● total-recall · waiting for the engine download · searches 0 · stored 0')
   expect((await command($, 'status')).text).toBe('waiting for the engine download · restart Claude if this stays')
   expect(engineRuns()).toHaveLength(0)
+})
+
+const MANIFEST = '{"version":"4.27.0"}'
+const REPO = 'https://github.com/strvmarv/total-recall'
+const FOOTER = [['total-recall', REPO], ['v4.27.0', `${REPO}/releases`]]
+// The footer's links, each as its label and where it goes; the kit puts the address before a label. These tests draw no issue or pull request.
+const footerLinks = async (ui: any) => (await ui.findAll({ type: 'Link' })).map((one: any) => [one.text.slice(one.props.href.length), one.props.href])
+
+test('the sidebar ends with the plugin version', async ($, on) => {
+  await docked($, on, { manifest: MANIFEST })
+  const ui = await $.ui.mount(PANE)
+  expect(await footerLinks(ui)).toEqual(FOOTER)
+  expect((await ui.findAll({ type: 'Text' })).at(-1)?.text).toContain('v4.27.0')
+})
+
+test('the version shows while the engine is missing', async ($, on) => {
+  await docked($, on, { run: () => ran(''), manifest: MANIFEST })
+  expect(await footerLinks(await $.ui.mount(PANE))).toEqual(FOOTER)
+})
+
+test('an unreadable manifest draws no version', async ($, on) => {
+  await docked($, on, { manifest: null })
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: 'THIS SESSION' })).toBeDefined()
+  expect(await footerLinks(ui)).toEqual([])
+})
+
+test('the other views draw no version', async ($, on) => {
+  const the = await docked($, on, { manifest: MANIFEST })
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'view-now' })
+  await the.clock.settle()
+  expect(await ui.find({ type: 'Text', text: /PINNED/ })).toBeDefined()
+  expect(await footerLinks(ui)).toEqual([])
+})
+
+// The pane of these tests has 30 rows; the tabs and the status line above the sections take 4.
+test('the version footer asks for the rows left in the pane', async ($, on) => {
+  await docked($, on, { manifest: MANIFEST })
+  expect(JSON.stringify(await (await $.ui.mount(PANE)).drawn())).toContain('"minHeight":26')
+})
+
+test('a status line that wraps leaves the version fewer rows', async ($, on) => {
+  const joined = '{"storage":"git","sync":{"joined":true,"lastSuccess":1000000,"lastError":false,"intervalSeconds":300,"review":0,"blocked":0}}'
+  const the = await docked($, on, {
+    manifest: MANIFEST,
+    run: argv => (argv.includes('status') ? ran(joined) : answers(argv)),
+  })
+  await the.clock.settle()
+  const drawn = JSON.stringify(await (await $.ui.mount(PANE)).drawn())
+  expect(drawn).toContain('synced')
+  expect(drawn).toContain('"minHeight":25')
+})
+
+test('a build whose sections do not scroll asks for no rows', async ($, on) => {
+  await docked($, on, { manifest: MANIFEST, version: '2.1.326' })
+  const ui = await $.ui.mount(PANE)
+  expect(await footerLinks(ui)).toEqual(FOOTER)
+  expect(JSON.stringify(await ui.drawn())).not.toContain('"minHeight":26')
 })
 
 // A download the shim is still making, or a release not yet published: nothing else would ask again

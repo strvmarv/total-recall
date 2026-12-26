@@ -105,6 +105,37 @@ const versionOf = (value) => (typeof value === 'string' && value.length <= VERSI
   ? value
   : null);
 
+// The rows that pieces of these widths take when they wrap whole, `gap` columns apart.
+const wrappedRows = (widths, gap, columns) => {
+  let rows = 1;
+  let used = 0;
+  for (const width of widths) {
+    if (used > 0 && used + gap + width <= columns) used += gap + width;
+    else {
+      if (used > 0) rows += 1;
+      rows += Math.max(Math.ceil(width / columns) - 1, 0);
+      used = width % columns || Math.min(width, columns);
+    }
+  }
+  return rows;
+};
+
+/**
+ * The rows of the pane above the sidebar's sections: its buttons, a blank row and the status line, each
+ * as wide as `columns` wraps it. A button is taken as framed, so a plainer one only counts too many.
+ */
+export function headerRows(columns, labels, { text, checked }) {
+  const width = Math.max(columns, 1);
+  const buttons = wrappedRows(labels.map((label) => label.length + 4), 1, width);
+  const words = wrappedRows(text.split(' ').map((word) => word.length), 1, width);
+  // The time it was checked sits beside a short status, else under it.
+  const isBeside = checked !== null && words === 1 && text.length + 2 + checked.length <= width;
+  return buttons + 1 + words + (checked === null || isBeside ? 0 : 1);
+}
+
+/** The plugin's version as its manifest states it, or null. */
+export const versionFrom = (text) => versionOf(jsonObject(text)?.version);
+
 // Claude Code refuses a whole drawing over one control character, and a row is one line.
 const oneLine = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ');
 
