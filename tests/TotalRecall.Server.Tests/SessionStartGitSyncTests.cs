@@ -372,6 +372,7 @@ public sealed class SessionStartGitSyncTests
         var root = await WithHints(FakeGitSessionSync.MakeBlock(), priorError: "push failed");
 
         Assert.Contains("push failed", Single(root, "sync_stale").Summary);
+        Assert.EndsWith(". Run: total-recall sync status", Single(root, "sync_stale").Summary);
     }
 
     [Theory]
@@ -383,6 +384,7 @@ public sealed class SessionStartGitSyncTests
             FakeGitSessionSync.MakeBlock(lastSuccess: DateTimeOffset.UtcNow.AddHours(-2)), state);
 
         Assert.Contains("2 hours ago", Single(root, "sync_stale").Summary);
+        Assert.EndsWith(". Run: total-recall sync status", Single(root, "sync_stale").Summary);
     }
 
     [Fact]

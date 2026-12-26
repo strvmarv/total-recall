@@ -57,7 +57,7 @@ public static class SyncHints
 
         var age = !readable ? "unknown" : last is null ? "never" : SyncReport.ageText(now, last.Value);
         var error = outcome.PriorError is null ? "" : "; last error: \"" + outcome.PriorError + "\"";
-        return $"Git sync may be out of date: last success {age}{error}";
+        return $"Git sync may be out of date: last success {age}{error}. Run: total-recall sync status";
     }
 
     private static string Number(int n) => n.ToString(CultureInfo.InvariantCulture);
