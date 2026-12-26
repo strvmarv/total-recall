@@ -34,7 +34,7 @@ import { setupArgv, setupEnding } from './sync-logic.js'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
-import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, choiceOnClose, countAfter, counterOf, followsStorage, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, statusArgv, statusListOf, syncEndText, tasksAfter, trackStall, usageBars, withStorage } from './logic.js'
+import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, choiceOnClose, countAfter, counterOf, followsStorage, hasSidebarButton, isBarShown, isDue, isIssuesDue, isIssuesOn, isPullsOn, isStale, isTaskTool, isTrafficOff, issuesMoreOf, issuesOf, issuesPath, movesMemories, needsGh, paneWanted, parseChoice, parseStatus, repoOf, reviewPrompt, sessionServer, sidebarModel, statusArgv, statusListOf, syncEndText, tasksAfter, trackStall, usageBars, versionFrom, withStorage } from './logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by agents-logic.test.js
 import { isPersonPrompt } from './agents-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
@@ -127,6 +127,8 @@ let latestServer: PanelServer | null = null
 let storageOut: object | null = null
 // The account's limits, which also outlive one. The context fill does not.
 let latestLimits: PanelUsage['rateLimits'] = []
+// The plugin's own version, for the foot of the sidebar. A reload starts the session again and reads it.
+let pluginVersion: string | null = null
 // Moved on by whatever makes a reading older than it: a read still out is then dropped.
 let usageTurn = 0
 let isDrawingBars = false
@@ -1035,6 +1037,13 @@ export const register: Register = (on, options) => {
       logError($, error)
     }
 
+    pluginVersion = null
+    try {
+      pluginVersion = versionFrom(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))
+    } catch (error) {
+      logError($, error)
+    }
+
     wake($)
 
     return next(e)
@@ -1517,7 +1526,7 @@ export const register: Register = (on, options) => {
           if (!hasReviewTab || isReviewUnavailable()) return submitReview($)
           $.clock.after(0, () => void pressView($, 'sync'))
         },
-      }, isScrolling, views)
+      }, isScrolling, views, pluginVersion)
     } catch (error) {
       logError($, error)
 

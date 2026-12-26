@@ -7,11 +7,20 @@ import {
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
   repoOf, issuesPath, issuesOf, issuesMoreOf, cutToWidth, ISSUE_WIDTH, isIssuesOn, isPullsOn,
   ISSUES_EVERY, isIssuesDue, countsAsOn, isTrafficOff, needsGh,
-  pullMark, issueMark, statusArgv, statusListOf,
+  pullMark, issueMark, statusArgv, statusListOf, versionFrom,
 } from './logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
 const STANDALONE = 'mcp__total-recall__';
+
+test('versionFrom takes a short well-formed version from the manifest', () => {
+  assert.equal(versionFrom('{"name":"total-recall","version":"4.27.0"}'), '4.27.0');
+  assert.equal(versionFrom('{"version":"4.28.0-beta.1"}'), '4.28.0-beta.1');
+  for (const text of ['', 'not json', '[]', '{}', '{"version":4}', '{"version":"4.27"}',
+    '{"version":"4.27.0\\n"}', `{"version":"1.0.0-${'a'.repeat(80)}"}`]) {
+    assert.equal(versionFrom(text), null);
+  }
+});
 
 test('parseStatus reads one JSON object and nothing else', () => {
   const none = {

@@ -68,13 +68,14 @@ const VIEW_COMMANDS = [
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
 // says the build takes a box that scrolls. `views` is null where there is only this one view, and the
 // commands are then in the header. With views the header is their tabs, and the commands follow the
-// last section of the Overview.
+// last section of the Overview. `version` is the plugin's, drawn last, or null.
 export function drawSidebar(
   { Box, Button, Link, Progress, Text }: Table,
   { statusLine, buttons, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
   views: SidebarViews | null = null,
+  version: string | null = null,
 ) {
   // A box of its own keeps a button to its label's width.
   const buttonRow = (key: 'clear') => (
@@ -198,6 +199,11 @@ export function drawSidebar(
           <Box flexDirection="column" marginTop={1}>
             {drawRule({ Box, Text }, isLined, views.width)}
             <Box flexDirection="column" {...inset}>{commandRow(VIEW_COMMANDS.filter(([key]) => buttons.includes(key)))}</Box>
+          </Box>
+        )}
+        {version !== null && (
+          <Box flexDirection="row" justifyContent="flex-end" marginTop={1} {...inset}>
+            <Text dimColor>{`v${version}`}</Text>
           </Box>
         )}
       </Box>

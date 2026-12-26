@@ -36,6 +36,7 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 | PRS | Only in a repository on GitHub that has open pull requests: the five most recently updated, each a link to its page, each starting with a [status mark](#status-marks) (a draft's is 📝), and `+<n> more on GitHub` when there are more open pull requests than that (see [Pull requests](#pull-requests)) |
 | RUNNING | Desktop `Overview` only, and only while there is something to list: the session's agents and background tasks, at most 8 rows, then `+<n> more`; how many are running at the right of the heading (see [Running](#running-desktop)) |
 | TASKS | Only while a task is unfinished: up to five of the session's [unfinished tasks](#tasks), those in progress first, then `+<n> more`; how many are unfinished at the right of the heading; and `Clear` (which empties the panel's view only) |
+| Version | The installed plugin's version, such as `v4.27.0`, at the foot of the sidebar; with view tabs, at the foot of `Overview` alone. Left out when the plugin's manifest cannot be read |
 
 A value that cannot be read is left out, never shown as 0. In `postgres` mode the MEMORY section is absent.
 

@@ -105,6 +105,9 @@ const versionOf = (value) => (typeof value === 'string' && value.length <= VERSI
   ? value
   : null);
 
+/** The plugin's version as its manifest states it, or null. */
+export const versionFrom = (text) => versionOf(jsonObject(text)?.version);
+
 // Claude Code refuses a whole drawing over one control character, and a row is one line.
 const oneLine = (text) => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ');
 
