@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.25.0](https://github.com/strvmarv/total-recall/compare/v4.24.0...v4.25.0) (2026-12-26)
+
+
+### Added
+
+* **develop:** use a mid-tier model for small reviews ([#369](https://github.com/strvmarv/total-recall/issues/369)) ([1de0f82](https://github.com/strvmarv/total-recall/commit/1de0f82d546c497e112d9768fbddfeaccf5b478a))
+
 ## [4.24.0](https://github.com/strvmarv/total-recall/compare/v4.23.0...v4.24.0) (2026-12-26)
 
 
