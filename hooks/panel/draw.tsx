@@ -66,6 +66,9 @@ const VIEW_COMMANDS = [
   ['hide', 'Hide panel'],
 ] as const
 
+// The plugin's public repository, where the footer's two links go.
+const REPO_URL = 'https://github.com/strvmarv/total-recall'
+
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
 // says the build takes a box that scrolls. `views` is null where there is only this one view, and the
 // commands are then in the header. With views the header is their tabs, and the commands follow the
@@ -216,8 +219,13 @@ export function drawSidebar(
           )}
           {footer.version !== null && <Box flexGrow={1} />}
           {footer.version !== null && (
-            <Box flexDirection="row" justifyContent="flex-end" marginTop={1} {...inset}>
-              <Text dimColor>{`total-recall v${footer.version}`}</Text>
+            <Box flexDirection="row" justifyContent="flex-end" columnGap={1} marginTop={1} {...inset}>
+              <Text dimColor>
+                <Link href={REPO_URL}>total-recall</Link>
+              </Text>
+              <Text dimColor>
+                <Link href={`${REPO_URL}/releases`}>{`v${footer.version}`}</Link>
+              </Text>
             </Box>
           )}
         </Box>

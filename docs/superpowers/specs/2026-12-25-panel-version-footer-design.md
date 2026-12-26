@@ -7,6 +7,7 @@ without opening `/plugin`.
 
 ## Design
 
+- `total-recall` links to the public repository and `v<version>` to its releases page.
 - A dim, right-aligned `total-recall v<version>` at the bottom of the sidebar's `Overview`, after the command
   buttons. Where there is only the one view, it is at the bottom of that view.
 - It sits at the bottom of the pane when the content is shorter than the pane, and follows the

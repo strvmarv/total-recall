@@ -749,27 +749,29 @@ test('no engine reads as waiting for its download', async ($, on) => {
   expect(engineRuns()).toHaveLength(0)
 })
 
-const VERSION_ROW = /^total-recall v\d/
 const MANIFEST = '{"version":"4.27.0"}'
-const versionRow = async (ui: any) => (await ui.find({ type: 'Text', text: VERSION_ROW }))?.text
+const REPO = 'https://github.com/strvmarv/total-recall'
+const FOOTER = [['total-recall', REPO], ['v4.27.0', `${REPO}/releases`]]
+// The footer's links, each as its label and where it goes; the kit puts the address before a label. These tests draw no issue or pull request.
+const footerLinks = async (ui: any) => (await ui.findAll({ type: 'Link' })).map((one: any) => [one.text.slice(one.props.href.length), one.props.href])
 
 test('the sidebar ends with the plugin version', async ($, on) => {
   await docked($, on, { manifest: MANIFEST })
   const ui = await $.ui.mount(PANE)
-  expect(await versionRow(ui)).toBe('total-recall v4.27.0')
-  expect((await ui.findAll({ type: 'Text' })).at(-1)?.text).toBe('total-recall v4.27.0')
+  expect(await footerLinks(ui)).toEqual(FOOTER)
+  expect((await ui.findAll({ type: 'Text' })).at(-1)?.text).toContain('v4.27.0')
 })
 
 test('the version shows while the engine is missing', async ($, on) => {
   await docked($, on, { run: () => ran(''), manifest: MANIFEST })
-  expect(await versionRow(await $.ui.mount(PANE))).toBe('total-recall v4.27.0')
+  expect(await footerLinks(await $.ui.mount(PANE))).toEqual(FOOTER)
 })
 
 test('an unreadable manifest draws no version', async ($, on) => {
   await docked($, on, { manifest: null })
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Text', text: 'THIS SESSION' })).toBeDefined()
-  expect(await versionRow(ui)).toBeUndefined()
+  expect(await footerLinks(ui)).toEqual([])
 })
 
 test('the other views draw no version', async ($, on) => {
@@ -778,7 +780,7 @@ test('the other views draw no version', async ($, on) => {
   await ui.press({ key: 'view-now' })
   await the.clock.settle()
   expect(await ui.find({ type: 'Text', text: /PINNED/ })).toBeDefined()
-  expect(await versionRow(ui)).toBeUndefined()
+  expect(await footerLinks(ui)).toEqual([])
 })
 
 // The pane of these tests has 30 rows; the tabs and the status line above the sections take 4.
@@ -802,7 +804,7 @@ test('a status line that wraps leaves the version fewer rows', async ($, on) => 
 test('a build whose sections do not scroll asks for no rows', async ($, on) => {
   await docked($, on, { manifest: MANIFEST, version: '2.1.326' })
   const ui = await $.ui.mount(PANE)
-  expect(await versionRow(ui)).toBe('total-recall v4.27.0')
+  expect(await footerLinks(ui)).toEqual(FOOTER)
   expect(JSON.stringify(await ui.drawn())).not.toContain('"minHeight":26')
 })
 
