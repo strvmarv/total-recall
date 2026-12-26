@@ -189,7 +189,8 @@ test('each confirm replaces the first buttons with its own and a warning', () =>
 test('the revert warning is the command line\'s', () => {
   const source = readFileSync(new URL(
     '../../src/TotalRecall.Infrastructure/GitSync/ReviewService.Pins.cs', import.meta.url), 'utf8');
-  const literals = /const string RevertWarning =\s*((?:"[^"\\]*"\s*\+?\s*)+);/.exec(source)[1];
+  // Up to the first `";`, which only the declaration's end holds. No nested repetition to backtrack over.
+  const literals = /const string RevertWarning =([\s\S]*?");/.exec(source)[1];
   const engine = [...literals.matchAll(/"([^"]*)"/g)].map(([, part]) => part).join('');
   assert.equal(reviewDetail({ kind: 'pin-edit' }, { confirming: 'decline' }).warning, engine);
 });
