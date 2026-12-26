@@ -126,6 +126,35 @@ public sealed class GitSyncCyclePullOnlyTests : IDisposable
         Assert.Equal(1, _rig.PushCalls());
     }
 
+    [GitFact]
+    public async Task PullOnly_RetriedAfterADamagedClone_StillPushesNothing()
+    {
+        _rig.Push.Seed(Rec(A, "Use bun."));
+        Done(await _rig.Run());
+        _rig.Push.AddMemory(Tier.Warm, B, "My own text.");
+        var head = _rig.Push.Remote_Head();
+        var pushes = _rig.PushCalls();
+        // the clone looks sound until the fetch: it is moved aside there, and the run starts again from the scan
+        _rig.FaultOnce(c => c.IsLsRemote, FaultingGitProcess.Failure(SyncGit.FailureKind.NotARepository, "fatal: not a git repository"));
+        var progress = new SyncProgress(Tick);
+        var atScan = new List<SyncPhase>();
+        var cycle = _rig.CycleWithProgress(progress);
+        cycle.OnStep = step =>
+        {
+            if (step == "scan")
+                atScan.Add(progress.Snapshot().Phase);
+        };
+
+        var summary = Done(await cycle.RunAsync(default, PullOnly));
+
+        Assert.NotNull(summary.SidelinedClone);
+        Assert.Equal([SyncPhase.Check, SyncPhase.Check], atScan);
+        Assert.Equal("pull-only", summary.PushSkipped);
+        Assert.Null(summary.Push);
+        Assert.Equal(pushes, _rig.PushCalls());
+        Assert.Equal(head, _rig.Push.Remote_Head());
+    }
+
     // ---- progress ----
 
     [GitFact]
