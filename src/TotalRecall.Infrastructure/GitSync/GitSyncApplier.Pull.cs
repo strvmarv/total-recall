@@ -17,9 +17,9 @@ public sealed partial class GitSyncApplier
     /// Applies the fetched repository (decisions 4 to 6, 10 and 14 to 16): reads the tree at <c>R</c>, builds the visit
     /// set (the rows with a <c>repush_groups</c> marker included, milestone 1b-ii D16, every id with a held-delete item,
     /// open or approved, milestone 1b-iii D4, and every id with a pin item, pin review D4), previews the deletions for the
-    /// delete guard (D1 to D4), decides each entry (one transaction each; pins first, then hot, warm, cold and the rest,
-    /// ordinal inside each group, after a bounded read of the records ahead, #183 D6), records the rejections,
-    /// sweeps the cleared ones, and advances <c>L</c> only for a complete pull (a tripped guard does not hold it back, nor
+    /// delete guard (D1 to D4), decides each entry (one transaction each; what the tree no longer holds first, then pins,
+    /// hot, warm, cold and the rest, ordinal inside each group, after a bounded read of the records ahead, #183 D6), records
+    /// the rejections, sweeps the cleared ones, and advances <c>L</c> only for a complete pull (a tripped guard does not hold it back, nor
     /// does a repush marker, D19). In an unproven pull every deletion candidate is held before <c>L</c> moves (D5 and the
     /// umbrella's "a missing file is never proof"): one whose entry ended failed, skipped or scan-skipped, so that its own
     /// transaction wrote no hold, gets an open <c>unproven</c> item from a fallback transaction of its own (see
@@ -110,7 +110,7 @@ public sealed partial class GitSyncApplier
         foreach (var (id, item) in approved)
             held[id] = item;
 
-        // #183, D6: read the records ahead, so the loop can visit pins first, then hot, warm and cold memories. The loop,
+        // #183, D6: read the records ahead, so the loop can order arrivals: pins, then hot, warm and cold memories. The loop,
         // the alias pass and the preview take the blobs from here, so no blob is read twice.
         var everyIdProcessed = true; // false on a stop or a cancellation
         var gitCancelled = false; // a git call that reported the git client's Cancelled kind
@@ -141,8 +141,6 @@ public sealed partial class GitSyncApplier
         }
         foreach (var id in pinIds)
             groups[id] = VisitGroup.Pin;
-        // Stable, so ordinal inside each group. Only the entry loop uses this order (alias detection depends on the ids').
-        var visit = ids.OrderBy(id => groups.GetValueOrDefault(id, VisitGroup.Rest)).ToList();
         Progress?.Enter(SyncPhase.Apply, "applying entries");
 
         // The delete guard (D1 to D4).
@@ -155,6 +153,14 @@ public sealed partial class GitSyncApplier
         {
             return new ApplyOutcome.Failed("the alias rows could not be read: " + OneLine(ex.Message)); // nothing is written yet
         }
+        // #183, D6: what the tree no longer holds at all (a rejected record is still present) is decided before any arrival,
+        // unless the alias pass handles it: an arrival sharing its import origin would be skipped as its alias, and then it
+        // would be removed too.
+        foreach (var id in ids)
+            if (!view.Accepted.ContainsKey(id) && !view.Present.Contains(id) && !aliases.Excludes(id))
+                groups[id] = VisitGroup.Removed;
+        // Stable, so ordinal inside each group. Only the entry loop uses this order (alias detection depends on the ids').
+        var visit = ids.OrderBy(id => groups.GetValueOrDefault(id, VisitGroup.Rest)).ToList();
         var activeRows = rows.Values.Count(r => r.State.IsActive);
         var preview = await PreviewDeletions(ids, skippedByScan, view, localDeletions, rows, held, fetch.Proven, activeRows, blobs, aliases, cancellationToken)
             .ConfigureAwait(false);
@@ -440,6 +446,7 @@ public sealed partial class GitSyncApplier
     /// <summary>The order the entry loop visits the ids in (#183, D6).</summary>
     private enum VisitGroup
     {
+        Removed,
         Pin,
         Hot,
         Warm,

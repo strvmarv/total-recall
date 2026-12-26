@@ -8,7 +8,7 @@ using SyncRecordModule = TotalRecall.Core.SyncRecord;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
 
-/// <summary>#183, D6: the counted pre-read, the visit in group order (pins, hot, warm, cold, rest) and the summary's id order.</summary>
+/// <summary>#183, D6: the counted pre-read, the visit in group order (removed, pins, hot, warm, cold, rest) and the summary's id order.</summary>
 public sealed class GitSyncApplierOrderTests : IDisposable
 {
     // Ordinal order is A..F; the group order of the tests differs from it on purpose.
@@ -134,33 +134,66 @@ public sealed class GitSyncApplierOrderTests : IDisposable
     }
 
     [GitFact]
-    public async Task Visits_PinsHotWarmCold_ThenTheRest_OrdinalInsideEachGroup()
+    public async Task Visits_RemovedPinsHotWarmCold_OrdinalInsideEachGroup()
     {
         Push(Warm(A));
         await Pull();
         Forget();
-        _rig.Remove(PathOf(A)); // no accepted record: the rest
+        _rig.Remove(PathOf(A)); // the tree no longer holds it: removed
         Push(Cold(B), Warm(C), Hot(D), Pin(E), Hot(F));
 
         var summary = await Pull();
 
         Assert.True(summary.Complete);
-        Assert.Equal([E, D, F, C, B, A], _transactions);
-        Assert.Equal([E, D, F, C, B, A], _visits);
+        Assert.Equal([A, E, D, F, C, B], _transactions);
+        Assert.Equal([A, E, D, F, C, B], _visits);
     }
 
     [GitFact]
-    public async Task AnIdWithAPinItemAndNoAcceptedRecord_IsVisitedInThePinGroup()
+    public async Task ARejectedButPresentRecord_IsNotInTheRemovedGroup_AndARemovedIdWithAPinItemIs()
     {
-        Push(Pin(C));
+        Push(Pin(C), Pin(E));
         await Pull();
+        Assert.Equal([C, E], GitSyncReviews.ReadPinItems(_rig.Connection).Select(i => i.EntryId).Order(StringComparer.Ordinal));
         Forget();
+        // An approved held item gives C, which reaches neither seam, a step to be seen by.
+        GitSyncReviews.UpsertHeld(_rig.Connection, new HeldItem(C, "local", BlobOf(C), "unproven", _now));
+        GitSyncReviews.ApproveHeld(_rig.Connection, C);
+        _applier.BeforeEntryStep = (id, step) =>
+        {
+            if (id == C && step == "close")
+                _visits.Add(id);
+        };
+        var bytes = RecordWriter.Write(Pin(C)).Bytes!;
         _rig.Remove(PathOf(C));
-        Push(Hot(A), Warm(B));
+        _rig.PutRaw(PathOf(C), bytes, "120000"); // present, and rejected by the listing
+        _rig.Remove(PathOf(E));
+        Push(Hot(A));
+
+        var summary = await Pull();
+
+        Assert.Equal(PathOf(C), Assert.Single(summary.Rejected).Key);
+        Assert.Equal([E, C, A], _visits);
+    }
+
+    [GitFact]
+    public async Task AConvergingIdWithAPinItem_StaysInThePinGroup_AfterTheRemovedIds()
+    {
+        var hash = AliasTestSupport.Hash("host file");
+        Push(Rec(D, "Use bun.", sticky: true, originHash: hash), Warm(E));
+        await Pull();
+        Assert.Equal(D, Assert.Single(GitSyncReviews.ReadPinItems(_rig.Connection)).EntryId);
+        Forget();
+        // D's record vanishes under an alias of A's, so D converges onto A: the alias pass handles it, not the removal.
+        _rig.Remove(PathOf(D));
+        _rig.Remove(PathOf(E));
+        Push(Rec(A, "Use bun.", originHash: hash), Hot(B));
 
         await Pull();
 
-        Assert.Equal([C, A, B], _visits);
+        Assert.False(Has(D));
+        Assert.True(Has(A));
+        Assert.Equal([E, D, B, A], _visits);
     }
 
     [GitFact]
@@ -340,7 +373,7 @@ public sealed class GitSyncApplierOrderTests : IDisposable
         await Pull();
         _rig.Store.Delete(Tier.Warm, ContentType.Memory, C); // local deletions: pushed
         _rig.Store.Delete(Tier.Warm, ContentType.Memory, D);
-        _rig.Remove(PathOf(A)); // remote deletions, visited after the records' ids
+        _rig.Remove(PathOf(A)); // remote deletions, visited before the records' ids
         _rig.Remove(PathOf(B));
         Push(Hot(C), Cold(D)); // only the placement differs, so the deletions stand; D is visited after C
         Forget();
