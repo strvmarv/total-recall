@@ -1,0 +1,201 @@
+# Git sync at session start and end (milestone 2 part 3, #184)
+
+Parent: #180, Part 3 (docs/superpowers/specs/2026-12-03-git-sync-automatic-sync-design.md)
+
+Date: 2026-12-26. Builds on part 1 (#182: runner, scheduler), part 2 (#183: pull-only mode, progress, pacing, arrivals) and
+#354 (the server follows `config.toml`). Where this document says "the parent" it means the parent spec; "decision N" is one of
+its Shared decisions.
+
+## Intent
+
+A person who works on two machines should start a session and already have what the other machine learned, be told what
+arrived and what waits for them, and end a session knowing it was carried out. Today git sync runs only on the background timer
+(first tick one interval after start) and by hand.
+
+## Goals
+
+- In exact git mode, `session_start` pulls before the importers, within the budget of decision 14, and reports `sync`,
+  `syncArrivals` and sync hints. A full cycle follows the response.
+- In exact git mode, `session_end` runs a full cycle within `session_end_seconds` and reports `sync`.
+- No ending fails either call. Nothing changes outside exact git mode.
+
+## Non-goals
+
+- The `sync_review` tool (part 4) and the startup instructions and configuration docs (part 5).
+- `session_refresh`, the `status` tool's `sync` block, MCP progress notifications, rates and ETAs.
+- New settings, a schema migration, a change to the merge or review rules or to the record format.
+
+## Approaches
+
+Where the waiting logic lives:
+
+- **A. A coordinator beside the runner (chosen).** A new Infrastructure class follows the run under way, applies the budget and
+  holds a handed-over pull; the handlers call a small public interface that tests fake. One place for the timing; one new class.
+- **B. In the handlers.** The runner exposes its current run, progress and pacing and `SessionStartHandler` and
+  `SessionEndHandler` wait themselves. Less code, a wider public surface, and the timing rules split over two handlers.
+- **C. Inside `GitSyncScheduler`.** No new class, but the timer loop and request budgets become one thing, and `interval_seconds = 0`
+  would make the scheduler serve sessions while having no timer.
+
+The person picked A.
+
+## Design
+
+### Coordinator
+
+`GitSessionSync` (Infrastructure, `GitSync/`) implements a public `IGitSessionSync` over one long-lived `GitSyncRunner`. It is
+built where the scheduler is built (`ServerComposition`'s git plan), owned by the scheduler and reached through
+`IGitSyncScheduler.Session` (null by default). `GitSyncFollower.Session` returns the current scheduler's, so it is null outside exact git
+mode and follows a `config.toml` change. Each handler reads it once per call and uses that object for the whole call. A runner
+retired mid-call returns `Cancelled`, reported as `skipped` with reason "the sync settings changed".
+
+Interface (names are the builder's):
+
+- start of session: wait per mode and return the outcome; the returned object is disposable and its disposal is "the response is
+  built" (release the hold, start the follow-up);
+- end of session: run and wait within the end budget;
+- read the report (counts, waiting items, arrivals) and clear reported arrivals.
+
+The report is read on the composition's request connection, so those methods are called only from a handler (the dispatch
+thread). Runs use the runner's own connection, as today.
+
+### Joining a run
+
+The runner gains "start a run, or return the one under way": under one lock, either take the gate and publish the new run's task,
+or return the published task with its mode. `TryRunAsync` (the timer) and `RunAsync` publish through the same path, so any run can
+be joined. A published task completes before the gate is released to the next run, and never faults.
+
+The runner also gains a task that completes when no run is under way. The scheduler's `Completion` includes it (also with no timer),
+so shutdown waits for a session's run before the native libraries are torn down (root `AGENTS.md`, "Shutdown and background
+work"), and so does the follower's retirement of an old scheduler. A follow-up cycle that is waiting for the pull is part of that
+task and is not started once the runner is disposed.
+
+### The budget
+
+A pure function in `TotalRecall.Core` (`SyncBudget`): given the elapsed wait, the time since the last progress, the progress
+phase and the three settings, answer "keep waiting" or "hand over":
+
+1. elapsed ≥ `session_start_max_seconds`: hand over;
+2. phase is not `lock` and the time since progress ≥ `session_start_stall_seconds`: hand over;
+3. otherwise keep waiting.
+
+The time since progress counts from the later of the wait's start and `SyncProgress`'s last progress, because the runner's
+preflight (lock, public check, embedder) reports none. `session_start_soft_seconds` decides only the smoke test (below): with no
+rate projection until milestone 3, "past the soft limit, wait only while progress flows" is rule 2 (my call; with the stall
+setting above the soft one, rule 2 still applies).
+
+The coordinator polls with an injected delay and clock (at most 250 ms per step), so no test sleeps.
+
+### `session_start`
+
+Order in git mode:
+
+1. Mode `off`: no run, no follow-up; `sync.state` is `off`.
+2. Start or join a pull (`PullOnly`, run kind manual, so the timer's ten-minute pause does not skip it). A run under way is joined
+   whatever its mode: its pull serves the call.
+3. `blocking`: wait under the budget. `background`, or a stored `Network`/`TimedOut` error under ten minutes old: hand over at
+   once, unless the run has already ended.
+4. On hand-over set the runner's `Pacing` to a hold that ends when the response is built, after 120 s, or on cancellation. The run
+   is never cancelled.
+5. `EnsureInitializedAsync`, told to defer the smoke test when the wait reached the soft limit (an input of the cached init; a
+   later call in the process does not re-run init; nothing is recorded, so the next start runs it).
+6. Build `sync`, `syncArrivals` and the hints outside the cached result.
+7. After the response is serialized: clear the arrivals if unchanged, then dispose the start object (in a `finally`, so a failed
+   call releases too). Disposal releases the hold and, when the mode is not `off`, starts a full cycle after the pull if the pull
+   ended `done` or is still running and then ends `done`.
+
+Any exception from the sync steps is logged with `ExceptionLogger.LogChain` and reported as `sync.state = "failed"`; the rest of
+`session_start` runs.
+
+### `session_end`
+
+After the compaction, when `session_end` is true: if a run is under way, await it; then run a full cycle of its own, so changes
+made after that run started are carried. The wait for both together is `session_end_seconds` (a plain clock limit, no stall rule).
+When it runs out, report `continuing` and let the runs go on, not cancelled; the own cycle still starts after the held run. When
+`session_end` is false, `sync.state` is `off`.
+
+### Wire shape
+
+`sync` (null outside exact git mode), a new field of `SessionInitResult` and `SessionEndResultDto`:
+
+```
+{ "state": "done|continuing|skipped|busy|not-joined|needs-auth|format-too-new|public-repo|no-git|failed|refused|off",
+  "reason": string|null,        // the ending's sanitised line; for skipped, why
+  "seconds": number,            // how long this call waited
+  "applied": number|null,       // entries the awaited run inserted, updated or removed
+  "remaining": number|null,     // continuing in the apply phase only: total - done
+  "pinsAwaitingReview": number, "conflicts": number, "deletionsHeld": number,
+  "lastSuccess": string|null }
+```
+
+`state` is `SyncRunner`'s ending name, plus `continuing` and `off`. The counts and `lastSuccess` come from the status reader and
+are 0 and null when it cannot read. Nullable fields are written as null.
+
+`syncArrivals` (`session_start` only; null when nothing arrived and nothing waits):
+
+```
+{ "fromMachines": [string],
+  "counts": { "hot", "warm", "cold", "updated", "removed" },
+  "waiting": [ { "kind": "new-pin|pin-edit|conflict", "id", "record_hash", "project", "machine", "text",
+                 "textCut", "alternatives": [ { "side", "machine", "text", "textCut" } ] } ],
+  "waitingOmitted": number,
+  "previews": [ { "id", "tier", "project", "text" } ], "previewsOmitted": number }
+```
+
+`waiting` is `ReviewService.List()` filtered to pins and conflicts, so texts are cleaned and cut as the CLI's list cuts them; at
+most 50 items (my call, the same cap as previews). Held deletions are counted in `sync`, not listed. Every text and machine name
+here is data from other machines.
+
+Arrivals are cleared only if the stored `_meta git_sync_arrivals` value still equals the one read, in one immediate transaction,
+so what a background pull adds in between is reported next time. A clear that fails is logged and the arrivals are reported again.
+
+### Hints
+
+Added outside the 5-hint cap, only in git mode:
+
+| type | when | says |
+|---|---|---|
+| `sync_waiting` | pins, conflicts or held deletions wait | how many; `total-recall sync review list` |
+| `sync_blocked` | blocked memories | how many; `total-recall sync status` |
+| `sync_stale` | a remote is configured and the last success is over an hour old or missing | the age and last error |
+| `sync_not_joined` | state `not-joined` | `total-recall sync join <address>` |
+
+Parts 4 and 5 change the wording to the `sync_review` tool when it exists.
+
+## Constraints
+
+- Decisions 4, 5, 6, 7 and 14 of the parent apply unchanged.
+- NativeAOT: DTOs registered in `JsonContext`; no format strings in F#.
+- Nothing new writes to standard output.
+
+## Tests
+
+With a fake `IGitSessionSync` in the Server tests and fake runs, clock and delay in the Infrastructure tests:
+
+- the `SyncBudget` rules, each boundary;
+- a hung run ends the wait within the stall limit plus 1 s; a progressing one within the ceiling plus 1 s with `continuing`; a
+  lock held elsewhere ends `busy`, never `continuing`;
+- a handed-over pull applies nothing until the response is built, then finishes; also released after 120 s; a timer cycle that is
+  joined and handed over, and the follow-up cycle, are held the same way, also with `background`;
+- the pull precedes the importers, and a host file it received is not re-imported;
+- `background` returns at once; `off` runs nothing while the timer still ticks; a recent network error does not wait;
+- a wait past the soft limit defers the smoke test; with a slow remote and smoke test, sync adds at most the ceiling plus 1 s;
+- each runner ending comes back in `sync` and the call succeeds; an exception gives `failed`;
+- a second `session_start` during a run reports its ending or `continuing`; `session_end` awaits a held run and then syncs a
+  change made after it started; it returns within `session_end_seconds`;
+- arrivals are reported once; an add between read and clear survives; hints appear for each row above;
+- shutdown waits for a session's run; outside git mode both results are as before plus `"sync": null` and `"syncArrivals": null`.
+
+## Documentation
+
+Root `AGENTS.md` (WHERE TO LOOK and the session lifecycle), the contributor guides of Core, Infrastructure and Server handlers,
+and the part's criteria in `2026-11-15-git-sync-acceptance-criteria.md` under `### 2 part 3. session_start and session_end (#184)`.
+
+## Deviation from the parent design
+
+- No hand-written `CHANGELOG.md` line (decision 12): release-please now writes it from the pull request title.
+- The parent assumes one runner for the process; since #354 it can be replaced, so the handlers fetch the coordinator per call.
+- `sync` carries `seconds`, `applied`, `remaining`, the three counts and `lastSuccess`; `etaSeconds` waits for milestone 3.
+
+## Left to the builder
+
+Type and member names, the split of files, and how the fake seams are shaped.
