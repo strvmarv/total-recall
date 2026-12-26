@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using TotalRecall.Cli.Commands.Transcripts;
@@ -651,6 +653,164 @@ public sealed class BackfillCommandTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Contains("wait for embedding: embedding failed: the disk went away", _h.Out.ToString());
+    }
+
+    // ---- --progress json -------------------------------------------------------------------------------------------
+
+    private int BackfillJson(CancellationToken ct = default, params string[] extra) =>
+        Backfill(Factory(), ct, ["--progress", "json", .. extra]);
+
+    private static string? State(JsonElement end) => end.GetProperty("state").GetString();
+
+    private static string? Reason(JsonElement end) => end.GetProperty("reason").GetString();
+
+    [Fact]
+    public void Json_Success_SessionAndEmbedLines_ThenOneEnd()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        _home.Place("compaction", Cwd);
+
+        Assert.Equal(0, BackfillJson());
+
+        var lines = _h.JsonLines();
+        Assert.Equal(
+            [
+                """{"type":"sessions","host":"claude-code","done":1,"total":2}""",
+                """{"type":"sessions","host":"claude-code","done":2,"total":2}""",
+            ],
+            lines.Take(2).Select(l => l.GetRawText()));
+        var chunks = ChunkCount;
+        Assert.Contains(lines, l => l.GetProperty("type").GetString() == "embed" && l.GetProperty("total").GetInt64() == chunks);
+        Assert.Equal(
+            $"{{\"type\":\"end\",\"state\":\"done\",\"reason\":null,\"failedFiles\":0,\"embedded\":{chunks},\"remaining\":0,\"couldNotEmbed\":0}}",
+            _h.JsonEnd().GetRawText());
+    }
+
+    [Fact]
+    public void Json_LeaseHeld_Busy_Exit0_SessionsImported()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        using (var store = _h.OpenArchive())
+        {
+            Assert.True(store.TryAcquireEmbedLease(
+                new EmbedLeaseHolder("another-machine", 1, "run"), _h.Time.GetUtcNow(), (_, _) => true));
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        Assert.Equal(0, BackfillJson());
+
+        var end = _h.JsonEnd();
+        Assert.Equal("busy", State(end));
+        Assert.NotNull(Reason(end));
+        Assert.Equal(ChunkCount, end.GetProperty("remaining").GetInt64());
+        Assert.Equal(1, _h.Scalar("SELECT count(*) FROM tx_session"));
+    }
+
+    [Fact]
+    public void Json_ArchiveOff_Failed_Exit1()
+    {
+        _h.CreateArchive();
+
+        Assert.Equal(1, BackfillJson());
+
+        var end = _h.JsonEnd();
+        Assert.Equal("failed", State(end));
+        Assert.Contains("the transcript archive is off", Reason(end));
+        Assert.Equal(0, end.GetProperty("failedFiles").GetInt32());
+        Assert.Equal(JsonValueKind.Null, end.GetProperty("remaining").ValueKind);
+    }
+
+    [Fact]
+    public void Json_EmbedderNotReady_Done_WithRemainingAndReason_Exit0()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+        _h.Readiness = new EmbedderReadiness(false, "model.onnx is missing");
+
+        Assert.Equal(0, BackfillJson());
+
+        var end = _h.JsonEnd();
+        Assert.Equal("done", State(end));
+        Assert.Equal("words only: embedding model not ready (model.onnx is missing)", Reason(end));
+        Assert.True(ChunkCount > 0);
+        Assert.Equal(ChunkCount, end.GetProperty("remaining").GetInt64());
+    }
+
+    [Fact]
+    public void Json_FailedFile_AndFailingEmbedder_Done_Exit1()
+    {
+        EnableArchive();
+        var bad = _home.Place("decision", Cwd);
+        _home.Place("compaction", Cwd);
+        var adapter = new HookAdapter(new ClaudeCodeAdapter(_home.ProjectsDir),
+            s => { if (s.HostSessionId == bad.Id) throw new IOException("disk error"); }, everyTime: true);
+        _h.Embedder.OnEmbed = _ => throw new IOException("the disk went away");
+
+        var code = WithSilentStderr(() => Backfill(Factory(adapter), default, "--progress", "json"));
+
+        Assert.Equal(1, code);
+        var end = _h.JsonEnd();
+        Assert.Equal("done", State(end));
+        Assert.Equal(1, end.GetProperty("failedFiles").GetInt32());
+        Assert.Equal("embedding failed: the disk went away", Reason(end));
+    }
+
+    [Fact]
+    public void Json_NoEmbed_Done_WithRemaining()
+    {
+        EnableArchive();
+        _home.Place("decision", Cwd);
+
+        Assert.Equal(0, BackfillJson(default, "--no-embed"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal("done", State(end));
+        Assert.Null(Reason(end));
+        Assert.Equal(ChunkCount, end.GetProperty("remaining").GetInt64());
+    }
+
+    [Fact]
+    public void Json_Cancelled_Interrupted()
+    {
+        EnableArchive();
+        _h.SeedChunks(3);
+        _home.Place("decision", Cwd);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.Equal(0, BackfillJson(cts.Token));
+
+        var end = _h.JsonEnd();
+        Assert.Equal("interrupted", State(end));
+        Assert.Equal(3, end.GetProperty("remaining").GetInt64());
+    }
+
+    [Fact]
+    public void Json_AThrowingAdapter_StillWritesOneEnd()
+    {
+        EnableArchive();
+
+        Assert.Throws<InvalidOperationException>(() => Backfill(ThrowingFactory(), default, "--progress", "json"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal("failed", State(end));
+        Assert.Equal("the adapter must not be used", Reason(end));
+    }
+
+    [Theory]
+    [InlineData("--progress", "xml")]
+    [InlineData("--progress")]
+    [InlineData("--progress", "json", "--progress", "json")]
+    [InlineData("--progress", "json", "--all")]
+    public void Json_BadProgressArguments_Exit2_StdoutEmpty(params string[] args)
+    {
+        EnableArchive();
+
+        Assert.Equal(2, Backfill(ThrowingFactory(), default, args));
+        Assert.Equal("", _h.Out.ToString());
+        Assert.Contains("[--progress json]", _h.Err.ToString());
     }
 
     // ---- every host ------------------------------------------------------------------------------------------------
