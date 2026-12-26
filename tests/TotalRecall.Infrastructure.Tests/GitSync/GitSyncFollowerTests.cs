@@ -398,6 +398,62 @@ public sealed class GitSyncFollowerTests : IDisposable
         Assert.Equal(0, second.Started);
     }
 
+    [GitFact]
+    public async Task A_config_change_during_a_held_session_run_cancels_it_and_closes_the_connection()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        using var runner = now.Runner();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cycles = 0;
+        runner.RunCycle = async ct =>
+        {
+            Interlocked.Increment(ref cycles);
+            held.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return RunnerOutcomes.ZeroDone();
+        };
+        var scheduler = new SignallingScheduler(new GitSyncScheduler(runner, 0));
+        using var follower = Follower(new GitSyncPlan("a", "git", () => scheduler, Block, null));
+        using var run = follower.Start();
+        IGitSessionRunner session = runner;
+        var pull = session.StartOrJoin(GitSyncRunMode.PullOnly, out _);
+        await held.Task.WaitAsync(Guard);
+        var followUp = session.RunAfter(pull, onlyIfDone: false);
+        Assert.True(runner.ConnectionOpen);
+        _next = Local("local");
+
+        await Change("x");
+        await scheduler.DisposedTask.WaitAsync(Guard);
+
+        Assert.True((await pull.WaitAsync(Guard)).Ending.IsCancelled);
+        Assert.Null(await followUp.WaitAsync(Guard));
+        Assert.False(runner.ConnectionOpen);
+        Assert.Equal(1, Volatile.Read(ref cycles));
+        Assert.True((await session.StartOrJoin(GitSyncRunMode.Full, out _).WaitAsync(Guard)).Ending.IsCancelled);
+        Assert.Equal(1, Volatile.Read(ref cycles));
+    }
+
+    /// <summary>A real scheduler, with a signal for its disposal.</summary>
+    private sealed class SignallingScheduler(GitSyncScheduler inner) : IGitSyncScheduler
+    {
+        private readonly TaskCompletionSource _disposedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task DisposedTask => _disposedSignal.Task;
+
+        public Task Completion => inner.Completion;
+
+        public GitSyncSchedulerRun? Start() => inner.Start();
+
+        public void Cancel() => inner.Cancel();
+
+        public void Dispose()
+        {
+            inner.Dispose();
+            _disposedSignal.TrySetResult();
+        }
+    }
+
     /// <summary>A check delay the test releases one at a time; the shutdown wait (no token) never ends on its own.</summary>
     private sealed class CheckClock
     {

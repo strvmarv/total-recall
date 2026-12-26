@@ -18,6 +18,12 @@ namespace TotalRecall.Infrastructure.GitSync;
 internal interface IGitSyncRunner : IDisposable
 {
     Task<GitSyncRunResult?> TryRunAsync(GitSyncRunKind kind, CancellationToken ct);
+
+    /// <summary>Cancels the run under way, drops the pending one and refuses every later start.</summary>
+    void Cancel();
+
+    /// <summary>Completes when no run is under way or pending.</summary>
+    Task Idle { get; }
 }
 
 /// <summary>The background git sync timer of the MCP server.</summary>
@@ -27,10 +33,15 @@ public interface IGitSyncScheduler : IDisposable
     GitSyncSchedulerRun? Start();
 
     /// <summary>
-    /// The started loop, complete when none was started. It can be inside the embedder, so shutdown waits for it
-    /// after <see cref="IDisposable.Dispose"/> has cancelled it.
+    /// The started loop (complete when none was started) and any run of its runner, a session's included. Both can be
+    /// inside the embedder, so shutdown waits for it after <see cref="IDisposable.Dispose"/> has cancelled them.
     /// </summary>
     Task Completion { get; }
+
+    /// <summary>Cancels every run of its runner and refuses later ones (before it is retired). Never throws.</summary>
+    void Cancel()
+    {
+    }
 }
 
 /// <summary>The running loop. <see cref="Dispose"/> cancels it and waits for it at most <see cref="GitSyncScheduler.ShutdownWait"/>.</summary>
@@ -121,7 +132,28 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         _errors = errors;
     }
 
-    public Task Completion => Volatile.Read(ref _run)?.Completion ?? Task.CompletedTask;
+    public Task Completion
+    {
+        get
+        {
+            var loop = Volatile.Read(ref _run)?.Completion ?? Task.CompletedTask;
+            var idle = _runner.Idle;
+            return idle.IsCompleted ? loop : Task.WhenAll(loop, idle);
+        }
+    }
+
+    /// <inheritdoc />
+    public void Cancel()
+    {
+        try
+        {
+            _runner.Cancel();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // the runner's Cancel never throws; belt and braces
+        }
+    }
 
     // resolved at each write
     private TextWriter Errors => _errors ?? Console.Error;

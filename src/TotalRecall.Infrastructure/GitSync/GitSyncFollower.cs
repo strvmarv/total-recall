@@ -4,7 +4,7 @@
 // git sync timer (or none) and every CheckInterval asks ConfigFileWatch for a new write; a plan with another key
 // retires the timer and starts one for the new settings. A timer that stopped itself and a failed git mode are
 // replaced on any new write. A configuration that cannot be loaded changes nothing and writes one line per distinct
-// content. Retiring cancels the run and disposes the scheduler once the run has ended. Nothing here writes to standard
+// content. Retiring cancels the timer and every run of its runner and disposes the scheduler once they have ended. Nothing here writes to standard
 // output, runs git or makes a network request.
 
 using TotalRecall.Core;
@@ -274,22 +274,27 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         }
     }
 
-    // the scheduler's database connection is closed once its run has ended
+    // the loop and every run are cancelled first; the scheduler's database connection is closed once they have ended
     private static async Task RetireAsync(IGitSyncScheduler scheduler, GitSyncSchedulerRun? run)
     {
+        run?.Cancel();
+        scheduler.Cancel();
         if (run is not null)
-        {
-            run.Cancel();
-            try
-            {
-                await run.Completion.ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // a faulted run has ended too
-            }
-        }
+            await EndedAsync(run.Completion).ConfigureAwait(false);
+        await EndedAsync(scheduler.Completion).ConfigureAwait(false);
         scheduler.Dispose();
+    }
+
+    private static async Task EndedAsync(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // a faulted run has ended too
+        }
     }
 
     private void Write(string line)

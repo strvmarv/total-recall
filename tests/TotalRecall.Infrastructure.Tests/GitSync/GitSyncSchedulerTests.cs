@@ -364,4 +364,29 @@ public sealed class GitSyncSchedulerTests
         Assert.True(b.Rig.Recorder.Calls.Count > callsBefore);
         Assert.True(runner.ConnectionOpen);
     }
+
+    [GitFact]
+    public async Task Completion_waits_for_a_session_run_with_interval_zero()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        using var runner = now.Runner();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runner.RunCycle = async ct =>
+        {
+            await release.Task.WaitAsync(ct);
+            return RunnerOutcomes.ZeroDone();
+        };
+        using var scheduler = new GitSyncScheduler(runner, 0);
+        Assert.Null(scheduler.Start());
+        Assert.True(scheduler.Completion.IsCompleted);
+
+        var run = ((IGitSessionRunner)runner).StartOrJoin(GitSyncRunMode.PullOnly, out _);
+        var completion = scheduler.Completion;
+        Assert.False(completion.IsCompleted);
+        release.SetResult();
+
+        await completion.WaitAsync(Guard);
+        Assert.True(run.IsCompletedSuccessfully);
+    }
 }

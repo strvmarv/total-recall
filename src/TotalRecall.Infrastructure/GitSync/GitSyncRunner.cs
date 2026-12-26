@@ -59,6 +59,33 @@ public sealed record GitSyncRunResult(
     DateTimeOffset? RetryNotBefore);
 
 /// <summary>
+/// The part of <see cref="GitSyncRunner"/> a session start or end uses (#184): a run under way can be joined, and one full
+/// cycle can wait behind it. The runs it starts never run on the caller's thread.
+/// </summary>
+internal interface IGitSessionRunner
+{
+    /// <summary>
+    /// The run under way (<paramref name="joined"/> true, whatever its mode), else a run of its own in
+    /// <paramref name="mode"/>, queued when the gate is held by a run that has not published itself yet. The task never
+    /// faults; a cancelled or disposed runner gives the cancelled result.
+    /// </summary>
+    Task<GitSyncRunResult> StartOrJoin(GitSyncRunMode mode, out bool joined);
+
+    /// <summary>
+    /// A full cycle after <paramref name="previous"/>. At most one is pending: a caller while it has not started shares
+    /// its task. Null when the runner was cancelled, or when no sharer passed <paramref name="onlyIfDone"/> false and no
+    /// sharer's previous run ended done.
+    /// </summary>
+    Task<GitSyncRunResult?> RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone);
+
+    /// <summary>The progress of the run under way, idle between runs.</summary>
+    SyncProgressSnapshot Progress();
+
+    /// <summary>Sets <see cref="GitSyncRunner.Pacing"/>.</summary>
+    void Hold(ApplyPacing? pacing);
+}
+
+/// <summary>
 /// Git sync milestone 2 part 1 (#182), D1 to D3: the one composer of a <see cref="GitSyncCycle"/>. A run refuses before it
 /// creates anything when the settings, the storage mode, the remote, the branch, the database or this machine's identity
 /// (read-only, with no git client) say this machine cannot sync; then it finds git, takes the sync lock, migrates the
@@ -69,8 +96,10 @@ public sealed record GitSyncRunResult(
 /// stores a no-git or public-repo ending for every later run. A long-lived runner's timer run within ten minutes of a stored network failure
 /// is skipped before any read-write open, lock or git (D6). <see cref="RunAsync"/> never
 /// throws except <see cref="OutOfMemoryException"/>: a cancel and any other exception are stops.
+/// Every run is published while it holds the gate, so it can be joined, and <see cref="Cancel"/> retires the runner (#184).
 /// </summary>
-public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions options) : IGitSyncRunner, IDisposable
+public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions options)
+    : IGitSyncRunner, IGitSessionRunner, IDisposable
 {
     internal const string CancelText = "the sync was stopped; nothing was recorded and the next sync starts over";
     internal const string BusyText = "another total-recall process is syncing this database: try again in a moment";
@@ -172,7 +201,29 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    // linked into every cycle token; the runner's shutdown (D10) cancels it
+    // ---- the published run, the pending cycle and the idle count (#184): guarded by _runs, which is never held across a wait ----
+
+    private readonly Lock _runs = new();
+
+    // the run holding the gate, once published; cleared before its task completes
+    private TaskCompletionSource<GitSyncRunResult>? _current;
+
+    // the one full cycle waiting behind the run under way, until it starts
+    private PendingCycle? _pending;
+
+    // set by Cancel
+    private volatile bool _cancelled;
+
+    // runs under way, queued or pending; _idle completes when it returns to 0
+    private int _outstanding;
+    private TaskCompletionSource _idle = NewSignal();
+
+    /// <summary>Test seam: called by <see cref="RunAsync"/> once it holds the gate, before it publishes its run.</summary>
+    internal Action? GateTaken { get; set; }
+
+    private bool Stopped => _disposed || _cancelled;
+
+    // linked into every run token; the runner's shutdown (D10) cancels it
     private readonly CancellationTokenSource _lifetime = new();
 
     // set by Dispose; read from any thread
@@ -212,25 +263,27 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         Action<MsSqliteConnection, SyncStatusSource>? afterCycle = null,
         GitSyncRunMode mode = GitSyncRunMode.Full)
     {
-        if (_disposed)
-            return Stop(SyncSetup.Refusal.Cancelled, CancelText);
-        try
+        lock (_runs)
         {
-            // the wait also ends at shutdown, so a run queued behind one that ignores its token does not wait forever
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
-            await _gate.WaitAsync(linked.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return Stop(SyncSetup.Refusal.Cancelled, CancelText);
-        }
-        catch (ObjectDisposedException)
-        {
-            // a Dispose with the gate free completed between the check above and the wait
-            return Stop(SyncSetup.Refusal.Cancelled, CancelText);
+            if (Stopped)
+                return Cancelled();
+            Enter();
         }
 
-        return await RunHoldingGateAsync(kind, ct, afterCycle, mode).ConfigureAwait(false);
+        try
+        {
+            if (!await WaitForGateAsync(ct).ConfigureAwait(false))
+                return Cancelled();
+            GateTaken?.Invoke();
+            var run = NewRun();
+            lock (_runs)
+                _current = run;
+            return await ExecuteAsync(run, kind, ct, afterCycle, mode).ConfigureAwait(false);
+        }
+        finally
+        {
+            Leave();
+        }
     }
 
     /// <summary>Null when a run holds the gate (the caller skips, nothing is queued); else the same run as <see cref="RunAsync"/>.</summary>
@@ -240,11 +293,251 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// <summary><see cref="TryRunAsync(GitSyncRunKind, CancellationToken)"/> with the run's mode.</summary>
     public async Task<GitSyncRunResult?> TryRunAsync(GitSyncRunKind kind, GitSyncRunMode mode, CancellationToken ct)
     {
-        if (_disposed)
-            return Stop(SyncSetup.Refusal.Cancelled, CancelText);
-        if (!_gate.Wait(0))
-            return null;
-        return await RunHoldingGateAsync(kind, ct, null, mode).ConfigureAwait(false);
+        var run = NewRun();
+        lock (_runs)
+        {
+            if (Stopped)
+                return Cancelled();
+            if (!_gate.Wait(0))
+                return null;
+            _current = run;
+            Enter();
+        }
+
+        try
+        {
+            return await ExecuteAsync(run, kind, ct, null, mode).ConfigureAwait(false);
+        }
+        finally
+        {
+            Leave();
+        }
+    }
+
+    // ---- joining a run, and the one cycle behind it (#184) ----
+
+    private static TaskCompletionSource<GitSyncRunResult> NewRun() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    Task<GitSyncRunResult> IGitSessionRunner.StartOrJoin(GitSyncRunMode mode, out bool joined)
+    {
+        joined = false;
+        var run = NewRun();
+        bool holdsGate;
+        lock (_runs)
+        {
+            if (Stopped)
+                return Task.FromResult(Cancelled());
+            if (_current is { } current)
+            {
+                joined = true;
+                return current.Task;
+            }
+            holdsGate = _gate.Wait(0);
+            if (holdsGate)
+                _current = run;
+            Enter();
+        }
+
+        _ = Task.Run(() => StartedAsync(run, holdsGate, mode));
+        return run.Task;
+    }
+
+    // a run StartOrJoin started: it holds the gate and is published, or queues for the gate first
+    private async Task StartedAsync(TaskCompletionSource<GitSyncRunResult> run, bool holdsGate, GitSyncRunMode mode)
+    {
+        try
+        {
+            if (!holdsGate)
+            {
+                if (!await WaitForGateAsync(default).ConfigureAwait(false))
+                {
+                    run.TrySetResult(Cancelled());
+                    return;
+                }
+                lock (_runs)
+                    _current = run;
+            }
+            await ExecuteAsync(run, GitSyncRunKind.Manual, default, null, mode).ConfigureAwait(false);
+        }
+        finally
+        {
+            Leave();
+        }
+    }
+
+    Task<GitSyncRunResult?> IGitSessionRunner.RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone)
+    {
+        PendingCycle pending;
+        lock (_runs)
+        {
+            if (Stopped)
+                return Task.FromResult<GitSyncRunResult?>(null);
+            if (_pending is { } waiting)
+            {
+                waiting.Share(previous, onlyIfDone);
+                return waiting.Result.Task;
+            }
+            pending = new PendingCycle(previous);
+            pending.Share(previous, onlyIfDone);
+            _pending = pending;
+            Enter();
+        }
+
+        _ = Task.Run(() => RunPendingAsync(pending));
+        return pending.Result.Task;
+    }
+
+    // waits for the previous run, then for the gate; whether it runs is decided once it holds the gate
+    private async Task RunPendingAsync(PendingCycle pending)
+    {
+        GitSyncRunResult? result = null;
+        try
+        {
+            try
+            {
+                using var stopped = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                await pending.First.WaitAsync(stopped.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // cancelled, or a previous run that did not end: decided below
+            }
+
+            if (!await WaitForGateAsync(default).ConfigureAwait(false))
+                return;
+            var run = NewRun();
+            bool runs;
+            lock (_runs)
+            {
+                // started: a later caller gets the next cycle
+                if (_pending == pending)
+                    _pending = null;
+                runs = !Stopped && pending.ShouldRun;
+                if (runs)
+                    _current = run;
+            }
+
+            if (!runs)
+            {
+                _gate.Release();
+                return;
+            }
+            result = await ExecuteAsync(run, GitSyncRunKind.Manual, default, null, GitSyncRunMode.Full).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_runs)
+            {
+                if (_pending == pending)
+                    _pending = null;
+            }
+            pending.Result.TrySetResult(result);
+            Leave();
+        }
+    }
+
+    SyncProgressSnapshot IGitSessionRunner.Progress() => Progress.Snapshot();
+
+    void IGitSessionRunner.Hold(ApplyPacing? pacing) => Pacing = pacing;
+
+    // false: the wait ended by the caller's token or the runner's shutdown, and the gate is not held
+    private async Task<bool> WaitForGateAsync(CancellationToken ct)
+    {
+        try
+        {
+            // the wait also ends at shutdown, so a run queued behind one that ignores its token does not wait forever
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            await _gate.WaitAsync(linked.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            // a Dispose with the gate free completed between the caller's check and the wait
+            return false;
+        }
+    }
+
+    // called under _runs
+    private void Enter()
+    {
+        if (_outstanding++ == 0)
+            _idle = NewSignal();
+    }
+
+    private void Leave()
+    {
+        TaskCompletionSource? idle = null;
+        lock (_runs)
+        {
+            if (--_outstanding == 0)
+                idle = _idle;
+        }
+        idle?.TrySetResult();
+    }
+
+    /// <summary>Completes when no run is under way, queued or pending.</summary>
+    internal Task Idle
+    {
+        get
+        {
+            lock (_runs)
+                return _outstanding == 0 ? Task.CompletedTask : _idle.Task;
+        }
+    }
+
+    /// <summary>
+    /// Retires the runner: cancels the lifetime token every run is linked to, refuses every later start and drops the
+    /// pending cycle. It waits for nothing (<see cref="Idle"/> does) and closes nothing (<see cref="Dispose"/> does).
+    /// </summary>
+    internal void Cancel()
+    {
+        lock (_runs)
+        {
+            _cancelled = true;
+            _pending = null;
+        }
+        CancelLifetime();
+    }
+
+    void IGitSyncRunner.Cancel() => Cancel();
+
+    Task IGitSyncRunner.Idle => Idle;
+
+    private void CancelLifetime()
+    {
+        try
+        {
+            _lifetime.Cancel();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // already disposed by a Dispose, or a callback threw: the token is cancelled either way
+        }
+    }
+
+    // at most one at a time; its fields are read and written under _runs
+    private sealed class PendingCycle(Task<GitSyncRunResult> first)
+    {
+        private readonly List<Task<GitSyncRunResult>> _conditions = [];
+        private bool _unconditional;
+
+        public Task<GitSyncRunResult> First { get; } = first;
+
+        public TaskCompletionSource<GitSyncRunResult?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Share(Task<GitSyncRunResult> previous, bool onlyIfDone)
+        {
+            if (onlyIfDone)
+                _conditions.Add(previous);
+            else
+                _unconditional = true;
+        }
+
+        public bool ShouldRun => _unconditional || _conditions.Any(p => p.IsCompletedSuccessfully && p.Result.Ending.IsDone);
     }
 
     /// <summary>
@@ -261,14 +554,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         try
         {
             _disposed = true;
-            try
-            {
-                _lifetime.Cancel();
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // already disposed by an earlier Dispose, or a callback threw: the token is cancelled either way
-            }
+            CancelLifetime();
 
             if (_gate.Wait(0))
             {
@@ -354,32 +640,50 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
     private TextWriter Errors => options.Errors ?? Console.Error;
 
-    // the caller took the gate; it is released here on every path
-    private async Task<GitSyncRunResult> RunHoldingGateAsync(
-        GitSyncRunKind kind, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle, GitSyncRunMode mode)
+    // the caller holds the gate and published the run: it is unpublished and completed, then the gate is released
+    private async Task<GitSyncRunResult> ExecuteAsync(
+        TaskCompletionSource<GitSyncRunResult> run,
+        GitSyncRunKind kind,
+        CancellationToken ct,
+        Action<MsSqliteConnection, SyncStatusSource>? afterCycle,
+        GitSyncRunMode mode)
     {
+        GitSyncRunResult? result = null;
         try
         {
-            if (_disposed)
-                return Stop(SyncSetup.Refusal.Cancelled, CancelText);
-            _phase = "starting";
-            try
-            {
-                return await RunCoreAsync(kind, ct, afterCycle, mode).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return Stop(SyncSetup.Refusal.Cancelled, CancelText);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                ExceptionLogger.LogChain(Errors, $"{options.LogLabel} ({_phase})", ex);
-                return WithRetry(kind, Stop(SyncSetup.Refusal.Failed, GitSyncStatusReader.Sanitise($"{_phase}: {ex.Message}")), _cached);
-            }
+            result = await RunGuardedAsync(kind, ct, afterCycle, mode).ConfigureAwait(false);
+            return result;
         }
         finally
         {
+            lock (_runs)
+                _current = null;
+            // the published task never faults: only an OutOfMemoryException leaves no result
+            run.TrySetResult(result ?? Stop(SyncSetup.Refusal.Failed, "the sync ended unexpectedly"));
             _gate.Release();
+        }
+    }
+
+    private async Task<GitSyncRunResult> RunGuardedAsync(
+        GitSyncRunKind kind, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle, GitSyncRunMode mode)
+    {
+        if (Stopped)
+            return Cancelled();
+        _phase = "starting";
+        try
+        {
+            // the lifetime is not disposed while a run holds the gate
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            return await RunCoreAsync(kind, linked.Token, afterCycle, mode).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return Cancelled();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ExceptionLogger.LogChain(Errors, $"{options.LogLabel} ({_phase})", ex);
+            return WithRetry(kind, Stop(SyncSetup.Refusal.Failed, GitSyncStatusReader.Sanitise($"{_phase}: {ex.Message}")), _cached);
         }
     }
 
@@ -394,8 +698,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                 return stop!;
             try
             {
-                if (_disposed)
-                    return Stop(SyncSetup.Refusal.Cancelled, CancelText);
+                if (Stopped)
+                    return Cancelled();
                 return await CycleAsync(setup, ct, afterCycle, mode).ConfigureAwait(false);
             }
             finally
@@ -413,10 +717,10 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             var (stop, setup) = await SetupAsync(ct).ConfigureAwait(false);
             if (setup is null)
                 return Keep(WithRetry(kind, stop!, null));
-            if (_disposed)
+            if (Stopped)
             {
                 Close(setup);
-                return Stop(SyncSetup.Refusal.Cancelled, CancelText);
+                return Cancelled();
             }
             _cached = setup;
         }
@@ -697,7 +1001,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     }
 
     /// <summary>
-    /// Per run after the setup: the cycle (its token linked to the runner's lifetime), then the caller's hook on the same
+    /// Per run after the setup: the cycle (the run's token is linked to the runner's lifetime), then the caller's hook on the same
     /// connection, then the ending. The cycle catches everything itself.
     /// </summary>
     private async Task<GitSyncRunResult> CycleAsync(
@@ -706,12 +1010,9 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         _phase = "running the sync";
         CycleOutcome outcome;
         var run = new CycleRunOptions(mode == GitSyncRunMode.Full, PaceAsync);
-        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token))
-        {
-            outcome = await (RunCycleWith?.Invoke(linked.Token, run)
-                ?? RunCycle?.Invoke(linked.Token)
-                ?? setup.Cycle.RunAsync(linked.Token, run)).ConfigureAwait(false);
-        }
+        outcome = await (RunCycleWith?.Invoke(ct, run)
+            ?? RunCycle?.Invoke(ct)
+            ?? setup.Cycle.RunAsync(ct, run)).ConfigureAwait(false);
 
         // 10. the caller's hook, on the same connection, then the ending
         _phase = "reading the sync state";
@@ -797,6 +1098,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         };
         return new GitSyncRunResult(SyncRunner.endingOf(facts), null, null, outcome, null);
     }
+
+    private static GitSyncRunResult Cancelled() => Stop(SyncSetup.Refusal.Cancelled, CancelText);
 
     private static GitSyncRunResult Stop(SyncSetup.Refusal refusal, string text) =>
         new(SyncRunner.endingOf(SyncRunner.RunFacts.NewStopped(refusal, text)), refusal, text, null, null);
