@@ -40,7 +40,7 @@
 **Interfaces (produces):**
 
 ```csharp
-internal sealed class ConfigFileWatch(string path)
+public sealed class ConfigFileWatch(string path)
 {
     // Seeded with what is on disk now (construct it before the composition loads cfg, so a change made during
     // startup is still seen). True when (content, last-write time) differs from the last one taken and was the same
@@ -58,6 +58,7 @@ public sealed class GitSyncFollower : IGitSyncScheduler
     internal static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(5);
     public GitSyncFollower(GitSyncPlan initial, ConfigFileWatch watch, Func<GitSyncPlan> loadPlan,
         Func<TimeSpan, CancellationToken, Task>? delay = null, TextWriter? errors = null);
+    public (string Storage, Func<SyncReport.Block>? Sync) Current { get; }
     public string StorageName { get; }
     public Func<SyncReport.Block>? Status { get; }
     public GitSyncSchedulerRun? Start();   // starts the current scheduler and the check loop; never throws
@@ -96,7 +97,7 @@ The isolation test `TheTimer_IsStartedOnlyInRunServeAsync` allows one more start
 - Consumes: Task 1's `GitSyncPlan`, `GitSyncFollower`.
 - Produces: `StatusHandler` takes `Func<(string Storage, Func<SyncReport.Block>? Sync)>? storage` and reads it once per call; `SessionLifecycle` takes `Func<string>? currentStorage` and stamps it on every answer it returns, the cached `session_start` result included.
 
-Behaviour: in `OpenSqlite`, for the storage names `sqlite`, `git`, `sqlite (git failed)` (not the cortex or postgres paths) `handles.GitSync` is a `GitSyncFollower`. The existing runner/scheduler construction becomes the plan factory; `loadPlan` is `ConfigLoader.LoadEffectiveConfig()` plus `SyncSetup.effectiveMode` and `GitSyncStartupCheck.Problem`. Key is `(mode == "git", settings)`; any mode other than `git` gives storage `sqlite`. `OpenGit`'s startup fallback passes its reason through so the initial plan is `sqlite (git failed)`. `Program.cs` is unchanged.
+Behaviour: in `OpenSqlite`, for the storage names `sqlite`, `git`, `sqlite (git failed)` (not the cortex or postgres paths) `handles.GitSync` is a `GitSyncFollower`. The existing runner/scheduler construction becomes the plan factory; `loadPlan` is `ConfigLoader.LoadEffectiveConfig()` plus `SyncSetup.effectiveMode` and `GitSyncStartupCheck.Problem`. Key is `(mode == "git", settings)`; any mode other than `git` gives storage `sqlite`. `OpenGit`'s startup fallback passes its reason through so the initial plan is `sqlite (git failed)`. `Program.cs` is unchanged. The watch is created before `LoadEffectiveConfig` in `OpenProduction`; pass it (optional) and `pathVariable` through `OpenConfigured`/`OpenGit` to `OpenSqlite`, so a server that starts local uses the same PATH in `loadPlan`. Rewrite the two existing tests `TheFallbackLocalAndCatalogCompositions_BuildNoTimer` and `IntervalZero_BuildsATimerWhoseStartIsNull`: a follower is present and starts no inner timer.
 
 - [ ] **Step 1: Write failing tests:**
   - `LocalComposition_HasAFollower_NoScheduler`; `CortexFallback_HasNoFollower`
@@ -136,7 +137,7 @@ Behaviour (spec, "Panel"):
 - [ ] **Step 1: Write failing `node:test` cases** in `sync-logic.test.js`: one per git state for `form`/`leave` on desktop and terminal; prefill with `***` and with 500 characters is empty; `setupArgv` blank → null; `setupEnding` for success with notes on both streams, a refusal with a note and a U+202E in it (removed), exit 2, no refusal line, null.
 - [ ] **Step 2:** `npm run test:shim` fails on them.
 - [ ] **Step 3:** Implement logic, draw, runs.
-- [ ] **Step 4: Add `register.test.ts` cases:** desktop submit → `sync join <addr>` then `sync now`, both in order; typing then pressing `Join`, and `Start new`, sends the typed text; an edited prefill is what is sent; a view change drops the `Leave` confirm; refusal shown and address kept; terminal has no `Input`; Leave needs two presses 500 ms apart; `/clear` during a join shows nothing afterwards and allows a new run.
+- [ ] **Step 4: Add `register.test.ts` cases:** desktop submit → `sync join <addr>` then `sync now`, both in order; typing then pressing `Join`, and `Start new`, sends the typed text; an edited prefill is what is sent; a view change drops the `Leave` confirm; refusal shown and address kept; terminal has no `Input`; Leave needs two presses 500 ms apart; `/clear` during a join shows nothing afterwards and allows a new run once the old process has ended.
 - [ ] **Step 5:** `npm run test:shim` passes; `node scripts/panel-mod-copy.js <empty dir>` then `claude plugin validate <dir>` and `claude plugin test <dir>` pass.
 - [ ] **Step 6:** Commit `feat: start, join and leave git sync from the Sync tab`.
 
