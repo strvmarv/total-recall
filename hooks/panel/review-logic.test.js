@@ -136,10 +136,25 @@ test('pinned edit and conflict: labelled texts and buttons', () => {
 });
 
 test('held deletion buttons, and the deleted text', () => {
-  const detail = reviewDetail({ kind: 'held-delete', hash: null, texts: [text('held deletion', null)] });
-  assert.deepEqual(detail.lines, ['entry deleted here, deletion held']);
+  const detail = reviewDetail({ kind: 'held-delete', hash: null, texts: [text('repository record', 'the text')] });
+  assert.deepEqual(detail.lines, ['the repository', 'the text']);
   assert.deepEqual(keys(detail), ['accept', 'restore']);
   assert.deepEqual(labels(detail), ['Delete', 'Restore']);
+});
+
+test('a conflict whose memory is deleted here waits for the held deletion', () => {
+  const detail = reviewDetail({
+    kind: 'conflict', texts: [text('held deletion', null), text('loser', 'one', { loser: 1 })],
+  });
+  assert.deepEqual(detail.lines,
+    ['entry deleted here, deletion held', 'loser 1', 'one', 'deleted here: answer the held deletion first']);
+  assert.deepEqual(keys(detail), []);
+});
+
+test('while another row is answered there is no button, and a line says so', () => {
+  const detail = reviewDetail({}, { isOtherOut: true, notice: 'refused' });
+  assert.deepEqual(detail.lines.slice(-2), ['refused', 'another answer is running']);
+  assert.deepEqual(keys(detail), []);
 });
 
 test('which actions need a second press', () => {

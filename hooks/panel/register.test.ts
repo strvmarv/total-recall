@@ -7825,7 +7825,7 @@ test('an open row that the list shows changed is read again', async ($, on) => {
   expect(await texts()).not.toContain('the whole text')
 })
 
-test('a row opened after /clear while an answer is still out says working… with no button', async ($, on) => {
+test('a row opened after /clear while another row is answered says so, with no button', async ($, on) => {
   const { the, engine, press, texts, buttons } = await reviewing($, on)
   await press(PIN)
   engine.isAnswerHeld = true
@@ -7836,12 +7836,13 @@ test('a row opened after /clear while an answer is still out says working… wit
   await press('view-sync')
   await press(BACK)
 
-  expect(await texts()).toContain('working…')
+  expect(await texts()).toContain('another answer is running')
+  expect(await texts()).not.toContain('working…')
   expect(await buttons()).not.toContain('Unblock')
 
   engine.releaseAnswer()
   await the.clock.settle()
-  expect(await texts()).not.toContain('working…')
+  expect(await texts()).not.toContain('another answer is running')
   expect(await buttons()).toContain('Unblock')
 })
 
@@ -7857,4 +7858,70 @@ test('with an engine without panel sync, Review asks the assistant once the tab 
   await press('review')
 
   expect(the.submits).toEqual([reviewAsk(the.runs)])
+})
+
+const REFUSED = { value: { ...ran('', 1).value, stderr: 'refused: busy: a sync is running' } }
+const NOT_APPLIED = 'total-recall: an answer in the Sync tab was not applied; open the row to see why'
+// Each takes the answered row off show while its answer is out.
+const LEAVINGS = [
+  ['opens another row', async (press: any) => press(BACK), async (press: any) => press(PIN)],
+  ['closes the row', async (press: any) => press(PIN), async (press: any) => press(PIN)],
+  ['turns the page', async (press: any) => press('review-more-waiting'), async (press: any) => {
+    await press('review-back-waiting')
+    await press(PIN)
+  }],
+] as const
+
+for (const [how, leave, comeBack] of LEAVINGS) {
+  test(`a refusal is kept for its row, and toasted, when the person ${how} meanwhile`, async ($, on) => {
+    const many = Array.from({ length: 51 }, (_, index) => ({ ...ROWS[0]!, id: `a${index + 1}` }))
+    const { the, engine, press, texts } = await reviewing($, on, [...many, ROWS[1]!])
+    await press(PIN)
+    engine.isAnswerHeld = true
+    engine.answer = REFUSED
+    await press('answer-approve')
+
+    await leave(press)
+    engine.releaseAnswer()
+    await the.clock.settle()
+
+    expect(the.toasts).toEqual([NOT_APPLIED])
+    expect(await texts()).not.toContain('a sync is running')
+    await comeBack(press)
+    expect(await texts()).toContain('a sync is running')
+  })
+}
+
+test('a refusal on the open row is not toasted, and a new press on the row clears it', async ($, on) => {
+  const { the, engine, press, texts } = await reviewing($, on)
+  await press(BACK)
+  engine.answer = REFUSED
+  await press('answer-unblock')
+  await later(the, 600)
+  await press('answer-confirm-unblock')
+  expect(await texts()).toContain('a sync is running')
+  expect(the.toasts).toEqual([])
+
+  await press('answer-unblock')
+
+  expect(await texts()).not.toContain('a sync is running')
+})
+
+test('a list read in flight that shows the row changed does not clear its refusal', async ($, on) => {
+  const { the, engine, press, texts } = await reviewing($, on)
+  await press(PIN)
+  engine.answer = { value: { ...ran('', 1).value, stderr: 'refused: stale-item: it changed' } }
+  // A read is out as the answer ends, and answers with the changed row only afterwards.
+  engine.items = [{ ...ROWS[0]!, arrivedAt: 9 }, ROWS[1]!]
+  engine.isListHeld = true
+  engine.tab = withGit({ waiting: 9 })
+  await later(the)
+  engine.isListHeld = false
+
+  await press('answer-approve')
+  expect(await texts()).toContain('it changed')
+  engine.releaseList()
+  await the.clock.settle()
+
+  expect(await texts()).toContain('it changed')
 })

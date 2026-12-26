@@ -14,6 +14,8 @@ const DELETION_SOURCE = 'held deletion';
 const LIST_FAILED = 'could not read what is waiting';
 const APPROVED = 'accepted, removed at the next sync';
 const UNREADABLE = 'cannot be read here';
+const DELETED_HERE = 'deleted here: answer the held deletion first';
+const BUSY = 'another answer is running';
 const DASHED = 'cannot be answered: its id starts with -';
 const REVERT_WARNING = 'this replaces that change in the repository and on your other machines where the memory is '
   + 'not pinned; where it is pinned it is held there as an edit';
@@ -131,6 +133,10 @@ const reviewPart = (review, id) => {
   if (review.unreadable || (!isText(review.hash) && review.kind !== HELD_DELETE)) {
     return { lines: [...lines, UNREADABLE], buttons: [] };
   }
+  // The engine refuses every answer to a conflict whose memory is deleted here.
+  if (review.kind === 'conflict' && review.texts.some((one) => one.source === DELETION_SOURCE)) {
+    return { lines: [...lines, DELETED_HERE], buttons: [] };
+  }
   if (isDashed) return { lines: [...lines, DASHED], buttons: [] };
   return { lines, buttons: reviewButtons(review) };
 };
@@ -183,10 +189,11 @@ const warningOf = (action, review) => {
   return REVERT_WARNING;
 };
 
-const detailOf = (row, { item, confirming, isWorking, notice }) => {
+const detailOf = (row, { item, confirming, isWorking, isOtherOut, notice }) => {
   const { lines, buttons } = partOf(row, item);
   const after = notice === null ? [] : [plain(notice)];
   if (isWorking) return { lines: [...lines, 'working…'], buttons: [], warning: null };
+  if (isOtherOut) return { lines: [...lines, ...after, BUSY], buttons: [], warning: null };
   const asked = buttons.find((one) => one.key === confirming);
   if (asked === undefined || !needsConfirm(confirming, row.kind)) {
     return { lines: [...lines, ...after], buttons, warning: null };

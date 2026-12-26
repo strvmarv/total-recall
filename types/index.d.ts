@@ -313,6 +313,8 @@ export type PanelReviewOpen = {
   /** The action pressed once that waits for its second press. */
   confirming: string | null
   isWorking: boolean
+  /** Another row's answer is out. */
+  isOtherOut?: boolean
   /** A refusal's text, or `the answer may not have happened`. */
   notice: string | null
 }
