@@ -47,6 +47,11 @@ export async function isJoinedRead($: EngineInterface) {
 }
 
 // By what is kept: a read that failed leaves an earlier one, and the list is still due.
+/** Whether the last read found an engine without `panel sync`. */
+export async function isSyncUnavailable($: EngineInterface) {
+  return (await read($, syncTab)).read?.state === 'unavailable'
+}
+
 async function readDueList($: EngineInterface) {
   const { read: found } = await read($, syncTab)
   if (found?.state !== 'ready' || found.git?.state !== 'joined') return

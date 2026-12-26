@@ -7764,3 +7764,97 @@ test('Review selects the Sync tab and submits no prompt', async ($, on) => {
   expect(await textsOf(pane)).toContain('WAITING FOR YOU (1)')
   expect(the.submits).toEqual([])
 })
+
+// A `panel review show` answer whose one text is `text`.
+const shownAs = (text: string) => ran(JSON.stringify(
+  { reviews: [{ ...NEW_PIN, texts: [{ ...NEW_PIN.texts[0], text }] }], heldBack: null },
+))
+
+test('a row reopened after exit 0, while the list is read again, does not stay at working…', async ($, on) => {
+  const { the, engine, press, texts, buttons } = await reviewing($, on)
+  await press(PIN)
+  engine.isAnswerHeld = true
+  await press('answer-approve')
+
+  // The list still holds the row, as an accepted local deletion does.
+  engine.isListHeld = true
+  engine.releaseAnswer()
+  await the.clock.settle()
+  await press(PIN)
+  engine.releaseList()
+  await the.clock.settle()
+
+  expect(await texts()).not.toContain('working…')
+  expect(await buttons()).toContain('Approve')
+})
+
+test('a show read begun before the answer landed does not overwrite the newer one', async ($, on) => {
+  const { the, engine, press, texts } = await reviewing($, on)
+  await press(PIN)
+  engine.isAnswerHeld = true
+  engine.answer = { value: { ...ran('', 1).value, stderr: 'refused: stale-item: it changed' } }
+  await press('answer-approve')
+
+  await press(PIN)
+  const held = withHeld()
+  engine.shown = () => held.answer as any
+  await press(PIN)
+  engine.shown = () => shownAs('the new text')
+  engine.releaseAnswer()
+  await the.clock.settle()
+  expect(await texts()).toContain('the new text')
+
+  held.release(shownAs('the old text'))
+  await the.clock.settle()
+
+  expect(await texts()).toContain('the new text')
+  expect(await texts()).not.toContain('the old text')
+})
+
+test('an open row that the list shows changed is read again', async ($, on) => {
+  const { the, engine, press, showRuns, texts } = await reviewing($, on)
+  await press(PIN)
+  engine.shown = () => shownAs('a later text')
+  engine.items = [{ ...ROWS[0]!, arrivedAt: 9 }, ROWS[1]!]
+  engine.tab = withGit({ waiting: 9 })
+
+  await later(the)
+
+  expect(showRuns()).toHaveLength(2)
+  expect(await texts()).toContain('a later text')
+  expect(await texts()).not.toContain('the whole text')
+})
+
+test('a row opened after /clear while an answer is still out says working… with no button', async ($, on) => {
+  const { the, engine, press, texts, buttons } = await reviewing($, on)
+  await press(PIN)
+  engine.isAnswerHeld = true
+  await press('answer-approve')
+
+  await end($, 'clear')
+  await the.clock.settle()
+  await press('view-sync')
+  await press(BACK)
+
+  expect(await texts()).toContain('working…')
+  expect(await buttons()).not.toContain('Unblock')
+
+  engine.releaseAnswer()
+  await the.clock.settle()
+  expect(await texts()).not.toContain('working…')
+  expect(await buttons()).toContain('Unblock')
+})
+
+test('with an engine without panel sync, Review asks the assistant once the tab has found that', async ($, on) => {
+  const engine = joinedEngine({ review: 2 })
+  engine.tab = () => ran('', 2)
+  const the = await docked($, on, { run: engine.run, version: '2.1.355' })
+  const pane = await $.ui.mount(PANE)
+  const press = presser(the, pane)
+  await press('view-sync')
+  await press('view-overview')
+
+  await press('review')
+
+  expect(the.submits).toEqual([reviewAsk(the.runs)])
+})

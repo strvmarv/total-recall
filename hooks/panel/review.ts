@@ -28,8 +28,9 @@ const DOUBLE_CLICK_MS = 500
 const UNSURE = 'the answer may not have happened'
 
 type Section = keyof PanelReviewState['pages']
-// `row` is the list row as it was last seen, by which a change to it is told.
-type Open = PanelReviewOpen & { row: string }
+// `row` is the list row as it was last seen, by which a change to it is told; `readAt` numbers the read
+// the item is from. Whether it is `working…` is not kept here: it follows the answer that is out.
+type Open = Omit<PanelReviewOpen, 'isWorking'> & { row: string; readAt: number }
 
 let list: PanelReviewList | null = null
 // Replaced, never reused: a read's answer is taken only while the object that asked for it is open.
@@ -39,8 +40,12 @@ let resets = 0
 // The list read that is out, and whether one was asked for meanwhile.
 let out: object | null = null
 let isAgain = false
-// The answer that is out. One at a time, also over a reset, as its process runs on.
-let answering: { key: string; resets: number } | null = null
+// Numbers the reads of an item.
+let itemReads = 0
+// A press of an answer button is being handled: one at a time.
+let isPressing = false
+// An answer's process is out, or what it changed is being read. A reset does not end it.
+let isAnswering = false
 // When the first press asked for a second, as `Forget`'s in now.ts.
 let askedAt = 0
 // The engine lacks `panel review`.
@@ -75,6 +80,21 @@ async function readItem($: EngineInterface, id: string): Promise<PanelReviewItem
   return ran?.exitCode === 0 ? (readReviewItem(ran.stdout) as PanelReviewItem) : { state: 'failed' }
 }
 
+// The open row as it is drawn.
+const openDrawn = () => (open === null ? null : { ...open, isWorking: isAnswering })
+
+// Reads the open row's item. A read is taken only over one begun before it: an earlier one may end later,
+// with what an answer has since changed.
+async function loadItem($: EngineInterface, shown: Open, id: string) {
+  itemReads += 1
+  const ticket = itemReads
+  const item = await readItem($, id)
+  if (open !== shown || ticket < shown.readAt) return
+  shown.readAt = ticket
+  // A read that failed keeps what was shown.
+  shown.item = keptRead(shown.item, item) as PanelReviewItem
+}
+
 async function closeRow($: EngineInterface) {
   open = null
   await update($, review, known => (known.openKey === null ? known : { ...known, openKey: null }))
@@ -92,11 +112,15 @@ async function followList($: EngineInterface) {
   if (shown === null) return
   const { sections } = reviewViewModel({ isJoined: true, list, open: null, pages: kept }) as ReviewModel
   if (!sections.some(section => section.rows.some(one => one.key === shown.key))) return closeRow($)
-  const row = JSON.stringify(rowAt(shown.key))
-  if (row !== shown.row) {
-    shown.row = row
-    shown.confirming = null
-  }
+  const now = rowAt(shown.key)
+  if (now === undefined || JSON.stringify(now) === shown.row) return
+  // Another thing is held under this key now: what was read of the earlier one is not to be answered.
+  shown.row = JSON.stringify(now)
+  shown.confirming = null
+  shown.notice = null
+  shown.item = null
+  $.ui.invalidate('ui.render')
+  await loadItem($, shown, now.id)
 }
 
 /**
@@ -169,8 +193,8 @@ export async function pressRow($: EngineInterface, key: string): Promise<void> {
     key,
     row: JSON.stringify(row),
     item: null,
+    readAt: 0,
     confirming: null,
-    isWorking: answering?.key === key && answering.resets === resets,
     notice: null,
   }
   open = asked
@@ -179,9 +203,7 @@ export async function pressRow($: EngineInterface, key: string): Promise<void> {
     await update($, review, known => ({ ...known, openKey: asked?.key ?? null }))
     $.ui.invalidate('ui.render')
     if (asked === null || row === undefined) return
-    const item = await readItem($, row.id)
-    if (open !== asked) return
-    asked.item = item
+    await loadItem($, asked, row.id)
     $.ui.invalidate('ui.render')
   } catch (error) {
     logError($, error)
@@ -209,7 +231,7 @@ export async function pressPage($: EngineInterface, section: Section, step: numb
 // What is drawn under the open row `key` now: a press may come from an older drawing.
 async function detailOf($: EngineInterface, key: string) {
   const { pages } = await read($, review)
-  const model = reviewViewModel({ isJoined: true, list, open, pages }) as ReviewModel
+  const model = reviewViewModel({ isJoined: true, list, open: openDrawn(), pages }) as ReviewModel
 
   return model.sections.flatMap(section => section.rows).find(row => row.key === key)?.detail ?? null
 }
@@ -221,10 +243,8 @@ async function settle($: EngineInterface, key: string, id: string, ran: Awaited<
   await refreshReview($, true)
   const shown = open
   if (notice === null || shown?.key !== key) return
-  const item = await readItem($, id)
+  await loadItem($, shown, id)
   if (open !== shown) return
-  shown.item = keptRead(shown.item, item) as PanelReviewItem
-  shown.isWorking = false
   shown.confirming = null
   shown.notice = notice
 }
@@ -236,10 +256,10 @@ async function settle($: EngineInterface, key: string, id: string, ran: Awaited<
 export async function pressAnswer($: EngineInterface, key: string, action: string, at: number): Promise<boolean> {
   const shown = open
   const row = rowAt(key)
-  if (shown?.key !== key || row === undefined || answering !== null) return false
+  if (shown?.key !== key || row === undefined || isPressing || isAnswering) return false
   // Taken before the first await: two presses run one answer.
-  const mine = { key, resets }
-  answering = mine
+  isPressing = true
+  const asked = resets
 
   try {
     const detail = await detailOf($, key)
@@ -269,13 +289,12 @@ export async function pressAnswer($: EngineInterface, key: string, action: strin
       : item.reviews.find(one => one.kind === row.kind)?.hash) ?? null
     shown.confirming = null
     shown.notice = null
-    shown.isWorking = true
+    isAnswering = true
     $.ui.invalidate('ui.render')
 
     const ran = await runEngine($, answerArgv(verb, { id: row.id, hash }) as string[], ANSWER_TIMEOUT_MS)
-    if (mine.resets !== resets) return false
+    if (asked !== resets) return false
     await settle($, key, row.id, ran)
-    $.ui.invalidate('ui.render')
 
     return true
   } catch (error) {
@@ -283,7 +302,12 @@ export async function pressAnswer($: EngineInterface, key: string, action: strin
 
     return false
   } finally {
-    answering = null
+    isPressing = false
+    if (isAnswering) {
+      isAnswering = false
+      // After the flag: what is drawn now has its buttons again.
+      $.ui.invalidate('ui.render')
+    }
   }
 }
 
@@ -292,6 +316,6 @@ export async function reviewDrawing($: EngineInterface, isJoined: boolean, isSyn
   const { openKey, pages } = await read($, review)
 
   return reviewViewModel({
-    isJoined, list, open: open !== null && open.key === openKey ? open : null, pages, isSyncing,
+    isJoined, list, open: open?.key === openKey ? openDrawn() : null, pages, isSyncing,
   }) as ReviewModel
 }

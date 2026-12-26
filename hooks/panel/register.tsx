@@ -25,7 +25,7 @@ import { drawSearch } from './search-draw'
 import { drawStats } from './stats-draw'
 import { dropReviewConfirm, isReviewUnavailable, pressAnswer, pressPage, pressRow as pressReviewRow, resetReview, reviewDrawing } from './review'
 import { drawReview } from './review-draw'
-import { isJoinedRead, oweReviewRead, refreshSyncTab, resetSyncTab, setSyncEnding, startSyncRun, syncDrawing } from './sync'
+import { isJoinedRead, isSyncUnavailable, oweReviewRead, refreshSyncTab, resetSyncTab, setSyncEnding, startSyncRun, syncDrawing } from './sync'
 import { drawSync } from './sync-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
@@ -1377,6 +1377,9 @@ export const register: Register = (on, options) => {
         }
       }
 
+      // Whether `Review` has a tab to lead to: drawn, and not found to be without `panel sync`.
+      const hasReviewTab = views?.hasSync === true && !(await isSyncUnavailable($))
+
       return drawSidebar({ Box, Button, Link, Progress, Text }, model, {
         bar: toLine,
         hide: () => leaveSidebar($, 'off').catch(error => logError($, error)),
@@ -1385,7 +1388,7 @@ export const register: Register = (on, options) => {
         sync: () => $.clock.after(0, () => void submitSync($)),
         // The Sync tab where it is drawn and the engine has the list; else the assistant is asked.
         review: () => {
-          if (!views?.hasSync || isReviewUnavailable()) return submitReview($)
+          if (!hasReviewTab || isReviewUnavailable()) return submitReview($)
           $.clock.after(0, () => void pressView($, 'sync'))
         },
       }, isScrolling, views)
