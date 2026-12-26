@@ -124,6 +124,12 @@ public sealed partial class GitSyncApplier
     /// </summary>
     internal long PreReadBoundBytes { get; set; } = 64L * 1024 * 1024;
 
+    /// <summary>The ids with a path in the pulled tree of the running pass; empty outside a pass.</summary>
+    private IReadOnlySet<string> _present = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>The ids the running pass must not insert (see <c>SkippedRecords</c>); empty outside a pass.</summary>
+    private HashSet<string> _parked = new(StringComparer.Ordinal);
+
     /// <summary>Test seam: called with the id before the decision's inputs are read.</summary>
     internal Action<string>? BeforeEntry { get; set; }
 

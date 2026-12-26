@@ -168,6 +168,29 @@ internal static class GitSyncAliases
     }
 
     /// <summary>
+    /// Sets <c>abandoned</c> each <c>open</c> row <c>(canonical, otherId)</c> whose canonical id is really gone: not a memory
+    /// here, and either it was (a <c>git_sync_entry</c> row) or its record is not in the pulled tree
+    /// (<paramref name="present"/>). <paramref name="otherId"/> took its place, so a later removal of it is a removal. A
+    /// canonical record that is still waiting to be inserted keeps its row, so <paramref name="otherId"/> still converges onto it.
+    /// </summary>
+    public static void AbandonOrphaned(
+        MsSqliteConnection conn, string otherId, IReadOnlySet<string> present, SqliteTransaction? tx = null)
+    {
+        foreach (var row in ReadOpenOf(conn, otherId, tx))
+        {
+            var canonical = row.CanonicalId;
+            if (MemoryExists(conn, canonical, tx) || (GitSyncRows.Read(conn, canonical, tx) is null && present.Contains(canonical)))
+                continue;
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE git_sync_alias SET state = 'abandoned' WHERE canonical_id = $c AND other_id = $o";
+            cmd.Parameters.AddWithValue("$c", canonical);
+            cmd.Parameters.AddWithValue("$o", otherId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
     /// Points the memory <c>import_log</c> rows of <paramref name="fromId"/> at <paramref name="toId"/> (D3 step 5); the
     /// rows' own ids (<c>MD5(tool:path:hash)</c>) and every knowledge row stay.
     /// </summary>

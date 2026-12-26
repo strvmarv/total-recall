@@ -30,6 +30,42 @@ public sealed partial class GitSyncApplier
     private static bool IsMappingFailure(Exception ex) => ex is FormatException or ArgumentException or InvalidCastException;
 
     /// <summary>
+    /// The skipped records of the alias rows (#381). <c>Parked</c>: every id of an <c>open</c> row whose origin hash has a
+    /// deletion, of any id of it, waiting to be pushed or answered; none of these is inserted in this pass, by either path.
+    /// <c>Revisit</c>: the ids to look at again, since a skip (D1) lets <c>L</c> advance past the record and nothing else
+    /// would visit it: an id of an <c>open</c> row, not parked, with a record in the pulled tree, no <c>git_sync_entry</c>
+    /// row, no memory here, and no local target for the row's origin hash. Plain reads, so a standing duplicate costs no
+    /// blob read.
+    /// </summary>
+    private (HashSet<string> Parked, List<string> Revisit) SkippedRecords(
+        TreeView view, Dictionary<string, GitSyncRow> rows, Dictionary<string, HeldItem> held, HashSet<string> localDeletions)
+    {
+        var conn = _store.Connection;
+        var aliases = GitSyncAliases.ReadAll(conn);
+
+        bool Deleting(string id) => localDeletions.Contains(id) || held.ContainsKey(id);
+        var waiting = aliases
+            .Where(r => Deleting(r.CanonicalId) || Deleting(r.OtherId))
+            .Select(r => r.OriginHash)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var parked = new HashSet<string>(StringComparer.Ordinal);
+        var revisit = new List<string>();
+        foreach (var row in aliases)
+        {
+            if (row.State != "open" || row.OriginHash is not { } hash)
+                continue;
+            foreach (var id in new[] { row.CanonicalId, row.OtherId })
+                if (waiting.Contains(hash))
+                    parked.Add(id);
+                else if (view.Accepted.ContainsKey(id) && !rows.ContainsKey(id) && !GitSyncAliases.MemoryExists(conn, id)
+                    && GitSyncAliases.ImportTargets(conn, hash, id).Count == 0)
+                    revisit.Add(id);
+        }
+        return (parked, revisit);
+    }
+
+    /// <summary>
     /// The alias pre-pass (alias D2 and D3 conditions 1 to 7), before the deletion preview; it writes nothing. The local ids
     /// that meet conditions 1, 2 and 7 (a readable local memory, an <c>active</c> row with a base, no path in <c>R</c>, no
     /// held-delete item) take their candidates from their <c>open</c> alias rows and from the detections of this pull's
