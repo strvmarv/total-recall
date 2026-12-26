@@ -169,6 +169,25 @@ public sealed class GitSyncApplierPacingTests : IDisposable
     }
 
     [GitFact]
+    public async Task Pacing_CancelsTheRunAndCompletes_AppliesNothing()
+    {
+        PushRecords(A, B);
+        using var cancel = new CancellationTokenSource();
+        _applier.Pacing = _ =>
+        {
+            cancel.Cancel();
+            return Task.CompletedTask;
+        };
+
+        var summary = await Summary(_applier.ApplyAsync(await Fetch(), Scan(), cancel.Token));
+
+        Assert.False(summary.Complete);
+        Assert.Empty(_entries);
+        Assert.False(Has(A) || Has(B));
+        Assert.Null(Last);
+    }
+
+    [GitFact]
     public async Task HeldThenCancelled_ThroughTheCycle_EndsCancelled_RecordsNoLastOkOrLastError()
     {
         using var rig = new CycleRig();
