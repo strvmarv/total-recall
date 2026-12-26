@@ -254,10 +254,11 @@ internal static class Program
             updateCheck = null;
         }
 
-        // The git sync timer (exact `git` mode only; null otherwise). Started here and nowhere else:
-        // ServerComposition is also reached by `ui`, `dump-catalog` and tests, which build it unstarted.
-        // Start returns at once (the first tick is one interval away, on its own task) and writes nothing
-        // to stdout, so it cannot touch the MCP handshake. Any failure here means no timer.
+        // The git sync follower (local storage only; null on cortex and postgres), which starts and stops the git
+        // sync timer as config.toml changes. Started here and nowhere else: ServerComposition is also reached by
+        // `ui`, `dump-catalog` and tests, which build it unstarted. Start returns at once (its work is on its own
+        // tasks) and writes nothing to stdout, so it cannot touch the MCP handshake. Any failure here means no
+        // git sync.
         GitSyncSchedulerRun? gitSync = null;
         try
         {

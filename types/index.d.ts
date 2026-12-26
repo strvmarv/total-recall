@@ -248,10 +248,15 @@ export type PanelSyncRead =
   | { state: 'ready'; git: PanelSyncGit | null; archive: PanelSyncArchive | null }
   | { state: 'failed' | 'unavailable' }
 
-/** The Sync view's last read, and how the panel's last sync ended. */
+/**
+ * The Sync view's last read, how the panel's last sync ended, and its last setup run: `running` while
+ * a join, start or leave is out, `lines` what it said once it ended, `isRefused` when it did not work.
+ */
 export type PanelSyncTab = {
   read: PanelSyncRead | null
   ending: string | null
+  /** Absent in a value an earlier version stored. */
+  setup?: { running: 'joining' | 'starting' | 'leaving' | null; lines: string[]; isRefused?: boolean } | null
   /** A failed Turn off; `enabled` is the archive's in the first read after it. */
   offFailed: { enabled?: boolean } | null
 }

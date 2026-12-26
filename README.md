@@ -142,7 +142,7 @@ New memories land in the **warm** tier, where they are searched for every questi
 
 ## Privacy
 
-Your data stays on your machine by default and no memory or usage data goes to any analytics service or third party. It leaves your machine only if you configure a Postgres backend, Cortex or a remote embedder. Three things contact GitHub on their own: a plugin install downloads the engine from GitHub Releases on first launch, and a periodic version check, about once a day, asks `api.github.com` for the newest release (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), and on Claude Code the [panel](docs/panel.md) lists the open issues and the open pull requests of the repository you work in, which names that repository to `api.github.com` about every 10 minutes for each list while the sidebar is docked (the plugin's `issues` and `pullRequests` options turn them off one by one, `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off both, and `updates.check` does not apply to them). The detail is in [PRIVACY.md](PRIVACY.md).
+Your data stays on your machine by default and no memory or usage data goes to any analytics service or third party. It leaves your machine only if you configure a Postgres backend, Cortex, git sync or a remote embedder. Three things contact GitHub on their own: a plugin install downloads the engine from GitHub Releases on first launch, and a periodic version check, about once a day, asks `api.github.com` for the newest release (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), and on Claude Code the [panel](docs/panel.md) lists the open issues and the open pull requests of the repository you work in, which names that repository to `api.github.com` about every 10 minutes for each list while the sidebar is docked (the plugin's `issues` and `pullRequests` options turn them off one by one, `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off both, and `updates.check` does not apply to them). The detail is in [PRIVACY.md](PRIVACY.md).
 
 ### What the Claude Code panel does
 
@@ -155,7 +155,9 @@ The [panel](docs/panel.md) is a mod: code that Claude Code runs inside itself (`
 | `node hooks/engine-path.js` | Finds the installed total-recall engine |
 | `<engine> panel status` | Reads the counts and warnings it shows |
 | `<engine> panel sync` | Only while the `Sync` tab is shown: reads the state of git sync and the transcript archive |
-| `<engine> sync now` | Only when you press `Sync` or `Sync now`: syncs memories and pins with the git repository you set up |
+| `<engine> sync now` | Only when you press `Sync` or `Sync now`, and after a join or start that worked: syncs memories and pins with the git repository you set up |
+| `<engine> sync join`, `sync init`, `sync leave` | Only when you press `Join`, `Start new` (with the address you typed) or `Confirm leave` on the `Sync` tab: turns git sync on or off |
+| `<engine> transcripts backfill`, `transcripts embed`, `transcripts disable` | Only when you press `Backfill`, `Embed` or `Turn off` (twice) on the `Sync` tab: imports and embeds the transcript archive, or turns it off. Text goes to a remote embedding provider only if you allowed that |
 | `git remote get-url origin` | Finds your project's GitHub repository, for the issues and pull requests lists |
 | `gh api graphql --hostname github.com` | First, for each of those lists and its statuses; uses your `gh` login, public repositories included |
 | `gh api --hostname github.com search/issues…` | Only if the query above gives nothing and GitHub refuses or limits the request below; uses your `gh` login |

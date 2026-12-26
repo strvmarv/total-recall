@@ -11,7 +11,7 @@ import type { EngineInterface, McpToolResult } from 'claude-code'
 import { isDocked, logError } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
-import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, recordCall, recordDup, recordResult, serverNameOf, drawable, withDupText, withResultText, withText, withoutDup, withoutId, withoutResult } from './now-logic.js'
+import { EMPTY_NOW, PAGE, PINS_MAX, changesEntry, isDone, isFallbackStore, nowModel, pinNotice, pinsOf, readDeleted, readEntry, readPinsPage, readStorage, recordCall, recordDup, recordResult, serverNameOf, drawable, withDupText, withResultText, withText, withoutDup, withoutId, withoutResult } from './now-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by stats-logic.test.js
 import { hasReports, readHealth, readRecall, readScan, statsModel } from './stats-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by search-logic.test.js
@@ -68,7 +68,7 @@ let searchTexts = new Map<string, string>()
 let lateChanges: ((known: PanelSearch) => PanelSearch)[] | null = null
 // The most characters of a query that are kept and sent.
 const QUERY_MAX = 2000
-// A read of the recall figures is given up after this long, as its answer may never come. The server
+// A read of the recall figures, or of the storage name, is given up after this long, as its answer may never come. The server
 // answers one call at a time, so it is longer than a duplicate scan keeps it: at most 200 memories
 // embedded, over a second each where the embedder is a slow remote one.
 const RECALL_MS = 300_000
@@ -343,12 +343,25 @@ async function askRecall($: EngineInterface): Promise<PanelRecall> {
   return readRecall(answer) as PanelRecall
 }
 
-// The recall figures, or null once they have taken too long; a later answer is then dropped.
-function recallInTime($: EngineInterface) {
-  return new Promise<PanelRecall | null>((resolve, reject) => {
+// What `ask` answers, or null once it has taken too long; a later answer is then dropped.
+function inTime<T>($: EngineInterface, ask: () => Promise<T>) {
+  return new Promise<T | null>((resolve, reject) => {
     const limit = $.clock.after(RECALL_MS, () => resolve(null))
-    askRecall($).then(resolve, reject).finally(() => limit.cancel())
+    ask().then(resolve, reject).finally(() => limit.cancel())
   })
+}
+
+async function askStorage($: EngineInterface): Promise<string | null> {
+  try {
+    return readStorage(await callServer($, 'status', {})) as string | null
+  } catch {
+    return null
+  }
+}
+
+/** The storage name the session's server gives now, or null when it gives none in time. */
+export async function serverStorage($: EngineInterface): Promise<string | null> {
+  return inTime($, () => askStorage($))
 }
 
 /**
@@ -363,7 +376,7 @@ export async function refreshRecall($: EngineInterface, storage: string | null):
 
   try {
     if ((await viewOf($)) !== 'stats' || !(await isDocked($)) || recallOut !== mine) return
-    const recall = await recallInTime($)
+    const recall = await inTime($, () => askRecall($))
     if (recall === null) return
     // The same figures again change nothing, and then nothing is drawn again.
     await update($, now, known =>

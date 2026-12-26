@@ -1,9 +1,9 @@
 // tests/TotalRecall.Server.Tests/GitSyncSchedulerIsolationTests.cs
 //
-// Git sync milestone 2 part 1, D11 and D12: the git sync timer exists only in the exact `git` mode of the sqlite
-// composition and runs only in the MCP server. `ui` reaches OpenProduction too and builds a scheduler it never starts,
-// so the start site is the protection: Program.RunServeAsync calls Start and nothing else does. Source scans in the
-// style of ArchivePassIsolationTests.
+// Git sync milestone 2 part 1, D11 and D12, and #354: the git sync timer runs only in the MCP server. `ui` reaches
+// OpenProduction too and builds a follower and scheduler it never starts, so the start sites are the protection:
+// the follower starts the schedulers, and the follower is itself started only in Program.RunServeAsync. Source scans
+// in the style of ArchivePassIsolationTests.
 
 namespace TotalRecall.Server.Tests;
 
@@ -51,11 +51,11 @@ public sealed class GitSyncSchedulerIsolationTests
     private static readonly Regex DirectStart = new(@"\bGitSync\W*\.Start\s*\(");
 
     // a variable, field or parameter typed as the scheduler (`IGitSyncScheduler? s`, `GitSyncScheduler s`; not `GitSyncSchedulerRun`)
-    private static readonly Regex TypedAlias = new(@"\bI?GitSyncScheduler\??\s+(?<name>[A-Za-z_]\w*)");
+    private static readonly Regex TypedAlias = new(@"\b(?:I?GitSyncScheduler|GitSyncFollower)\??\s+(?<name>[A-Za-z_]\w*)");
 
     // a variable assigned from the handles' property or a new scheduler (`var s = handles.GitSync;`, `s = new GitSyncScheduler(`)
     private static readonly Regex AssignedAlias = new(
-        @"\b(?<name>[A-Za-z_]\w*)\s*=\s*(?:[^;=]*\.GitSync\b(?!\w)|new\s+(?:[A-Za-z_][\w.]*\.)?I?GitSyncScheduler\s*\()");
+        @"\b(?<name>[A-Za-z_]\w*)\s*=\s*(?:[^;=]*\.GitSync\b(?!\w)|new\s+(?:[A-Za-z_][\w.]*\.)?(?:I?GitSyncScheduler|GitSyncFollower)\s*\()");
 
     /// <summary>The offsets of every call of <c>Start</c> on the scheduler in <paramref name="text"/>: on the handles' property or on a local alias.</summary>
     internal static IReadOnlyList<int> StartSites(string text)
@@ -78,10 +78,28 @@ public sealed class GitSyncSchedulerIsolationTests
             .SelectMany(f => StartSites(File.ReadAllText(f)).Select(_ => Rel(root, f)))
             .ToArray();
 
-        Assert.Equal(new[] { "src/TotalRecall.Host/Program.cs" }, sites);
+        // the follower starts the timer it holds, and is itself started only as handles.GitSync in RunServeAsync
+        Assert.Equal(
+            new[] { "src/TotalRecall.Host/Program.cs", "src/TotalRecall.Infrastructure/GitSync/GitSyncFollower.cs" },
+            sites.Distinct().OrderBy(f => f, StringComparer.Ordinal));
+        Assert.Single(sites, f => f == "src/TotalRecall.Host/Program.cs");
         var program = File.ReadAllText(Path.Combine(root, "src", "TotalRecall.Host", "Program.cs"));
         var serve = Slice(program, "private static async Task<int> RunServeAsync()", "private static async Task<int> RunUiAsync(");
         Assert.Single(StartSites(serve));
+        Assert.Contains("handles.GitSync?.Start()", serve, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheFollower_IsBuiltOnlyInOpenSqlite()
+    {
+        var root = RepoRoot();
+        var construct = new Regex(@"new\s+(?:[A-Za-z_][\w.]*\.)?GitSyncFollower\s*\(");
+        var sites = Sources(Path.Combine(root, "src"))
+            .SelectMany(f => construct.Matches(File.ReadAllText(f)).Select(_ => Rel(root, f)))
+            .ToArray();
+
+        Assert.Equal(new[] { "src/TotalRecall.Server/ServerComposition.cs" }, sites);
+        Assert.Single(construct.Matches(OpenSqliteSlice(root)));
     }
 
     [Theory]
@@ -93,6 +111,7 @@ public sealed class GitSyncSchedulerIsolationTests
     [InlineData("Infrastructure.GitSync.IGitSyncScheduler sched = Make(); sched.Start();")]
     [InlineData("void Go(GitSyncScheduler timer) { timer.Start(); }")]
     [InlineData("var t = new GitSyncScheduler(runner, 60); t.Start();")]
+    [InlineData("using var f = new GitSyncFollower(plan, watch, load); f.Start();")]
     public void TheStartScan_FindsEveryFormOfTheCall(string code) =>
         Assert.Single(StartSites(code));
 
