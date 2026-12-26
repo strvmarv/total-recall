@@ -113,6 +113,18 @@ made after that run started are carried. The wait for both together is `session_
 When it runs out, report `continuing` and let the runs go on, not cancelled; the own cycle still starts after the held run. When
 `session_end` is false, `sync.state` is `off`.
 
+**Not waiting.** `session_end` starts the runs the same way but reports `continuing` at once, without waiting, in two cases:
+
+- the current host is `kiro` (`CurrentHost`). Kiro has no session-end event, so its `Stop` hook calls `session_end` after every
+  turn (`.kiro/hooks/total-recall-capture.json`) and the process stays alive afterwards. The person chose this over waiting on
+  every turn and over not syncing at all;
+- a stored `Network` or `TimedOut` error is under ten minutes old, as at `session_start`.
+
+Kiro is recognised by host id `kiro`: `TOTAL_RECALL_HOST`, else the client name `session_start` passed. What Kiro sends as its
+client name has not been observed, so the MCP entry the installer writes for Kiro (`scripts/install-kiro-hooks.js`) and the one
+in `docs/hosts/kiro.md` gain `env: {"TOTAL_RECALL_HOST": "kiro"}`. An existing entry is not rewritten; with neither the variable
+nor that client name, Kiro waits like any host.
+
 ### Wire shape
 
 `sync` (null outside exact git mode), a new field of `SessionInitResult` and `SessionEndResultDto`:
@@ -124,11 +136,11 @@ When it runs out, report `continuing` and let the runs go on, not cancelled; the
   "applied": number|null,       // entries the awaited run inserted, updated or removed
   "remaining": number|null,     // continuing in the apply phase only: total - done
   "pinsAwaitingReview": number, "conflicts": number, "deletionsHeld": number,
-  "lastSuccess": string|null }
+  "lastSuccess": string|null, "lastError": string|null }   // both as stored before this call's run
 ```
 
-`state` is `SyncRunner`'s ending name, plus `continuing` and `off`. The counts and `lastSuccess` come from the status reader and
-are 0 and null when it cannot read. Nullable fields are written as null.
+`state` is `SyncRunner`'s ending name, plus `continuing` and `off`. The counts come from the status reader after the wait; `lastSuccess` and `lastError` from the reader before the run
+(below). They are 0 and null when it cannot read. Nullable fields are written as null.
 
 `syncArrivals` (`session_start` only; null when nothing arrived and nothing waits):
 
@@ -136,10 +148,13 @@ are 0 and null when it cannot read. Nullable fields are written as null.
 { "fromMachines": [string],
   "counts": { "hot", "warm", "cold", "updated", "removed" },
   "waiting": [ { "kind": "new-pin|pin-edit|conflict", "id", "record_hash", "project", "machine", "text",
-                 "textCut", "alternatives": [ { "side", "machine", "text", "textCut" } ] } ],
+                 "textCut", "currentText": string|null, "currentTextCut": boolean, "alternatives": [ { "side", "machine", "text", "textCut" } ] } ],
   "waitingOmitted": number,
   "previews": [ { "id", "tier", "project", "text" } ], "previewsOmitted": number }
 ```
+
+For a `pin-edit`, `text` is the incoming text and `currentText` the text pinned on this machine, so the two can be compared; a
+`new-pin` has no `currentText`; a conflict's `alternatives` are its kept losing texts.
 
 `waiting` is `ReviewService.List()` filtered to pins and conflicts, so texts are cleaned and cut as the CLI's list cuts them; at
 most 50 items (my call, the same cap as previews). Held deletions are counted in `sync`, not listed. Every text and machine name
@@ -156,8 +171,13 @@ Added outside the 5-hint cap, only in git mode:
 |---|---|---|
 | `sync_waiting` | pins, conflicts or held deletions wait | how many; `total-recall sync review list` |
 | `sync_blocked` | blocked memories | how many; `total-recall sync status` |
-| `sync_stale` | a remote is configured and the last success is over an hour old or missing | the age and last error |
+| `sync_stale` | a remote is configured and, **before this call's pull**, an error was stored or the last success was over an hour old or missing | the age and the error |
 | `sync_not_joined` | state `not-joined` | `total-recall sync join <address>` |
+
+A pull-only run that ends `Done` clears the stored error and refreshes the last success although nothing was pushed
+(`GitSyncCycle.cs`, part 2). So the coordinator reads both before it starts or joins a run, and `sync_stale` and
+`sync.lastError` use those values; `sync.lastSuccess` is that earlier value too. A push that keeps failing is then reported at
+every start. Part 2's behaviour is unchanged.
 
 Parts 4 and 5 change the wording to the `sync_review` tool when it exists.
 
@@ -183,18 +203,22 @@ With a fake `IGitSessionSync` in the Server tests and fake runs, clock and delay
 - a second `session_start` during a run reports its ending or `continuing`; `session_end` awaits a held run and then syncs a
   change made after it started; it returns within `session_end_seconds`;
 - arrivals are reported once; an add between read and clear survives; hints appear for each row above;
+- `session_end` does not wait on host `kiro` or after a recent network error, and the run still happens;
+- a push that fails after an earlier start's successful pull still raises `sync_stale` at the next start;
 - shutdown waits for a session's run; outside git mode both results are as before plus `"sync": null` and `"syncArrivals": null`.
 
 ## Documentation
 
-Root `AGENTS.md` (WHERE TO LOOK and the session lifecycle), the contributor guides of Core, Infrastructure and Server handlers,
+`docs/hosts/kiro.md` (the MCP entry), root `AGENTS.md` (WHERE TO LOOK and the session lifecycle), the contributor guides of Core, Infrastructure and Server handlers,
 and the part's criteria in `2026-11-15-git-sync-acceptance-criteria.md` under `### 2 part 3. session_start and session_end (#184)`.
 
 ## Deviation from the parent design
 
 - No hand-written `CHANGELOG.md` line (decision 12): release-please now writes it from the pull request title.
 - The parent assumes one runner for the process; since #354 it can be replaced, so the handlers fetch the coordinator per call.
-- `sync` carries `seconds`, `applied`, `remaining`, the three counts and `lastSuccess`; `etaSeconds` waits for milestone 3.
+- `session_end` does not wait on Kiro, and no host waits there after a recent network failure; the parent waits everywhere.
+- `sync_stale` also fires on a stored error, and uses the values from before the pull.
+- `sync` carries `seconds`, `applied`, `remaining`, the three counts, `lastSuccess` and `lastError`; `etaSeconds` waits for milestone 3.
 
 ## Left to the builder
 
