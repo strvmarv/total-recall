@@ -73,8 +73,9 @@ internal interface IGitSessionRunner
 
     /// <summary>
     /// A full cycle after <paramref name="previous"/>. At most one is pending: a caller while it has not started shares
-    /// its task. Null when the runner was cancelled, or when no sharer passed <paramref name="onlyIfDone"/> false and no
-    /// sharer's previous run ended done.
+    /// its task. Null when the cycle never started: the runner was cancelled before, or it was dropped because no sharer
+    /// passed <paramref name="onlyIfDone"/> false and no sharer's previous run ended done. A <c>Cancel</c> that lands after
+    /// the pending cycle started gives the cancelled result, not null.
     /// </summary>
     Task<GitSyncRunResult?> RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone);
 
@@ -220,6 +221,12 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
     /// <summary>Test seam: called by <see cref="RunAsync"/> once it holds the gate, before it publishes its run.</summary>
     internal Action? GateTaken { get; set; }
+
+    /// <summary>Test seam: called when a run's task has completed and the gate is not yet released.</summary>
+    internal Action? RunCompleted { get; set; }
+
+    /// <summary>Test seam: called when the pending cycle gives the gate back to wait for a sharer's previous run.</summary>
+    internal Action? PendingWaits { get; set; }
 
     private bool Stopped => _disposed || _cancelled;
 
@@ -387,34 +394,41 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         return pending.Result.Task;
     }
 
-    // waits for the previous run, then for the gate; whether it runs is decided once it holds the gate
+    // waits for the previous run, then for the gate; whether it runs is decided once it holds the gate and, for a
+    // conditional cycle, every sharer's previous run has ended (one still queued for the gate is waited for without it)
     private async Task RunPendingAsync(PendingCycle pending)
     {
         GitSyncRunResult? result = null;
         try
         {
-            try
-            {
-                using var stopped = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-                await pending.First.WaitAsync(stopped.Token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // cancelled, or a previous run that did not end: decided below
-            }
+            await EndedOrStoppedAsync(pending.First).ConfigureAwait(false);
 
-            if (!await WaitForGateAsync(default).ConfigureAwait(false))
-                return;
             var run = NewRun();
             bool runs;
-            lock (_runs)
+            while (true)
             {
-                // started: a later caller gets the next cycle
-                if (_pending == pending)
-                    _pending = null;
-                runs = !Stopped && pending.ShouldRun;
-                if (runs)
-                    _current = run;
+                if (!await WaitForGateAsync(default).ConfigureAwait(false))
+                    return;
+                Task unended;
+                lock (_runs)
+                {
+                    unended = Stopped ? Task.CompletedTask : pending.Unended();
+                    if (unended.IsCompleted)
+                    {
+                        // started: a later caller gets the next cycle
+                        if (_pending == pending)
+                            _pending = null;
+                        runs = !Stopped && pending.ShouldRun;
+                        if (runs)
+                            _current = run;
+                        break;
+                    }
+                }
+
+                // still pending, so still shared
+                _gate.Release();
+                PendingWaits?.Invoke();
+                await EndedOrStoppedAsync(unended).ConfigureAwait(false);
             }
 
             if (!runs)
@@ -433,6 +447,20 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             }
             pending.Result.TrySetResult(result);
             Leave();
+        }
+    }
+
+    // returns when the task ended (however it did) or the runner was stopped
+    private async Task EndedOrStoppedAsync(Task task)
+    {
+        try
+        {
+            using var stopped = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            await task.WaitAsync(stopped.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // cancelled, or a run that did not end well: the caller decides
         }
     }
 
@@ -536,6 +564,9 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             else
                 _unconditional = true;
         }
+
+        // completed once every condition has ended; completed at once for an unconditional cycle
+        public Task Unended() => _unconditional ? Task.CompletedTask : Task.WhenAll(_conditions);
 
         public bool ShouldRun => _unconditional || _conditions.Any(p => p.IsCompletedSuccessfully && p.Result.Ending.IsDone);
     }
@@ -660,6 +691,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                 _current = null;
             // the published task never faults: only an OutOfMemoryException leaves no result
             run.TrySetResult(result ?? Stop(SyncSetup.Refusal.Failed, "the sync ended unexpectedly"));
+            RunCompleted?.Invoke();
             _gate.Release();
         }
     }

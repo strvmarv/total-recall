@@ -165,6 +165,28 @@ public sealed class GitSyncRunnerJoinTests
     }
 
     [GitFact]
+    public async Task RunAfter_conditional_waits_for_a_sharers_previous_run_that_has_not_ended()
+    {
+        using var rig = await Rig.CreateAsync();
+        var first = new TaskCompletionSource<GitSyncRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var later = new TaskCompletionSource<GitSyncRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waits = Signal();
+        rig.Runner.PendingWaits = () => waits.TrySetResult();
+        var pending = rig.Session.RunAfter(first.Task, onlyIfDone: true);
+        Assert.Same(pending, rig.Session.RunAfter(later.Task, onlyIfDone: true));
+
+        first.SetResult(FakeRunner.Result(SyncRunner.endingOf(
+            SyncRunner.RunFacts.NewStopped(SyncSetup.Refusal.Failed, "broken"))));
+        await Task.WhenAny(waits.Task, pending).WaitAsync(Wait);
+
+        Assert.False(pending.IsCompleted);
+        Assert.Equal(0, rig.Cycles);
+        later.SetResult(FakeRunner.Result(SyncRunner.endingOf(SyncRunner.RunFacts.CycleDone)));
+        Assert.True((await pending.WaitAsync(Wait))!.Ending.IsDone);
+        Assert.Equal(1, rig.Cycles);
+    }
+
+    [GitFact]
     public async Task RunAfter_shared_with_an_unconditional_caller_runs()
     {
         using var rig = await Rig.CreateAsync();
@@ -233,17 +255,23 @@ public sealed class GitSyncRunnerJoinTests
     {
         using var rig = await Rig.CreateAsync();
         rig.Now.StoreLastError(rig.Now.Rig.Now, "fetch", "Network", "down");
+        Task<GitSyncRunResult>? run = null;
+        var joined = true;
+        var completed = true;
+        rig.Runner.RunCompleted = () =>
+        {
+            // the paused run's task is complete and the gate is not yet released
+            rig.Runner.RunCompleted = null;
+            run = rig.Session.StartOrJoin(GitSyncRunMode.PullOnly, out joined);
+            completed = run.IsCompleted;
+        };
+
         var paused = await rig.Runner.TryRunAsync(GitSyncRunKind.Timer, default);
+
         Assert.NotNull(paused!.RetryNotBefore);
-        Assert.Equal(0, rig.Cycles);
-        rig.Hold();
-
-        var run = rig.Session.StartOrJoin(GitSyncRunMode.PullOnly, out var joined);
-
         Assert.False(joined);
-        Assert.False(run.IsCompleted);
-        rig.Release();
-        Assert.True((await run.WaitAsync(Wait)).Ending.IsDone);
+        Assert.False(completed);
+        Assert.True((await run!.WaitAsync(Wait)).Ending.IsDone);
         Assert.Equal(1, rig.Cycles);
     }
 
@@ -273,6 +301,8 @@ public sealed class GitSyncRunnerJoinTests
     public async Task StartOrJoin_returns_before_the_cycle_body_runs()
     {
         using var rig = await Rig.CreateAsync();
+        // the setup is cached, so nothing before the cycle body makes the run yield
+        Assert.True((await rig.Runner.RunAsync(GitSyncRunKind.Manual, default).WaitAsync(Wait)).Ending.IsDone);
         using var returned = new ManualResetEventSlim();
         var sawReturn = false;
         rig.Runner.RunCycle = _ =>
