@@ -78,10 +78,28 @@ public sealed class GitSyncSchedulerIsolationTests
             .SelectMany(f => StartSites(File.ReadAllText(f)).Select(_ => Rel(root, f)))
             .ToArray();
 
-        Assert.Equal(new[] { "src/TotalRecall.Host/Program.cs" }, sites);
+        // the follower starts the timer it holds, and is itself started only as handles.GitSync in RunServeAsync
+        Assert.Equal(
+            new[] { "src/TotalRecall.Host/Program.cs", "src/TotalRecall.Infrastructure/GitSync/GitSyncFollower.cs" },
+            sites.Distinct().OrderBy(f => f, StringComparer.Ordinal));
+        Assert.Single(sites, f => f == "src/TotalRecall.Host/Program.cs");
         var program = File.ReadAllText(Path.Combine(root, "src", "TotalRecall.Host", "Program.cs"));
         var serve = Slice(program, "private static async Task<int> RunServeAsync()", "private static async Task<int> RunUiAsync(");
         Assert.Single(StartSites(serve));
+        Assert.Contains("handles.GitSync?.Start()", serve, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheFollower_IsBuiltOnlyInOpenSqlite()
+    {
+        var root = RepoRoot();
+        var construct = new Regex(@"new\s+(?:[A-Za-z_][\w.]*\.)?GitSyncFollower\s*\(");
+        var sites = Sources(Path.Combine(root, "src"))
+            .SelectMany(f => construct.Matches(File.ReadAllText(f)).Select(_ => Rel(root, f)))
+            .ToArray();
+
+        Assert.Equal(new[] { "src/TotalRecall.Server/ServerComposition.cs" }, sites);
+        Assert.Single(construct.Matches(OpenSqliteSlice(root)));
     }
 
     [Theory]

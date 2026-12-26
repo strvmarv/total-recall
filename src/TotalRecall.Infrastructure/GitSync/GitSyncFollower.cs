@@ -72,6 +72,16 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         }
     }
 
+    /// <summary>The timer of the current plan, or null. Replaced when the settings change.</summary>
+    public IGitSyncScheduler? Scheduler
+    {
+        get
+        {
+            lock (_gate)
+                return _scheduler;
+        }
+    }
+
     public string StorageName => Volatile.Read(ref _published).Storage;
 
     public Func<SyncReport.Block>? Status => Volatile.Read(ref _published).Sync;

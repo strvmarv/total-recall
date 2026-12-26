@@ -86,18 +86,20 @@ public sealed class StatusHandler : IToolHandler
     private readonly StatusOptions _options;
     private readonly SyncBacklogReader? _syncBacklog;
     private readonly ReindexProgress? _reindexProgress;
-    private readonly Func<SyncReport.Block>? _gitSyncStatus;
+    private readonly Func<(string Storage, Func<SyncReport.Block>? Sync)>? _storage;
     private readonly Infrastructure.Transcripts.ITranscriptTasks? _transcriptTasks;
 
-    /// <param name="gitSyncStatus">The git sync block reader; given only when the engine runs in the <c>git</c>
-    /// storage mode (owner decision O2). Null leaves <c>sync</c> a literal null.</param>
+    /// <param name="storage">The current storage name and git sync block reader, read once per call (#354: a running
+    /// server follows the configuration). The reader is non-null only in the <c>git</c> storage mode (owner decision
+    /// O2); a null one leaves <c>sync</c> a literal null. With no provider the name is the options' and there is no
+    /// block.</param>
     public StatusHandler(
         IStore store,
         ISessionLifecycle sessionLifecycle,
         StatusOptions options,
         SyncBacklogReader? syncBacklog = null,
         ReindexProgress? reindexProgress = null,
-        Func<SyncReport.Block>? gitSyncStatus = null,
+        Func<(string Storage, Func<SyncReport.Block>? Sync)>? storage = null,
         Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -106,7 +108,7 @@ public sealed class StatusHandler : IToolHandler
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _syncBacklog = syncBacklog;
         _reindexProgress = reindexProgress;
-        _gitSyncStatus = gitSyncStatus;
+        _storage = storage;
         _transcriptTasks = transcriptTasks;
     }
 
@@ -253,6 +255,9 @@ public sealed class StatusHandler : IToolHandler
             ? null
             : new BackgroundTasksDto(reindex, null, transcripts);
 
+        // one read, so the name and the block belong together
+        var current = _storage?.Invoke();
+
         var dto = new StatusResultDto(
             TierSizes: tierSizes,
             KnowledgeBase: kb,
@@ -262,8 +267,8 @@ public sealed class StatusHandler : IToolHandler
             LastCompaction: lastCompaction,
             SyncBacklog: syncBacklog,
             BackgroundTasks: backgroundTasks,
-            Storage: _options.StorageMode,
-            Sync: _gitSyncStatus is null ? null : ReadGitSyncBlock(_gitSyncStatus));
+            Storage: current?.Storage ?? _options.StorageMode,
+            Sync: current?.Sync is { } read ? ReadGitSyncBlock(read) : null);
 
         var jsonText = JsonSerializer.Serialize(dto, JsonContext.Default.StatusResultDto);
 

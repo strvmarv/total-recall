@@ -120,21 +120,22 @@ public sealed class ServerCompositionHandles : IDisposable
     internal Infrastructure.Transcripts.ITranscriptTasks? TranscriptTasks { get; }
 
     /// <summary>
-    /// The git sync timer (only in the exact <c>git</c> mode; null in every other composition, the
-    /// <c>sqlite (git failed)</c> fallback included). Built unstarted: only <c>Program.RunServeAsync</c> starts it.
-    /// Disposed first by <see cref="Dispose"/>.
+    /// The git sync follower (#354; on local storage: <c>sqlite</c>, <c>git</c> and <c>sqlite (git failed)</c>; null on
+    /// cortex and postgres, their fallbacks included). It holds the git sync timer while <c>config.toml</c> asks for
+    /// one. Built unstarted: only <c>Program.RunServeAsync</c> starts it. Disposed first by <see cref="Dispose"/>.
     /// </summary>
     public Infrastructure.GitSync.IGitSyncScheduler? GitSync { get; }
 
     /// <summary>
     /// The embedder factory the composition put into the git sync runner's environment (a
-    /// <see cref="NonOwningEmbedder"/> over <see cref="GitSyncSharedEmbedder"/>); null outside the git mode. For tests.
+    /// <see cref="NonOwningEmbedder"/> over <see cref="GitSyncSharedEmbedder"/>); null when the composition did not open
+    /// in the git mode. For tests.
     /// </summary>
     internal Func<IEmbedder>? GitSyncEmbedderFactory { get; }
 
     /// <summary>
-    /// The composition's own embedder, the one the handlers get and the git sync factory wraps; null outside the git
-    /// mode. For tests.
+    /// The composition's own embedder, the one the handlers get and the git sync factory wraps; null when the
+    /// composition did not open in the git mode. For tests.
     /// </summary>
     internal IEmbedder? GitSyncSharedEmbedder { get; }
 
@@ -254,7 +255,7 @@ public static class ServerComposition
         Infrastructure.WhatsNew.WhatsNewService? whatsNew = null,
         Infrastructure.Transcripts.IArchivePass? archivePass = null,
         Infrastructure.Transcripts.CurrentHost? currentHost = null,
-        Func<Core.SyncReport.Block>? gitSyncStatus = null,
+        Func<(string Storage, Func<Core.SyncReport.Block>? Sync)>? storage = null,
         Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -330,7 +331,7 @@ public static class ServerComposition
         registry.Register(new ConfigSetHandler());
 
         // ---- Misc (4) ----
-        registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress, gitSyncStatus, transcriptTasks));
+        registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress, storage, transcriptTasks));
         registry.Register(new ImportHostHandler()); // self-bootstraps the 7 importers
         registry.Register(new CompactNowHandler());
         registry.Register(new MigrateToRemoteHandler()); // self-bootstraps source+target stores
@@ -361,19 +362,25 @@ public static class ServerComposition
     /// </remarks>
     public static ServerCompositionHandles OpenProduction(string? dbPath = null, string querySource = "assistant")
     {
+        // Seeded before the load, so a change made during startup is still followed.
+        var configWatch = new Infrastructure.GitSync.ConfigFileWatch(ConfigFilePath());
         var cfg = new ConfigLoader().LoadEffectiveConfig();
-        return OpenConfigured(cfg, dbPath, querySource, pathVariable: null);
+        return OpenConfigured(cfg, dbPath, querySource, pathVariable: null, configWatch: configWatch);
     }
 
     /// <summary>
     /// <see cref="OpenProduction"/> after the configuration is loaded: picks the backend from <c>[storage] mode</c> and
     /// falls back to the local store, with a label, when cortex, postgres or git cannot be opened.
     /// <paramref name="pathVariable"/> is the <c>PATH</c> value <c>git</c> is looked for in (null: the process's own);
-    /// a test passes its own so it need not change the process environment.
+    /// a test passes its own so it need not change the process environment. <paramref name="configWatch"/> is the git
+    /// sync follower's watch, seeded before <paramref name="cfg"/> was loaded (null: one is made here);
+    /// <paramref name="followDelay"/> is the follower's delay between checks, a test seam.
     /// </summary>
     internal static ServerCompositionHandles OpenConfigured(
         Core.Config.TotalRecallConfig cfg, string? dbPath, string querySource, string? pathVariable,
-        Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null)
+        Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null,
+        Infrastructure.GitSync.ConfigFileWatch? configWatch = null,
+        Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null)
     {
         var storage = FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage) ? cfg.Storage.Value : null;
         var configuredMode = Core.SyncSetup.effectiveMode(
@@ -392,8 +399,9 @@ public static class ServerComposition
             {
                 "cortex" => OpenCortex(cfg, dbPath, FriendlyName(configuredMode), querySource, archivePassOptions),
                 "postgres" => OpenPostgres(cfg, FriendlyName(configuredMode), querySource),
-                "git" => OpenGit(cfg, dbPath, querySource, pathVariable, archivePassOptions),
-                _ => OpenSqlite(cfg, dbPath, FriendlyName(configuredMode), querySource, archivePassOptions)
+                "git" => OpenGit(cfg, dbPath, querySource, pathVariable, archivePassOptions, configWatch, followDelay),
+                _ => OpenSqlite(cfg, dbPath, FriendlyName(configuredMode), querySource, archivePassOptions,
+                    gitPathVariable: pathVariable, configWatch: configWatch, followDelay: followDelay)
             };
         }
         catch (Exception ex) when (configuredMode is "cortex" or "postgres" or "git")
@@ -403,7 +411,9 @@ public static class ServerComposition
             var friendly = FriendlyName(configuredMode);
             Console.Error.WriteLine(
                 $"[total-recall] {friendly} storage failed, falling back to sqlite: {ex.Message}");
-            return OpenSqlite(cfg, dbPath, $"sqlite ({friendly} failed)", querySource, archivePassOptions);
+            return OpenSqlite(cfg, dbPath, $"sqlite ({friendly} failed)", querySource, archivePassOptions,
+                gitPathVariable: pathVariable, gitProblem: configuredMode == "git" ? ex.Message : null,
+                configWatch: configWatch, followDelay: followDelay);
         }
     }
 
@@ -416,11 +426,11 @@ public static class ServerComposition
     /// </summary>
     internal static ServerCompositionHandles OpenGit(
         Core.Config.TotalRecallConfig cfg, string? dbPath, string querySource, string? pathVariable,
-        Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null)
+        Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null,
+        Infrastructure.GitSync.ConfigFileWatch? configWatch = null,
+        Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null)
     {
-        var settings = FSharpOption<Core.Config.GitSyncConfig>.get_IsSome(cfg.GitSync)
-            ? cfg.GitSync.Value
-            : Core.Config.GitSyncSettings.defaults;
+        var settings = GitSettingsOf(cfg);
 
         var problem = Infrastructure.GitSync.GitSyncStartupCheck.Problem(settings, OperatingSystem.IsWindows(), pathVariable);
         if (problem is not null)
@@ -429,8 +439,16 @@ public static class ServerComposition
         foreach (var warning in settings.Warnings)
             Console.Error.WriteLine($"[total-recall] {warning}"); // normalise warnings never quote the remote
 
-        return OpenSqlite(cfg, dbPath, "git", querySource, archivePassOptions, gitPathVariable: pathVariable);
+        return OpenSqlite(cfg, dbPath, "git", querySource, archivePassOptions,
+            gitPathVariable: pathVariable, configWatch: configWatch, followDelay: followDelay);
     }
+
+    private static Core.Config.GitSyncConfig GitSettingsOf(Core.Config.TotalRecallConfig cfg) =>
+        FSharpOption<Core.Config.GitSyncConfig>.get_IsSome(cfg.GitSync)
+            ? cfg.GitSync.Value
+            : Core.Config.GitSyncSettings.defaults;
+
+    private static string ConfigFilePath() => Path.Combine(ConfigLoader.GetDataDir(), "config.toml");
 
     /// <summary>
     /// Build the LOCAL (sqlite) tool surface against a throwaway <paramref name="dbPath"/>,
@@ -602,7 +620,7 @@ public static class ServerComposition
         return new SmokeTestGate(meta, version, run ?? DefaultRun, key).RunIfNeeded;
     }
 
-    private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, string? gitPathVariable = null)
+    private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, string? gitPathVariable = null, string? gitProblem = null, Infrastructure.GitSync.ConfigFileWatch? configWatch = null, Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null)
     {
         var resolvedDbPath = dbPath ?? ConfigLoader.GetDbPath();
         Directory.CreateDirectory(ConfigLoader.GetDataDir());
@@ -721,6 +739,89 @@ public static class ServerComposition
             // backgroundTasks.transcripts for session_start and status: the archive's re-embed after a model change.
             var transcriptTasks = BuildTranscriptTasks(cfg, resolvedDbPath, storageMode, store, transcriptSentinel.IsEnabled, archivePassOptions);
 
+            // Git sync (#354): on local storage a follower holds the timer and follows config.toml; a cortex or postgres
+            // configuration (their fallbacks included) has none. Nothing is opened or run here (the boot-path rule,
+            // Program.cs): the environment, the runner and the scheduler are plain objects; the runner opens its own
+            // connection and runs git only on a tick. Only Program.RunServeAsync starts the follower (`ui`,
+            // `dump-catalog` and tests reach this composition too). The runner borrows this composition's embedder
+            // (one model in memory).
+            Func<IEmbedder>? gitSyncEmbedder = null;
+            IEmbedder? gitSyncShared = null;
+            Infrastructure.GitSync.GitSyncFollower? follower = null;
+            if (storageMode is "sqlite" or "git" or "sqlite (git failed)")
+            {
+                Func<IEmbedder> borrowEmbedder = () => new NonOwningEmbedder(embedder);
+                if (storageMode == "git")
+                {
+                    gitSyncShared = embedder;
+                    gitSyncEmbedder = borrowEmbedder;
+                }
+                var configPath = ConfigFilePath();
+
+                // The block of the status tool (D7, O2) goes with the plan: only a `git` one has it. It reads the
+                // server's own connection through the one status reader, so it never disagrees with the CLI.
+                Infrastructure.GitSync.GitSyncPlan Plan(
+                    Core.Config.TotalRecallConfig planCfg, string name, string? problem, bool writeWarnings)
+                {
+                    var settings = GitSettingsOf(planCfg);
+                    // "same settings": whether the mode is git, and [git_sync]
+                    object key = (name != "sqlite", settings);
+                    if (name != "git")
+                        return new Infrastructure.GitSync.GitSyncPlan(key, name, null, null, problem);
+
+                    var remote = settings.Remote.Value; // the startup check refused a configuration without one
+                    var branch = FSharpOption<string>.get_IsSome(settings.Branch) ? settings.Branch.Value : null;
+                    var clone = Infrastructure.GitSync.GitSyncPaths.For(
+                        resolvedDbPath, remote, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).CloneDirectory;
+                    var source = new Infrastructure.GitSync.SyncStatusSource(remote, branch, clone);
+
+                    Infrastructure.GitSync.IGitSyncScheduler CreateScheduler()
+                    {
+                        if (writeWarnings)
+                        {
+                            foreach (var warning in settings.Warnings)
+                                Console.Error.WriteLine($"[total-recall] {warning}");
+                        }
+                        var env = Infrastructure.GitSync.SyncEnvironmentFactory.CreateReview(
+                            planCfg, null, resolvedDbPath, configPath, McpServer.ResolveServerVersion(),
+                            line => Console.Error.WriteLine("[total-recall] git sync: " + line), gitPathVariable, borrowEmbedder, out var probe);
+                        var runner = new Infrastructure.GitSync.GitSyncRunner(env, new Infrastructure.GitSync.GitSyncRunnerOptions(
+                            Infrastructure.GitSync.GitSyncRunnerLifetime.LongLived,
+                            TimeSpan.FromSeconds(Core.SyncRunner.backgroundLockWaitSeconds(settings.SessionStartStallSeconds, settings.SessionStartMaxSeconds)),
+                            "[total-recall] git sync", OwnedProbe: probe));
+                        return new Infrastructure.GitSync.GitSyncScheduler(runner, settings.IntervalSeconds);
+                    }
+
+                    return new Infrastructure.GitSync.GitSyncPlan(
+                        key, name, CreateScheduler, () => Infrastructure.GitSync.GitSyncStatusReader.Read(conn, source), null);
+                }
+
+                Infrastructure.GitSync.GitSyncPlan LoadPlan()
+                {
+                    var loaded = new ConfigLoader().LoadEffectiveConfig(configPath);
+                    // only the storage mode and [git_sync] are applied; every other setting stays as at startup
+                    var planCfg = new Core.Config.TotalRecallConfig(
+                        cfg.Tiers, cfg.Compaction, cfg.Embedding, cfg.Regression, cfg.Search, loaded.Storage,
+                        cfg.User, cfg.Cortex, cfg.Scope, cfg.Skill, cfg.ToolCache, loaded.GitSync);
+                    var storage = FSharpOption<Core.Config.StorageConfig>.get_IsSome(loaded.Storage) ? loaded.Storage.Value : null;
+                    var mode = Core.SyncSetup.effectiveMode(
+                        storage?.Mode ?? FSharpOption<string>.None, storage?.ConnectionString ?? FSharpOption<string>.None);
+                    if (mode != "git")
+                        return Plan(planCfg, "sqlite", null, writeWarnings: true);
+                    var problem = Infrastructure.GitSync.GitSyncStartupCheck.Problem(
+                        GitSettingsOf(planCfg), OperatingSystem.IsWindows(), gitPathVariable);
+                    return Plan(planCfg, problem is null ? "git" : "sqlite (git failed)", problem, writeWarnings: true);
+                }
+
+                // OpenGit has already written the initial warnings, and OpenConfigured the initial problem
+                follower = new Infrastructure.GitSync.GitSyncFollower(
+                    Plan(cfg, storageMode, gitProblem, writeWarnings: false),
+                    configWatch ?? new Infrastructure.GitSync.ConfigFileWatch(configPath),
+                    LoadPlan,
+                    followDelay);
+                gitSync = follower;
+            }
+
             var sessionLifecycle = new SessionLifecycle(
                 importers, store, compactionLog,
                 usageIndexer: usageIndexer,
@@ -748,47 +849,14 @@ public static class ServerComposition
                 regressionCheck: BuildRegressionCheck(conn, retrievalLog, configSnapshot, cfg),
                 smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
                 transcriptTasks: transcriptTasks,
-                coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress));
+                coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress),
+                currentStorage: follower is null ? null : () => follower.StorageName);
 
             var statusOptions = new StatusOptions(
                 DbPath: resolvedDbPath,
                 EmbeddingModel: cfg.Embedding.Model,
                 EmbeddingDimensions: cfg.Embedding.Dimensions,
                 StorageMode: storageMode);
-
-            // The git sync block of the status tool (D7, O2): only when the engine really runs in the git mode
-            // (OpenGit passes exactly "git"; its fallback passes "sqlite (git failed)" and gets none). It reads the
-            // server's own connection through the one status reader, so it never disagrees with the CLI.
-            Func<Core.SyncReport.Block>? gitSyncStatus = null;
-            Func<IEmbedder>? gitSyncEmbedder = null;
-            IEmbedder? gitSyncShared = null;
-            if (string.Equals(storageMode, "git", StringComparison.Ordinal))
-            {
-                var gitSettings = FSharpOption<Core.Config.GitSyncConfig>.get_IsSome(cfg.GitSync)
-                    ? cfg.GitSync.Value
-                    : Core.Config.GitSyncSettings.defaults;
-                var gitRemote = gitSettings.Remote.Value; // OpenGit refused a configuration without one
-                var gitBranch = FSharpOption<string>.get_IsSome(gitSettings.Branch) ? gitSettings.Branch.Value : null;
-                var gitClone = Infrastructure.GitSync.GitSyncPaths.For(
-                    resolvedDbPath, gitRemote, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).CloneDirectory;
-                var gitSource = new Infrastructure.GitSync.SyncStatusSource(gitRemote, gitBranch, gitClone);
-                gitSyncStatus = () => Infrastructure.GitSync.GitSyncStatusReader.Read(conn, gitSource);
-
-                // The git sync timer (D11). Nothing is opened or run here (the boot-path rule, Program.cs): the
-                // environment, the runner and the scheduler are plain objects; the runner opens its own connection and
-                // runs git only on a tick. Only Program.RunServeAsync starts the timer (`ui`, `dump-catalog` and tests
-                // reach this composition too). The runner borrows this composition's embedder (one model in memory).
-                gitSyncShared = embedder;
-                gitSyncEmbedder = () => new NonOwningEmbedder(embedder);
-                var gitEnv = Infrastructure.GitSync.SyncEnvironmentFactory.CreateReview(
-                    cfg, null, resolvedDbPath, Path.Combine(ConfigLoader.GetDataDir(), "config.toml"), McpServer.ResolveServerVersion(),
-                    line => Console.Error.WriteLine("[total-recall] git sync: " + line), gitPathVariable, gitSyncEmbedder, out var gitProbe);
-                var gitRunner = new Infrastructure.GitSync.GitSyncRunner(gitEnv, new Infrastructure.GitSync.GitSyncRunnerOptions(
-                    Infrastructure.GitSync.GitSyncRunnerLifetime.LongLived,
-                    TimeSpan.FromSeconds(Core.SyncRunner.backgroundLockWaitSeconds(gitSettings.SessionStartStallSeconds, gitSettings.SessionStartMaxSeconds)),
-                    "[total-recall] git sync", OwnedProbe: gitProbe));
-                gitSync = new Infrastructure.GitSync.GitSyncScheduler(gitRunner, gitSettings.IntervalSeconds);
-            }
 
             // Opt-in transcript archive (off by default; the gate reads the sentinel on every call so the answer
             // follows `transcripts enable|disable` without a restart). sqlite and cortex only. The pass is built here,
@@ -812,7 +880,7 @@ public static class ServerComposition
                 whatsNew: BuildWhatsNew(),
                 archivePass: archivePass,
                 currentHost: currentHost,
-                gitSyncStatus: gitSyncStatus,
+                storage: follower is null ? null : () => follower.Current,
                 transcriptTasks: transcriptTasks);
 
             registry.Register(new UsageStatusHandler(usageQuery));

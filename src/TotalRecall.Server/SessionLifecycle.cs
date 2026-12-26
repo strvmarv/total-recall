@@ -54,6 +54,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private readonly long _startedAtMs;
     private readonly string _sessionId;
     private readonly string _storageMode;
+    private readonly Func<string>? _currentStorage;
     private readonly TotalRecall.Infrastructure.Usage.UsageIndexer? _usageIndexer;
     private readonly TotalRecall.Infrastructure.Usage.UsageQueryService? _usageQuery;
     private readonly ISkillImportService? _skillImportService;
@@ -121,7 +122,8 @@ public sealed class SessionLifecycle : ISessionLifecycle
         Func<SmokeTestResult?>? smokeTest = null,
         Func<long, long?>? lastRetrievalBefore = null,
         Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
-        Func<string, string, int>? coldSweep = null)
+        Func<string, string, int>? coldSweep = null,
+        Func<string>? currentStorage = null)
     {
         ArgumentNullException.ThrowIfNull(importers);
         ArgumentNullException.ThrowIfNull(store);
@@ -135,6 +137,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         _usageIndexer = usageIndexer;
         _usageQuery = usageQuery;
         _storageMode = storageMode;
+        _currentStorage = currentStorage;
         _skillImportService = skillImportService;
         _embedder = embedder;
         _tokenBudget = tokenBudget > 0 ? tokenBudget : 4000;
@@ -180,21 +183,25 @@ public sealed class SessionLifecycle : ISessionLifecycle
     /// <inheritdoc />
     public async Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default)
     {
-        if (_cached is not null) return _cached;
+        if (_cached is not null) return WithCurrentStorage(_cached);
 
         await _initLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is not null) return _cached;
+            if (_cached is not null) return WithCurrentStorage(_cached);
             _cached = RunInit();
             _sessionStartedAt = DateTimeOffset.UtcNow;
-            return _cached;
+            return WithCurrentStorage(_cached);
         }
         finally
         {
             _initLock.Release();
         }
     }
+
+    // The storage name can change while the server runs (#354), so the cached result carries the current one.
+    private SessionInitResult WithCurrentStorage(SessionInitResult result) =>
+        _currentStorage is null ? result : result with { Storage = _currentStorage() };
 
     private SessionInitResult RunInit()
     {
