@@ -117,7 +117,7 @@ async function askSync($: EngineInterface): Promise<PanelSyncRead | null> {
 // it showed: what changed it since, such as `disable` in a terminal, was no failure.
 function offFailedAfter(known: PanelSyncTab['offFailed'], isAfter: boolean, found: PanelSyncRead) {
   const enabled = found.state === 'ready' ? found.archive?.enabled : undefined
-  if (known === null || !isAfter || enabled === undefined) return known
+  if (!known || !isAfter || enabled === undefined) return known
   if (known.enabled === undefined) return { enabled }
 
   return known.enabled === enabled ? known : null
@@ -142,7 +142,8 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
       isAgain = false
       if ((await viewOf($)) !== 'sync' || !(await isDocked($)) || out !== mine) continue
       // Only a read begun after a failure of Turn off says what that failure left.
-      const failed = (await read($, syncTab)).offFailed
+      // A value an older panel stored has no such field.
+      const failed = (await read($, syncTab)).offFailed ?? null
       const ended = jobsEnded
       let found = await askSync($)
       if (found === null || out !== mine) continue
@@ -154,7 +155,7 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
         // Looked at as it is written: a job may have ended since the read began.
         if (ended !== jobsEnded) found = withoutRunning(found)
 
-        return { ...known, read: found, offFailed: offFailedAfter(known.offFailed, failed !== null, found) }
+        return { ...known, read: found, offFailed: offFailedAfter(known.offFailed ?? null, failed !== null, found) }
       })
       $.ui.invalidate('ui.render')
       if (out === mine) await readDueList($)
@@ -276,7 +277,7 @@ export async function dropArchiveRunning($: EngineInterface): Promise<void> {
 /** Says that the last Turn off failed, or takes that back. It never rejects. */
 export async function setOffFailed($: EngineInterface, isFailed: boolean): Promise<void> {
   try {
-    if (!isFailed && (await read($, syncTab)).offFailed === null) return
+    if (!isFailed && ((await read($, syncTab)).offFailed ?? null) === null) return
     await update($, syncTab, (kept) => ({ ...kept, offFailed: isFailed ? {} : null }))
     $.ui.invalidate('ui.render')
   } catch (error) {

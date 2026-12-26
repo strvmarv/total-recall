@@ -8936,3 +8936,16 @@ test('Leave and Turn off each wait for their own second press, and a view change
   expect(offRuns()).toHaveLength(1)
   expect(leaves()).toHaveLength(1)
 })
+
+// An older panel's value is kept over a plugin update, and a session's start leaves an empty one as it is.
+test('the Sync tab reads a stored state that has no offFailed', async ($, on) => {
+  emptiableState(on, { syncTab: { read: null, ending: null } })
+  const { pane, press } = await tabbed($, on)
+
+  await press('view-sync')
+
+  const texts = await textsOf(pane)
+  expect(texts).not.toContain('reading…')
+  expect(texts).toContain('synced 4m')
+  expect(texts.join('\n')).not.toContain('turning it off')
+})
