@@ -125,11 +125,11 @@ const WITH_LEAVE = ['joined', 'notJoined', 'broken'];
 const prefillOf = ({ remote }) => (
   isText(remote) && !remote.includes('***') && remote.length < CUT_LENGTH ? remote : '');
 
-const gitSection = (git, { ending, isSyncing, now, setup, isDesktop, leaveConfirm, typed }) => {
+const gitSection = (git, { ending, isSyncing, isSettingUp, now, setup, isDesktop, leaveConfirm, typed }) => {
   const isJoined = git?.state === 'joined';
   const running = setup?.running ?? null;
   // One setup command or sync at a time: while one is out there is nothing to press.
-  const isIdle = !isSyncing && running === null;
+  const isIdle = !isSyncing && !isSettingUp && running === null;
   const leave = isIdle && WITH_LEAVE.includes(git?.state) ? (leaveConfirm ? 'confirm' : 'leave') : null;
   let note = null;
   if (isJoined) note = git.lastSuccess === null ? 'not synced yet' : `synced ${syncAgeText(git.lastSuccess, now)}`;
@@ -203,19 +203,20 @@ const NOTICES = { unavailable: 'not available here', failed: 'could not read the
 
 /**
  * What the Sync view draws at `now`. `read` is null before the first read ends; `ending` is how the panel's
- * last sync ended, or null; `isSyncing` while one of its runs is out. `setup` is the setup run out
+ * last sync ended, or null; `isSyncing` while one of its runs is out, `isSettingUp` while a setup run is,
+ * also one a reset has taken from view. `setup` is the setup run out
  * (`running`) and what the last one said (`lines`), or null; `leaveConfirm` while Leave waits for its
  * second press; `typed` what was typed into the address field, or null.
  */
 export function syncViewModel({
-  read, ending, isSyncing, now, setup = null, isDesktop = false, leaveConfirm = false, typed = null,
+  read, ending, isSyncing, isSettingUp = false, now, setup = null, isDesktop = false, leaveConfirm = false, typed = null,
 }) {
   const notice = read === null ? 'reading…' : NOTICES[read.state] ?? null;
   if (notice !== null) return { notice, sections: [] };
   return {
     notice,
     sections: [
-      gitSection(read.git, { ending, isSyncing, now, setup, isDesktop, leaveConfirm, typed }),
+      gitSection(read.git, { ending, isSyncing, isSettingUp, now, setup, isDesktop, leaveConfirm, typed }),
       transcriptsSection(read.archive, now),
     ],
   };

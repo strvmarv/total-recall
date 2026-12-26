@@ -738,6 +738,7 @@ async function submitSync($: EngineInterface) {
   // Taken before the first await: two presses start one run.
   if (isSyncing || isSettingUp) return
   isSyncing = true
+  dropLeaveConfirm()
 
   const run = await startSyncRun($)
   let result = null
@@ -1331,6 +1332,7 @@ export const register: Register = (on, options) => {
         pullsMore: shownPulls?.more ?? null,
         isStalled: stall?.isStalled === true,
         isSyncing,
+        isSettingUp,
         running: isDesktop && isDrawingBars ? await runningModel($) : null,
       })
 
@@ -1422,7 +1424,7 @@ export const register: Register = (on, options) => {
           const Input = isDesktop ? ($.ui.resolve(e) as Elements['desktop']).Input : undefined
           views.body = drawSync(
             { Box, Button, Input, Text },
-            await syncDrawing($, isSyncing, isDesktop),
+            await syncDrawing($, { isSyncing, isSettingUp, isDesktop }),
             {
               sync: () => { $.clock.after(0, () => void submitSync($)) },
               type: noteAddress,

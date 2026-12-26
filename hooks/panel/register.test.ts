@@ -7546,9 +7546,10 @@ test('/clear during a join shows nothing of it, and a new run waits for the old 
   await the.clock.settle()
   await press('view-sync')
   expect(await textsOf(pane)).not.toContain('joining…')
-  // The old process still runs.
-  await type(ADDRESS)
-  expect(syncRuns()).toHaveLength(1)
+  // The old process still runs: nothing that would not work is offered.
+  expect(await addressField(pane)).toBeUndefined()
+  expect(await buttonsOf(pane)).not.toContain('Join')
+  expect(await buttonsOf(pane)).not.toContain('Leave')
 
   const releaseOld = engine.releaseAnswer
   engine.isAnswerHeld = false
@@ -7556,6 +7557,8 @@ test('/clear during a join shows nothing of it, and a new run waits for the old 
   await the.clock.settle()
   expect(syncRuns()).toHaveLength(1)
   expect(await textsOf(pane)).not.toContain('joined')
+  // Drawn again once it has ended.
+  expect(await buttonsOf(pane)).toContain('Join')
 
   await type(ADDRESS)
   expect(syncRuns().slice(1)).toEqual([['sync', 'join', ADDRESS], ['sync', 'now']])
@@ -7575,6 +7578,87 @@ test('Leave needs a second press half a second later', async ($, on) => {
 
   expect(syncRuns()).toEqual([['sync', 'leave']])
   expect(await textsOf(pane)).toContain('left git sync')
+})
+
+test('a run of clicks does not confirm Leave', async ($, on) => {
+  const { press, syncRuns, the } = await deskTab($, on, withGit({}))
+  await press('sync-leave')
+
+  for (let click = 0; click < 3; click += 1) {
+    await the.clock.advance(300)
+    await press('sync-leave-confirm')
+  }
+  expect(syncRuns()).toEqual([])
+
+  await the.clock.advance(500)
+  await press('sync-leave-confirm')
+  expect(syncRuns()).toEqual([['sync', 'leave']])
+})
+
+test('Sync now takes the Leave confirm back', async ($, on) => {
+  const { pane, press } = await deskTab($, on, withGit({}))
+  await press('sync-leave')
+
+  await press('sync-now')
+
+  expect(await buttonsOf(pane)).toContain('Leave')
+  expect(await buttonsOf(pane)).not.toContain('Confirm leave')
+})
+
+test('closing and reopening the pane takes the Leave confirm back', async ($, on) => {
+  const { pane, press, syncRuns, the } = await deskTab($, on, withGit({}))
+  await press('sync-leave')
+
+  await command($, 'line', WIDE)
+  await the.clock.settle()
+  await command($, 'sidebar', WIDE)
+  await the.clock.settle()
+
+  expect(await buttonsOf(pane)).toContain('Leave')
+  expect(await buttonsOf(pane)).not.toContain('Confirm leave')
+  expect(syncRuns()).toEqual([])
+})
+
+test('the sidebar offers no Sync while a join is out', async ($, on) => {
+  const { engine, pane, press, type, syncRuns, the } = await deskTab($, on)
+  await press('view-overview')
+  expect(await pane.find({ key: 'sync' })).toBeDefined()
+  await press('view-sync')
+  engine.isAnswerHeld = true
+  await type(ADDRESS)
+
+  await press('view-overview')
+  expect(await pane.find({ key: 'sync' })).toBeUndefined()
+  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS]])
+
+  engine.releaseAnswer()
+  await the.clock.settle()
+})
+
+test('a new setup run takes the earlier sync ending away', async ($, on) => {
+  const { engine, pane, press, the } = await deskTab($, on, withGit({}))
+  await press('sync-now')
+  expect(await textsOf(pane)).toContain(FINISHED)
+  engine.isAnswerHeld = true
+  await press('sync-leave')
+  await the.clock.advance(500)
+  await press('sync-leave-confirm')
+
+  expect(await textsOf(pane)).toContain('leaving…')
+  expect(await textsOf(pane)).not.toContain(FINISHED)
+  engine.releaseAnswer()
+  await the.clock.settle()
+})
+
+test('a run cut off by its time limit says it did not finish', async ($, on) => {
+  const { engine, pane, type, syncRuns } = await deskTab($, on)
+  // What `$.process.run` does for a child still running at `timeoutMs`: the call rejects.
+  engine.answer = { deny: 'timed out' }
+
+  await type(ADDRESS)
+
+  expect(await textsOf(pane)).toContain('did not finish')
+  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS]])
 })
 
 test('a change of view takes the Leave confirm back', async ($, on) => {

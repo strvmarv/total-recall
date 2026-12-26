@@ -1005,6 +1005,7 @@ test('sidebarModel lists the bar\'s buttons: those that apply, in the alphabetic
   for (const review of [0, null]) assert.deepEqual(buttons(withSync(syncOf({ review }))), ['bar', 'hide', 'sync']);
   // A run of the panel's is out: no second one can start.
   assert.deepEqual(buttons(withSync(SYNC, { isSyncing: true })), ['bar', 'hide']);
+  assert.deepEqual(buttons(withSync(SYNC, { isSettingUp: true })), ['bar', 'hide']);
   assert.deepEqual(buttons(all), ['bar', 'compact', 'hide', 'review', 'sync']);
   assert.deepEqual(buttons({ ...all, isSyncing: true }), ['bar', 'compact', 'hide', 'review']);
   // Not joined, stopped or unreadable: no Sync and no Review.

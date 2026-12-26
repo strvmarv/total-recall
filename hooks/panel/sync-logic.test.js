@@ -302,3 +302,9 @@ test('a usage error, a silent failure and a run that did not end', () => {
   assert.deepEqual(setupEnding('start', ran(1, '', 'boom')), { ok: false, lines: ['it failed'] });
   assert.deepEqual(setupEnding('leave', null), { ok: false, lines: ['did not finish'] });
 });
+
+test('a setup run still out after a reset takes the field and every button away, and says nothing', () => {
+  const found = gitOf(joinedGit(), { ...desk, isSettingUp: true });
+  assert.deepEqual([found.button, found.form, found.leave], [false, null, null]);
+  assert.doesNotMatch(found.lines.join('\n'), /ing…/);
+});

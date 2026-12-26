@@ -169,8 +169,13 @@ export async function pressLeave($: EngineInterface, isSecond: boolean): Promise
   try {
     const at = await $.clock.now()
     if (!isSecond) askedAt = at
-    else if (askedAt === null || at - askedAt < DOUBLE_CLICK_MS) return false
-    else {
+    else if (askedAt === null) return false
+    // Another click of the same run: the wait starts again, as `Forget`'s does.
+    else if (at - askedAt < DOUBLE_CLICK_MS) {
+      askedAt = at
+
+      return false
+    } else {
       askedAt = null
 
       return true
@@ -187,6 +192,8 @@ export async function pressLeave($: EngineInterface, isSecond: boolean): Promise
 export async function startSetup($: EngineInterface, kind: SetupKind): Promise<number> {
   const run = resets
   askedAt = null
+  // How an earlier sync ended goes too: it is not this run's.
+  await setSyncEnding($, run, null)
   await setSetup($, run, { running: RUNNING[kind], lines: [] })
 
   return run
@@ -233,12 +240,15 @@ export async function resetSyncTab($: EngineInterface): Promise<void> {
   }
 }
 
-/** What the Sync view draws; `isSyncing` while a `sync now` of the panel's is out. */
-export async function syncDrawing($: EngineInterface, isSyncing: boolean, isDesktop: boolean): Promise<SyncModel> {
+/** What the Sync view draws; `isSyncing` and `isSettingUp` while such a run of the panel's is out. */
+export async function syncDrawing(
+  $: EngineInterface,
+  { isSyncing, isSettingUp, isDesktop }: { isSyncing: boolean; isSettingUp: boolean; isDesktop: boolean },
+): Promise<SyncModel> {
   const { read: found, ending, setup } = await read($, syncTab)
 
   return syncViewModel({
-    read: found, ending, setup, isSyncing, isDesktop,
+    read: found, ending, setup, isSyncing, isSettingUp, isDesktop,
     leaveConfirm: askedAt !== null, typed, now: await $.clock.now(),
   }) as SyncModel
 }
