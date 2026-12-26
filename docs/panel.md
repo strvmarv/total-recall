@@ -27,7 +27,7 @@ With a terminal and the desktop app on one session, the terminal keeps its bar u
 
 | Section | What it shows |
 |---|---|
-| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs runs). `Bar` and `Hide` are always there. `Clear` is under TASKS, or in its heading [with the view tabs](#buttons-with-the-view-tabs). A terminal and the desktop app, which have the view tabs, name and place them [differently](#buttons-with-the-view-tabs); what is listed here is what other surfaces show |
+| Buttons | The buttons that apply, in alphabetical order and wrapping onto a second line when they do not fit: `Bar`, `Compact` (when hot is not empty), `Hide`, `Review` (when sync items wait for review) and `Sync` (on a machine joined to [git sync](configuration.md), and not while one of the panel's own syncs, joins, starts or leaves runs). `Bar` and `Hide` are always there. `Clear` is under TASKS, or in its heading [with the view tabs](#buttons-with-the-view-tabs). A terminal and the desktop app, which have the view tabs, name and place them [differently](#buttons-with-the-view-tabs); what is listed here is what other surfaces show |
 | Status line | `● ready`, the storage in use and when it was last read; on a machine joined to [git sync](configuration.md) also how the sync is doing, as `synced 12m` (the time since the last success), `not synced yet`, `last try failed` or `syncing…`; or `waiting for the engine download · restart Claude if this stays`, or `status unavailable` |
 | NEEDS ATTENTION | Only when something is wrong (see below) |
 | THIS SESSION | Memory and knowledge searches, results you marked used, memories stored |
@@ -246,16 +246,16 @@ The recall figures are read when you press `Stats` (press it again to read them 
 
 ## The Sync view
 
-The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, runs a sync, and [answers what sync holds for you](#answering-what-waits). It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
+The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, runs a sync, [starts, joins and leaves git sync](#starting-joining-and-leaving), and [answers what sync holds for you](#answering-what-waits). It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
 
 **GIT SYNC**
 
 | State | What is shown |
 |---|---|
-| joined | At the right of the heading the age of the last successful sync (`synced 4m`) or `not synced yet`; then `last try failed` when it did, the repository and branch, `<n> waiting for you` (pins, conflicts and held deletions) and `<n> held back` when above 0, and `Sync now`; under the section, [what waits](#answering-what-waits) |
-| not joined | `not joined on this machine`, the repository when known, and the command `total-recall sync join <address>` |
-| not set up | One line on what sync does, and the commands `total-recall sync join <address>` and, for an empty repository, `total-recall sync init --url <address>` |
-| cannot run | `sync cannot run here` and the reason: no usable repository address or branch, no `git`, or a `git` older than 2.28 |
+| joined | At the right of the heading the age of the last successful sync (`synced 4m`) or `not synced yet`; then `last try failed` when it did, the repository and branch, `<n> waiting for you` (pins, conflicts and held deletions) and `<n> held back` when above 0, `Sync now` and [`Leave`](#starting-joining-and-leaving); under the section, [what waits](#answering-what-waits) |
+| not joined | `not joined on this machine` and the repository when known. Desktop app: one line on what sync does, the [address field](#starting-joining-and-leaving), `Join`, `Start new (empty repository)` and `Leave`. Terminal: the command `total-recall sync join <address>` and `Leave` |
+| not set up | One line on what sync does. Desktop app: the [address field](#starting-joining-and-leaving), `Join` and `Start new (empty repository)`. Terminal: the commands `total-recall sync join <address>` and, for an empty repository, `total-recall sync init --url <address>` |
+| cannot run | `sync cannot run here`, the reason (no usable repository address or branch, no `git`, or a `git` older than 2.28) and [`Leave`](#starting-joining-and-leaving) |
 | `postgres` or `cortex` storage | `git sync is not available with <storage> storage` |
 
 **TRANSCRIPTS**
@@ -267,9 +267,26 @@ The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [t
 | not counted | `on` or `off`, and why there are no figures: `nothing stored yet`, `not counted: needs an upgrade` or `not counted: could not be read` |
 | `postgres` storage | `not available with postgres storage` |
 
-The commands are for a terminal; `<address>` stands for your repository's address. On a plugin install `total-recall` is not on your PATH, and the line under them says to ask Claude for the command. A part the engine could not read says `unknown`, and a value it could not read is left out. No session is shown, no memory or review item outside [what waits](#answering-what-waits), and no error's text of a sync: `total-recall sync status` prints that.
+The commands shown are for a terminal; `<address>` stands for your repository's address. On a plugin install `total-recall` is not on your PATH, and the line under them says to ask Claude for the command. A part the engine could not read says `unknown`, and a value it could not read is left out. No session is shown, no memory or review item outside [what waits](#answering-what-waits), and no error's text of a sync: `total-recall sync status` prints that.
 
 **When it reads.** When you press `Sync`, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync of the panel's, only while the view is shown and the sidebar is placed, one read at a time. Before the first answer the view says `reading…`. A read that fails keeps what was shown; with nothing to keep the view says `could not read the sync state`. [What waits](#answering-what-waits) is read less often. An engine that lacks the command reads `not available here`. What was read is dropped on `/clear`, `/resume` and a reload of the panel.
+
+### Starting, joining and leaving
+
+In the desktop app, a machine that is not set up or not joined has an address field with `Join` and `Start new (empty repository)` under it. A terminal has no field and no such buttons (a text field does not work right in one) and shows the commands. `Leave` is in both.
+
+- `Join` (or Enter in the field) runs `sync join <address>`, and `Start new` runs `sync init --url <address>`, with what the field holds. An empty or blank field does nothing. There is no branch field: use `sync join <address> --branch <name>` in a terminal.
+- On a machine that is not joined, the field starts with the repository it knows, unless what is shown of that address contains `***` or is 500 characters or longer, when it may not be the whole address.
+- `Leave` asks a second time: the button becomes `Confirm leave`, under `memories and the repository are kept`, and only that runs `sync leave`. A press on it within half a second of the press before does nothing. Changing the view, closing the sidebar or starting a sync takes the question back.
+- While one runs the section says `joining…`, `starting…` or `leaving…` and has none of these buttons. One join, start, leave or sync of the panel's runs at a time. A run that has not ended after ten minutes is given up and shown as `did not finish`.
+- After a join or a start the section says `joined` or `started`, then `keep the repository private: it holds your memories in plain text` (the engine's other notices, such as that it could not check the repository, are not shown), and the panel at once runs the same sync as `Sync now`, which says how it ended. After a leave it says `left git sync`. The engine's `note:` lines are shown.
+- A refusal is shown as the engine gave it, its name, its text and its `note:` lines, as plain text with control and direction characters removed. `that is not a repository address` means the command did not accept what was typed, and `it failed` that it failed without a refusal line.
+- What was said stays until the next join, start or leave, `/clear`, `/resume` or a reload of the panel. The field keeps the address after a run that did not work.
+- After any of the three the tab and the status are read again, and after one that worked once more 15 seconds later, when the server has followed.
+
+A running session needs no restart: its server [follows the settings](configuration.md) and starts or stops background sync within about 10 seconds.
+
+**The address.** What you type is kept in the panel's memory and handed to the engine's command; the engine saves it in `config.toml`. The panel never logs it or the refusal text, and nothing of either is sent to the assistant.
 
 ### Answering what waits
 
@@ -309,7 +326,7 @@ Merging a conflict by hand, and answering every item at once, stay on the [comma
 
 The list is read when you select `Sync`, when the sidebar opens on it, when the waiting or held-back count changes, after an answer and after a sync of the panel's, only while the view is shown and the sidebar is placed. An item is read when you open it. If the engine is too old to give the list, GIT SYNC shows the counts alone, and once that is known `Review` asks the assistant instead.
 
-**Sync now** runs the same sync as the `Sync` command on `Overview`, never two at once. While it is out the section says `syncing…` and has no button. When it ends the panel says how, as a toast and as a line in the section that stays until the next run, `/clear`, `/resume` or a reload.
+**Sync now** runs the same sync as the `Sync` command on `Overview`, never two at once, and not while a [join, start or leave](#starting-joining-and-leaving) is out. While it is out the section says `syncing…` and has no button. When it ends the panel says how, as a toast and as a line in the section that stays until the next run, `/clear`, `/resume` or a reload.
 
 The view differs from `total-recall sync status` in two cases: after the repository was recreated it says not joined, where `sync status` may still print `joined`; and with a `git` older than 2.28 it says sync cannot run.
 
@@ -325,11 +342,11 @@ When something needs attention, `! 2 need attention` takes the place of the pin 
 
 | Row | What it means |
 |---|---|
-| `storage fell back to sqlite` | The configured backend failed when the session started |
+| `storage fell back to sqlite` | The configured backend failed when the session started, or git sync could not run after its settings changed |
 | `embeddings out of date` | Stored memories were embedded by another model than the configured one |
 | `retrieval quality dropped` | Retrieval misses or latency rose after a settings change (the [`[regression]` settings](configuration.md)) |
 | `startup self-test failed` | The bundled retrieval smoke test did not pass |
-| `sync stopped on this machine` | Run `sync join` to resume |
+| `sync stopped on this machine` | `Join` in the [`Sync` view](#starting-joining-and-leaving) or run `sync join` to resume |
 | `<n> sync items to review` | The `Review` button selects the [`Sync`](#answering-what-waits) tab. Where there is no such tab, it asks the assistant to list them, and the assistant answers none without your say-so |
 | `<n> memories held back` | Entries not synced, usually because they look like they hold a secret. They are listed in the [`Sync`](#answering-what-waits) view and by `total-recall sync status`. The row has no button on purpose |
 | `sync failing for <n> days`, `sync has never succeeded`, `no sync for <n> days` | Run `total-recall sync status` for the error |
@@ -337,9 +354,11 @@ When something needs attention, `! 2 need attention` takes the place of the pin 
 
 The fallback, retrieval and self-test rows come from the session's start, so they are absent if the panel did not see it, for example after a reload.
 
+**The storage name** in the status line can change while a session runs, because the server follows [git sync being turned on or off](configuration.md), whether from the panel, a terminal, a hand edit or another session. Where the server runs on local storage, each time the panel reads its status it also asks the server's `status` tool for the name, and uses it in the sidebar, the line bar and `Memory`, the `(git failed)` form and its warning included. If that call fails, the name held before stays.
+
 ## Buttons and what they send
 
-`Compact`, and `Review` where there is no [`Sync`](#answering-what-waits) tab, submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab, a row under it and `Look for duplicates` only read. In the [`Sync` view](#answering-what-waits), `Approve`, `Decline`, `Keep current`, `Use loser`, `Delete`, `Restore` and `Unblock` change the store or what sync will send, again without the assistant. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
+`Compact`, and `Review` where there is no [`Sync`](#answering-what-waits) tab, submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab, a row under it and `Look for duplicates` only read. In the `Sync` view, [`Join`, `Start new` and `Confirm leave`](#starting-joining-and-leaving) change the git sync settings and the store, without the assistant, and a join or start then syncs. In the [`Sync` view](#answering-what-waits), `Approve`, `Decline`, `Keep current`, `Use loser`, `Delete`, `Restore` and `Unblock` change the store or what sync will send, again without the assistant. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
@@ -347,11 +366,11 @@ The panel runs the plugin's own engine as `panel status --json`, which only read
 
 [`Stats`](#the-stats-view) runs a second command, `panel stats --json`, which reads the sizes of the database and the data folder, and counts memories and searches by day. It only reads and makes no network request.
 
-The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository.
+The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository. [`Join`, `Start new` and `Leave`](#starting-joining-and-leaving) run `sync join <address>`, `sync init --url <address>` and `sync leave`; a join and a start talk to the repository too.
 
 For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.
 
-Pressing a row of the [Memory view](#the-memory-view) or a duplicate of the [Stats view](#the-stats-view) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. `Stats` reads its recall figures with `eval_report`, and `Look for duplicates` calls `insights`. The [Search view](#the-search-view) calls `panel_search` (memories and knowledge) or `transcript_search` (past sessions), and opens a memory or local knowledge result with `memory_get`. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
+Pressing a row of the [Memory view](#the-memory-view) or a duplicate of the [Stats view](#the-stats-view) calls the `memory_get` tool of the session's own total-recall server, and its pinned list is read with `memory_list`, 20 at a time. `Pin`, `Unpin` and `Confirm forget` call `memory_pin`, `memory_unpin` and `memory_delete` with the memory's id alone. `Stats` reads its recall figures with `eval_report`, and `Look for duplicates` calls `insights`. The [Search view](#the-search-view) calls `panel_search` (memories and knowledge) or `transcript_search` (past sessions), and opens a memory or local knowledge result with `memory_get`. Where the server runs on local storage, the panel also calls its `status` tool for the [storage name](#needs-attention), each time it reads its own status. The panel makes these calls itself: the model does not see them, and they add nothing to the counts or the lists.
 
 The [issues list](#issues) and the [pull requests list](#pull-requests) are read by the panel itself and not by the engine, so the statement above does not cover them: for each the panel runs `git remote get-url origin` from the plugin's directory and reads the list from GitHub, through `gh` with your login when it is signed in, else by a request without one, as [PRIVACY.md](../PRIVACY.md) describes. It writes nothing to the database.
 
