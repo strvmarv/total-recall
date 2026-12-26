@@ -149,7 +149,6 @@ public sealed class GitSessionSyncReaderTests : IDisposable
     [Fact]
     public void TheFactory_BuildsACoordinator_OverTheReader()
     {
-        using var probe = new PublicRepoProbe();
         var env = SyncEnvironmentFactory.CreateReview(
             null, "no settings", _rig.Scan.DbPath, Path.Combine(_rig.Scan.Dir, "config.toml"), "9.9.9", _ => { }, null, null, out var envProbe);
         using var _ = envProbe;

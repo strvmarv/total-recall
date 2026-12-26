@@ -789,8 +789,8 @@ public static class ServerComposition
                             Infrastructure.GitSync.GitSyncRunnerLifetime.LongLived,
                             TimeSpan.FromSeconds(Core.SyncRunner.backgroundLockWaitSeconds(settings.SessionStartStallSeconds, settings.SessionStartMaxSeconds)),
                             "[total-recall] git sync", OwnedProbe: probe));
-                        // the session's waiting list gives up on a locked database after 3 s; it uses the server's connection,
-                        // on the request thread only, and the runner opens its own
+                        // the session reads and clears on the server's connection, from a handler only; its waiting list opens its own
+                        // read-only connection and gives up on a locked database after 3 s; the runner opens its own
                         var session = Infrastructure.GitSync.GitSessionSyncFactory.Create(
                             runner, settings, conn, source, new Infrastructure.GitSync.ReviewService(env, readTimeoutSeconds: 3));
                         return new Infrastructure.GitSync.GitSyncScheduler(runner, settings.IntervalSeconds, session: session);

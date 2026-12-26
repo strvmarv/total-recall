@@ -389,4 +389,32 @@ public sealed class GitSyncSchedulerTests
         await completion.WaitAsync(Guard);
         Assert.True(run.IsCompletedSuccessfully);
     }
+
+    private sealed class DisposableSession : IGitSessionSync, IDisposable
+    {
+        public int Disposals { get; private set; }
+
+        public void Dispose() => Disposals++;
+
+        public Task<ISessionSyncStart> StartAsync(CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<SessionSyncOutcome> EndAsync(bool waitAllowed, CancellationToken ct) => throw new NotSupportedException();
+
+        public SessionSyncReport ReadReport() => throw new NotSupportedException();
+
+        public void ClearArrivals(string? readValue) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void Dispose_Twice_DisposesTheSessionOnce()
+    {
+        var session = new DisposableSession();
+        var scheduler = new GitSyncScheduler(new FakeRunner(), 0, session: session);
+        Assert.Same(session, scheduler.Session);
+
+        scheduler.Dispose();
+        scheduler.Dispose();
+
+        Assert.Equal(1, session.Disposals);
+    }
 }
