@@ -12,7 +12,7 @@ using EmbeddingConfig = TotalRecall.Core.Config.EmbeddingConfig;
 namespace TotalRecall.Cli.Commands.Transcripts;
 
 /// <summary>
-/// <c>total-recall transcripts backfill [--host claude-code|pi] [--no-embed]</c> (spec section 9; search the archive,
+/// <c>total-recall transcripts backfill [--host claude-code|pi] [--no-embed] [--progress json]</c> (spec section 9; search the archive,
 /// section 4; pi sessions, section 6 and call 9): stores the existing sessions of every host (or of the one
 /// <c>--host</c> names) in the archive, one report per host in the order of <see cref="TranscriptAdapters.Hosts"/>,
 /// then gives the waiting chunks their vectors, and prints what it did. Needs no terminal and asks nothing. The order
@@ -24,6 +24,11 @@ namespace TotalRecall.Cli.Commands.Transcripts;
 /// file failed (also an interrupted run), 1 when a file failed or the archive cannot be used, 2 for a usage error; the
 /// embed step never changes it (an embed that cannot run is reported as <c>N chunks wait for embedding: &lt;state&gt;</c>).
 /// Ctrl+C stops after the current session or batch; a second Ctrl+C ends the process.
+/// <para>
+/// Under <c>--progress json</c> the <c>end</c> state is <c>failed</c> only when the import could not run; an import that
+/// ran is <c>done</c> (also with failed files, or when the embed step did not run, which the reason then says),
+/// <c>interrupted</c> when cancelled, or <c>busy</c> when another run holds the embed lease.
+/// </para>
 /// </summary>
 public sealed class BackfillCommand : TranscriptsCommandBase
 {
@@ -64,14 +69,20 @@ public sealed class BackfillCommand : TranscriptsCommandBase
 
     public override string Name => "backfill";
     public override string Description => "Store the existing sessions of your agent hosts in the transcript archive";
-    protected override string Usage => "Usage: total-recall transcripts backfill [--host claude-code|pi] [--no-embed]";
+    protected override string Usage => "Usage: total-recall transcripts backfill [--host claude-code|pi] [--no-embed] [--progress json]";
 
     protected override int Execute(string[] args)
     {
-        var hosts = ParseHosts(args, out var noEmbed, out var usage);
+        var hosts = ParseHosts(args, out var noEmbed, out var json, out var usage);
         if (hosts is null)
             return usage;
 
+        var end = new ProgressEnd { FailedFiles = 0 };
+        return RunWithProgress(json, end, () => Backfill(hosts, noEmbed, json, end));
+    }
+
+    private int Backfill(IReadOnlyList<string> hosts, bool noEmbed, bool json, ProgressEnd end)
+    {
         if (!ConfigReadable())
             return 1;
 
@@ -104,11 +115,12 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         }
 
         using var store = opened.Store;
-        return WithCancelKey(_cancellation, ct => IngestThenEmbed(store, hosts, settings, noEmbed, ct));
+        return WithCancelKey(_cancellation, ct => IngestThenEmbed(store, hosts, settings, noEmbed, json, end, ct));
     }
 
     private int IngestThenEmbed(
-        ITranscriptStore store, IReadOnlyList<string> hosts, TranscriptsSettings settings, bool noEmbed, CancellationToken ct)
+        ITranscriptStore store, IReadOnlyList<string> hosts, TranscriptsSettings settings, bool noEmbed, bool json,
+        ProgressEnd end, CancellationToken ct)
     {
         var failed = false;
         // The retention floor (sub-spec section 3): a file last modified before it is not ingested (counted as excluded).
@@ -129,30 +141,53 @@ public sealed class BackfillCommand : TranscriptsCommandBase
             var summary = Run(store, adapter, retentionFloor, skipAutomated, ct);
             Print(host, summary);
             failed |= summary.Failed > 0;
+            end.FailedFiles += summary.Failed;
             if (summary.Cancelled) // the person asked to stop: no further host, no embed step
+            {
+                end.State = "interrupted";
+                // Only the end object says it, so it is counted for that alone.
+                if (json)
+                    end.Remaining = CountWaiting(store, out _);
                 return failed ? 1 : 0;
+            }
         }
 
         // A host's files may be gone while chunks still wait: that is the case the archive exists for.
-        EmbedStep(store, settings, noEmbed, ct);
+        end.State = "done";
+        EmbedStep(store, settings, noEmbed, end, ct);
         return failed ? 1 : 0;
     }
 
-    /// <summary>
-    /// The embed step: never changes the exit code and never throws. With <c>--no-embed</c> only the waiting count is
-    /// printed; with nothing waiting nothing is printed.
-    /// </summary>
-    private void EmbedStep(ITranscriptStore store, TranscriptsSettings settings, bool noEmbed, CancellationToken ct)
+    /// <summary>The chunks waiting for embedding, or null (with why) when they cannot be counted.</summary>
+    private static long? CountWaiting(ITranscriptStore store, out string? error)
     {
-        long waiting;
+        error = null;
         try
         {
-            waiting = store.CountEmbedding().Waiting;
+            return store.CountEmbedding().Waiting;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain("[total-recall] transcripts backfill: counting the waiting chunks", ex);
-            Out.WriteLine($"  the chunks waiting for embedding could not be counted: {ex.Message}");
+            error = ex.Message;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The embed step: never changes the exit code and never throws. With <c>--no-embed</c> only the waiting count is
+    /// printed; with nothing waiting nothing is printed. What it did, or why it did not run, goes into
+    /// <paramref name="end"/>.
+    /// </summary>
+    private void EmbedStep(
+        ITranscriptStore store, TranscriptsSettings settings, bool noEmbed, ProgressEnd end, CancellationToken ct)
+    {
+        var counted = CountWaiting(store, out var error);
+        end.Remaining = counted;
+        if (counted is not { } waiting)
+        {
+            end.Reason = $"the chunks waiting for embedding could not be counted: {error}";
+            Out.WriteLine($"  the chunks waiting for embedding could not be counted: {error}");
             return;
         }
 
@@ -169,16 +204,22 @@ public sealed class BackfillCommand : TranscriptsCommandBase
             using var check = CheckEmbedGate(store, settings, archiveActive: true, postgres: false);
             if (!check.Gate.CanEmbed)
             {
+                end.Reason = check.Gate.Text;
                 Out.WriteLine($"  {N(waiting)} chunks wait for embedding: {check.Gate.Text}");
                 return;
             }
 
             var run = RunWorker(store, check, waiting, _time, ct, "  ");
+            end.Embedded = run.Embedded;
+            end.Remaining = run.Remaining;
+            end.CouldNotEmbed = CouldNotEmbed(run);
             switch (run.StoppedBy)
             {
                 case EmbedStopReason.Done:
                 case EmbedStopReason.Budget:
                 case EmbedStopReason.Cancelled:
+                    if (run.StoppedBy != EmbedStopReason.Done)
+                        end.State = "interrupted";
                     var line = $"  embedded {N(run.Embedded)} chunks";
                     var couldNot = CouldNotEmbed(run);
                     if (couldNot > 0)
@@ -188,6 +229,9 @@ public sealed class BackfillCommand : TranscriptsCommandBase
                     Out.WriteLine(line);
                     break;
                 default:
+                    if (run.StoppedBy == EmbedStopReason.Lease)
+                        end.State = "busy";
+                    end.Reason = run.State.Text;
                     if (run.Embedded > 0)
                         Out.WriteLine($"  embedded {N(run.Embedded)} chunks");
                     Out.WriteLine($"  {N(run.Remaining)} chunks wait for embedding: {run.State.Text}");
@@ -197,6 +241,7 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain("[total-recall] transcripts backfill: embedding", ex);
+            end.Reason = $"embedding failed: {ex.Message}";
             Out.WriteLine($"  {N(waiting)} chunks wait for embedding: embedding failed: {ex.Message}");
         }
     }
@@ -206,6 +251,7 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         CancellationToken ct) =>
         new TranscriptBackfill(store, adapter, retentionFloor: retentionFloor, skipAutomated: skipAutomated).Run(ct, p =>
         {
+            WriteSessionsProgress(adapter.Host, p.Done, p.Total);
             if (p.Done % ProgressEvery == 0)
                 Out.WriteLine($"  {N(p.Done)}/{N(p.Total)} sessions");
         });
@@ -215,12 +261,13 @@ public sealed class BackfillCommand : TranscriptsCommandBase
 
     /// <summary>
     /// The hosts to run: <c>--host</c>'s value alone, or every host of <see cref="TranscriptAdapters.Hosts"/>; and
-    /// whether <c>--no-embed</c> was given. Null after a usage error was printed.
+    /// whether <c>--no-embed</c> and <c>--progress json</c> were given. Null after a usage error was printed.
     /// </summary>
-    private IReadOnlyList<string>? ParseHosts(string[] args, out bool noEmbed, out int usage)
+    private IReadOnlyList<string>? ParseHosts(string[] args, out bool noEmbed, out bool json, out int usage)
     {
         usage = 0;
         noEmbed = false;
+        json = false;
         string? host = null;
         for (var i = 0; i < args.Length; i++)
         {
@@ -228,6 +275,14 @@ public sealed class BackfillCommand : TranscriptsCommandBase
             if (a == "--no-embed")
             {
                 noEmbed = true;
+            }
+            else if (a == "--progress")
+            {
+                if (!TryReadProgress(args, ref i, ref json))
+                {
+                    usage = UsageError(ProgressUsageError);
+                    return null;
+                }
             }
             else if (a == "--host")
             {

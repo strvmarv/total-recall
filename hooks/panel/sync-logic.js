@@ -2,7 +2,10 @@
 // What `panel sync --json` printed and what the view draws of it.
 
 import { isObject, jsonObject, syncAgeText } from './logic.js';
-import { drawable } from './now-logic.js';
+import { BIDI, plain } from './now-logic.js';
+import { progressText, turnOffFailedText } from './archive-logic.js';
+
+export { BIDI, plain };
 
 export const HINT = 'not on your PATH on a plugin install: ask Claude for the command';
 const UNKNOWN = 'unknown';
@@ -11,11 +14,6 @@ const UNCOUNTED = {
   upgrade: 'not counted: needs an upgrade',
   unreadable: 'not counted: could not be read',
 };
-
-// Bidirectional controls and line separators, which `drawable` lets through.
-export const BIDI = /[\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
-
-export const plain = (text) => drawable(text).replace(BIDI, '').replace(/[\n\t]/g, ' ');
 
 const isText = (value) => typeof value === 'string';
 const isCount = (value) => Number.isInteger(value) && value >= 0;
@@ -65,6 +63,7 @@ const archiveOf = (archive) => {
   if (counts === null && uncounted === null) return null;
   return {
     enabled, supported, counts, uncounted, embedder: embedderOf(archive.embedder), lastRun: lastRunOf(archive.lastRun),
+    running: typeof archive.running === 'boolean' ? archive.running : null,
   };
 };
 
@@ -117,7 +116,7 @@ const gitSection = (git, ending, isSyncing, now) => {
     title: 'GIT SYNC',
     note,
     lines: present([...lines, ending === null || ending === undefined ? null : plain(ending)]),
-    button: isJoined && !isSyncing,
+    buttons: isJoined && !isSyncing ? [{ key: 'sync-now', label: 'Sync now' }] : [],
   };
 };
 
@@ -157,29 +156,62 @@ const onLines = ({ counts, uncounted, embedder, lastRun }, now) => {
   ];
 };
 
-const transcriptsSection = (archive, now) => {
+const TERMINAL_LINES = [
+  'run in a terminal:',
+  'total-recall transcripts prune --older-than 90d',
+  'total-recall transcripts forget --session <host>:<id> (or --project <key>, or --all)',
+  'total-recall transcripts embed --rebuild',
+  HINT,
+];
+
+const NO_RUN = { job: null, ending: null, isConfirmingOff: false, isOffFailed: false };
+
+// The buttons of an archive that is on. A job takes its own two away; Turn off does not stop it.
+const archiveButtons = ({ counts, uncounted, running }, { job, isConfirmingOff }) => {
+  // With nothing stored, or nothing that can be read, there is only the archive to turn off.
+  const canRun = job === null && (counts !== null || uncounted === 'upgrade');
+  return [
+    canRun ? { key: 'archive-backfill', label: 'Backfill' } : null,
+    canRun && running !== true ? { key: 'archive-embed', label: 'Embed' } : null,
+    { key: 'archive-off', label: isConfirmingOff ? 'Turn off (press again)' : 'Turn off' },
+  ].filter((button) => button !== null);
+};
+
+const transcriptsSection = (archive, run, now) => {
+  const { job, ending, isConfirmingOff, isOffFailed } = run;
+  const isSupported = archive !== null && archive.supported;
+  const isOn = isSupported && archive.enabled;
   let note = null;
   let lines = [UNKNOWN];
-  if (archive !== null && !archive.supported) {
-    lines = ['not available with postgres storage'];
-  } else if (archive !== null) {
+  if (archive !== null && !archive.supported) lines = ['not available with postgres storage'];
+  if (isSupported) {
     note = archive.enabled ? 'on' : 'off';
     lines = archive.enabled ? onLines(archive, now) : offLines(archive);
+    if (isOn && job === null && archive.running === true) lines.push('embedding is already running');
+    if (job !== null) lines.push(progressText(job.kind, job.progress));
+    if (isOn && job !== null) lines.push('Turn off does not stop it: the running job will finish');
+    if (ending !== null) lines.push(plain(ending));
+    if (isOn && isConfirmingOff) lines.push('what is stored is kept; press Turn off again');
   }
-  return { key: 'transcripts', title: 'TRANSCRIPTS', note, lines: present(lines), button: false };
+  // Chosen here, so it follows whichever read lands after the failure.
+  if (isOffFailed) lines.push(turnOffFailedText(archive?.enabled));
+  if (isOn) lines.push(...TERMINAL_LINES);
+  const buttons = isOn ? archiveButtons(archive, run) : [];
+  return { key: 'transcripts', title: 'TRANSCRIPTS', note, lines: present(lines), buttons };
 };
 
 const NOTICES = { unavailable: 'not available here', failed: 'could not read the sync state' };
 
 /**
  * What the Sync view draws at `now`. `read` is null before the first read ends; `ending` is how the panel's
- * last sync ended, or null; `isSyncing` while one of its runs is out.
+ * last sync ended, or null; `isSyncing` while one of its runs is out. `archiveRun` is the panel's archive upkeep:
+ * `job` ({ kind, progress }) while one runs, how the last `ending` reads and the Turn off flags.
  */
-export function syncViewModel({ read, ending, isSyncing, now }) {
+export function syncViewModel({ read, ending, isSyncing, archiveRun = NO_RUN, now }) {
   const notice = read === null ? 'reading…' : NOTICES[read.state] ?? null;
   if (notice !== null) return { notice, sections: [] };
   return {
     notice,
-    sections: [gitSection(read.git, ending, isSyncing, now), transcriptsSection(read.archive, now)],
+    sections: [gitSection(read.git, ending, isSyncing, now), transcriptsSection(read.archive, archiveRun, now)],
   };
 }

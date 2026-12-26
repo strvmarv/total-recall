@@ -239,6 +239,8 @@ export type PanelSyncArchive =
       embedder: { ready: boolean; reason: string | null } | null
       /** Null with no run yet; absent for one that could not be read. */
       lastRun?: { at: number; embedded: number | null; how: string | null } | null
+      /** Whether an embed run holds the archive's lease; null when it could not be read. */
+      running: boolean | null
     }
 
 /** The last `panel sync` read; a null section could not be read. `unavailable`: the engine lacks the command. */
@@ -247,7 +249,31 @@ export type PanelSyncRead =
   | { state: 'failed' | 'unavailable' }
 
 /** The Sync view's last read, and how the panel's last sync ended. */
-export type PanelSyncTab = { read: PanelSyncRead | null; ending: string | null }
+export type PanelSyncTab = {
+  read: PanelSyncRead | null
+  ending: string | null
+  /** A failed Turn off; `enabled` is the archive's in the first read after it. */
+  offFailed: { enabled?: boolean } | null
+}
+
+export type PanelArchiveKind = 'backfill' | 'embed'
+
+/** A line of `transcripts backfill|embed --progress json`; a null count could not be read. */
+export type PanelArchiveProgress =
+  | { type: 'sessions'; host: string | null; done: number | null; total: number | null }
+  | { type: 'embed'; embedded: number | null; total: number | null; remaining: number | null }
+
+/** The archive job that is out. */
+export type PanelArchiveJob = { kind: PanelArchiveKind; progress: PanelArchiveProgress | null }
+
+/** Says that a job is out, over a reload, which ends the job. */
+export type PanelArchiveMarker = { kind: PanelArchiveKind }
+
+/** How the panel's last archive job ended, and what Turn off waits for or came to. */
+export type PanelArchiveDrawn = { ending: string | null; isConfirmingOff: boolean }
+
+/** What the Sync view draws of the archive's upkeep. */
+export type PanelArchiveRun = PanelArchiveDrawn & { job: PanelArchiveJob | null }
 
 /** A row of `panel review --json`: a review item, or a memory held back (`kind` `held-back`). */
 export type PanelReviewRow = {
@@ -342,6 +368,8 @@ declare module 'claude-code' {
       dups: PanelDups | null
       search: PanelSearch
       syncTab: PanelSyncTab
+      archiveRun: PanelArchiveDrawn
+      archiveMarker: PanelArchiveMarker | null
       review: PanelReviewState
       usage: PanelUsage | null
       running: PanelRunning | null

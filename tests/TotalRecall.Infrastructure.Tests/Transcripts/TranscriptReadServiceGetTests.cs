@@ -759,6 +759,8 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
             throw new NotSupportedException();
         public RebuildMarkers? ReadRebuildMarkers() => throw new NotSupportedException();
         public RebuildProgress? ReadRebuildProgress() => throw new NotSupportedException();
+        public bool IsEmbedRunActive(string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive) =>
+            throw new NotSupportedException();
         public bool ClearRebuildMarkersIfDone() => throw new NotSupportedException();
         public EmbeddingCounts CountEmbedding() => throw new NotSupportedException();
         public void WriteEmbedRun(EmbedRunRecord run) => throw new NotSupportedException();

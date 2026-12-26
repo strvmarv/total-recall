@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using System.Threading;
 using TotalRecall.Cli.Commands.Transcripts;
 using TotalRecall.Infrastructure.Config;
@@ -172,6 +173,30 @@ internal sealed class TranscriptsHarness : IDisposable
         Prompts.Clear();
         OutputAtPrompt.Clear();
         return build(this).RunAsync(args).GetAwaiter().GetResult();
+    }
+
+    /// <summary>The output parsed as <c>--progress json</c> lines: every non-empty line must be one JSON object.</summary>
+    public List<JsonElement> JsonLines()
+    {
+        var lines = new List<JsonElement>();
+        foreach (var line in Out.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            using var doc = JsonDocument.Parse(line);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("not a JSON object: " + line);
+            lines.Add(doc.RootElement.Clone());
+        }
+        return lines;
+    }
+
+    /// <summary>The one <c>end</c> line, which must be the last.</summary>
+    public JsonElement JsonEnd()
+    {
+        var lines = JsonLines();
+        var ends = lines.FindAll(l => l.GetProperty("type").GetString() == "end");
+        if (ends.Count != 1 || lines[^1].GetProperty("type").GetString() != "end")
+            throw new InvalidOperationException("expected exactly one end line, last: " + Out);
+        return ends[0];
     }
 
     // ---- files ----------------------------------------------------------------------------------------------------

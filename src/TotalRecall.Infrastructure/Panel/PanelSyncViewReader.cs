@@ -40,10 +40,11 @@ public sealed record PanelLastRun(long At, int Embedded, int Remaining, string H
 /// <summary>
 /// The transcript archive. Without <see cref="Counts"/>, <see cref="Uncounted"/> says why (<c>absent</c>,
 /// <c>upgrade</c> or <c>unreadable</c>), except when the archive is not supported and nothing was opened.
+/// <see cref="Running"/> says whether an embed run is active; null when that was not read.
 /// </summary>
 public sealed record PanelArchiveSection(
     bool Enabled, bool Supported, PanelArchiveCounts? Counts = null, string? Uncounted = null,
-    PanelEmbedderState? Embedder = null, PanelLastRun? LastRun = null);
+    PanelEmbedderState? Embedder = null, PanelLastRun? LastRun = null, bool? Running = null);
 
 public sealed record PanelSyncView(PanelGitSection? Git, PanelArchiveSection? Archive);
 
@@ -215,12 +216,28 @@ public static class PanelSyncViewReader
                 LastRun: record is null
                     ? null
                     : new PanelLastRun(
-                        record.At.ToUnixTimeMilliseconds(), record.Embedded, record.Remaining, How(record.StoppedBy)));
+                        record.At.ToUnixTimeMilliseconds(), record.Embedded, record.Remaining, How(record.StoppedBy)),
+                Running: ReadRunning(store));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain("[total-recall] panel sync: the archive could not be read", ex);
             return notCounted;
+        }
+    }
+
+    // on its own, so a lease that cannot be read does not hide the counts
+    private static bool? ReadRunning(ITranscriptStore store)
+    {
+        try
+        {
+            return store.IsEmbedRunActive(
+                Environment.MachineName, DateTimeOffset.UtcNow, TranscriptEmbedWorker.ProcessIsAlive);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ExceptionLogger.LogChain("[total-recall] panel sync: the embed lease could not be read", ex);
+            return null;
         }
     }
 
@@ -343,6 +360,10 @@ public static class PanelSyncViewReader
 
         sb.Append("{\"enabled\":").Append(archive.Enabled ? "true" : "false");
         sb.Append(",\"supported\":").Append(archive.Supported ? "true" : "false");
+
+        sb.Append(",\"running\":");
+        if (archive.Running is { } running) sb.Append(running ? "true" : "false");
+        else JsonWriter.AppendNull(sb);
 
         sb.Append(",\"counts\":");
         if (archive.Counts is { } counts)

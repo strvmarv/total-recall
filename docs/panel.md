@@ -246,7 +246,7 @@ The recall figures are read when you press `Stats` (press it again to read them 
 
 ## The Sync view
 
-The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, runs a sync, and [answers what sync holds for you](#answering-what-waits). It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
+The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, runs a sync, [answers what sync holds for you](#answering-what-waits), and does the [archive's everyday upkeep](#archive-upkeep). It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
 
 **GIT SYNC**
 
@@ -263,13 +263,13 @@ The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [t
 | Archive | What is shown |
 |---|---|
 | off | `off`, what it would store (your prompts and the replies, on this machine only, never synced), what is already stored when there is some, and the command `total-recall transcripts enable` |
-| on | `on`, the sessions and chunks stored, how many wait for embedding or could not be embedded when above 0, whether the embedder is ready or search is by words only and why, and the last embed run |
+| on | `on`, the sessions and chunks stored, how many wait for embedding or could not be embedded when above 0, whether the embedder is ready or search is by words only and why, the last embed run, [the upkeep buttons](#archive-upkeep), and commands for a terminal |
 | not counted | `on` or `off`, and why there are no figures: `nothing stored yet`, `not counted: needs an upgrade` or `not counted: could not be read` |
 | `postgres` storage | `not available with postgres storage` |
 
 The commands are for a terminal; `<address>` stands for your repository's address. On a plugin install `total-recall` is not on your PATH, and the line under them says to ask Claude for the command. A part the engine could not read says `unknown`, and a value it could not read is left out. No session is shown, no memory or review item outside [what waits](#answering-what-waits), and no error's text of a sync: `total-recall sync status` prints that.
 
-**When it reads.** When you press `Sync`, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync of the panel's, only while the view is shown and the sidebar is placed, one read at a time. Before the first answer the view says `reading…`. A read that fails keeps what was shown; with nothing to keep the view says `could not read the sync state`. [What waits](#answering-what-waits) is read less often. An engine that lacks the command reads `not available here`. What was read is dropped on `/clear`, `/resume` and a reload of the panel.
+**When it reads.** When you press `Sync`, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync, an [archive job](#archive-upkeep) or `Turn off` of the panel's, only while the view is shown and the sidebar is placed, one read at a time. Before the first answer the view says `reading…`. A read that fails keeps what was shown; with nothing to keep the view says `could not read the sync state`. [What waits](#answering-what-waits) is read less often. An engine that lacks the command reads `not available here`. What was read is dropped on `/clear`, `/resume` and a reload of the panel.
 
 ### Answering what waits
 
@@ -313,6 +313,34 @@ The list is read when you select `Sync`, when the sidebar opens on it, when the 
 
 The view differs from `total-recall sync status` in two cases: after the repository was recreated it says not joined, where `sync status` may still print `joined`; and with a `git` older than 2.28 it says sync cannot run.
 
+### Archive upkeep
+
+While the archive is on, TRANSCRIPTS has up to three buttons:
+
+| Button | What it does |
+|---|---|
+| `Backfill` | Runs `total-recall transcripts backfill`: stores your past sessions, then embeds what waits |
+| `Embed` | Runs `total-recall transcripts embed`: embeds what waits |
+| `Turn off` | Runs `total-recall transcripts disable`. What is stored is kept. It needs a second press, half a second or more after the first; changing the view or closing the sidebar takes the first press back |
+
+With nothing stored yet (`nothing stored yet`), or when the archive could not be read, only `Turn off` is there.
+
+**While a job runs** the section says `backfilling…` or `embedding…` with the latest progress (`backfilling… 150/412 sessions`, `embedding… embedded 40 of 178`), and `Backfill` and `Embed` are gone: the panel runs one of them at a time. It has no time limit and does not hold up a sync or an answer. `Turn off` stays, and does not stop the job. When it ends the panel says how, as a toast and as a line that stays until the next job, `/clear`, `/resume` or a reload.
+
+| Line | What it means |
+|---|---|
+| `embedding is already running` | An embed run started elsewhere, such as the one at a session's start, is active. `Embed` is not offered; `Backfill` is, and stores sessions but leaves the embedding to that run |
+| `backfill did not finish; run it again` | The command ended without saying how |
+| `the last backfill was cut off; press Backfill to continue` | The panel was reloaded while the job ran, which ends it |
+| `did not fully turn off; press Turn off again` | `Turn off` failed and the archive is still on |
+| `off; the next engine start finishes turning it off` | `Turn off` failed after the setting was changed |
+
+Either `Turn off` line goes once the archive is later turned on or off some other way, such as with `disable` in a terminal.
+
+A job goes on over `/clear` and `/resume`, and ends with the session or a reload of the panel. Running it again goes on where it stopped: sessions that have not changed are skipped.
+
+Under the buttons are the commands that stay in a terminal: [`transcripts prune`, `transcripts forget` and `transcripts embed --rebuild`](transcripts.md). So does turning the archive on.
+
 ## The line bar
 
 ```
@@ -339,7 +367,7 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact`, and `Review` where there is no [`Sync`](#answering-what-waits) tab, submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab, a row under it and `Look for duplicates` only read. In the [`Sync` view](#answering-what-waits), `Approve`, `Decline`, `Keep current`, `Use loser`, `Delete`, `Restore` and `Unblock` change the store or what sync will send, again without the assistant. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
+`Compact`, and `Review` where there is no [`Sync`](#answering-what-waits) tab, submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab, a row under it and `Look for duplicates` only read. In the [`Sync` view](#answering-what-waits), `Approve`, `Decline`, `Keep current`, `Use loser`, `Delete`, `Restore` and `Unblock` change the store or what sync will send, again without the assistant; so do [`Backfill`, `Embed` and `Turn off`](#archive-upkeep) with the transcript archive. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
@@ -347,7 +375,7 @@ The panel runs the plugin's own engine as `panel status --json`, which only read
 
 [`Stats`](#the-stats-view) runs a second command, `panel stats --json`, which reads the sizes of the database and the data folder, and counts memories and searches by day. It only reads and makes no network request.
 
-The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository.
+The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository. [`Backfill` and `Embed`](#archive-upkeep) run `transcripts backfill --progress json` and `transcripts embed --progress json`, which send text to an embedding provider only if you [allowed that](transcripts.md#the-remote-embedding-rule), and `Turn off` runs `transcripts disable`.
 
 For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.
 
