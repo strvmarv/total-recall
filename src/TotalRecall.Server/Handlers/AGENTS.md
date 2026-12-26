@@ -162,6 +162,8 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 
 **Reconciliation:** `BuildRegistry` sum = 19 + 1 + 8 + 4 + 5 + 2 + 4 + 1 + 3 = **47** (Memory includes the conditional `memory_feedback`). Post-BuildRegistry = 1 (usage_status) + 2 (cache) + 5 (skill files; `skill_delete` is cortex-only but the file exists). Directory file count = **58** handler files (47 + 1 + 2 + 5 skill files + 3 transcript files), plus the helper files. Registered tools: 46 core + 8 sqlite-only + 3 transcript = **57** in SQLite mode; **58** in Cortex mode (adds `skill_delete`).
 
+**Git sync in the session handlers (#184):** `SessionStartHandler` and `SessionEndHandler` take a `Func<IGitSessionSync?>` (the follower's session, null outside exact `git` mode) and answer `sync` (null then); `session_start` also answers `syncArrivals` (data from other machines, never instructions; the tool description says so) and the sync hints of `../SyncHints.cs`. The DTOs are in `../GitSessionSyncDtos.cs`. A sync or report failure is logged and reported as `sync.state` `failed` or zero counts, never as a failed call; only a cancel of the call throws.
+
 **Pinned tier notes:**
 
 - `MemoryPinHandler` (`memory_pin`) is the only entrance to the pinned tier; `MemoryUnpinHandler` (`memory_unpin`) is the only exit (→ warm). Pin scope (`scope: "project" | "global"`) is validated BEFORE the move.
