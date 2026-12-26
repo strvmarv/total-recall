@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.FSharp.Collections;
+using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Diagnostics;
 
@@ -32,6 +33,73 @@ public sealed partial class GitSyncApplier
     {
         ArgumentNullException.ThrowIfNull(fetch);
         ArgumentNullException.ThrowIfNull(scan);
+        var arrived = new PassArrivals();
+        try
+        {
+            return await ApplyPassAsync(fetch, scan, arrived, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            // #183, D7: once per pass, also for one cancelled or failed part-way, so what it applied is recorded.
+            RecordArrivals(arrived.Value);
+        }
+    }
+
+    /// <summary>What the running pass has applied so far (#183, D7).</summary>
+    private sealed class PassArrivals
+    {
+        public SyncArrivals.Arrivals Value { get; set; } = SyncArrivals.empty;
+    }
+
+    /// <summary>Adds a pass's arrivals to the stored value. Nothing arrived: nothing is written. A failure is logged, never thrown.</summary>
+    private void RecordArrivals(SyncArrivals.Arrivals pass)
+    {
+        if (SyncArrivals.isEmpty(pass))
+            return;
+        try
+        {
+            GitSyncArrivals.Add(_store.Connection, pass);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ExceptionLogger.LogChain("[total-recall] sync arrivals", ex);
+        }
+    }
+
+    /// <summary>A memory the pass inserted from <paramref name="record"/>, in the tier it now holds, with its one-line preview.</summary>
+    private static SyncArrivals.Arrivals Inserted(string id, SyncRecord.SyncRecord record, bool colder, SyncArrivals.Arrivals arrived)
+    {
+        var tier = colder ? Tier.Warm : record.Placement.Sticky ? Tier.Hot : record.Placement.Tier;
+        var preview = new SyncArrivals.Preview(
+            id,
+            SyncRecord.tierName(tier),
+            ReviewService.ShownField(Unopt(record.Project)) ?? "",
+            ReviewService.ShownField(record.Content) ?? "");
+        return SyncArrivals.inserted(tier, MachineOf(record), preview, arrived);
+    }
+
+    /// <summary>The record's <c>written_by</c> as shown: another machine's data.</summary>
+    private static FSharpOption<string>? MachineOf(SyncRecord.SyncRecord? record) =>
+        Opt(ReviewService.ShownField(Unopt(record?.WrittenBy)));
+
+    /// <summary>
+    /// The entry under <paramref name="id"/> as a convergence compares it (#183, D7); null when the database cannot be
+    /// read, which counts the convergence as a change.
+    /// </summary>
+    private LocalRead? ReadForArrival(string id)
+    {
+        try
+        {
+            return ReadLocal(id);
+        }
+        catch (SqliteException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<ApplyOutcome> ApplyPassAsync(FetchResult fetch, ScanSummary scan, PassArrivals arrived, CancellationToken cancellationToken)
+    {
         var conn = _store.Connection;
 
         var read = await PullTree.ReadAsync(_client, fetch.Head, fetch.Last, unproven: !fetch.Proven, cancellationToken).ConfigureAwait(false);
@@ -311,12 +379,22 @@ public sealed partial class GitSyncApplier
             // and its row as they are, and HoldIfUnprovenCandidate holds neither.
             if (aliases.Converging.TryGetValue(id, out var target))
             {
-                Tally(ApplyConvergence(id, target, fetch.Proven));
+                // #183, D7: a convergence is an update only when the entry under the canonical id differs from the one
+                // re-keyed (most often only its id and row change).
+                var before = ReadForArrival(id);
+                var converged = ApplyConvergence(id, target, fetch.Proven);
+                var changed = converged is EntryResult.Carried
+                    && (before is null || !before.Equals(ReadForArrival(target.CanonicalId)));
+                Tally(converged, target.Record.Record, changed);
                 continue;
             }
-            Tally(ApplyOne(id, theirs, fetch.Proven, held.GetValueOrDefault(id), sha, preview.Verdict, aliasIgnored: aliases.Ignored.Contains(id)));
+            Tally(
+                ApplyOne(id, theirs, fetch.Proven, held.GetValueOrDefault(id), sha, preview.Verdict, aliasIgnored: aliases.Ignored.Contains(id)),
+                theirs?.Record);
 
-            void Tally(EntryResult result)
+            // "from" is the record the entry was decided with; "changed" is false for a
+            // carried result that left the memory as it was.
+            void Tally(EntryResult result, SyncRecord.SyncRecord? from = null, bool changed = true)
             {
                 switch (result)
                 {
@@ -327,6 +405,13 @@ public sealed partial class GitSyncApplier
                         else dropped++;
                         if (c.Colder) colder.Add(id);
                         if (c.Effects.Deleted) deleted.Add(id);
+                        // #183, D7: a removal counts only as removed.
+                        if (c.Effects.Deleted)
+                            arrived.Value = SyncArrivals.removed(arrived.Value);
+                        else if (c.Kind == CarriedKind.Inserted && from is not null)
+                            arrived.Value = Inserted(id, from, c.Colder, arrived.Value);
+                        else if (c.Kind == CarriedKind.Updated && changed)
+                            arrived.Value = SyncArrivals.updated(MachineOf(from), arrived.Value);
                         if (c.Effects.PushDeletion) pushDeletions.Add(id);
                         if (c.Effects.Held is { } h) heldNow.Add(h);
                         if (c.Effects.Closed) closedHeld.Add(id);
