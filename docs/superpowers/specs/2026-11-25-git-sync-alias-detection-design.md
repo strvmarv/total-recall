@@ -289,6 +289,10 @@ convergence (D3), carry-over and differing text (D4, D5), the open alias that is
   target is not resurrected" belongs to the pass, milestone 5).
 - Both records stay in the repository and the non-canonical entry is still pushed until the withhold rule and the pass (milestone 5).
 - An open group whose canonical record is gone stays open and its entry is kept.
+- **Changed by #381.** A skipped record is visited again once no memory here holds its origin, unless a deletion of that origin
+  waits to be pushed or answered (so a deleted twin does come back after the deletion has synced, against the first limit above).
+  When the added record replaces a gone canonical id, the old row is set `abandoned` and the records still waiting on it get an
+  open row under the added id, which may then be the higher of the two as `other`.
 - Nothing closes a group: an open group stays open until milestone 5; an alias target with an ineligible id is no alias target (a
   local-only duplicate of it can still show).
 

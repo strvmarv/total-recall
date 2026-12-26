@@ -40,6 +40,10 @@ public sealed partial class GitSyncApplier
         }
         finally
         {
+            // #381: the pass's sets apply to it alone.
+            _waiting.Clear();
+            _parked.Clear();
+            _present = new HashSet<string>(StringComparer.Ordinal);
             // #183, D7: once per pass, also for one cancelled or failed part-way, so what it applied is recorded.
             RecordArrivals(arrived.Value);
         }
@@ -121,6 +125,8 @@ public sealed partial class GitSyncApplier
         Dictionary<string, HeldItem> approved;
         List<string> pinIds;
         List<string> conflictIds;
+        List<string> skippedBefore;
+        _present = view.Present;
         try
         {
             rows = GitSyncRows.ReadAll(conn);
@@ -155,6 +161,17 @@ public sealed partial class GitSyncApplier
             SetModule.OfSeq(rows.Values.Where(r => r.BaseJson is not null && r.State.IsActive).Select(r => r.EntryId)),
             SetModule.OfSeq(localDeletions),
             SetModule.OfSeq(rows.Values.Where(r => r.RepushGroups is not null).Select(r => r.EntryId)));
+        try
+        {
+            var deleting = new Dictionary<string, HeldItem>(openHeld, StringComparer.Ordinal);
+            foreach (var (id, item) in approved)
+                deleting[id] = item;
+            (_waiting, _parked, skippedBefore) = SkippedRecords(view, rows, deleting, localDeletions);
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidOperationException or InvalidCastException)
+        {
+            return new ApplyOutcome.Failed("the alias rows could not be read: " + OneLine(ex.Message));
+        }
         // Milestone 1b-iii, D4: every id with a held-delete item, open or approved, is visited, so an entry re-created under
         // its still-active row with an unchanged record still closes its item. Pin review D4: likewise every id with a pin
         // item in any of its four states, so a local pin, unpin, edit or deletion with no record change still reaches it.
@@ -165,6 +182,7 @@ public sealed partial class GitSyncApplier
             .Concat(approved.Keys)
             .Concat(pinIds)
             .Concat(conflictIds)
+            .Concat(skippedBefore)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();

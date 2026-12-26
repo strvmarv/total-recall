@@ -168,6 +168,40 @@ internal static class GitSyncAliases
     }
 
     /// <summary>
+    /// Sets <c>abandoned</c> each <c>open</c> row <c>(canonical, otherId)</c> whose canonical id is really gone: not a memory
+    /// here, and either it was (a <c>git_sync_entry</c> row) or its record is not in the pulled tree
+    /// (<paramref name="present"/>). <paramref name="otherId"/> took its place, so a later removal of it is a removal. A
+    /// canonical record that is still waiting to be inserted keeps its row, so <paramref name="otherId"/> still converges onto it.
+    /// The other records that waited on the gone canonical id (its remaining <c>open</c> rows, with a record in the tree and
+    /// no memory here) now wait on <paramref name="otherId"/>: an <c>open</c> row <c>(waiting, otherId)</c> is written for
+    /// each, so removing <paramref name="otherId"/> converges onto one of them instead of deleting the memory. Such a row
+    /// may name the higher id as canonical.
+    /// </summary>
+    public static void AbandonOrphaned(
+        MsSqliteConnection conn, string otherId, IReadOnlySet<string> present, SqliteTransaction? tx = null)
+    {
+        foreach (var row in ReadOpenOf(conn, otherId, tx))
+        {
+            var canonical = row.CanonicalId;
+            if (MemoryExists(conn, canonical, tx) || (GitSyncRows.Read(conn, canonical, tx) is null && present.Contains(canonical)))
+                continue;
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE git_sync_alias SET state = 'abandoned' WHERE canonical_id = $c AND other_id = $o";
+            cmd.Parameters.AddWithValue("$c", canonical);
+            cmd.Parameters.AddWithValue("$o", otherId);
+            cmd.ExecuteNonQuery();
+
+            if (row.OriginHash is not { } hash)
+                continue;
+            foreach (var sibling in ReadOpenByHash(conn, hash, tx).Where(r => r.CanonicalId == canonical))
+                if (present.Contains(sibling.OtherId) && !MemoryExists(conn, sibling.OtherId, tx)
+                    && GitSyncRows.Read(conn, sibling.OtherId, tx) is null) // a synced one could never be converged onto
+                    InsertOpen(conn, sibling.OtherId, otherId, hash, tx);
+        }
+    }
+
+    /// <summary>
     /// Points the memory <c>import_log</c> rows of <paramref name="fromId"/> at <paramref name="toId"/> (D3 step 5); the
     /// rows' own ids (<c>MD5(tool:path:hash)</c>) and every knowledge row stay.
     /// </summary>

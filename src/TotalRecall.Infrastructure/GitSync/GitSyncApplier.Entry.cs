@@ -177,6 +177,9 @@ public sealed partial class GitSyncApplier
         // Alias D3: an open alias is never read as a deletion; the entry and its row stay (before the guard's conversion).
         if (aliasIgnored)
             decision = SyncAlias.ignored;
+        // #381: a skipped record stays out while a deletion of its group waits to be pushed or answered.
+        if (row is null && local is null && _parked.Contains(id))
+            decision = SyncAlias.skipInstead(decision);
         // Alias D1: an insert (W1) whose record's origin hash maps in import_log to a different existing memory is skipped;
         // the alias rows are the only write, planned here and recomputed inside the transaction.
         AliasPlan? aliasPlan = null;
@@ -196,6 +199,21 @@ public sealed partial class GitSyncApplier
             }
             if (aliasPlan is not null)
                 decision = SyncAlias.skipInstead(decision); // D1: the plain Ignore, so no row and no new-pin item
+            else if (_waiting.TryGetValue(origin.Value.Hash, out var deletedId))
+            {
+                // #381: a first arrival of an origin whose deletion still waits is skipped too, and noted so that it is
+                // visited once the deletion has synced. One statement, so it needs no transaction of its own.
+                var (canonical, other) = string.CompareOrdinal(deletedId, id) < 0 ? (deletedId, id) : (id, deletedId);
+                try
+                {
+                    GitSyncAliases.InsertOpen(conn, canonical, other, origin.Value.Hash);
+                }
+                catch (SqliteException ex)
+                {
+                    return new EntryResult.Deferred("the alias could not be noted: " + OneLine(ex.Message), IsBusy(ex));
+                }
+                decision = SyncAlias.skipInstead(decision);
+            }
         }
         // Milestone 1b-iii, D4: a deletion an approved item answers is never converted by the guard.
         var converted = approved?.IsAsApproved != true && guard.Converts(decision);
@@ -555,7 +573,10 @@ public sealed partial class GitSyncApplier
         }
 
         if (plan.Insert)
+        {
             ApplyPlanning.LogImport(tx, id, theirs!.Record, stored!);
+            GitSyncAliases.AbandonOrphaned(conn, id, _present, dbTx); // #381
+        }
 
         // Pin review D4 and D3: the id's items are reconciled with the state the decision left (the stored entry, the row
         // and its post-decision base), then each NewPin or PinEdit request the decision carried writes its item by the
@@ -638,6 +659,7 @@ public sealed partial class GitSyncApplier
             GitSyncAliases.RetargetImports(conn, x, id, dbTx);
             ApplyPlanning.LogImport(tx, id, theirs!.Record, stored ?? throw new InvalidOperationException("the converged entry cannot be read back"));
             GitSyncAliases.MarkResolved(conn, id, x, convergence.Hash, dbTx);
+            GitSyncAliases.AbandonOrphaned(conn, id, _present, dbTx); // #381: id may replace a gone canonical id
             foreach (var (other, hash) in convergence.OtherRows)
                 if (GitSyncAliases.MemoryExists(conn, other, dbTx))
                     GitSyncAliases.InsertOpen(conn, id, other, hash, dbTx);
