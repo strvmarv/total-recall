@@ -47,8 +47,10 @@ export type SidebarModel = {
     key: string
     title: string
     note: string | null
-    // A link among the rows is drawn in its place, and a row with `gapAbove` has a blank line above it.
-    rows: (string | { link: { label: string; href: string } } | { text: string; gapAbove: true })[]
+    // A link among the rows is drawn in its place, a row with `gapAbove` has a blank line above it, and
+    // a row with `status` colours that word (`color` null draws it dim).
+    rows: (string | { link: { label: string; href: string } } | { text: string; gapAbove: true }
+      | { indent: string; status: string; color: string | null; rest: string })[]
     // Only the tasks' Clear: it empties the list it sits under.
     button: 'clear' | null
   }[]
@@ -165,6 +167,16 @@ export function drawSidebar(
               </Box>
               {rows.map(row => {
                 if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
+                // Only the status is coloured; one with no colour of its own is dim.
+                if ('status' in row) {
+                  return (
+                    <Text wrap="truncate-end">
+                      {row.indent}
+                      <Text {...(row.color === null ? { dimColor: true } : { color: row.color })}>{row.status}</Text>
+                      {row.rest}
+                    </Text>
+                  )
+                }
                 // The blank line is a margin on a box of its own, as in the first-time card.
                 if ('text' in row) {
                   return (
