@@ -174,6 +174,19 @@ public sealed class ServerCompositionGitTests : IDisposable
     }
 
     [Fact]
+    public async Task GitMode_SessionStartReportsTheSync_OfAMachineThatNeverJoined()
+    {
+        using var handles = Open(Remote);
+        Assert.True(handles.Registry.TryGet("session_start", out var handler));
+
+        var result = await handler!.ExecuteAsync(null, CancellationToken.None);
+
+        Assert.False(result.IsError ?? false);
+        var sync = JsonDocument.Parse(result.Content[0].Text).RootElement.GetProperty("sync");
+        Assert.Equal("not-joined", sync.GetProperty("state").GetString());
+    }
+
+    [Fact]
     public void LocalModeAndTheGitFallback_HaveNoSessionSync()
     {
         using (var local = Open("[storage]\nmode = \"local\"\n"))

@@ -1056,6 +1056,8 @@ public sealed record InsightsResultDto(
 [JsonSerializable(typeof(System.Collections.Generic.List<Hint>))]
 [JsonSerializable(typeof(System.Collections.Generic.Dictionary<string, object>))]
 // ---- Task 4.10: session_end / session_context DTOs ----
+[JsonSerializable(typeof(GitSessionSyncDto))]
+[JsonSerializable(typeof(SyncArrivalsDto))]
 [JsonSerializable(typeof(SessionEndResultDto))]
 [JsonSerializable(typeof(SessionContextResultDto))]
 // ---- Task 4.11: status DTOs ----

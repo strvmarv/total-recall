@@ -1,9 +1,12 @@
 // src/TotalRecall.Server/Handlers/SessionStartHandler.cs
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using TotalRecall.Core;
 using TotalRecall.Infrastructure.Diagnostics;
+using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Transcripts;
 using TotalRecall.Infrastructure.WhatsNew;
 
@@ -27,6 +30,7 @@ public sealed class SessionStartHandler : IToolHandler
     private readonly TimeProvider _time;
     private readonly IArchivePass? _archivePass;
     private readonly CurrentHost? _currentHost;
+    private readonly Func<IGitSessionSync?>? _gitSession;
 
     /// <summary>A call that took longer than this gets no notice: the model's
     /// own tool timeout is near, and a notice that is not shown must not be recorded.</summary>
@@ -39,7 +43,8 @@ public sealed class SessionStartHandler : IToolHandler
         WhatsNewService? whatsNew = null,
         TimeProvider? timeProvider = null,
         IArchivePass? archivePass = null,
-        CurrentHost? currentHost = null)
+        CurrentHost? currentHost = null,
+        Func<IGitSessionSync?>? gitSession = null)
     {
         _sessionLifecycle = sessionLifecycle
             ?? throw new ArgumentNullException(nameof(sessionLifecycle));
@@ -49,6 +54,7 @@ public sealed class SessionStartHandler : IToolHandler
         _time = timeProvider ?? TimeProvider.System;
         _archivePass = archivePass;
         _currentHost = currentHost;
+        _gitSession = gitSession;
     }
 
     public string Name => "session_start";
@@ -71,7 +77,44 @@ public sealed class SessionStartHandler : IToolHandler
         }
 
         var started = _time.GetTimestamp();
-        var result = await _sessionLifecycle.EnsureInitializedAsync(ct).ConfigureAwait(false);
+
+        // Git sync (#184): the pull comes before the importers. One session object for the whole call.
+        IGitSessionSync? session = null;
+        ISessionSyncStart? sync = null;
+        SessionSyncOutcome? outcome = null;
+        try
+        {
+            session = _gitSession?.Invoke();
+            if (session is not null)
+            {
+                sync = await session.StartAsync(ct).ConfigureAwait(false);
+                outcome = sync.Outcome;
+            }
+        }
+        catch (Exception ex) when (IsSyncFailure(ex, ct))
+        {
+            LogSync("git sync", ex);
+            outcome = Failed(null, ex);
+        }
+
+        // disposing the sync says the response is built, however this call ends
+        try
+        {
+            return await RespondAsync(arguments, started, session, sync, outcome, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { sync?.Dispose(); }
+            catch (Exception ex) { LogSync("releasing git sync", ex); }
+        }
+    }
+
+    private async Task<ToolCallResult> RespondAsync(
+        JsonElement? arguments, long started, IGitSessionSync? session, ISessionSyncStart? sync,
+        SessionSyncOutcome? outcome, CancellationToken ct)
+    {
+        var result = await _sessionLifecycle
+            .EnsureInitializedAsync(sync?.WaitedPastSoft ?? false, ct).ConfigureAwait(false);
 
         // Startup flush: drain any backlog that survived a prior process.
         // FlushAsync is internally fault-tolerant (CortexUnreachableException
@@ -106,7 +149,19 @@ public sealed class SessionStartHandler : IToolHandler
         catch (OperationCanceledException) { throw; }
         catch { pending = null; }
 
+        // The sync fields and hints are built per call too, on the request connection.
+        SessionSyncReport? report = null;
+        if (session is not null && outcome is not null)
+            (result, report) = WithSync(result, session, outcome);
+        else if (outcome is not null) // the session could not be fetched
+            result = result with { Sync = GitSessionSyncDto.From(outcome, NoReport()) };
+
         var jsonText = JsonSerializer.Serialize(result, JsonContext.Default.SessionInitResult);
+        if (report?.ArrivalsRaw is { } shownArrivals)
+        {
+            try { session!.ClearArrivals(shownArrivals); }
+            catch (Exception ex) { LogSync("clearing the sync arrivals", ex); }
+        }
         if (pending is not null)
         {
             try { pending.MarkSeen(); }
@@ -128,6 +183,50 @@ public sealed class SessionStartHandler : IToolHandler
             Content = new[] { new ToolContent { Type = "text", Text = jsonText } },
             IsError = false,
         };
+    }
+
+    private (SessionInitResult, SessionSyncReport?) WithSync(
+        SessionInitResult result, IGitSessionSync session, SessionSyncOutcome outcome)
+    {
+        try
+        {
+            var report = session.ReadReport();
+            var hints = SyncHints.Build(outcome, report.Block, _time.GetUtcNow());
+            var withSync = result with
+            {
+                Sync = GitSessionSyncDto.From(outcome, report.Block),
+                SyncArrivals = SyncArrivalsDto.From(report),
+                Hints = hints.Count == 0 ? result.Hints : hints.Concat(result.Hints).ToList(),
+            };
+            return (withSync, report);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogSync("reading the git sync report", ex);
+            return (result with { Sync = GitSessionSyncDto.From(Failed(outcome, ex), NoReport()) }, null);
+        }
+    }
+
+    // counts 0, no last success
+    private static SyncReport.Block NoReport() => SyncReport.unreadable(null, null, "the report could not be read");
+
+    // state "failed" with the exception's line; what the run had already told is kept
+    private static SessionSyncOutcome Failed(SessionSyncOutcome? run, Exception ex)
+    {
+        var line = GitSyncStatusReader.Sanitise(ex.Message);
+        var reason = line.Length == 0 ? null : line;
+        return run is null
+            ? new SessionSyncOutcome("failed", reason, 0, null, null, null)
+            : run with { State = "failed", Reason = reason, Remaining = null };
+    }
+
+    // a cancel of this call is not a failed sync
+    private static bool IsSyncFailure(Exception ex, CancellationToken ct) =>
+        ex is not OutOfMemoryException && !(ex is OperationCanceledException && ct.IsCancellationRequested);
+
+    private static void LogSync(string label, Exception ex)
+    {
+        try { ExceptionLogger.LogChain("[total-recall] session_start: " + label, ex); } catch { /* logging must not throw */ }
     }
 
     // The optional string argument `host` (the calling client's name). Every

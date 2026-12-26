@@ -256,7 +256,8 @@ public static class ServerComposition
         Infrastructure.Transcripts.IArchivePass? archivePass = null,
         Infrastructure.Transcripts.CurrentHost? currentHost = null,
         Func<(string Storage, Func<Core.SyncReport.Block>? Sync)>? storage = null,
-        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
+        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
+        Func<Infrastructure.GitSync.IGitSessionSync?>? gitSession = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(vectors);
@@ -314,7 +315,7 @@ public static class ServerComposition
         registry.Register(new KbResolveHandler(store));
 
         // ---- Session (4) ----
-        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, syncService, whatsNew, archivePass: archivePass, currentHost: currentHost));
+        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, syncService, whatsNew, archivePass: archivePass, currentHost: currentHost, gitSession: gitSession));
         registry.Register(new SessionEndHandler(sessionLifecycle, store, compactionLogWriter, syncService: syncService, hotMaxContentChars: hotMaxChars, configSnapshot: configSnapshot));
         registry.Register(new SessionContextHandler(store));
         registry.Register(new SessionRefreshHandler(sessionLifecycle));
@@ -885,7 +886,8 @@ public static class ServerComposition
                 archivePass: archivePass,
                 currentHost: currentHost,
                 storage: follower is null ? null : () => follower.Current,
-                transcriptTasks: transcriptTasks);
+                transcriptTasks: transcriptTasks,
+                gitSession: follower is null ? null : () => follower.Session);
 
             registry.Register(new UsageStatusHandler(usageQuery));
 
