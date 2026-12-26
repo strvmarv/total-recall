@@ -160,6 +160,32 @@ public sealed class ServerCompositionGitTests : IDisposable
         Assert.Null(Follower(handles).Scheduler!.Start());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("interval_seconds = 0\n")]
+    public void GitMode_HasASessionSync(string extra)
+    {
+        using var handles = Open(Remote + extra);
+
+        Assert.NotNull(Follower(handles).Session);
+        Assert.Same(Follower(handles).Scheduler!.Session, Follower(handles).Session);
+        Assert.Equal("", _err.ToString());
+        Assert.False(Directory.Exists(Path.Combine(_root, "sync")));
+    }
+
+    [Fact]
+    public void LocalModeAndTheGitFallback_HaveNoSessionSync()
+    {
+        using (var local = Open("[storage]\nmode = \"local\"\n"))
+            Assert.Null(Follower(local).Session);
+
+        var emptyDir = Path.Combine(_root, "empty");
+        Directory.CreateDirectory(emptyDir);
+        using var fallback = Open(Remote, pathVariable: emptyDir);
+        Assert.Equal("sqlite (git failed)", fallback.StorageMode);
+        Assert.Null(Follower(fallback).Session);
+    }
+
     // The follower's delay, driven by hand: each Check lets one look at config.toml run and returns when it is done.
     private sealed class Ticks
     {

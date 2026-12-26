@@ -82,6 +82,16 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         }
     }
 
+    /// <summary>The session sync of the current plan, or null outside exact git mode. Read it once per call.</summary>
+    public IGitSessionSync? Session
+    {
+        get
+        {
+            lock (_gate)
+                return _scheduler?.Session;
+        }
+    }
+
     public string StorageName => Volatile.Read(ref _published).Storage;
 
     public Func<SyncReport.Block>? Status => Volatile.Read(ref _published).Sync;
