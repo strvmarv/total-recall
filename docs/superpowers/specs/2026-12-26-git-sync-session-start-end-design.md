@@ -45,9 +45,7 @@ The person picked A.
 `GitSessionSync` (Infrastructure, `GitSync/`) implements a public `IGitSessionSync` over one long-lived `GitSyncRunner`. It is
 built where the scheduler is built (`ServerComposition`'s git plan), owned by the scheduler and reached through
 `IGitSyncScheduler.Session` (null by default). `GitSyncFollower.Session` returns the current scheduler's, so it is null outside exact git
-mode and follows a `config.toml` change. Each handler reads it once per call and uses that object for the whole call. A runner
-retired mid-call returns `Cancelled`, reported as `skipped` with reason "the sync settings changed".
-
+mode and follows a `config.toml` change. Each handler reads it once per call and uses that object for the whole call. 
 Interface (names are the builder's):
 
 - start of session: wait per mode and return the outcome; the returned object is disposable and its disposal is "the response is
@@ -64,10 +62,20 @@ The runner gains "start a run, or return the one under way": under one lock, eit
 or return the published task with its mode. `TryRunAsync` (the timer) and `RunAsync` publish through the same path, so any run can
 be joined. A published task completes before the gate is released to the next run, and never faults.
 
-The runner also gains a task that completes when no run is under way. The scheduler's `Completion` includes it (also with no timer),
-so shutdown waits for a session's run before the native libraries are torn down (root `AGENTS.md`, "Shutdown and background
-work"), and so does the follower's retirement of an old scheduler. A follow-up cycle that is waiting for the pull is part of that
-task and is not started once the runner is disposed.
+Only one full cycle waits behind the run under way. A `session_end` or follow-up that needs one while one is already pending and
+not started shares it, so Kiro's per-turn calls cannot pile up a backlog. A pending cycle that has started is not shared: a later
+caller gets the next one.
+
+The runner also gains a task that completes when no run is under way or pending. The scheduler's `Completion` includes it (also
+with no timer), so shutdown waits for a session's run before the native libraries are torn down (root `AGENTS.md`, "Shutdown and
+background work").
+
+**Retiring a runner** (a `config.toml` change, `GitSyncFollower`). Cancel first, wait second: the runner gains a cancel that ends
+its lifetime token (which every run, session runs included, is linked to) and refuses new starts, pending cycles included. The
+follower calls it together with cancelling the timer loop, then awaits the loop and the idle task, then disposes, so the
+connection closes. Without the order a pull or push begun for the old settings (after `sync leave`, say) would keep going.
+`Dispose` of the handles does the same cancel. A caller waiting on a cancelled run gets `skipped`, reason "the sync settings
+changed".
 
 ### The budget
 
@@ -91,7 +99,8 @@ Order in git mode:
 
 1. Mode `off`: no run, no follow-up; `sync.state` is `off`.
 2. Start or join a pull (`PullOnly`, run kind manual, so the timer's ten-minute pause does not skip it). A run under way is joined
-   whatever its mode: its pull serves the call.
+   whatever its mode: its pull serves the call. If the joined run ends
+   paused (a timer tick inside the network pause, which pulls nothing), start the manual pull.
 3. `blocking`: wait under the budget. `background`, or a stored `Network`/`TimedOut` error under ten minutes old: hand over at
    once, unless the run has already ended.
 4. On hand-over set the runner's `Pacing` to a hold that ends when the response is built, after 120 s, or on cancellation. The run
@@ -100,8 +109,8 @@ Order in git mode:
    later call in the process does not re-run init; nothing is recorded, so the next start runs it).
 6. Build `sync`, `syncArrivals` and the hints outside the cached result.
 7. After the response is serialized: clear the arrivals if unchanged, then dispose the start object (in a `finally`, so a failed
-   call releases too). Disposal releases the hold and, when the mode is not `off`, starts a full cycle after the pull if the pull
-   ended `done` or is still running and then ends `done`.
+   call releases too). Disposal releases the hold and, when the mode is not `off`, asks for a full cycle after the pull: it starts only after
+   the release, and only if the pull ends `done`.
 
 Any exception from the sync steps is logged with `ExceptionLogger.LogChain` and reported as `sync.state = "failed"`; the rest of
 `session_start` runs.
@@ -110,7 +119,7 @@ Any exception from the sync steps is logged with `ExceptionLogger.LogChain` and 
 
 After the compaction, when `session_end` is true: if a run is under way, await it; then run a full cycle of its own, so changes
 made after that run started are carried. The wait for both together is `session_end_seconds` (a plain clock limit, no stall rule).
-When it runs out, report `continuing` and let the runs go on, not cancelled; the own cycle still starts after the held run. When
+An exception is logged and reported as `failed`, as at `session_start`. When it runs out, report `continuing` and let the runs go on, not cancelled; the own cycle still starts after the held run. When
 `session_end` is false, `sync.state` is `off`.
 
 **Not waiting.** `session_end` starts the runs the same way but reports `continuing` at once, without waiting, in two cases:
@@ -120,10 +129,17 @@ When it runs out, report `continuing` and let the runs go on, not cancelled; the
   every turn and over not syncing at all;
 - a stored `Network` or `TimedOut` error is under ten minutes old, as at `session_start`.
 
+A run that is left going lives only as long as the server process: a host that closes the server right after `session_end`
+cancels it (decision 2), and the changes go out at the next sync.
+
 Kiro is recognised by host id `kiro`: `TOTAL_RECALL_HOST`, else the client name `session_start` passed. What Kiro sends as its
-client name has not been observed, so the MCP entry the installer writes for Kiro (`scripts/install-kiro-hooks.js`) and the one
-in `docs/hosts/kiro.md` gain `env: {"TOTAL_RECALL_HOST": "kiro"}`. An existing entry is not rewritten; with neither the variable
-nor that client name, Kiro waits like any host.
+client name has not been observed, so the Kiro MCP entry carries `env: {"TOTAL_RECALL_HOST": "kiro"}`:
+
+- the installer (`scripts/install-kiro-hooks.js`) writes it on a new entry and adds it to an existing script-form entry that
+  lacks it, keeping the other `env` keys and never overwriting a value already set (`scripts/lib/merge-json-config.js` today
+  refreshes only `args`), with a test;
+- the manual entry in `docs/hosts/kiro.md`, `docs/npm-postinstall.md` and the repository's `.kiro/settings/mcp.json` show it. A
+  hand-written entry is the person's to edit; without the variable or that client name Kiro waits like any host.
 
 ### Wire shape
 
@@ -136,10 +152,11 @@ nor that client name, Kiro waits like any host.
   "applied": number|null,       // entries the awaited run inserted, updated or removed
   "remaining": number|null,     // continuing in the apply phase only: total - done
   "pinsAwaitingReview": number, "conflicts": number, "deletionsHeld": number,
-  "lastSuccess": string|null, "lastError": string|null }   // both as stored before this call's run
+  "lastSuccess": string|null,   // as stored after the wait
+  "lastError": string|null }    // as stored before this call's run
 ```
 
-`state` is `SyncRunner`'s ending name, plus `continuing` and `off`. The counts come from the status reader after the wait; `lastSuccess` and `lastError` from the reader before the run
+`state` is `SyncRunner`'s ending name, plus `continuing` and `off`. The counts and `lastSuccess` come from the status reader after the wait, `lastError` from the reading before the run
 (below). They are 0 and null when it cannot read. Nullable fields are written as null.
 
 `syncArrivals` (`session_start` only; null when nothing arrived and nothing waits):
@@ -147,7 +164,7 @@ nor that client name, Kiro waits like any host.
 ```
 { "fromMachines": [string],
   "counts": { "hot", "warm", "cold", "updated", "removed" },
-  "waiting": [ { "kind": "new-pin|pin-edit|conflict", "id", "record_hash", "project", "machine", "text",
+  "waiting": [ { "kind": "new-pin|pin-edit|conflict", "id", "record_hash", "project", "machine", "when", "text",
                  "textCut", "currentText": string|null, "currentTextCut": boolean, "alternatives": [ { "side", "machine", "text", "textCut" } ] } ],
   "waitingOmitted": number,
   "previews": [ { "id", "tier", "project", "text" } ], "previewsOmitted": number }
@@ -156,9 +173,10 @@ nor that client name, Kiro waits like any host.
 For a `pin-edit`, `text` is the incoming text and `currentText` the text pinned on this machine, so the two can be compared; a
 `new-pin` has no `currentText`; a conflict's `alternatives` are its kept losing texts.
 
-`waiting` is `ReviewService.List()` filtered to pins and conflicts, so texts are cleaned and cut as the CLI's list cuts them; at
-most 50 items (my call, the same cap as previews). Held deletions are counted in `sync`, not listed. Every text and machine name
-here is data from other machines.
+`waiting` is `ReviewService.List()` filtered to pins and conflicts, so texts are cleaned and cut as the CLI's list cuts them; `when` is the item's
+arrival time. At most 50 items are shown and the rest counted in `waitingOmitted` (my call, the same cap as previews). Held deletions are counted in `sync`, not listed. Every text and machine name
+here is data from other machines. The list is read with a short read timeout (at most 3 s, not the default 30); if it cannot be
+read, log it, report `waiting` empty and do not clear the arrivals.
 
 Arrivals are cleared only if the stored `_meta git_sync_arrivals` value still equals the one read, in one immediate transaction,
 so what a background pull adds in between is reported next time. A clear that fails is logged and the arrivals are reported again.
@@ -171,13 +189,13 @@ Added outside the 5-hint cap, only in git mode:
 |---|---|---|
 | `sync_waiting` | pins, conflicts or held deletions wait | how many; `total-recall sync review list` |
 | `sync_blocked` | blocked memories | how many; `total-recall sync status` |
-| `sync_stale` | a remote is configured and, **before this call's pull**, an error was stored or the last success was over an hour old or missing | the age and the error |
+| `sync_stale` | a remote is configured and either an error was stored **before this call's pull**, or the last success is, **after the wait**, still over an hour old or missing | the age and the error |
 | `sync_not_joined` | state `not-joined` | `total-recall sync join <address>` |
 
 A pull-only run that ends `Done` clears the stored error and refreshes the last success although nothing was pushed
-(`GitSyncCycle.cs`, part 2). So the coordinator reads both before it starts or joins a run, and `sync_stale` and
-`sync.lastError` use those values; `sync.lastSuccess` is that earlier value too. A push that keeps failing is then reported at
-every start. Part 2's behaviour is unchanged.
+(`GitSyncCycle.cs`, part 2). So the coordinator reads the error before it starts or joins a run, and `sync_stale` and
+`sync.lastError` use that value; a push that keeps failing is then reported at every start. The age test and `sync.lastSuccess`
+use the reading after the wait, so a start whose own pull succeeds is not called stale. Part 2's behaviour is unchanged.
 
 Parts 4 and 5 change the wording to the `sync_review` tool when it exists.
 
@@ -195,7 +213,7 @@ With a fake `IGitSessionSync` in the Server tests and fake runs, clock and delay
 - a hung run ends the wait within the stall limit plus 1 s; a progressing one within the ceiling plus 1 s with `continuing`; a
   lock held elsewhere ends `busy`, never `continuing`;
 - a handed-over pull applies nothing until the response is built, then finishes; also released after 120 s; a timer cycle that is
-  joined and handed over, and the follow-up cycle, are held the same way, also with `background`;
+  joined and handed over is held the same way, also with `background`;
 - the pull precedes the importers, and a host file it received is not re-imported;
 - `background` returns at once; `off` runs nothing while the timer still ticks; a recent network error does not wait;
 - a wait past the soft limit defers the smoke test; with a slow remote and smoke test, sync adds at most the ceiling plus 1 s;
@@ -203,6 +221,11 @@ With a fake `IGitSessionSync` in the Server tests and fake runs, clock and delay
 - a second `session_start` during a run reports its ending or `continuing`; `session_end` awaits a held run and then syncs a
   change made after it started; it returns within `session_end_seconds`;
 - arrivals are reported once; an add between read and clear survives; hints appear for each row above;
+- a config change during a held session run cancels it, starts nothing more for the old settings and closes the old connection;
+- several `session_end` calls during a slow run queue one cycle, not several;
+- nothing of the follow-up cycle runs before the response is built;
+- a start after a gap over an hour whose pull succeeds raises no `sync_stale`, and one whose pull fails does;
+- the Kiro installer adds the variable to an old entry and keeps the other keys;
 - `session_end` does not wait on host `kiro` or after a recent network error, and the run still happens;
 - a push that fails after an earlier start's successful pull still raises `sync_stale` at the next start;
 - shutdown waits for a session's run; outside git mode both results are as before plus `"sync": null` and `"syncArrivals": null`.
@@ -217,7 +240,12 @@ and the part's criteria in `2026-11-15-git-sync-acceptance-criteria.md` under `#
 - No hand-written `CHANGELOG.md` line (decision 12): release-please now writes it from the pull request title.
 - The parent assumes one runner for the process; since #354 it can be replaced, so the handlers fetch the coordinator per call.
 - `session_end` does not wait on Kiro, and no host waits there after a recent network failure; the parent waits everywhere.
-- `sync_stale` also fires on a stored error, and uses the values from before the pull.
+- `sync_stale` also fires on an error stored before the pull.
+- `syncArrivals` differs from the umbrella's "Arrivals": one `waiting` list (new pins, pin edits, conflicts) replaces
+  `pinsAwaitingReview`; `counts.pinsAwaitingReview`, `counts.conflicts` (both are in `sync`) and `counts.restoredEdits` are not
+  there; `counts.cold` and `waitingOmitted` are added.
+- At most 50 waiting items are shown, although the parent's Goal says each.
+- An extra hint, `sync_not_joined`.
 - `sync` carries `seconds`, `applied`, `remaining`, the three counts, `lastSuccess` and `lastError`; `etaSeconds` waits for milestone 3.
 
 ## Left to the builder
