@@ -92,7 +92,8 @@ public sealed class PanelSyncViewReaderTests : IDisposable
         null);
 
     /// <summary>One session with three chunks, one of them given up, closed cleanly at <paramref name="path"/>.</summary>
-    private static void SeedArchive(string path, EmbedRunRecord? run = null)
+    private static void SeedArchive(
+        string path, EmbedRunRecord? run = null, (EmbedLeaseHolder Holder, DateTimeOffset At)? lease = null)
     {
         using var db = new TranscriptTestDb();
         var session = db.AddSession("pi", "secret-session", projectKey: "secret/project");
@@ -102,6 +103,8 @@ public sealed class PanelSyncViewReaderTests : IDisposable
         db.Exec("UPDATE tx_chunk SET embed_attempts = 3 WHERE exchange_start = 2");
         if (run is not null)
             db.Store.WriteEmbedRun(run);
+        if (lease is { } held)
+            Assert.True(db.Store.TryAcquireEmbedLease(held.Holder, held.At, (_, _) => false));
         db.Store.Dispose();
         MsSqliteConnection.ClearAllPools();
         File.Copy(db.Path, path);
@@ -128,7 +131,7 @@ public sealed class PanelSyncViewReaderTests : IDisposable
 
         Assert.Equal("""{"state":"unavailable","storage":"postgres"}""", view.GetProperty("git").GetRawText());
         Assert.Equal(
-            """{"enabled":true,"supported":false,"counts":null,"uncounted":null,"embedder":null,"lastRun":null}""",
+            """{"enabled":true,"supported":false,"running":null,"counts":null,"uncounted":null,"embedder":null,"lastRun":null}""",
             view.GetProperty("archive").GetRawText());
     }
 
@@ -238,6 +241,7 @@ public sealed class PanelSyncViewReaderTests : IDisposable
             var archive = Read(Archive(true)).GetProperty("archive");
             Assert.Equal(expected, archive.GetProperty("uncounted").GetString());
             Assert.Equal(JsonValueKind.Null, archive.GetProperty("counts").ValueKind);
+            Assert.Equal(JsonValueKind.Null, archive.GetProperty("running").ValueKind);
             Assert.Equal(JsonValueKind.Null, archive.GetProperty("embedder").ValueKind);
             Assert.Equal(JsonValueKind.Null, archive.GetProperty("lastRun").ValueKind);
         }
@@ -349,6 +353,35 @@ public sealed class PanelSyncViewReaderTests : IDisposable
 
         Assert.Equal("stopped", view.GetProperty("archive").GetProperty("lastRun").GetProperty("how").GetString());
         Assert.DoesNotContain("secret", view.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("this process", true)]
+    [InlineData("dead process", false)]
+    [InlineData("stale", false)]
+    [InlineData("other machine", true)]
+    [InlineData("none", false)]
+    public void Running_SaysWhetherAnEmbedRunHoldsTheLease(string lease, bool running)
+    {
+        var machine = Environment.MachineName;
+        var now = DateTimeOffset.UtcNow;
+        var mine = new EmbedLeaseHolder(machine, Environment.ProcessId, "run-one");
+        SeedArchive(_archive, lease: lease switch
+        {
+            "this process" => (mine, now),
+            "dead process" => (mine with { Pid = int.MaxValue }, now),
+            "stale" => (mine, now.AddMinutes(-11)),
+            "other machine" => (mine with { Machine = machine + "-other", Pid = int.MaxValue }, now),
+            _ => null,
+        });
+        var directory = Path.GetDirectoryName(_archive)!;
+        var before = Snapshot(directory);
+
+        var archive = Read(Archive(false)).GetProperty("archive");
+
+        Assert.Equal(running, archive.GetProperty("running").GetBoolean());
+        MsSqliteConnection.ClearAllPools();
+        Assert.Equal(before, Snapshot(directory));
     }
 
     // ---- a joined machine (real git) -------------------------------------------------------------------------------

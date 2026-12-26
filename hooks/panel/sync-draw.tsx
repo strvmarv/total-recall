@@ -13,10 +13,9 @@ export type SyncModel = {
     title: string
     note: string | null
     lines: string[]
-    button: boolean
-    // GIT SYNC's alone: the address field, on the desktop, and `Leave` or its confirm.
+    buttons: { key: string; label: string }[]
+    // GIT SYNC's alone: the address field, on the desktop.
     form?: { value: string } | null
-    leave?: 'leave' | 'confirm' | null
   }[]
 }
 
@@ -26,6 +25,9 @@ export type SyncPress = {
   // `drawn` is what the field was drawn with, for a press with nothing typed.
   setup(kind: 'join' | 'start', drawn: string): unknown
   leave(isSecond: boolean): unknown
+  backfill(): unknown
+  embed(): unknown
+  off(): unknown
 }
 
 // The styles are as drawStats's. Every line wraps: a command or a reason cut short could not be used.
@@ -38,12 +40,16 @@ export function drawSync(
   // The review rows, which follow GIT SYNC.
   review: RenderNode | null = null,
 ) {
-  // A box of its own keeps a button to its label's width.
-  const button = (key: string, label: string, onPress: () => unknown) => (
-    <Box key={key} flexShrink={0}>
-      <Button key={key} label={label} onPress={onPress} />
-    </Box>
-  )
+  const onPress = (key: string, drawn: string): (() => unknown) => ({
+    'sync-now': press.sync,
+    'sync-join': () => press.setup('join', drawn),
+    'sync-start': () => press.setup('start', drawn),
+    'sync-leave': () => press.leave(false),
+    'sync-leave-confirm': () => press.leave(true),
+    'archive-backfill': press.backfill,
+    'archive-embed': press.embed,
+    'archive-off': press.off,
+  })[key]!
 
   return (
     <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
@@ -52,7 +58,7 @@ export function drawSync(
           <Text dimColor wrap="wrap">{notice}</Text>
         </Box>
       )}
-      {sections.map(({ key, title, note, lines, button: hasSync, form = null, leave = null }, index) => [
+      {sections.map(({ key, title, note, lines, buttons, form = null }, index) => [
         <Box key={key} flexDirection="column" marginTop={1}>
           {index > 0 && drawRule({ Box, Text }, isLined, width)}
           <Box flexDirection="column" {...insetOf(isLined)}>
@@ -74,13 +80,14 @@ export function drawSync(
                 }}
               />
             )}
-            {(hasSync || form !== null || leave !== null) && (
+            {/* A box of its own keeps each button to its label's width. */}
+            {buttons.length > 0 && (
               <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-                {hasSync && button('sync-now', 'Sync now', press.sync)}
-                {form !== null && button('sync-join', 'Join', () => press.setup('join', form.value))}
-                {form !== null && button('sync-start', 'Start new (empty repository)', () => press.setup('start', form.value))}
-                {leave === 'leave' && button('sync-leave', 'Leave', () => press.leave(false))}
-                {leave === 'confirm' && button('sync-leave-confirm', 'Confirm leave', () => press.leave(true))}
+                {buttons.map(button => (
+                  <Box key={button.key} flexShrink={0}>
+                    <Button key={button.key} label={button.label} onPress={onPress(button.key, form?.value ?? '')} />
+                  </Box>
+                ))}
               </Box>
             )}
           </Box>

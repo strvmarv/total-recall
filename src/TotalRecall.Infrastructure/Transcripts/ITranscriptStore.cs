@@ -258,6 +258,12 @@ public interface ITranscriptStore : IDisposable
     /// </summary>
     bool TryAcquireEmbedLease(EmbedLeaseHolder holder, DateTimeOffset now, Func<string, int, bool> holderIsAlive);
 
+    /// <summary>
+    /// Whether an embed run holds the lease now: not stale, and held by another machine or by a process of
+    /// <paramref name="machine"/> that <paramref name="holderIsAlive"/> says still runs. Reads only.
+    /// </summary>
+    bool IsEmbedRunActive(string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive);
+
     /// <summary>Deletes the lease only while it still carries <paramref name="holder"/>'s run id.</summary>
     void ReleaseEmbedLease(EmbedLeaseHolder holder);
 

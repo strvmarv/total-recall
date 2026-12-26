@@ -245,6 +245,15 @@ public sealed partial class TranscriptStore
         return true;
     }
 
+    public bool IsEmbedRunActive(string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        ArgumentNullException.ThrowIfNull(holderIsAlive);
+
+        using var tx = _conn.BeginTransaction(deferred: true);
+        return LeaseHeldByLiveRun(tx, machine, now, holderIsAlive);
+    }
+
     /// <summary>
     /// Releases the lease while it still carries this run's id. On a connection opened with a shorter busy timeout (the
     /// sync's 500 ms) the release waits up to <see cref="ReleaseBusyTimeoutMs"/> for the write lock: a release that gave

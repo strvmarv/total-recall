@@ -264,6 +264,12 @@ export function readStorage(answer) {
   return typeof storage === 'string' && storage !== '' ? storage : null;
 }
 
+// Bidirectional controls and line separators, which `drawable` lets through.
+export const BIDI = /[\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+/** A text as one line that is safe to draw. */
+export const plain = (text) => drawable(text).replace(BIDI, '').replace(/[\n\t]/g, ' ');
+
 /** What `memory_get` answered for `id`: the entry, that it is gone, or nothing that can be shown. */
 export function readEntry(answer, id) {
   if (textOfAnswer(answer)?.trim() === 'null') return { kind: 'gone' };

@@ -157,6 +157,7 @@ The [panel](docs/panel.md) is a mod: code that Claude Code runs inside itself (`
 | `<engine> panel sync` | Only while the `Sync` tab is shown: reads the state of git sync and the transcript archive |
 | `<engine> sync now` | Only when you press `Sync` or `Sync now`, and after a join or start that worked: syncs memories and pins with the git repository you set up |
 | `<engine> sync join`, `sync init`, `sync leave` | Only when you press `Join`, `Start new` (with the address you typed) or `Confirm leave` on the `Sync` tab: turns git sync on or off |
+| `<engine> transcripts backfill`, `transcripts embed`, `transcripts disable` | Only when you press `Backfill`, `Embed` or `Turn off` (twice) on the `Sync` tab: imports and embeds the transcript archive, or turns it off. Text goes to a remote embedding provider only if you allowed that |
 | `git remote get-url origin` | Finds your project's GitHub repository, for the issues and pull requests lists |
 | `gh api graphql --hostname github.com` | First, for each of those lists and its statuses; uses your `gh` login, public repositories included |
 | `gh api --hostname github.com search/issues…` | Only if the query above gives nothing and GitHub refuses or limits the request below; uses your `gh` login |

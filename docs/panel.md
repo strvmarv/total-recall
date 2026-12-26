@@ -246,7 +246,7 @@ The recall figures are read when you press `Stats` (press it again to read them 
 
 ## The Sync view
 
-The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, runs a sync, [starts, joins and leaves git sync](#starting-joining-and-leaving), and [answers what sync holds for you](#answering-what-waits). It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
+The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [transcript archive](transcripts.md) are doing, runs a sync, [starts, joins and leaves git sync](#starting-joining-and-leaving), [answers what sync holds for you](#answering-what-waits), and does the [archive's everyday upkeep](#archive-upkeep). It is in a terminal and in the desktop app, and needs Claude Code 2.1.355 or later.
 
 **GIT SYNC**
 
@@ -263,13 +263,13 @@ The `Sync` tab, after `Stats`, shows how [git sync](configuration.md) and the [t
 | Archive | What is shown |
 |---|---|
 | off | `off`, what it would store (your prompts and the replies, on this machine only, never synced), what is already stored when there is some, and the command `total-recall transcripts enable` |
-| on | `on`, the sessions and chunks stored, how many wait for embedding or could not be embedded when above 0, whether the embedder is ready or search is by words only and why, and the last embed run |
+| on | `on`, the sessions and chunks stored, how many wait for embedding or could not be embedded when above 0, whether the embedder is ready or search is by words only and why, the last embed run, [the upkeep buttons](#archive-upkeep), and commands for a terminal |
 | not counted | `on` or `off`, and why there are no figures: `nothing stored yet`, `not counted: needs an upgrade` or `not counted: could not be read` |
 | `postgres` storage | `not available with postgres storage` |
 
 The commands shown are for a terminal; `<address>` stands for your repository's address. On a plugin install `total-recall` is not on your PATH, and the line under them says to ask Claude for the command. A part the engine could not read says `unknown`, and a value it could not read is left out. No session is shown, no memory or review item outside [what waits](#answering-what-waits), and no error's text of a sync: `total-recall sync status` prints that.
 
-**When it reads.** When you press `Sync`, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync of the panel's, only while the view is shown and the sidebar is placed, one read at a time. Before the first answer the view says `reading…`. A read that fails keeps what was shown; with nothing to keep the view says `could not read the sync state`. [What waits](#answering-what-waits) is read less often. An engine that lacks the command reads `not available here`. What was read is dropped on `/clear`, `/resume` and a reload of the panel.
+**When it reads.** When you press `Sync`, when the sidebar opens with the tab selected, at the end of a turn, once a minute, and after a sync, an [archive job](#archive-upkeep) or `Turn off` of the panel's, only while the view is shown and the sidebar is placed, one read at a time. Before the first answer the view says `reading…`. A read that fails keeps what was shown; with nothing to keep the view says `could not read the sync state`. [What waits](#answering-what-waits) is read less often. An engine that lacks the command reads `not available here`. What was read is dropped on `/clear`, `/resume` and a reload of the panel.
 
 ### Starting, joining and leaving
 
@@ -278,7 +278,7 @@ In the desktop app, a machine that is not set up or not joined has an address fi
 - `Join` (or Enter in the field) runs `sync join <address>`, and `Start new` runs `sync init --url <address>`, with what the field holds. An empty or blank field does nothing. There is no branch field: use `sync join <address> --branch <name>` in a terminal.
 - On a machine that is not joined, the field starts with the repository it knows, unless what is shown of that address contains `***` or is 500 characters or longer, when it may not be the whole address.
 - `Leave` asks a second time: the button becomes `Confirm leave`, under `memories and the repository are kept`, and only that runs `sync leave`. A press on it within half a second of the press before does nothing. Changing the view, closing the sidebar or starting a sync takes the question back.
-- While one runs the section says `joining…`, `starting…` or `leaving…` and has none of these buttons. One join, start, leave or sync of the panel's runs at a time. A run that has not ended after ten minutes is given up and shown as `did not finish`.
+- While one runs the section says `joining…`, `starting…` or `leaving…` and has none of these buttons. One join, start, leave or sync of the panel's runs at a time; an [archive job](#archive-upkeep) and `Turn off` are apart from it, so neither holds up the other. A run that has not ended after ten minutes is given up and shown as `did not finish`.
 - After a join or a start the section says `joined` or `started`, then `keep the repository private: it holds your memories in plain text` (the engine's other notices, such as that it could not check the repository, are not shown), and the panel at once runs the same sync as `Sync now`, which says how it ended. After a leave it says `left git sync`. The engine's `note:` lines are shown.
 - A refusal is shown as the engine gave it, its name, its text and its `note:` lines, as plain text with control and direction characters removed. `that is not a repository address` means the command did not accept what was typed, and `it failed` that it failed without a refusal line.
 - What was said stays until the next join, start or leave, `/clear`, `/resume` or a reload of the panel. A sync (`Sync now`) also takes away what a run that did not work said; what a join or a start that worked said stays through it. The field keeps the address after a run that did not work.
@@ -330,6 +330,34 @@ The list is read when you select `Sync`, when the sidebar opens on it, when the 
 
 The view differs from `total-recall sync status` in two cases: after the repository was recreated it says not joined, where `sync status` may still print `joined`; and with a `git` older than 2.28 it says sync cannot run.
 
+### Archive upkeep
+
+While the archive is on, TRANSCRIPTS has up to three buttons:
+
+| Button | What it does |
+|---|---|
+| `Backfill` | Runs `total-recall transcripts backfill`: stores your past sessions, then embeds what waits |
+| `Embed` | Runs `total-recall transcripts embed`: embeds what waits |
+| `Turn off` | Runs `total-recall transcripts disable`. What is stored is kept. It needs a second press, half a second or more after the first; changing the view or closing the sidebar takes the first press back |
+
+With nothing stored yet (`nothing stored yet`), or when the archive could not be read, only `Turn off` is there.
+
+**While a job runs** the section says `backfilling…` or `embedding…` with the latest progress (`backfilling… 150/412 sessions`, `embedding… embedded 40 of 178`), and `Backfill` and `Embed` are gone: the panel runs one of them at a time. It has no time limit and does not hold up a sync, a [join, start or leave](#starting-joining-and-leaving), or an answer, nor do those hold it up. `Turn off` stays, and does not stop the job. When it ends the panel says how, as a toast and as a line that stays until the next job, `/clear`, `/resume` or a reload.
+
+| Line | What it means |
+|---|---|
+| `embedding is already running` | An embed run started elsewhere, such as the one at a session's start, is active. `Embed` is not offered; `Backfill` is, and stores sessions but leaves the embedding to that run |
+| `backfill did not finish; run it again` | The command ended without saying how |
+| `the last backfill was cut off; press Backfill to continue` | The panel was reloaded while the job ran, which ends it |
+| `did not fully turn off; press Turn off again` | `Turn off` failed and the archive is still on |
+| `off; the next engine start finishes turning it off` | `Turn off` failed after the setting was changed |
+
+Either `Turn off` line goes once the archive is later turned on or off some other way, such as with `disable` in a terminal.
+
+A job goes on over `/clear` and `/resume`, and ends with the session or a reload of the panel. Running it again goes on where it stopped: sessions that have not changed are skipped.
+
+Under the buttons are the commands that stay in a terminal: [`transcripts prune`, `transcripts forget` and `transcripts embed --rebuild`](transcripts.md). So does turning the archive on.
+
 ## The line bar
 
 ```
@@ -358,7 +386,7 @@ The fallback, retrieval and self-test rows come from the session's start, so the
 
 ## Buttons and what they send
 
-`Compact`, and `Review` where there is no [`Sync`](#answering-what-waits) tab, submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab, a row under it and `Look for duplicates` only read. In the `Sync` view, [`Join`, `Start new` and `Confirm leave`](#starting-joining-and-leaving) change the git sync settings and the store, without the assistant, and a join or start then syncs. In the [`Sync` view](#answering-what-waits), `Approve`, `Decline`, `Keep current`, `Use loser`, `Delete`, `Restore` and `Unblock` change the store or what sync will send, again without the assistant. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
+`Compact`, and `Review` where there is no [`Sync`](#answering-what-waits) tab, submit a fixed prompt to the assistant. Nothing else the panel does reaches the model, and no prompt carries text from a memory, a sync repository or a release. `Sync` (`Sync now` on `Overview` with the view tabs, and in the [Sync view](#the-sync-view)) runs one sync in the background and says how it ended. `Clear` empties the panel's view of the tasks. `Bar`, `Hide`, `Sidebar` and `Got it` only change what is shown. `Overview`, `Memory`, `Search` (and Enter in its field), `Stats`, the `Sync` tab, a row under it and `Look for duplicates` only read. In the `Sync` view, [`Join`, `Start new` and `Confirm leave`](#starting-joining-and-leaving) change the git sync settings and the store, without the assistant, and a join or start then syncs. In the [`Sync` view](#answering-what-waits), `Approve`, `Decline`, `Keep current`, `Use loser`, `Delete`, `Restore` and `Unblock` change the store or what sync will send, again without the assistant; so do [`Backfill`, `Embed` and `Turn off`](#archive-upkeep) with the transcript archive. In the [Memory](#the-memory-view) and [Search](#the-search-view) views, `Pin`, `Unpin` and `Confirm forget` (the last also in the [Stats view](#the-stats-view)) change the store directly, without the assistant: it is not told, and what it has already read stays in the conversation.
 
 ## What it runs
 
@@ -366,7 +394,7 @@ The panel runs the plugin's own engine as `panel status --json`, which only read
 
 [`Stats`](#the-stats-view) runs a second command, `panel stats --json`, which reads the sizes of the database and the data folder, and counts memories and searches by day. It only reads and makes no network request.
 
-The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository. [`Join`, `Start new` and `Leave`](#starting-joining-and-leaving) run `sync join <address>`, `sync init --url <address>` and `sync leave`; a join and a start talk to the repository too.
+The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository. [`Backfill` and `Embed`](#archive-upkeep) run `transcripts backfill --progress json` and `transcripts embed --progress json`, which send text to an embedding provider only if you [allowed that](transcripts.md#the-remote-embedding-rule), and `Turn off` runs `transcripts disable`. [`Join`, `Start new` and `Leave`](#starting-joining-and-leaving) run `sync join <address>`, `sync init --url <address>` and `sync leave`; a join and a start talk to the repository too.
 
 For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.
 

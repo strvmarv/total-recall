@@ -10,7 +10,7 @@ using EmbeddingConfig = TotalRecall.Core.Config.EmbeddingConfig;
 namespace TotalRecall.Cli.Commands.Transcripts;
 
 /// <summary>
-/// <c>total-recall transcripts embed [--retry-failed]</c> (search the archive, spec section 4): gives every waiting
+/// <c>total-recall transcripts embed [--retry-failed] [--rebuild] [--progress json]</c> (search the archive, spec section 4): gives every waiting
 /// chunk its vector, with no budget, until nothing is left or Ctrl+C (the first press stops after the current batch, a
 /// second ends the process), printing <c>embedded N of M (K remaining)</c> about every 5 seconds. Gates like
 /// <c>backfill</c> (the archive on, not postgres, opened without creating anything) and is not terminal-gated. Exit 0
@@ -58,24 +58,41 @@ public sealed class EmbedCommand : TranscriptsCommandBase
 
     public override string Name => "embed";
     public override string Description => "Give the transcript archive's waiting chunks their vectors";
-    protected override string Usage => "Usage: total-recall transcripts embed [--retry-failed] [--rebuild]";
+    protected override string Usage => "Usage: total-recall transcripts embed [--retry-failed] [--rebuild] [--progress json]";
 
     protected override int Execute(string[] args)
     {
         var retryFailed = false;
         var rebuild = false;
-        foreach (var a in args)
+        var json = false;
+        for (var i = 0; i < args.Length; i++)
         {
+            var a = args[i];
             if (a == "--retry-failed")
                 retryFailed = true;
             else if (a == "--rebuild")
                 rebuild = true;
+            else if (a == "--progress")
+            {
+                if (!TryReadProgress(args, ref i, ref json))
+                    return UsageError(ProgressUsageError);
+            }
             else if (a.StartsWith('-'))
                 return UsageError($"unknown option '{a}'");
             else
                 return UsageError("unexpected argument");
         }
 
+        // The confirm prompt would write non-JSON to stdout.
+        if (rebuild && json)
+            return UsageError("--rebuild cannot be used with --progress json");
+
+        var end = new ProgressEnd();
+        return RunWithProgress(json, end, () => Run(retryFailed, rebuild, end));
+    }
+
+    private int Run(bool retryFailed, bool rebuild, ProgressEnd end)
+    {
         // --rebuild asks before it deletes anything, so it needs a terminal (exit 2 without one).
         if (rebuild && RequireTerminal() is { } noTerminal)
             return noTerminal;
@@ -114,7 +131,7 @@ public sealed class EmbedCommand : TranscriptsCommandBase
         using var store = opened.Store;
         try
         {
-            return Embed(store, settings, retryFailed, rebuild);
+            return Embed(store, settings, retryFailed, rebuild, end);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -123,7 +140,7 @@ public sealed class EmbedCommand : TranscriptsCommandBase
         }
     }
 
-    private int Embed(ITranscriptStore store, TranscriptsSettings settings, bool retryFailed, bool rebuild)
+    private int Embed(ITranscriptStore store, TranscriptsSettings settings, bool retryFailed, bool rebuild, ProgressEnd end)
     {
         if (retryFailed)
         {
@@ -132,9 +149,10 @@ public sealed class EmbedCommand : TranscriptsCommandBase
         }
 
         if (rebuild)
-            return Rebuild(store, settings);
+            return Rebuild(store, settings, end);
 
         var counts = store.CountEmbedding();
+        end.Remaining = counts.Waiting;
         if (counts.Waiting == 0)
         {
             // Nothing waits, but the vectors may be another embedder's (Ruling 3): the gate is read only to find a
@@ -147,8 +165,9 @@ public sealed class EmbedCommand : TranscriptsCommandBase
             {
                 using var check = CheckEmbedGate(store, settings, archiveActive: true, postgres: false);
                 if (check.Gate.State == EmbedState.FingerprintMismatch)
-                    return AfterMismatch(store, settings, check);
+                    return AfterMismatch(store, settings, check, end);
             }
+            end.CouldNotEmbed = counts.GaveUp;
             Out.WriteLine(counts.GaveUp > 0
                 ? $"nothing to embed; {N(counts.GaveUp)} could not be embedded ('--retry-failed' tries them again)"
                 : "nothing to embed");
@@ -157,11 +176,11 @@ public sealed class EmbedCommand : TranscriptsCommandBase
 
         using var gated = CheckEmbedGate(store, settings, archiveActive: true, postgres: false);
         if (gated.Gate.State == EmbedState.FingerprintMismatch)
-            return AfterMismatch(store, settings, gated);
+            return AfterMismatch(store, settings, gated, end);
         if (!gated.Gate.CanEmbed)
             return Fail(gated.Gate.Text);
 
-        return RunAndReport(store, gated, counts.Waiting);
+        return RunAndReport(store, gated, counts.Waiting, end);
     }
 
     /// <summary>True when the gate, read with an embedder inspected without side effects, says the vectors are another embedder's.</summary>
@@ -176,12 +195,12 @@ public sealed class EmbedCommand : TranscriptsCommandBase
     /// decides. <see cref="ArchiveRebuild.Rebuild"/> resets the vectors and embeds every chunk; the others fail with the
     /// gate's text and why. <paramref name="check"/> stays owned by the caller.
     /// </summary>
-    private int AfterMismatch(ITranscriptStore store, TranscriptsSettings settings, EmbedCheck check)
+    private int AfterMismatch(ITranscriptStore store, TranscriptsSettings settings, EmbedCheck check, ProgressEnd end)
     {
         switch (DecideForCli(check, out var reason))
         {
             case ArchiveRebuild.Rebuild:
-                return ResetAndRun(store, settings, check);
+                return ResetAndRun(store, settings, check, end);
             case ArchiveRebuild.WaitForMemories:
                 Err.WriteLine($"{Prefix}: {check.Gate.Text}");
                 return Fail("waiting for the memories to finish re-embedding; " +
@@ -198,7 +217,7 @@ public sealed class EmbedCommand : TranscriptsCommandBase
     /// <c>--rebuild</c>: whatever the policy, once the gate's rules 1 to 3 hold and the model is ready, asks, resets the
     /// vectors and embeds every chunk with the running embedder (Ruling 4: nothing to do when they are already its own).
     /// </summary>
-    private int Rebuild(ITranscriptStore store, TranscriptsSettings settings)
+    private int Rebuild(ITranscriptStore store, TranscriptsSettings settings, ProgressEnd end)
     {
         using var check = CheckEmbedGate(store, settings, archiveActive: true, postgres: false);
         if (check.Inspected is null
@@ -220,11 +239,13 @@ public sealed class EmbedCommand : TranscriptsCommandBase
 
         if (!Confirm("This deletes the archive's vectors and embeds every chunk again. Continue?"))
         {
+            end.State = "interrupted";
+            end.Reason = "aborted; nothing was changed";
             Out.WriteLine("aborted; nothing was changed");
             return 0;
         }
 
-        return ResetAndRun(store, settings, check);
+        return ResetAndRun(store, settings, check, end);
     }
 
     /// <summary>
@@ -241,7 +262,7 @@ public sealed class EmbedCommand : TranscriptsCommandBase
     };
 
     /// <summary>Resets the vectors for the running embedder (or resumes a rebuild towards it) and runs the worker.</summary>
-    private int ResetAndRun(ITranscriptStore store, TranscriptsSettings settings, EmbedCheck check)
+    private int ResetAndRun(ITranscriptStore store, TranscriptsSettings settings, EmbedCheck check, ProgressEnd end)
     {
         var current = check.Current!;
         var reset = store.ResetVectorsForRebuild(
@@ -252,21 +273,29 @@ public sealed class EmbedCommand : TranscriptsCommandBase
                 Out.WriteLine("nothing to rebuild: the vectors were made by the running embedder");
                 return 0;
             case RebuildResetKind.Refused:
+                end.State = "busy";
                 return Fail("another embed run is active; try again later");
         }
 
+        // The reset changed what waits: unknown until it is counted again.
+        end.Remaining = null;
         Out.WriteLine($"rebuilding the archive's vectors for {current.Provider} {current.Model}");
         using var again = Recheck(store, settings, check);
         if (!again.Gate.CanEmbed)
             return Fail(again.Gate.Text);
-        return RunAndReport(store, again, store.CountEmbedding().Waiting);
+        var waiting = store.CountEmbedding().Waiting;
+        end.Remaining = waiting;
+        return RunAndReport(store, again, waiting, end);
     }
 
     /// <summary>Runs the worker with no budget and prints its closing line; the exit code of the run.</summary>
-    private int RunAndReport(ITranscriptStore store, EmbedCheck check, long waiting)
+    private int RunAndReport(ITranscriptStore store, EmbedCheck check, long waiting, ProgressEnd end)
     {
         var run = WithCancelKey(_cancellation, ct => RunWorker(store, check, waiting, _time, ct, ""));
         var couldNot = CouldNotEmbed(run);
+        end.Embedded = run.Embedded;
+        end.Remaining = run.Remaining;
+        end.CouldNotEmbed = couldNot;
         var failedPart = couldNot > 0 ? $"; {N(couldNot)} could not be embedded" : "";
 
         switch (run.StoppedBy)
@@ -276,9 +305,11 @@ public sealed class EmbedCommand : TranscriptsCommandBase
                 return 0;
             case EmbedStopReason.Cancelled:
             case EmbedStopReason.Budget:
+                end.State = "interrupted";
                 Out.WriteLine($"interrupted: embedded {N(run.Embedded)} chunks, {N(run.Remaining)} remaining{failedPart}");
                 return 0;
             case EmbedStopReason.Lease when run.State.State == EmbedState.AnotherRunActive:
+                end.State = "busy";
                 PrintPartial(run, failedPart);
                 return Fail("another embed run is active; try again later");
             default:
