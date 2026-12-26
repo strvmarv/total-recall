@@ -8,7 +8,7 @@ type Table = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 export type SyncModel = {
   // In the place of the sections: before the first read ends, or when there is nothing to show.
   notice: string | null
-  sections: { key: string; title: string; note: string | null; lines: string[]; button: boolean }[]
+  sections: { key: string; title: string; note: string | null; lines: string[]; buttons: { key: string; label: string }[] }[]
 }
 
 // The styles are as drawStats's. Every line wraps: a command or a reason cut short could not be used.
@@ -27,7 +27,7 @@ export function drawSync(
           <Text dimColor wrap="wrap">{notice}</Text>
         </Box>
       )}
-      {sections.map(({ key, title, note, lines, button }, index) => [
+      {sections.map(({ key, title, note, lines, buttons }, index) => [
         <Box key={key} flexDirection="column" marginTop={1}>
           {index > 0 && drawRule({ Box, Text }, isLined, width)}
           <Box flexDirection="column" {...insetOf(isLined)}>
@@ -36,10 +36,13 @@ export function drawSync(
               {note !== null && <Text>{note}</Text>}
             </Box>
             {lines.map(line => <Text wrap="wrap">{line}</Text>)}
-            {/* A box of its own keeps the button to its label's width. */}
-            {button && (
-              <Box flexDirection="row">
-                <Button key="sync-now" label="Sync now" onPress={press.sync} />
+            {/* A box of its own keeps each button to its label's width. */}
+            {buttons.length > 0 && (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+                {buttons.map(button => (
+                  // Only Sync now is wired so far.
+                  <Button key={button.key} label={button.label} onPress={button.key === 'sync-now' ? press.sync : () => {}} />
+                ))}
               </Box>
             )}
           </Box>
