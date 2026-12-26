@@ -317,13 +317,12 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
     // ---- the commands -----------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The config, last (decision 10.3): the text is rendered now from the file's current content, so a <c>config set</c>
-    /// that ran meanwhile is kept, and written once.
+    /// The config, last (decision 10.3): the keys are set in the file as it is now, so a <c>config set</c> that ran
+    /// meanwhile is kept, and written once.
     /// </summary>
     private void WriteConfig(IReadOnlyList<(string Key, object Value)> keys)
     {
         _phase = "writing config.toml";
-        var text = env.Config.Render(keys);
-        env.Config.Write(text);
+        env.Config.Set(keys);
     }
 }

@@ -79,6 +79,9 @@ public static class ConfigWriter
         return table;
     }
 
+    /// <summary>How long a write waits for another process's write of the same file.</summary>
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(10);
+
     /// <summary>
     /// Writes a merged user override to <paramref name="userConfigPath"/>.
     /// Reads the existing file (if any), applies <see cref="SetNestedKey"/>,
@@ -89,8 +92,22 @@ public static class ConfigWriter
     /// </summary>
     public static void SaveUserOverride(string userConfigPath, string dottedKey, object value)
     {
-        ArgumentNullException.ThrowIfNull(userConfigPath);
         ArgumentNullException.ThrowIfNull(dottedKey);
+        SaveUserOverrides(userConfigPath, [(dottedKey, value)]);
+    }
+
+    /// <summary>
+    /// <see cref="SaveUserOverride"/> for several keys, in one write. The read and the write happen under a lock, so
+    /// concurrent writers keep each other's keys, and the file is replaced by rename, so a reader never sees part of it.
+    /// Throws <see cref="IOException"/> when another writer holds the lock for too long.
+    /// </summary>
+    public static void SaveUserOverrides(string userConfigPath, IReadOnlyList<(string Key, object Value)> keys) =>
+        SaveUserOverrides(userConfigPath, keys, LockWait);
+
+    internal static void SaveUserOverrides(string userConfigPath, IReadOnlyList<(string Key, object Value)> keys, TimeSpan lockWait)
+    {
+        ArgumentNullException.ThrowIfNull(userConfigPath);
+        ArgumentNullException.ThrowIfNull(keys);
 
         var parent = Path.GetDirectoryName(userConfigPath);
         if (!string.IsNullOrEmpty(parent))
@@ -98,7 +115,8 @@ public static class ConfigWriter
             Directory.CreateDirectory(parent);
         }
 
-        File.WriteAllText(userConfigPath, RenderUserOverrides(userConfigPath, [(dottedKey, value)]));
+        using var held = ConfigFile.Lock(userConfigPath, lockWait);
+        ConfigFile.Replace(userConfigPath, RenderUserOverrides(userConfigPath, keys));
     }
 
     /// <summary>
