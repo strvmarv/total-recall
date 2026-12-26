@@ -119,8 +119,8 @@ with `Remove`, so no blob is read twice) and parses it with `RecordReader.Parse`
 beside the blob, but the loop's decision stays exactly what it is today. The only change a test can see is the order of the
 git reads; the count of reads per blob stays one. Groups, in this order: **pin** (the id has a pin item in any state, `pinIds`,
 whether or not it has an accepted record, or the incoming record is sticky), **hot**, **warm**, **cold** (the incoming
-`Placement.Tier`), and **the rest**: every other id with no accepted record, scan-skipped ids, ids whose blob could not be parsed,
-and ids beyond the bound. **Ahead of all of these comes the removed group**: every id the pulled tree no longer holds at all (no
+`Placement.Tier`), and **the rest**: every other id (an id with no accepted record that is not in the removed group below, scan-skipped ids whose
+record the tree still holds, ids whose blob could not be parsed, and ids beyond the bound). **Ahead of all of these comes the removed group**: every id the pulled tree no longer holds at all (no
 accepted record and not in `view.Present`, so a record that exists but was rejected is not one) and that the alias pass does not
 handle (`aliases.Excludes(id)` is false), whether or not it has a pin item. The loop's decision for such an id is unchanged (it may
 delete, hold or close), but it must be taken before any arrival is decided: an arriving record that shares an import origin with a
@@ -199,8 +199,8 @@ no delegate the apply is unchanged; two pulls accumulate arrivals (counts add, p
 pass cancelled after some entries records those entries, a NothingNew pull writes no value, and a failing write is logged and does
 not change the result; the runner's pull-only and full modes reach the cycle with the options (through `RunCycleWith`), `TryRunAsync(kind, ct)` still
 implements the interface, `Progress` is readable before the first run and ends `Idle` after a cancelled one, and the fetch-progress
-callback and the runner's progress object are the ones the cycle uses; an id with a pin item and no accepted record is visited in
-the pin group. **No existing test is edited** (Shared decision 11). The first build step is to run the existing `GitSyncApplier*` and
+callback and the runner's progress object are the ones the cycle uses; an id with a pin item and no accepted record that is not removed (its
+record rejected, or handled by the alias pass) is visited in the pin group. **No existing test is edited** (Shared decision 11). The first build step is to run the existing `GitSyncApplier*` and
 `GitSyncCycle*` tests against the pre-read and record any that mix ids with and without an accepted record (a deletion sorts into the
 removed group, ahead of the records) before the rest is built on D6; the ones the recon found assert order over ids of one tier, which the new
 rule leaves ordinal. If one fails for another reason, that is a defect to
@@ -226,18 +226,18 @@ Real git where it starts is `[GitFact]`-gated and runs under `TR_GITSYNC_TESTS=1
    a state the alias design already reaches through arrival order, and is accepted.
 6. **"A remote whose head equals `L` costs one `ls-remote` and no fetch" already holds** (`GitSyncFetcher.cs:92-121`; the local
    `rev-parse`, identity check and proof run, no network call beyond the `ls-remote`). This part adds a test, no code.
-6. **Previews are for inserted entries; progress lines never print at stage start.** The parent says "previews" and "a bounded
+7. **Previews are for inserted entries; progress lines never print at stage start.** The parent says "previews" and "a bounded
    rate"; D7 and D3 fix both.
-7. **The pacing delegate's failure mode is specified:** cancellation of the run ends the pass; any other exception is logged and
+8. **The pacing delegate's failure mode is specified:** cancellation of the run ends the pass; any other exception is logged and
    the pass continues (D5). The parent leaves it open.
-8. **Pacing is a property of the runner that every cycle consults at each entry** (D2), not a parameter of one call. This is the
+9. **Pacing is a property of the runner that every cycle consults at each entry** (D2), not a parameter of one call. This is the
    parent's "an optional awaitable the runner controls", made to reach a run the timer started; a call-time parameter could not.
-9. **`CycleRunOptions` carries `PushAllowed` and `Pacing`** where the parent says "`RunAsync` gains `pushAllowed`"; the default
+10. **`CycleRunOptions` carries `PushAllowed` and `Pacing`** where the parent says "`RunAsync` gains `pushAllowed`"; the default
    behaviour of `RunAsync(ct)` is unchanged.
-10. **Arrivals limits and reader.** The value's shape (`v`, machines at most 8 of 64 characters, `previewsOmitted`, previews for
+11. **Arrivals limits and reader.** The value's shape (`v`, machines at most 8 of 64 characters, `previewsOmitted`, previews for
     inserted entries only), its size handling (D7) and `GitSyncArrivals.Read` are this document's; the parent gives the counts, the
     50-preview cap and "accumulating until reported".
-11. **Progress lines have no closing line** (D3); the parent says only "a bounded rate".
+12. **Progress lines have no closing line** (D3); the parent says only "a bounded rate".
 
 ## Risks and known limits
 
@@ -246,6 +246,11 @@ Real git where it starts is `[GitFact]`-gated and runs under `TR_GITSYNC_TESTS=1
   locally is ordinary-tier ordered; its `pin-edit` item is written during the apply, as today.
 - `git_sync_arrivals` grows to at most about 64 KiB and is never cleared in this part; a machine that pulls for a long time before
   Part 3 lands keeps its first 50 previews and counts everything else. `init` and `join` already clear it.
+- **Removals first does not cover a removal that does not happen.** When the removal of a memory is held (delete guard, a pinned
+  memory, an unproven pull) or fails, a new record with the same import origin is skipped as its alias and `L` still advances; if
+  the removal is later accepted or succeeds, proven pulls do not visit that record again, so this machine has neither. A removal
+  deferred because the entry changed leaves an open alias row behind that can later keep a remote removal of the new record from
+  applying. Both exist today with the ordinal order and are left to a follow-up.
 - Progress lines are best effort text; no test or tool may depend on their wording.
 
 ## Size
