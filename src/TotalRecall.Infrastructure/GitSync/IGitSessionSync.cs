@@ -6,7 +6,7 @@ namespace TotalRecall.Infrastructure.GitSync;
 
 /// <summary>
 /// The git sync of one server's sessions. In <see cref="StartAsync"/> and <see cref="EndAsync"/> no ending and no failure
-/// of a sync throws; only a cancel of the given token does. <see cref="ReadReport"/> and <see cref="ClearArrivals"/> may
+/// of a sync throws; only a cancel of the given token does. <see cref="ReadReport"/>, <see cref="ReadBlock"/> and <see cref="ClearArrivals"/> may
 /// throw (a handler guards them); they use the request connection, so call them only from a handler.
 /// </summary>
 public interface IGitSessionSync
@@ -22,6 +22,9 @@ public interface IGitSessionSync
 
     /// <summary>The waiting counts and items and what arrived.</summary>
     SessionSyncReport ReadReport();
+
+    /// <summary>The waiting counts and the last success alone, without the review list or the arrivals.</summary>
+    SyncReport.Block ReadBlock();
 
     /// <summary>Forgets the arrivals if the stored value is still <paramref name="readValue"/>; null does nothing.</summary>
     void ClearArrivals(string? readValue);

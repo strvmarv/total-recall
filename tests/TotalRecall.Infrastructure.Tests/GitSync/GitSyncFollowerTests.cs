@@ -179,6 +179,20 @@ public sealed class GitSyncFollowerTests : IDisposable
     }
 
     [Fact]
+    public void Cancel_CancelsTheTimerAndEveryRunOfTheScheduler_WithoutDisposingIt()
+    {
+        var first = new FakeScheduler();
+        using var follower = Follower(Git("a", first));
+        using var run = follower.Start();
+
+        ((IGitSyncScheduler)follower).Cancel();
+
+        Assert.True(first.Cancelled);
+        Assert.Equal(1, first.CancelCalls);
+        Assert.Equal(0, first.Disposed);
+    }
+
+    [Fact]
     public async Task Dispose_WaitsForRetiredRun()
     {
         var first = new FakeScheduler { EndsOnCancel = false };
@@ -531,6 +545,10 @@ public sealed class GitSyncFollowerTests : IDisposable
                 cts.Token.Register(() => _end.TrySetResult());
             return _run = new GitSyncSchedulerRun(_end.Task, cts, (_, _) => Task.CompletedTask);
         }
+
+        public int CancelCalls { get; private set; }
+
+        public void Cancel() => CancelCalls++;
 
         public void Stop() => _end.TrySetResult();
 

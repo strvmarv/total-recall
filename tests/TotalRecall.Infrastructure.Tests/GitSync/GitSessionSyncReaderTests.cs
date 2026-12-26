@@ -62,6 +62,19 @@ public sealed class GitSessionSyncReaderTests : IDisposable
     }
 
     [Fact]
+    public void ReadBlock_GivesTheCounts_WithoutTheReviewListOrArrivals()
+    {
+        _rig.RemoteHold(Held);
+        // a review service that cannot load would write a line if the list were built
+        var reviews = ReviewServices.For(_rig.Scan.DbPath, () => _rig.Now, loadError: "no settings");
+
+        var block = Reader(reviews: reviews).ReadBlock();
+
+        Assert.Equal(1, block.HeldDeletions);
+        Assert.Equal("", _errors.ToString());
+    }
+
+    [Fact]
     public void Read_WithNothingStored_HasNothingToClear()
     {
         var report = Reader().Read();

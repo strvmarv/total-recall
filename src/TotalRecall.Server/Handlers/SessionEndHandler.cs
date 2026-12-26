@@ -133,7 +133,7 @@ public sealed class SessionEndHandler : IToolHandler
         try
         {
             if (session is not null)
-                block = session.ReadReport().Block;
+                block = session.ReadBlock();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

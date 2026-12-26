@@ -34,9 +34,11 @@ internal sealed class SessionSyncReader(
 
     public string? LastErrorLine() => SyncSql.GetMeta(conn, SyncIdentity.MetaKeys.LastError);
 
+    public SyncReport.Block ReadBlock() => GitSyncStatusReader.Read(conn, source);
+
     public SessionSyncReport Read()
     {
-        var block = GitSyncStatusReader.Read(conn, source);
+        var block = ReadBlock();
         string? raw = null;
         try
         {

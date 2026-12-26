@@ -122,7 +122,7 @@ public sealed class ServerCompositionHandles : IDisposable
     /// <summary>
     /// The git sync follower (#354; on local storage: <c>sqlite</c>, <c>git</c> and <c>sqlite (git failed)</c>; null on
     /// cortex and postgres, their fallbacks included). It holds the git sync timer while <c>config.toml</c> asks for
-    /// one. Built unstarted: only <c>Program.RunServeAsync</c> starts it. Disposed first by <see cref="Dispose"/>.
+    /// one. Built unstarted: only <c>Program.RunServeAsync</c> starts it. Cancelled first by <see cref="Dispose"/>.
     /// </summary>
     public Infrastructure.GitSync.IGitSyncScheduler? GitSync { get; }
 
@@ -171,9 +171,10 @@ public sealed class ServerCompositionHandles : IDisposable
 
     public void Dispose()
     {
-        // The git sync timer first: its runner owns its own connection, and disposing it here stops a later tick before
-        // anything below closes. (Program.RunServeAsync has already disposed the run, which waits for a live sync.)
-        try { GitSync?.Dispose(); } catch { /* best-effort */ }
+        // The git sync timer first: cancelling it stops a later tick and every run under way, a session's included,
+        // before anything below closes. It is disposed after the wait below, when its runs have ended, so that its
+        // runner can close its own connection.
+        try { GitSync?.Cancel(); } catch { /* best-effort */ }
         // The usage refresh next: its pass owns its own connection, and disposing it waits briefly for a running one.
         try { UsageRefresh?.Dispose(); } catch { /* best-effort */ }
         // Signal the background re-index worker to stop BEFORE tearing down the
@@ -189,6 +190,7 @@ public sealed class ServerCompositionHandles : IDisposable
         // inside it crashes the process in the runtime's static destructors (#226), so wait for them here.
         BackgroundWorkStillRunning = !WaitForStop(
             ShutdownDelay, _reindexTask, ArchivePass?.WaitIdleAsync(), GitSync?.Completion);
+        try { GitSync?.Dispose(); } catch { /* best-effort */ }
         try { _reindexCts?.Dispose(); } catch { /* best-effort */ }
         try { _periodicSync?.Dispose(); } catch { /* best-effort */ }
         try { _resource.Dispose(); } catch { /* best-effort */ }

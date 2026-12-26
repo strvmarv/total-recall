@@ -12,6 +12,8 @@ internal interface ISessionSyncReader
 
     SessionSyncReport Read();
 
+    SyncReport.Block ReadBlock();
+
     void ClearArrivals(string readValue);
 }
 
@@ -122,6 +124,8 @@ internal sealed class GitSessionSync(
 
     public SessionSyncReport ReadReport() => reader.Read();
 
+    public SyncReport.Block ReadBlock() => reader.ReadBlock();
+
     public void ClearArrivals(string? readValue)
     {
         if (readValue is not null)
@@ -204,7 +208,10 @@ internal sealed class GitSessionSync(
     private SessionSyncOutcome StillRunning(DateTimeOffset waitStart, string? priorError)
     {
         var progress = _runner.Progress();
-        long? remaining = progress.Phase == SyncPhase.Apply ? Math.Max(0, progress.Total - progress.Done) : null;
+        // a total of 0 is not counted yet, not nothing left
+        long? remaining = progress.Phase == SyncPhase.Apply && progress.Total > 0
+            ? Math.Max(0, progress.Total - progress.Done)
+            : null;
         return new SessionSyncOutcome(Continuing, null, Since(waitStart), null, remaining, priorError);
     }
 

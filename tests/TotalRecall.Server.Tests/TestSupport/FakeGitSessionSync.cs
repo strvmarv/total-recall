@@ -49,6 +49,13 @@ public sealed class FakeGitSessionSync : IGitSessionSync
         return Report;
     }
 
+    public SyncReport.Block ReadBlock()
+    {
+        Events.Add("counts");
+        OnRead?.Invoke();
+        return Report.Block;
+    }
+
     public void ClearArrivals(string? readValue)
     {
         Events.Add("clear");

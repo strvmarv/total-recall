@@ -110,6 +110,8 @@ public sealed class GitSessionSyncTests
 
         public SessionSyncReport Read() => Report;
 
+        public SyncReport.Block ReadBlock() => Report.Block;
+
         public void ClearArrivals(string readValue) => Cleared.Add(readValue);
 
         public void Dispose() => Disposed = true;
@@ -185,6 +187,19 @@ public sealed class GitSessionSyncTests
         Assert.Equal(7, start.Outcome.Remaining);
         Assert.Null(start.Outcome.Applied);
         Assert.True(start.WaitedPastSoft);
+    }
+
+    [Fact]
+    public async Task An_apply_with_nothing_counted_yet_reports_no_entries_left()
+    {
+        var rig = new Rig();
+        rig.Runner.Returns(Pending().Task);
+        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(SyncPhase.Apply, 0, 0, 0, rig.Now);
+
+        using var start = await rig.Sync().StartAsync(default);
+
+        Assert.Equal("continuing", start.Outcome.State);
+        Assert.Null(start.Outcome.Remaining);
     }
 
     [Fact]

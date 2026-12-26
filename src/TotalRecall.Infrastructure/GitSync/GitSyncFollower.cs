@@ -135,6 +135,25 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         }
     }
 
+    /// <summary>Cancels the check loop, the timer and every run of the current scheduler. Disposes nothing.</summary>
+    public void Cancel()
+    {
+        CancellationTokenSource? cts;
+        IGitSyncScheduler? scheduler;
+        lock (_gate)
+            (cts, scheduler) = (_cts, _scheduler);
+        try
+        {
+            // the token first, so no swap follows
+            cts?.Cancel();
+            scheduler?.Cancel();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // shutdown is best effort
+        }
+    }
+
     public void Dispose()
     {
         CancellationTokenSource? cts;

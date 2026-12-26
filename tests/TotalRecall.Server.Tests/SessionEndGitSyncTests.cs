@@ -75,7 +75,7 @@ public sealed class SessionEndGitSyncTests
         Assert.Equal(2, sync.GetProperty("pinsAwaitingReview").GetInt32());
         Assert.Equal(1, sync.GetProperty("conflicts").GetInt32());
         Assert.Equal(4, sync.GetProperty("deletionsHeld").GetInt32());
-        Assert.Equal(new[] { "end", "read" }, fake.Events);
+        Assert.Equal(new[] { "end", "counts" }, fake.Events);
     }
 
     [Fact]

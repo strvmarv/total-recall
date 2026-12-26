@@ -402,6 +402,8 @@ public sealed class GitSyncSchedulerTests
 
         public SessionSyncReport ReadReport() => throw new NotSupportedException();
 
+        public TotalRecall.Core.SyncReport.Block ReadBlock() => throw new NotSupportedException();
+
         public void ClearArrivals(string? readValue) => throw new NotSupportedException();
     }
 
