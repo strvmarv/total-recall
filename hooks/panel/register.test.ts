@@ -7214,7 +7214,7 @@ test('the Sync tab follows Stats on 2.1.355, and is not there before', async ($,
     expect(texts).toContain(text)
   }
   // The tabs and the one button: no command buttons.
-  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now', 'Leave'])
   expect(tabRuns()).toEqual([{ argv: [ENGINE, 'panel', 'sync', '--json'], init: { timeoutMs: 15000 } }])
 })
 
@@ -7340,7 +7340,7 @@ test('Sync now runs one sync, shows syncing… with no button, then the ending',
   const texts = await textsOf(pane)
   expect(texts).toContain(FINISHED)
   expect(texts).not.toContain('syncing…')
-  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now', 'Leave'])
   expect(tabRuns()).toHaveLength(2)
 
   // The next run takes the ending away.
@@ -7378,7 +7378,7 @@ test('a finished run stores its ending before another sync now can start', async
 
   expect(syncRuns()).toHaveLength(1)
   expect(await textsOf(pane)).toContain(FINISHED)
-  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now'])
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now', 'Leave'])
 })
 
 test('a sync that ends while a read is out is followed by another read', async ($, on) => {
@@ -7440,6 +7440,160 @@ test('/clear while sync now is out drops its ending', async ($, on) => {
   const texts = await textsOf(pane)
   expect(texts).toContain('GIT SYNC')
   expect(texts).not.toContain(FINISHED)
+})
+
+// ---- Join, Start new and Leave ----
+
+const ADDRESS = 'git@example.com:me/other.git'
+const NOT_SET_UP = () => ran(JSON.stringify({ ...SYNC_TAB, git: { state: 'notSetUp' } })) as any
+// A desktop on the Sync tab of a machine whose git section is what `tab` answers.
+const deskTab = async ($: any, on: any, tab: () => any = NOT_SET_UP) => {
+  const engine = joinedEngine()
+  engine.tab = tab
+  const the = await onDesktop($, on, { version: '2.1.355', run: engine.run })
+  await band($, the, deskBand(true))
+  const pane = await $.ui.mount(DESK_PANE)
+  const press = presser(the, pane)
+  await press('view-sync')
+  const type = async (text: string, kind?: 'change') => {
+    await pane.input({ key: 'sync-address', text, ...(kind ? { kind } : {}) })
+    await the.clock.settle()
+  }
+  const syncRuns = () => the.engineRuns().filter(one => one.argv[1] === 'sync').map(one => one.argv.slice(1))
+
+  return { the, engine, pane, press, type, syncRuns }
+}
+const addressField = async (pane: any) => (await pane.find({ type: 'Input', key: 'sync-address' }))?.props.value
+const KEEP = 'keep the repository private: it holds your memories in plain text'
+
+test('Enter in the desktop field joins and at once syncs', async ($, on) => {
+  const { pane, type, syncRuns, the } = await deskTab($, on)
+
+  await type(ADDRESS)
+
+  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS], ['sync', 'now']])
+  expect(the.engineRuns().find(one => one.argv[2] === 'join')?.init).toEqual({ timeoutMs: 600000 })
+  const texts = await textsOf(pane)
+  expect(texts).toContain('joined')
+  expect(texts).toContain(KEEP)
+  expect(texts).toContain(FINISHED)
+})
+
+test('Join and Start new send what was typed', async ($, on) => {
+  const { press, type, syncRuns } = await deskTab($, on)
+
+  await press('sync-join')
+  await press('sync-start')
+  expect(syncRuns()).toEqual([])
+
+  await type(ADDRESS, 'change')
+  await press('sync-join')
+  await type('/srv/empty.git', 'change')
+  await press('sync-start')
+
+  expect(syncRuns()).toEqual([
+    ['sync', 'join', ADDRESS], ['sync', 'now'], ['sync', 'init', '--url', '/srv/empty.git'], ['sync', 'now'],
+  ])
+})
+
+test('the field starts with the known repository, and an edit of it is what is sent', async ($, on) => {
+  const known = 'git@example.com:me/memories.git'
+  const { pane, press, type, syncRuns } = await deskTab(
+    $, on, () => ran(JSON.stringify({ ...SYNC_TAB, git: { state: 'notJoined', remote: known, branch: 'main' } })),
+  )
+  expect(await addressField(pane)).toBe(known)
+  await press('sync-join')
+  expect(syncRuns()[0]).toEqual(['sync', 'join', known])
+
+  await type(ADDRESS, 'change')
+  await press('sync-join')
+  expect(syncRuns()[2]).toEqual(['sync', 'join', ADDRESS])
+})
+
+test('a refusal is shown, no sync follows and the field keeps the address', async ($, on) => {
+  const { engine, pane, type, syncRuns, the } = await deskTab($, on)
+  engine.answer = { value: { ...ran('', 1).value, stderr: 'refused: public: that repository is public\n' } }
+
+  await type(ADDRESS)
+
+  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS]])
+  expect(await textsOf(pane)).toContain('public: that repository is public')
+  expect(await addressField(pane)).toBe(ADDRESS)
+  expect(the.logs.map(one => one.text).join('\n')).not.toMatch(/other\.git|is public/)
+})
+
+test('while a join runs the section says so and has nothing to press', async ($, on) => {
+  const { engine, pane, type, syncRuns, the } = await deskTab($, on)
+  engine.isAnswerHeld = true
+
+  await type(ADDRESS)
+
+  expect(await textsOf(pane)).toContain('joining…')
+  expect(await addressField(pane)).toBeUndefined()
+  expect(await buttonsOf(pane)).not.toContain('Join')
+  engine.isAnswerHeld = false
+  engine.releaseAnswer()
+  await the.clock.settle()
+  expect(syncRuns()).toHaveLength(2)
+})
+
+test('/clear during a join shows nothing of it, and a new run waits for the old process', async ($, on) => {
+  const { engine, pane, press, type, syncRuns, the } = await deskTab($, on)
+  engine.isAnswerHeld = true
+  await type(ADDRESS)
+
+  await end($, 'clear')
+  await the.clock.settle()
+  await press('view-sync')
+  expect(await textsOf(pane)).not.toContain('joining…')
+  // The old process still runs.
+  await type(ADDRESS)
+  expect(syncRuns()).toHaveLength(1)
+
+  const releaseOld = engine.releaseAnswer
+  engine.isAnswerHeld = false
+  releaseOld()
+  await the.clock.settle()
+  expect(syncRuns()).toHaveLength(1)
+  expect(await textsOf(pane)).not.toContain('joined')
+
+  await type(ADDRESS)
+  expect(syncRuns().slice(1)).toEqual([['sync', 'join', ADDRESS], ['sync', 'now']])
+})
+
+test('Leave needs a second press half a second later', async ($, on) => {
+  const { pane, press, syncRuns, the } = await deskTab($, on, withGit({}))
+
+  await press('sync-leave')
+  expect(await textsOf(pane)).toContain('memories and the repository are kept')
+  expect(await buttonsOf(pane)).toContain('Confirm leave')
+  await press('sync-leave-confirm')
+  expect(syncRuns()).toEqual([])
+
+  await the.clock.advance(500)
+  await press('sync-leave-confirm')
+
+  expect(syncRuns()).toEqual([['sync', 'leave']])
+  expect(await textsOf(pane)).toContain('left git sync')
+})
+
+test('a change of view takes the Leave confirm back', async ($, on) => {
+  const { pane, press, syncRuns } = await deskTab($, on, withGit({}))
+  await press('sync-leave')
+
+  await press('view-stats')
+  await press('view-sync')
+
+  expect(await buttonsOf(pane)).toContain('Leave')
+  expect(await buttonsOf(pane)).not.toContain('Confirm leave')
+  expect(syncRuns()).toEqual([])
+})
+
+test('the terminal has Leave and no address field', async ($, on) => {
+  const { pane, press } = await tabbed($, on)
+  await press('view-sync')
+  expect(await pane.find({ type: 'Input', key: 'sync-address' })).toBeUndefined()
+  expect(await buttonsOf(pane)).toContain('Leave')
 })
 
 test('the Sync tab submits nothing', async ($, on) => {
@@ -7504,7 +7658,7 @@ test('the list is drawn under GIT SYNC, read once on selecting the tab', async (
   expect(all.indexOf('HELD BACK (1)')).toBeGreaterThan(all.indexOf('WAITING FOR YOU (1)'))
   expect(all.indexOf('TRANSCRIPTS')).toBeGreaterThan(all.indexOf('HELD BACK (1)'))
   expect(await buttons()).toEqual(
-    [...TAB_VIEWS, 'Sync now', '› New pin · pin me', '› Looks like a secret · token'])
+    [...TAB_VIEWS, 'Sync now', 'Leave', '› New pin · pin me', '› Looks like a secret · token'])
 })
 
 test('a machine that is not joined has no list read or drawn', async ($, on) => {

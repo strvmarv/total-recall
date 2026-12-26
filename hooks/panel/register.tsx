@@ -25,8 +25,11 @@ import { drawSearch } from './search-draw'
 import { drawStats } from './stats-draw'
 import { dropReviewConfirm, isReviewUnavailable, pressAnswer, pressPage, pressRow as pressReviewRow, resetReview, reviewDrawing } from './review'
 import { drawReview } from './review-draw'
-import { isJoinedRead, isSyncUnavailable, oweReviewRead, refreshSyncTab, resetSyncTab, setSyncEnding, startSyncRun, syncDrawing } from './sync'
+import { addressOf, dropLeaveConfirm, endSetup, isJoinedRead, isSyncUnavailable, noteAddress, oweReviewRead, pressLeave, refreshSyncTab, resetSyncTab, setSyncEnding, startSetup, startSyncRun, syncDrawing } from './sync'
+import type { SetupKind } from './sync'
 import { drawSync } from './sync-draw'
+// @ts-ignore: plain JavaScript without declarations, tested by sync-logic.test.js
+import { setupArgv, setupEnding } from './sync-logic.js'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
 // @ts-ignore: plain JavaScript without declarations, tested by logic.test.js
@@ -99,6 +102,8 @@ let isReviewDue = false
 let isForcedDue = false
 // A `sync now` of the panel's is out.
 let isSyncing = false
+// A join, start or leave of the panel's is out, until its process ends: a reset does not end it.
+let isSettingUp = false
 // The two lists read from GitHub: the open issues and the open pull requests. Each has its setting
 // (as the module was loaded with it), a flag that it is being read (another trigger waits for the
 // next), and its last read, kept here as well because /clear and /resume empty `$.state`.
@@ -349,6 +354,7 @@ async function readRecalled($: EngineInterface) {
 // how a read that failed is tried again. Stats does the same with all it shows but the duplicates,
 // which are looked for on their own button; the pinned list is read there once they have a result.
 async function pressView($: EngineInterface, view: PanelNow['view']) {
+  dropLeaveConfirm()
   await showView($, view)
   if (view === 'overview') return
   dropReviewConfirm()
@@ -730,7 +736,7 @@ function submitReview($: EngineInterface) {
 // starts it; nothing awaits it, so it never rejects. Its output only picks the toast's words.
 async function submitSync($: EngineInterface) {
   // Taken before the first await: two presses start one run.
-  if (isSyncing) return
+  if (isSyncing || isSettingUp) return
   isSyncing = true
 
   const run = await startSyncRun($)
@@ -761,6 +767,51 @@ async function submitSync($: EngineInterface) {
   } catch (error) {
     logError($, error)
   }
+}
+
+// One join, start or leave, ended as `submitSync`'s run is. Neither the address nor what the engine
+// said of it is logged. It never rejects.
+async function submitSetup($: EngineInterface, kind: SetupKind, address = '') {
+  const argv: string[] | null = kind === 'leave' ? ['sync', 'leave'] : setupArgv(kind, address)
+  // Taken before the first await: one setup run or sync at a time.
+  if (argv === null || isSyncing || isSettingUp) return
+  isSettingUp = true
+
+  let ending: { ok: boolean; lines: string[] }
+  let isWanted = false
+  try {
+    const run = await startSetup($, kind)
+    let result = null
+    try {
+      $.ui.invalidate('ui.render')
+      const found = await findEngine($)
+      if (found.state === 'ready') {
+        result = await $.process.run([found.path, ...argv], { timeoutMs: 600000 })
+      }
+    } catch (error) {
+      logError($, error)
+    }
+    ending = setupEnding(kind, result)
+    isWanted = await endSetup($, run, ending)
+  } finally {
+    isSettingUp = false
+  }
+
+  try {
+    // The guard is free by now, so the sync that follows a join takes it.
+    if (isWanted && ending.ok && kind !== 'leave') void submitSync($)
+    oweReviewRead()
+    void refreshSyncTab($)
+    forceRead($)
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// A press of Leave or of its confirm. It never rejects.
+async function pressSyncLeave($: EngineInterface, isSecond: boolean) {
+  if (await pressLeave($, isSecond)) await submitSetup($, 'leave')
 }
 
 // The width an open is latched by: a desktop app may give none.
@@ -1367,10 +1418,19 @@ export const register: Register = (on, options) => {
             },
             { ...style, labelWidth: labelWidthOf(width, isTerminal) },
           )
+          // The address field is the desktop's alone, as Search's is.
+          const Input = isDesktop ? ($.ui.resolve(e) as Elements['desktop']).Input : undefined
           views.body = drawSync(
-            { Box, Button, Text },
-            await syncDrawing($, isSyncing),
-            { sync: () => { $.clock.after(0, () => void submitSync($)) } },
+            { Box, Button, Input, Text },
+            await syncDrawing($, isSyncing, isDesktop),
+            {
+              sync: () => { $.clock.after(0, () => void submitSync($)) },
+              type: noteAddress,
+              setup: (kind, drawn) => {
+                $.clock.after(0, () => void submitSetup($, kind, addressOf(drawn)))
+              },
+              leave: isSecond => { $.clock.after(0, () => void pressSyncLeave($, isSecond)) },
+            },
             style,
             review,
           )
@@ -1407,6 +1467,7 @@ export const register: Register = (on, options) => {
     isDockedAtTerminal = false
     dropConfirm()
     dropReviewConfirm()
+    dropLeaveConfirm()
 
     try {
       const word = choiceOnClose(e.origin.kind) as 'line' | null

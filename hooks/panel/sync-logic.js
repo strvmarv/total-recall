@@ -15,6 +15,13 @@ const UNCOUNTED = {
 // Bidirectional controls and line separators, which `drawable` lets through.
 export const BIDI = /[\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
+const DESCRIPTION = 'share memories between machines through a private git repository you own';
+const KEEP_PRIVATE = 'keep the repository private: it holds your memories in plain text';
+const KEPT = 'memories and the repository are kept';
+// The engine cuts an address it shows at this length.
+const CUT_LENGTH = 500;
+const DONE = { join: 'joined', start: 'started', leave: 'left git sync' };
+
 export const plain = (text) => drawable(text).replace(BIDI, '').replace(/[\n\t]/g, ' ');
 
 const isText = (value) => typeof value === 'string';
@@ -93,31 +100,54 @@ const joinedLines = (git, isSyncing) => [
 
 const GIT_LINES = {
   joined: joinedLines,
-  notJoined: (git) => [
-    'not joined on this machine', whereText(git), 'total-recall sync join <address>', HINT,
+  // The desktop has the field and its buttons in the place of the commands.
+  notJoined: (git, isSyncing, isDesktop) => [
+    'not joined on this machine', whereText(git),
+    ...(isDesktop ? [DESCRIPTION] : ['total-recall sync join <address>', HINT]),
   ],
-  notSetUp: () => [
-    'share memories between machines through a private git repository you own',
+  notSetUp: (git, isSyncing, isDesktop) => (isDesktop ? [DESCRIPTION] : [
+    DESCRIPTION,
     'total-recall sync join <address>',
     'for an empty repository:',
     'total-recall sync init --url <address>',
     HINT,
-  ],
+  ]),
   broken: (git) => ['sync cannot run here', git.reason],
   unavailable: (git) => [`git sync is not available with ${git.storage} storage`],
 };
 
-const gitSection = (git, ending, isSyncing, now) => {
+// The states with an address field, on the desktop, and those that can be left.
+const WITH_FORM = ['notSetUp', 'notJoined'];
+const WITH_LEAVE = ['joined', 'notJoined', 'broken'];
+
+// What the field holds until something is typed: the known repository, unless what is shown of it is
+// not the whole address.
+const prefillOf = ({ remote }) => (
+  isText(remote) && !remote.includes('***') && remote.length < CUT_LENGTH ? remote : '');
+
+const gitSection = (git, { ending, isSyncing, now, setup, isDesktop, leaveConfirm, typed }) => {
   const isJoined = git?.state === 'joined';
+  const running = setup?.running ?? null;
+  // One setup command or sync at a time: while one is out there is nothing to press.
+  const isIdle = !isSyncing && running === null;
+  const leave = isIdle && WITH_LEAVE.includes(git?.state) ? (leaveConfirm ? 'confirm' : 'leave') : null;
   let note = null;
   if (isJoined) note = git.lastSuccess === null ? 'not synced yet' : `synced ${syncAgeText(git.lastSuccess, now)}`;
-  const lines = git === null ? [UNKNOWN] : GIT_LINES[git.state](git, isSyncing);
+  const lines = git === null ? [UNKNOWN] : GIT_LINES[git.state](git, isSyncing, isDesktop);
   return {
     key: 'git',
     title: 'GIT SYNC',
     note,
-    lines: present([...lines, ending === null || ending === undefined ? null : plain(ending)]),
-    button: isJoined && !isSyncing,
+    lines: present([
+      ...lines,
+      ...(setup?.lines ?? []),
+      running === null ? null : `${running}…`,
+      ending === null || ending === undefined ? null : plain(ending),
+      leave === 'confirm' ? KEPT : null,
+    ]),
+    button: isJoined && isIdle,
+    form: isDesktop && isIdle && WITH_FORM.includes(git?.state) ? { value: typed ?? prefillOf(git) } : null,
+    leave,
   };
 };
 
@@ -173,13 +203,51 @@ const NOTICES = { unavailable: 'not available here', failed: 'could not read the
 
 /**
  * What the Sync view draws at `now`. `read` is null before the first read ends; `ending` is how the panel's
- * last sync ended, or null; `isSyncing` while one of its runs is out.
+ * last sync ended, or null; `isSyncing` while one of its runs is out. `setup` is the setup run out
+ * (`running`) and what the last one said (`lines`), or null; `leaveConfirm` while Leave waits for its
+ * second press; `typed` what was typed into the address field, or null.
  */
-export function syncViewModel({ read, ending, isSyncing, now }) {
+export function syncViewModel({
+  read, ending, isSyncing, now, setup = null, isDesktop = false, leaveConfirm = false, typed = null,
+}) {
   const notice = read === null ? 'reading…' : NOTICES[read.state] ?? null;
   if (notice !== null) return { notice, sections: [] };
   return {
     notice,
-    sections: [gitSection(read.git, ending, isSyncing, now), transcriptsSection(read.archive, now)],
+    sections: [
+      gitSection(read.git, { ending, isSyncing, now, setup, isDesktop, leaveConfirm, typed }),
+      transcriptsSection(read.archive, now),
+    ],
   };
+}
+
+/** The `sync` command that joins (`join`) or starts (`start`) with the address, or null for a blank one. */
+export function setupArgv(kind, address) {
+  const trimmed = address.trim();
+  if (trimmed === '') return null;
+  return kind === 'start' ? ['sync', 'init', '--url', trimmed] : ['sync', 'join', trimmed];
+}
+
+const linesOf = (text) => (text ?? '').split(/\r?\n/);
+
+/**
+ * How a setup run (`join`, `start` or `leave`) ended: whether it did what was asked, and the lines to
+ * show. `result` is what the engine wrote, or null where the run did not finish.
+ */
+export function setupEnding(kind, result) {
+  if (result === null) return { ok: false, lines: ['did not finish'] };
+  const { exitCode, stdout, stderr } = result;
+  const notes = [...linesOf(stdout), ...linesOf(stderr)].filter((line) => line.startsWith('note:'));
+  const ok = exitCode === 0;
+  let head;
+  if (ok) {
+    head = [DONE[kind], ...(kind === 'leave' ? [] : [KEEP_PRIVATE])];
+  } else if (exitCode === 2) {
+    // A usage error: its lines name the command, which the person did not type.
+    head = ['that is not a repository address'];
+  } else {
+    const refusal = linesOf(stderr).find((line) => line.startsWith('refused: '));
+    head = [refusal === undefined ? 'it failed' : refusal.slice('refused: '.length)];
+  }
+  return { ok, lines: [...head, ...notes].map(plain) };
 }
