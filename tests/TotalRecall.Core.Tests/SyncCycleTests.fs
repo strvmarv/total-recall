@@ -65,6 +65,21 @@ let gateTests =
     ]
 
 [<Tests>]
+let pushGateTests =
+    testList "SyncCycle.pushGate (pull-only, #183)" [
+        testCase "pushGate_NotAllowed_SkipsPullOnly_WhateverElse" <| fun () ->
+            for fetchWentOn in [ true; false ] do
+                for applyDone in [ true; false ] do
+                    for complete in [ true; false ] do
+                        Expect.equal (pushGate false fetchWentOn applyDone complete) (Skip "pull-only") (sprintf "%b %b %b" fetchWentOn applyDone complete)
+        testCase "pushGate_Allowed_EqualsPushDecision" <| fun () ->
+            for fetchWentOn in [ true; false ] do
+                for applyDone in [ true; false ] do
+                    for complete in [ true; false ] do
+                        Expect.equal (pushGate true fetchWentOn applyDone complete) (pushDecision fetchWentOn applyDone complete) (sprintf "%b %b %b" fetchWentOn applyDone complete)
+    ]
+
+[<Tests>]
 let damageTests =
     testList "SyncCycle.cloneDamage (decision 8)" [
         testCase "NotARepository is damage whatever the probe says" <| fun () ->

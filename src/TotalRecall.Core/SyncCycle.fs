@@ -72,6 +72,12 @@ let pushDecision (fetchWentOn: bool) (applyDone: bool) (complete: bool) : PushGa
     elif fetchWentOn && applyDone then Skip "pull-incomplete"
     else Skip "pull-not-done"
 
+/// The push gate of a cycle that may be pull-only: when this machine may not push (`pushAllowed` is false) the push is
+/// skipped as `pull-only` whatever the pull did, else `pushDecision` decides.
+let pushGate (pushAllowed: bool) (fetchWentOn: bool) (applyDone: bool) (complete: bool) : PushGate =
+    if not pushAllowed then Skip "pull-only"
+    else pushDecision fetchWentOn applyDone complete
+
 /// The answer of the local probe `rev-parse --verify HEAD^{commit}` on the clone.
 type Probe =
     | Healthy

@@ -43,9 +43,10 @@ public abstract record IdentityCheck
 /// The fetch of the pull (milestone 1b-i-2, decisions 1 to 3): asks the remote for its head, skips the network when
 /// nothing is new, fetches into the clone, runs the repository guard, decides whether applying is proven (<c>L</c> is
 /// an ancestor of the new head and the protective ref says so) and resets the clone. It never writes the store, takes
-/// no lock and never writes <c>git_sync_last_ok</c> or <c>git_sync_last_error</c>.
+/// no lock and never writes <c>git_sync_last_ok</c> or <c>git_sync_last_error</c>. <c>onFetchStderr</c> receives each
+/// segment of the standard error of <c>git fetch --progress</c> as it arrives.
 /// </summary>
-public sealed class GitSyncFetcher(GitClient client, RepoGuard guard, IMetaStore meta, string branch)
+public sealed class GitSyncFetcher(GitClient client, RepoGuard guard, IMetaStore meta, string branch, Action<string>? onFetchStderr = null)
 {
     private readonly GitClient _client = client ?? throw new ArgumentNullException(nameof(client));
     private readonly RepoGuard _guard = guard ?? throw new ArgumentNullException(nameof(guard));
@@ -122,7 +123,7 @@ public sealed class GitSyncFetcher(GitClient client, RepoGuard guard, IMetaStore
         }
 
         // 4. fetch, take R from the tracking ref, run the guard before the reset.
-        var fetched = await _client.FetchAsync(_branch, cancellationToken: ct).ConfigureAwait(false);
+        var fetched = await _client.FetchAsync(_branch, onStderr: onFetchStderr, cancellationToken: ct).ConfigureAwait(false);
         if (!fetched.IsOk)
             return FailedFrom(fetched.Failure);
         var tracking = SyncGit.Revision.NewRemoteBranch(_branch);

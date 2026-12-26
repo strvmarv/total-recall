@@ -84,6 +84,8 @@ export type PanelAgent = {
   description: string
   type: string
   status: string
+  /** `startTime` from the agent list, 0 where it gave none. */
+  startedAt: number
   isHidden: boolean
   endedAs: string | null
   isInferred: boolean
@@ -92,7 +94,8 @@ export type PanelAgent = {
 /** What the RUNNING section is drawn from: the agents seen, and the background tasks of the last stop. */
 export type PanelRunning = {
   agents: PanelAgent[]
-  background: { type: string; description: string; status: string }[]
+  /** `startedAt` is when the panel first saw the task. */
+  background: { id: string; type: string; description: string; status: string; startedAt: number }[]
 }
 
 export type PanelChoice = 'sidebar' | 'line' | 'off'

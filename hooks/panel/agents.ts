@@ -168,10 +168,11 @@ export async function tickAgents($: EngineInterface, isShown: IsShown) {
 
 /** Keeps a hook's `background_tasks`; a hook without them leaves the list. It never rejects. */
 export async function keepBackground($: EngineInterface, tasks: unknown) {
-  const background = backgroundOf(tasks) as PanelRunning['background'] | null
-  if (background === null) return
-  held = { ...held, background }
   try {
+    const now = await $.clock.now()
+    const background = backgroundOf(tasks, held.background, now) as PanelRunning['background'] | null
+    if (background === null) return
+    held = { ...held, background }
     await publish($)
   } catch (error) {
     logError($, error)

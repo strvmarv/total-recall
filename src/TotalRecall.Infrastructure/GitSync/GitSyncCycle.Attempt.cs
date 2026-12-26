@@ -6,8 +6,9 @@ namespace TotalRecall.Infrastructure.GitSync;
 public sealed partial class GitSyncCycle
 {
     /// <summary>What one run knows as it goes; the step name is what an unexpected exception is reported under.</summary>
-    private sealed class RunState
+    private sealed class RunState(CycleRunOptions options)
     {
+        public readonly CycleRunOptions Options = options;
         public string Step = "identity";
         public int Attempts;
         public ScanSummary Scan = ScanSummary.Empty;
@@ -38,9 +39,9 @@ public sealed partial class GitSyncCycle
         new(step, kind, message, published);
 
     /// <summary>Everything under the lock: decisions 3 and 4, the identity check, the stale lock files, then the attempts.</summary>
-    private async Task<CycleOutcome> RunLockedAsync(CancellationToken ct)
+    private async Task<CycleOutcome> RunLockedAsync(CycleRunOptions run, CancellationToken ct)
     {
-        var state = new RunState();
+        var state = new RunState(run);
         try
         {
             Enter(state, SyncCycle.Step.Identity, ct);
@@ -97,6 +98,7 @@ public sealed partial class GitSyncCycle
         state.Apply = null;
         state.Push = null;
         state.PushSkipped = null;
+        _progress?.Enter(SyncPhase.Check, "checking"); // again after a recovered clone or a lost push
         Enter(state, SyncCycle.Step.Scan, ct);
         var scan = new GitSyncScanner(_store.Connection, _nowMs).Scan();
         if (ct.IsCancellationRequested)
@@ -119,6 +121,7 @@ public sealed partial class GitSyncCycle
 
         // the fetch
         Enter(state, SyncCycle.Step.Fetch, ct);
+        _progress?.Enter(SyncPhase.Fetch, "fetching");
         var fetched = await _fetcher.FetchAsync(ct).ConfigureAwait(false);
         if (ct.IsCancellationRequested)
             return Cancelled();
@@ -157,7 +160,10 @@ public sealed partial class GitSyncCycle
 
         // the apply, after both a fetch and a "nothing new" (it retries deferred and failed entries)
         Enter(state, SyncCycle.Step.Apply, ct);
+        _progress?.Enter(SyncPhase.Apply, "applying entries");
         var applier = new GitSyncApplier(_client, _store, _embedder, new ApplyOptions(_settings.HotMaxContentChars, _settings.DeleteGuardPercent), _nowMs);
+        applier.Pacing = state.Options.Pacing;
+        applier.Progress = _progress;
         ConfigureApplier?.Invoke(applier);
         var applied = await applier.ApplyAsync(pulled, state.Scan, ct).ConfigureAwait(false);
         if (ct.IsCancellationRequested)
@@ -167,7 +173,7 @@ public sealed partial class GitSyncCycle
         state.Apply = ((ApplyOutcome.Done)applied).Summary;
 
         // the push gate
-        var gate = SyncCycle.pushDecision(true, true, state.Apply.Complete);
+        var gate = SyncCycle.pushGate(state.Options.PushAllowed, true, true, state.Apply.Complete);
         if (gate is SyncCycle.PushGate.Skip skip)
         {
             state.PushSkipped = skip.reason;

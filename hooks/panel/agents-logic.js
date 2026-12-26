@@ -23,13 +23,14 @@ export const isBusy = (record) => record.some(isAgentBusy);
 export const isIdle = (record) => record.some((one) => one.status === 'idle');
 export const isPersonPrompt = (originKind) => PERSON_ORIGINS.has(originKind);
 
-const listedAgent = (before, { id, parentId, description, type, status }) => {
+const listedAgent = (before, { id, parentId, description, type, status, startTime }) => {
   const agent = {
     id,
     parentId: parentId ?? null,
     description: stringOf(description),
     type: stringOf(type),
     status: Object.hasOwn(WORDS, status) ? WORDS[status] : status,
+    startedAt: Number.isFinite(startTime) ? startTime : before?.startedAt ?? 0,
     isHidden: before?.isHidden ?? false,
     endedAs: before?.endedAs ?? null,
     // Whether the status was worked out from the agent's absence, not read from the list.
@@ -72,25 +73,49 @@ export function recordTurnEnd(record, agentId, reason) {
 
 export const hideEnded = (record) => record.map((one) => (isEnded(one) ? { ...one, isHidden: true } : one));
 
-/** The background tasks of a hook's `background_tasks`, less the agents'; null without the field. */
-export function backgroundOf(tasks) {
+/**
+ * The background tasks of a hook's `background_tasks`, less the agents'; null without the field.
+ * They carry no start time, so one is stamped `now` when first seen and kept from `before` after that.
+ */
+export function backgroundOf(tasks, before = [], now = 0) {
   if (!Array.isArray(tasks)) return null;
+  const seen = new Map(before.map((one) => [one.id, one.startedAt]));
 
   return tasks
     .filter((one) => isObject(one) && !AGENT_TASKS.has(one.type))
-    .map(({ type, description, status }) => ({
+    .map(({ id, type, description, status }) => ({
+      id: stringOf(id),
       type: stringOf(type),
       description: stringOf(description),
       status: stringOf(status),
+      startedAt: seen.get(stringOf(id)) ?? now,
     }));
 }
 
-// The description comes last, so cutting a long row cuts nothing else.
-const rowText = (status, type, description) => [status, plainTitle(type), cutToWidth(plainTitle(description), DESCRIPTION_WIDTH)]
-  .filter((part) => part !== '').join(' ');
+// A theme colour for the status word, or null for one drawn dim.
+const colorOf = (status) => {
+  if (BUSY.has(status)) return 'claude';
+  if (status === 'done' || status === 'completed') return 'success';
 
-// The rows of `agents` as a tree. A parent that is not among them, or a cycle, puts one at the top.
-function treeRows(agents) {
+  return status === 'failed' ? 'error' : null;
+};
+
+// A row in parts, so that the status alone is coloured. The description comes last, so cutting a long
+// row cuts nothing else.
+const rowOf = (indent, status, mark, type, description) => ({
+  indent,
+  status: `${plainTitle(status)}${mark}`,
+  color: colorOf(status),
+  rest: [plainTitle(type), cutToWidth(plainTitle(description), DESCRIPTION_WIDTH)]
+    .filter((part) => part !== '').map((part) => ` ${part}`).join(''),
+});
+
+// Busy first, then the newest; of equal age, the one seen later.
+const byRank = (a, b) => Number(b.isHot) - Number(a.isHot) || b.startedAt - a.startedAt || b.seen - a.seen;
+
+// The rows of the agents, as a tree, and of the background tasks, sorted. A node is hot when it or a
+// descendant is busy. A parent that is not among the agents, or a cycle, puts one at the top.
+function sortedRows(agents, background) {
   const byId = new Map(agents.map((one) => [one.id, one]));
   const isCyclic = (start) => {
     const seen = new Set();
@@ -102,16 +127,31 @@ function treeRows(agents) {
     return false;
   };
   const children = new Map();
-  for (const one of agents) {
+  agents.forEach((one, seen) => {
     const parent = byId.has(one.parentId) && !isCyclic(one) ? one.parentId : null;
-    children.set(parent, [...(children.get(parent) ?? []), one]);
-  }
-  const rowsUnder = (parent, depth) => (children.get(parent) ?? []).flatMap((one) => [
-    `${'  '.repeat(depth)}${rowText(one.status, one.type, one.description)}`,
-    ...rowsUnder(one.id, depth + 1),
-  ]);
+    children.set(parent, [...(children.get(parent) ?? []), { one, seen }]);
+  });
+  const nodesUnder = (parent, depth) => (children.get(parent) ?? []).map(({ one, seen }) => {
+    const under = nodesUnder(one.id, depth + 1);
 
-  return rowsUnder(null, 0);
+    return {
+      row: rowOf('  '.repeat(depth), one.status, '', one.type, one.description),
+      isHot: isAgentBusy(one) || under.some((node) => node.isHot),
+      startedAt: one.startedAt,
+      seen,
+      under,
+    };
+  });
+  const tasks = background.map((one, seen) => ({
+    row: rowOf('', one.status, '*', one.type, one.description),
+    isHot: isAgentBusy(one),
+    startedAt: one.startedAt,
+    seen,
+    under: [],
+  }));
+  const flatten = (nodes) => [...nodes].sort(byRank).flatMap((node) => [node, ...flatten(node.under)]);
+
+  return flatten([...nodesUnder(null, 0), ...tasks]);
 }
 
 /** The RUNNING section's rows and heading note, or null with nothing to list. */
@@ -120,23 +160,17 @@ export function runningOf(record, background) {
   const total = shown.length + background.length;
   if (total === 0) return null;
 
-  // Under the cap: live agents, then background tasks, then ended agents.
-  const live = shown.filter(isLive).slice(0, ROWS_SHOWN);
-  const tasks = background.slice(0, ROWS_SHOWN - live.length);
-  // Of the ended agents the newest, last in the record, are kept.
-  const free = ROWS_SHOWN - live.length - tasks.length;
-  const ended = free > 0 ? shown.filter(isEnded).slice(-free) : [];
-  const picked = new Set([...live, ...ended]);
+  // Under the cap the hot rows are kept first; the rest fill what is left, from the top.
+  const rows = sortedRows(shown, background);
+  const picked = new Set([...rows.filter((row) => row.isHot), ...rows.filter((row) => !row.isHot)].slice(0, ROWS_SHOWN));
 
   const busy = shown.filter(isAgentBusy).length + background.length;
   const mark = background.length > 0 ? '*' : '';
-  const listed = live.length + tasks.length + ended.length;
 
   return {
     rows: [
-      ...treeRows(shown.filter((one) => picked.has(one))),
-      ...tasks.map((one) => rowText(`${plainTitle(one.status)}*`, one.type, one.description)),
-      ...(total > listed ? [`+${total - listed} more`] : []),
+      ...rows.filter((node) => picked.has(node)).map((node) => node.row),
+      ...(total > picked.size ? [`+${total - picked.size} more`] : []),
       // The note carries the mark exactly when there is a background task, listed or cut by the cap.
       ...(mark ? [FOOTNOTE] : []),
     ],
