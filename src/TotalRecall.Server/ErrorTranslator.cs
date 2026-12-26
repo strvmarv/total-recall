@@ -1,7 +1,7 @@
 // src/TotalRecall.Server/ErrorTranslator.cs
 //
 // Plan 4 Task 4.5 — translate caught exceptions into MCP `ToolCallResult`
-// error responses. Three branches:
+// error responses. Four branches:
 //
 //   1. ModelNotReadyException → structured JSON payload identifying the
 //      model, the reason ("missing"/"downloading"/"failed"/"corrupted"),
@@ -12,7 +12,10 @@
 //   2. OperationCanceledException → short "Operation cancelled." text.
 //      Cancellation is a normal control-flow signal; no stderr noise.
 //
-//   3. Anything else → log the full `ex.ToString()` (type + message +
+//   3. Anything else, after the engine's installed files were removed →
+//      "restart the session" (InstallFiles.RestartMessage), logged as in 4.
+//
+//   4. Anything else → log the full `ex.ToString()` (type + message +
 //      stack + inner exceptions) to stderr for operator debugging, but
 //      return a *generic* "Internal error: <TypeName>. Check server logs
 //      for details." message on the wire. The exception message itself
@@ -34,7 +37,8 @@ using TotalRecall.Infrastructure.Embedding;
 
 public static class ErrorTranslator
 {
-    public static ToolCallResult Translate(Exception ex, TextWriter? stderr = null)
+    /// <param name="installGone">Test seam; defaults to <see cref="InstallFiles.CurrentAnyMissing"/>.</param>
+    public static ToolCallResult Translate(Exception ex, TextWriter? stderr = null, Func<bool>? installGone = null)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -98,7 +102,9 @@ public static class ErrorTranslator
                 new ToolContent
                 {
                     Type = "text",
-                    Text = $"Internal error: {ex.GetType().Name}. Check server logs for details.",
+                    Text = (installGone ?? InstallFiles.CurrentAnyMissing)()
+                        ? $"{InstallFiles.RestartMessage} ({ex.GetType().Name})"
+                        : $"Internal error: {ex.GetType().Name}. Check server logs for details.",
                 },
             },
             IsError = true,

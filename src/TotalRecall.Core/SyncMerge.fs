@@ -75,6 +75,10 @@ type ContentApply =
     | AdoptCreatedAt
     /// Apply the record's text, project, scope, entry type, source and `created_at`.
     | TakeTheirs
+    /// The record's text, project, scope, source and `created_at`; the local entry type stays.
+    | TakeTheirsKeepType
+    /// The local content; only the record's entry type is applied.
+    | TakeTheirsType
     /// A sticky local entry: the record's content is held; the local text stays active.
     | HeldAsPinEdit
 
@@ -286,10 +290,24 @@ let private tierGroup (cls: Class) (hasBase: bool) (l: LocalEntry) (t: SyncRecor
 let private sameContent (l: ContentFields) (t: SyncRecord) : bool =
     l.Text = t.Content && l.Project = t.Project && l.Scope = t.Scope && l.EntryType = t.EntryType
 
-/// A sticky entry holds a record's content as a pin-edit when text, project or scope differ.
-let private pinDiffers (l: ContentFields) (t: SyncRecord) : bool =
-    l.Text <> t.Content || l.Project <> t.Project || l.Scope <> t.Scope
+/// The body is text, project and scope. True when the entry's body differs from the record's.
+let private bodyDiffers (l: ContentFields) (r: SyncRecord) : bool =
+    l.Text <> r.Content || l.Project <> r.Project || l.Scope <> r.Scope
 
+/// An empty project or scope reads back from the store as none.
+let private noneIfEmpty (v: string option) : string option =
+    match v with
+    | Some "" -> None
+    | _ -> v
+
+/// Whether a body differs from a record's (the base's, or the new one's), an empty project or scope counting as none.
+let private bodyDiffersNormalised (bb: SyncRecord) (text: string) (project: string option) (scope: string option) : bool =
+    text <> bb.Content || noneIfEmpty project <> noneIfEmpty bb.Project || noneIfEmpty scope <> noneIfEmpty bb.Scope
+
+/// The content group is merged in two parts, the body and the entry type (#256):
+/// - A side that changed only the type never beats a side that changed the body (needs a base and a pending stamp).
+/// - `Preference`, the old default, never replaces a specific type, whichever side wins the body.
+/// A sticky entry holds a record's different body as a pin-edit.
 let private contentGroup
     (cls: Class)
     (b: SyncRecord option)
@@ -302,28 +320,64 @@ let private contentGroup
     match settled cls p ts LeaveContent with
     | Some r -> r
     | None ->
-        match b with
-        | Some bb ->
-            let pendingText = p.IsSome && l.Content.Text <> bb.Content
-            let both = pendingText && t.Content <> bb.Content && t.Content <> l.Content.Text
-            if sameContent l.Content t then                                      // FC1
-                g LeaveContent (if p.IsSome then ClearPending else KeepPending) []
-            elif effSticky && pinDiffers l.Content t && (p.IsNone || gt ts p.Value) then
-                g HeldAsPinEdit ClearPending [ PinEdit ]                         // FC2
-            elif p.IsNone then g TakeTheirs KeepPending []                       // FC3
-            elif gt p.Value ts then                                              // FC4
-                g LeaveContent KeepPending
-                    (if both then [ Conflict { Side = Remote; Text = t.Content; Stamp = Some ts } ] else [])
-            else                                                                 // FC5
-                g TakeTheirs ClearPending
-                    (if both then [ Conflict { Side = Side.Local; Text = l.Content.Text; Stamp = p } ] else [])
-        | None ->
-            if sameContent l.Content t then g AdoptCreatedAt ClearPending []     // NC1
-            elif effSticky && pinDiffers l.Content t then
-                g HeldAsPinEdit ClearPending [ PinEdit ]                         // NC2
-            elif l.Content.Text = t.Content then g TakeTheirs ClearPending []    // NC3
-            else                                                                 // NC4
-                g TakeTheirs ClearPending [ Conflict { Side = Side.Local; Text = l.Content.Text; Stamp = p } ]
+        let lc = l.Content
+        // Against the base, a side changed the body, or is type-only: same body, different entry type.
+        let localChanged = b |> Option.exists (fun bb -> bodyDiffersNormalised bb lc.Text lc.Project lc.Scope)
+        let recordChanged = b |> Option.exists (fun bb -> bodyDiffersNormalised bb t.Content t.Project t.Scope)
+        let localTypeOnly = not localChanged && (b |> Option.exists (fun bb -> lc.EntryType <> bb.EntryType))
+        let recordTypeOnly = not recordChanged && (b |> Option.exists (fun bb -> t.EntryType <> bb.EntryType))
+        // With a real local body edit pending, a sticky entry holds only a newer record that is not type-only.
+        // With a stamp pending but no body edit, an empty project or scope is no difference from the record's.
+        let holdsPinEdit =
+            effSticky && bodyDiffers lc t
+            && (b.IsNone || p.IsNone
+                || (if localChanged then gt ts p.Value && not recordTypeOnly
+                    else bodyDiffersNormalised t lc.Text lc.Project lc.Scope))
+        if sameContent lc t then
+            match b with
+            | Some _ -> g LeaveContent (if p.IsSome then ClearPending else KeepPending) []   // FC1
+            | None -> g AdoptCreatedAt ClearPending []                                       // NC1
+        elif holdsPinEdit then g HeldAsPinEdit ClearPending [ PinEdit ]                      // FC2, NC2
+        else
+            // The side that changed the body against one that changed only the type, whatever the stamps.
+            let bodyOverType =
+                if p.IsNone then None
+                elif localTypeOnly && recordChanged then Some Remote
+                elif recordTypeOnly && localChanged then Some Side.Local
+                else None
+            let winner =
+                match bodyOverType, b, p with
+                | Some side, _, _ -> side
+                | None, Some _, Some pv when gt pv ts -> Side.Local                          // FC4
+                | _ -> Remote                                                                // FC3, FC5, NC3, NC4
+            let pendingText = p.IsSome && (b |> Option.exists (fun bb -> lc.Text <> bb.Content))
+            let both =
+                pendingText && t.Content <> lc.Text && (b |> Option.exists (fun bb -> t.Content <> bb.Content))
+            let localLoses = [ Conflict { Side = Side.Local; Text = lc.Text; Stamp = p } ]
+            let revs =
+                match b, winner with
+                | Some _, Side.Local when both -> [ Conflict { Side = Remote; Text = t.Content; Stamp = Some ts } ]
+                | Some _, Remote when both -> localLoses
+                | None, _ when lc.Text <> t.Content -> localLoses                            // NC4
+                | _ -> []
+            // The type is the body winner's, unless that is `Preference` and the other side's is not.
+            let winnerType, otherType =
+                match winner with
+                | Remote -> t.EntryType, lc.EntryType
+                | Side.Local -> lc.EntryType, t.EntryType
+            let typeSide =
+                if winnerType = Preference && otherType <> Preference then
+                    (if winner = Remote then Side.Local else Remote)
+                else winner
+            match winner, typeSide with
+            | Remote, Remote ->
+                g TakeTheirs (if b.IsSome && p.IsNone then KeepPending else ClearPending) revs
+            | Remote, Side.Local -> g TakeTheirsKeepType RestampPending revs
+            // The result can equal the record in body and type: then there is nothing to push.
+            | Side.Local, Remote ->
+                g TakeTheirsType (if bodyDiffers lc t then RestampPending else ClearPending) revs
+            | Side.Local, Side.Local ->
+                g LeaveContent (if bodyOverType.IsSome then RestampPending else KeepPending) revs
 
 /// Three-way set merge when there is a base and the apply is proven; otherwise the union (a reset
 /// pull would read the three-way merge as a removal).

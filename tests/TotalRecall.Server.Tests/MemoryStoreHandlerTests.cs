@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
 using TotalRecall.Server.Handlers;
+using TotalRecall.Server.Tests.Handlers;
 using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
 
@@ -371,8 +372,8 @@ public class MemoryStoreHandlerTests
         Assert.Single(store.InsertWithEmbeddingCalls);
         Assert.Equal(Tier.Hot, store.InsertWithEmbeddingCalls[0].Tier);
         Assert.True(store.IsSticky(ContentType.Memory, "pin-1"));
-        // decay_score normalized to 1.0 on pin.
-        Assert.Contains(store.UpdateCalls, u => u.Id == "pin-1" && u.Opts.DecayScore == 1.0);
+        // A new row starts at decay_score 1.0 in both stores, so no follow-up update.
+        Assert.Empty(store.UpdateCalls);
     }
 
     [Fact]
@@ -390,6 +391,19 @@ public class MemoryStoreHandlerTests
         var ex = await Assert.ThrowsAsync<ArgumentException>(() => handler.ExecuteAsync(
             ParseArgs("""{"content":"x","tier":"pinned"}"""), CancellationToken.None));
         Assert.Contains("pinned", ex.Message);
+    }
+
+    // #294: the pin is part of the insert, so write-time eviction never sees the
+    // new row unpinned.
+    [Fact]
+    public async Task Store_PinnedTrue_WritesThePinInTheInsert()
+    {
+        var (handler, store, _, _) = MakeHandler();
+
+        await handler.ExecuteAsync(
+            ParseArgs("""{"content":"never forget","pinned":true}"""), CancellationToken.None);
+
+        Assert.True(Assert.Single(store.InsertWithEmbeddingCalls).Opts.Sticky);
     }
 
     // Tier model v2 (Task 5): pinned:true now lands in hot, so the HOT cap
@@ -439,5 +453,81 @@ public class MemoryStoreHandlerTests
         Assert.Equal(Tier.Hot, call.Tier);
         Assert.Equal(ContentType.Knowledge, call.Type);
         Assert.True(store.IsSticky(ContentType.Knowledge, "pk-1"));
+    }
+
+    // #256: the entry_type column takes the given entryType, not a fixed Preference.
+    [Theory]
+    [InlineData("correction")]
+    [InlineData("preference")]
+    [InlineData("decision")]
+    [InlineData("surfaced")]
+    [InlineData("imported")]
+    [InlineData("compacted")]
+    [InlineData("ingested")]
+    public async Task Store_EntryType_WritesGivenTypeToColumn(string entryType)
+    {
+        var (handler, store, _, _) = MakeHandler("et-1");
+        var args = ParseArgs($$"""{"content":"x","entryType":"{{entryType}}"}""");
+
+        await handler.ExecuteAsync(args, CancellationToken.None);
+
+        var call = Assert.Single(store.InsertWithEmbeddingCalls);
+        Assert.Equal(ExpectedEntryType(entryType), call.Opts.EntryType);
+    }
+
+    private static EntryType ExpectedEntryType(string name) => name switch
+    {
+        "correction" => EntryType.Correction,
+        "preference" => EntryType.Preference,
+        "decision" => EntryType.Decision,
+        "surfaced" => EntryType.Surfaced,
+        "imported" => EntryType.Imported,
+        "compacted" => EntryType.Compacted,
+        "ingested" => EntryType.Ingested,
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name),
+    };
+
+    [Fact]
+    public async Task Store_NoEntryType_WritesPreferenceToColumn()
+    {
+        var (handler, store, _, _) = MakeHandler("et-2");
+        var args = ParseArgs("""{"content":"x"}""");
+
+        await handler.ExecuteAsync(args, CancellationToken.None);
+
+        var call = Assert.Single(store.InsertWithEmbeddingCalls);
+        Assert.Equal(EntryType.Preference, call.Opts.EntryType);
+    }
+
+    // A memory the sweep moved to cold is still the same memory (#257).
+    [Fact]
+    public async Task Store_ContentAlreadyCold_ReturnsItsIdWithoutInserting()
+    {
+        var (handler, store, _, _) = MakeHandler();
+        store.Seed(Tier.Cold, ContentType.Memory, EntryBuilder.Build("cold-id", "old fact"));
+
+        var result = await handler.ExecuteAsync(ParseArgs("""{"content":"old fact"}"""), CancellationToken.None);
+
+        Assert.Equal("{\"id\":\"cold-id\"}", result.Content[0].Text);
+        Assert.Empty(store.InsertWithEmbeddingCalls);
+        Assert.Empty(store.MoveCalls);
+    }
+
+    [Fact]
+    public async Task Store_PinnedContentAlreadyCold_MovesItToHotAndPinsIt()
+    {
+        var (handler, store, embedder, _) = MakeHandler();
+        store.Seed(Tier.Cold, ContentType.Memory, EntryBuilder.Build("cold-id", "old fact"));
+
+        await handler.ExecuteAsync(ParseArgs("""{"content":"old fact","pinned":true}"""), CancellationToken.None);
+
+        Assert.Empty(store.InsertWithEmbeddingCalls);
+        var move = Assert.Single(store.MoveCalls);
+        Assert.Equal((Tier.Cold, Tier.Hot), (move.FromTier, move.ToTier));
+        Assert.True(store.IsSticky(ContentType.Memory, "cold-id"));
+        // Re-embedded, not carried over: a cold vector may predate an unfinished re-embed.
+        Assert.Equal("old fact", Assert.Single(embedder.Calls));
+        // And counted as used, so the next compaction does not send it straight back.
+        Assert.Contains(store.UpdateCalls, c => c.Opts.Touch);
     }
 }

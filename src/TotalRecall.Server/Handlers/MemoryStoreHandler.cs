@@ -45,8 +45,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
-using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Search;
+using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Storage;
 
 namespace TotalRecall.Server.Handlers;
@@ -185,6 +185,22 @@ public sealed class MemoryStoreHandler : IToolHandler
         // Idempotent: if the same content already exists in the target tier,
         // return its id without re-embedding or inserting a duplicate.
         var existingId = _store.FindByContent(tier, contentType, content);
+        // A memory the sweep moved to cold is still the same memory (#257): return it, not a second copy.
+        if (existingId is null && tier != Tier.Cold && contentType.IsMemory)
+        {
+            existingId = _store.FindByContent(Tier.Cold, contentType, content);
+            // Only a request for hot (pinned or explicit) brings it back.
+            if (existingId is not null && tier == Tier.Hot && _store.Get(Tier.Cold, contentType, existingId) is { } cold)
+            {
+                // Re-embedded: a cold vector may predate an unfinished re-embed. Counted as used, so
+                // the next compaction does not send it straight back.
+                // Embedded before anything moves, so a failed embed leaves the cold entry as it was.
+                var fresh = _embedder.Embed(cold.Content);
+                _store.Move(Tier.Cold, contentType, Tier.Hot, contentType, existingId);
+                _vectorSearch.InsertEmbedding(Tier.Hot, contentType, existingId, fresh);
+                _store.Update(Tier.Hot, contentType, existingId, new UpdateEntryOpts { Touch = true, DecayScore = 1.0 });
+            }
+        }
         if (existingId is not null)
         {
             // Tier model v2 (Task 5): honor pinned:true even on the idempotent
@@ -206,12 +222,8 @@ public sealed class MemoryStoreHandler : IToolHandler
 
         ct.ThrowIfCancellationRequested();
 
-        // PRE-EXISTING behavior: ALL memory_store inserts use EntryType.Preference
-        // in the column regardless of the `entryType` arg (which lands in
-        // metadata JSON only). This means a pinned:true stored entry has
-        // entry_type=Preference in the column, whereas an entry moved into the
-        // pinned tier via memory_pin preserves its original entry_type column
-        // value. Task 8 (session-start injection) must handle both cases.
+        // The entry_type column takes the given entryType (#256); Preference
+        // when the caller omits it.
         var id = _store.InsertWithEmbedding(
             tier,
             contentType,
@@ -222,13 +234,10 @@ public sealed class MemoryStoreHandler : IToolHandler
                 Tags: tags,
                 MetadataJson: metadataJson,
                 Scope: scope,
-                EntryType: EntryType.Preference),
+                EntryType: TierNames.ParseEntryType(entryType) ?? EntryType.Preference,
+                // pinned:true: a new row starts at decay_score 1.0 already.
+                Sticky: pinned),
             vector);
-
-        // Tier model v2 (Task 5): pinned:true → mark the new hot row sticky and
-        // normalize decay_score to 1.0 (pins never decay).
-        if (pinned)
-            MarkSticky(contentType, id);
 
         // Match TS wire: content[0].text == JSON.stringify({ id }).
         // Entry ids are ULIDs (or test-supplied strings) — no JSON-unsafe chars.
@@ -241,8 +250,8 @@ public sealed class MemoryStoreHandler : IToolHandler
         });
     }
 
-    // Tier model v2 (Task 5): apply the sticky flag + decay normalization to a
-    // hot row that was stored via pinned:true.
+    // Tier model v2 (Task 5): apply the sticky flag + decay normalization to an
+    // existing hot row that pinned:true matched.
     private void MarkSticky(ContentType contentType, string id)
     {
         _store.SetSticky(contentType, id, true);

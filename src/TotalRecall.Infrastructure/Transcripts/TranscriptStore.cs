@@ -23,7 +23,10 @@ public enum TranscriptOpenStatus
     /// <summary>The archive is open; <see cref="TranscriptOpenResult.Store"/> is set.</summary>
     Opened,
 
-    /// <summary>No archive tables (or no file) and <c>create</c> was false: nothing is stored. Nothing was created.</summary>
+    /// <summary>
+    /// No archive tables (or no file) and <c>create</c> was false: nothing is stored. Nothing was created.
+    /// <see cref="TranscriptOpenResult.Message"/> is null, or why a later create would refuse the file.
+    /// </summary>
     Absent,
 
     /// <summary>The file is in a state the archive must not touch; <see cref="TranscriptOpenResult.Message"/> says why. Nothing was changed.</summary>
@@ -31,6 +34,12 @@ public enum TranscriptOpenStatus
 
     /// <summary>The file could not be inspected or opened; <see cref="TranscriptOpenResult.Message"/> says why.</summary>
     Failed,
+
+    /// <summary>
+    /// The archive is at an older schema version and the caller did not ask to migrate it: the file was not opened for
+    /// writing. <see cref="TranscriptOpenResult.Message"/> names both versions.
+    /// </summary>
+    Outdated,
 }
 
 /// <summary>The result of <see cref="TranscriptStore.Open"/>; the caller disposes <paramref name="Store"/>.</summary>
@@ -47,6 +56,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
     private const int CheckpointRetries = 3;
     private const int CheckpointRetryDelayMs = 200;
     private const int CheckpointBusyTimeoutMs = 50;
+    private const int ReadOnlyTimeoutSeconds = 2; // must fit inside the panel's time limit for its command
 
     private readonly MsSqliteConnection _conn;
     private readonly string _location;
@@ -70,7 +80,11 @@ public sealed partial class TranscriptStore : ITranscriptStore
     /// spelling (after <c>~/</c> expansion and full-path normalisation), is the main database; any other valid path
     /// is a separate file. Null with <paramref name="error"/> set when the setting is invalid.
     /// </summary>
-    public static TranscriptLocation? ResolveLocation(TranscriptsSettings s, string mainDbPath, out string? error)
+    public static TranscriptLocation? ResolveLocation(TranscriptsSettings s, string mainDbPath, out string? error) =>
+        ResolveLocation(s, mainDbPath, out error, DiskView.Real);
+
+    internal static TranscriptLocation? ResolveLocation(
+        TranscriptsSettings s, string mainDbPath, out string? error, DiskView disk)
     {
         ArgumentNullException.ThrowIfNull(s);
         ArgumentException.ThrowIfNullOrWhiteSpace(mainDbPath);
@@ -100,11 +114,45 @@ public sealed partial class TranscriptStore : ITranscriptStore
             return null;
         }
 
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         error = null;
-        return string.Equals(configured, main, comparison)
+        return NamesMainDatabase(configured, main, disk)
             ? new TranscriptLocation(main, IsMainDatabase: true)
             : new TranscriptLocation(configured, IsMainDatabase: false);
+    }
+
+    /// <summary>
+    /// Whether two full paths name one file. Paths that differ only by case are decided by the disk when both exist:
+    /// one file when every folder level that differs holds a single entry of that name ignoring case. When either is
+    /// missing there is nothing to ask, and the platform's usual rule stands.
+    /// </summary>
+    private static bool NamesMainDatabase(string configured, string main, DiskView disk)
+    {
+        if (string.Equals(configured, main, StringComparison.Ordinal))
+            return true;
+        if (!string.Equals(configured, main, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!disk.FileExists(configured) || !disk.FileExists(main))
+            return OperatingSystem.IsWindows();
+
+        try
+        {
+            // Walk up from the file; the root itself (a drive letter) is not an entry of any folder.
+            for (string a = configured, b = main; Path.GetDirectoryName(b) is { } folder;
+                 a = Path.GetDirectoryName(a)!, b = folder)
+            {
+                var name = Path.GetFileName(b);
+                if (!string.Equals(Path.GetFileName(a), name, StringComparison.Ordinal)
+                    && disk.EntryNames(folder).Count(e => string.Equals(e, name, StringComparison.OrdinalIgnoreCase)) != 1)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -123,7 +171,23 @@ public sealed partial class TranscriptStore : ITranscriptStore
     /// A shorter (or longer) SQLite lock wait than the 5 s default, for a caller that must not block (the sync-on-read
     /// uses about 500 ms); null keeps the default.
     /// </param>
-    public static TranscriptOpenResult Open(TranscriptLocation location, bool create, string? userHome = null, int? busyTimeoutMs = null)
+    public static TranscriptOpenResult Open(
+        TranscriptLocation location, bool create, string? userHome = null, int? busyTimeoutMs = null, bool migrate = false) =>
+        OpenCore(location, create, userHome, busyTimeoutMs, migrate, readOnly: false);
+
+    /// <summary>
+    /// Opens an archive that exists without being able to change it (<see cref="ReadOnlyDatabase"/> plus sqlite-vec:
+    /// no pragma, no migration, no file created). Statuses are those of <see cref="Open"/> with <c>create</c> false,
+    /// and <see cref="TranscriptOpenStatus.Failed"/> with <see cref="ReadOnlyDatabase.PendingWalText"/> when a
+    /// write-ahead log is pending. The store is for its reads only: <c>Status</c>, <c>CountEmbedding</c>,
+    /// <c>ReadEmbedRun</c>, <c>CheckFingerprint</c> and <c>ReadEmbedFingerprint</c>; a write throws. A locked database
+    /// is given up on after about 2 s.
+    /// </summary>
+    public static TranscriptOpenResult OpenReadOnly(TranscriptLocation location) =>
+        OpenCore(location, create: false, userHome: string.Empty, busyTimeoutMs: null, migrate: false, readOnly: true);
+
+    private static TranscriptOpenResult OpenCore(
+        TranscriptLocation location, bool create, string? userHome, int? busyTimeoutMs, bool migrate, bool readOnly)
     {
         ArgumentNullException.ThrowIfNull(location);
         try
@@ -131,8 +195,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
             var path = Path.GetFullPath(location.Path);
             var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? string.Empty;
             return location.IsMainDatabase
-                ? OpenMain(path, create, home, busyTimeoutMs)
-                : OpenSeparate(path, create, home, busyTimeoutMs);
+                ? OpenMain(path, create, migrate, home, busyTimeoutMs, readOnly)
+                : OpenSeparate(path, create, migrate, home, busyTimeoutMs, readOnly);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -146,9 +210,9 @@ public sealed partial class TranscriptStore : ITranscriptStore
     private enum FileState { Missing, Empty, Archive, ArchiveOnly, MainSchema, Other }
 
     /// <summary>Classifies the file read-only (no sidecar, no pragma); null state with a message when it cannot be read.</summary>
-    private static (FileState State, string? Unknown) Inspect(string path)
+    private static (FileState State, string? Unknown) Inspect(string path, int? timeoutSeconds = null)
     {
-        var open = ReadOnlyDatabase.Open(path);
+        var open = ReadOnlyDatabase.Open(path, timeoutSeconds);
         if (open.Unknown is not null)
             return (FileState.Other, open.Unknown);
         if (open.Connection is null)
@@ -168,9 +232,27 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return (FileState.Other, null);
     }
 
-    private static TranscriptOpenResult OpenMain(string path, bool create, string userHome, int? busyTimeoutMs)
+    /// <summary>
+    /// Whether the database at <paramref name="path"/> holds archive tables, read without writing anything (no
+    /// migration, unlike <see cref="Open"/> with <c>create</c> or <c>migrate</c>). <c>Unknown</c> says why it could not be told; <c>Present</c> is then false.
+    /// </summary>
+    public static (bool Present, string? Unknown) ProbeArchive(string path)
     {
-        var (state, unknown) = Inspect(path);
+        try
+        {
+            var (state, unknown) = Inspect(Path.GetFullPath(path));
+            return (state is FileState.Archive or FileState.ArchiveOnly, unknown);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    private static TranscriptOpenResult OpenMain(
+        string path, bool create, bool migrate, string userHome, int? busyTimeoutMs, bool readOnly)
+    {
+        var (state, unknown) = Inspect(path, readOnly ? ReadOnlyTimeoutSeconds : null);
         if (unknown is not null)
             return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, unknown);
 
@@ -185,7 +267,9 @@ public sealed partial class TranscriptStore : ITranscriptStore
         if (!create)
         {
             return state == FileState.Archive
-                ? Opened(OpenStore(path, isMain: true, runMainSchema: false, userHome, busyTimeoutMs))
+                ? readOnly
+                    ? OpenWithoutWriting(path, isMain: true, userHome)
+                    : OpenForReading(path, isMain: true, migrate, userHome, busyTimeoutMs)
                 : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
         }
 
@@ -211,17 +295,24 @@ public sealed partial class TranscriptStore : ITranscriptStore
         }
     }
 
-    private static TranscriptOpenResult OpenSeparate(string path, bool create, string userHome, int? busyTimeoutMs)
+    private static TranscriptOpenResult OpenSeparate(
+        string path, bool create, bool migrate, string userHome, int? busyTimeoutMs, bool readOnly)
     {
-        var (state, unknown) = Inspect(path);
+        var (state, unknown) = Inspect(path, readOnly ? ReadOnlyTimeoutSeconds : null);
         if (unknown is not null)
             return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, unknown);
 
+        // What enable refuses, and what a read says about the same file instead of pointing at enable.
+        var notAnArchive = $"{path} is an existing database that does not hold the transcript archive; " +
+                           "choose another transcripts.db_path";
         if (!create)
         {
             return state is FileState.Archive or FileState.ArchiveOnly
-                ? Opened(OpenStore(path, isMain: false, runMainSchema: false, userHome, busyTimeoutMs))
-                : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
+                ? readOnly
+                    ? OpenWithoutWriting(path, isMain: false, userHome)
+                    : OpenForReading(path, isMain: false, migrate, userHome, busyTimeoutMs)
+                : new TranscriptOpenResult(TranscriptOpenStatus.Absent, null,
+                    state is FileState.Missing or FileState.Empty ? null : notAnArchive);
         }
 
         switch (state)
@@ -239,17 +330,79 @@ public sealed partial class TranscriptStore : ITranscriptStore
             case FileState.ArchiveOnly:
                 return Opened(OpenStore(path, isMain: false, runMainSchema: false, userHome, busyTimeoutMs));
             default:
-                return new TranscriptOpenResult(TranscriptOpenStatus.Refused, null,
-                    $"{path} is an existing database that does not hold the transcript archive; " +
-                    "choose another transcripts.db_path");
+                return new TranscriptOpenResult(TranscriptOpenStatus.Refused, null, notAnArchive);
         }
     }
 
     private static TranscriptOpenResult Opened(TranscriptStore store) =>
         new(TranscriptOpenStatus.Opened, store, null);
 
+    /// <summary>
+    /// Opens an archive that exists without creating one. Unless <paramref name="migrate"/> is asked for, an older
+    /// schema version is found through a read-only connection and reported, and the runner never runs.
+    /// </summary>
+    private static TranscriptOpenResult OpenForReading(
+        string path, bool isMain, bool migrate, string userHome, int? busyTimeoutMs)
+    {
+        if (!migrate && OutdatedResult(path) is { } outdated)
+            return outdated;
+        return Opened(OpenStore(path, isMain, runMainSchema: false, userHome, busyTimeoutMs, migrate));
+    }
+
+    /// <summary>Null when the archive at <paramref name="path"/> is current (or gone, which the open then reports).</summary>
+    private static TranscriptOpenResult? OutdatedResult(string path)
+    {
+        var open = ReadOnlyDatabase.Open(path);
+        if (open.Unknown is not null)
+            return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, open.Unknown);
+        if (open.Connection is null)
+            return new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
+
+        using var conn = open.Connection;
+        return OutdatedResult(conn);
+    }
+
+    /// <summary>Null when the archive on <paramref name="conn"/> is current.</summary>
+    private static TranscriptOpenResult? OutdatedResult(MsSqliteConnection conn)
+    {
+        var version = CountRo(conn, "SELECT coalesce(max(version), 0) FROM tx_schema_version");
+        var latest = TranscriptMigrationRunner.LatestVersion;
+        return version >= latest
+            ? null
+            : new TranscriptOpenResult(TranscriptOpenStatus.Outdated, null,
+                "the transcript archive is at schema version " + version.ToString(CultureInfo.InvariantCulture) +
+                " and this total-recall needs " + latest.ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>The <see cref="OpenReadOnly"/> open of a file <see cref="Inspect"/> found to be an archive.</summary>
+    private static TranscriptOpenResult OpenWithoutWriting(string path, bool isMain, string userHome)
+    {
+        var open = ReadOnlyDatabase.Open(path, ReadOnlyTimeoutSeconds);
+        if (open.Unknown is not null)
+            return new TranscriptOpenResult(TranscriptOpenStatus.Failed, null, open.Unknown);
+        if (open.Connection is null)
+            return new TranscriptOpenResult(TranscriptOpenStatus.Absent, null, null);
+
+        var conn = open.Connection;
+        try
+        {
+            if (OutdatedResult(conn) is { } outdated)
+            {
+                conn.Dispose();
+                return outdated;
+            }
+            SqliteOpener.LoadVectorExtension(conn);
+            return Opened(new TranscriptStore(conn, path, isMain, userHome));
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
+        }
+    }
+
     private static TranscriptStore OpenStore(
-        string path, bool isMain, bool runMainSchema, string userHome, int? busyTimeoutMs)
+        string path, bool isMain, bool runMainSchema, string userHome, int? busyTimeoutMs, bool migrate = true)
     {
         var conn = busyTimeoutMs is int ms
             ? SqliteOpener.Open(path, pooling: false, busyTimeoutMs: ms)
@@ -263,7 +416,9 @@ public sealed partial class TranscriptStore : ITranscriptStore
             }
             if (runMainSchema)
                 MigrationRunner.RunMigrations(conn);
-            TranscriptMigrationRunner.Run(conn);
+            // Not for a reader, so a file swapped after the version probe is not upgraded either.
+            if (migrate)
+                TranscriptMigrationRunner.Run(conn);
             return new TranscriptStore(conn, path, isMain, userHome);
         }
         catch
@@ -512,8 +667,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return new ForgetResult(removed.Sessions, removed.Chunks, truncated, truncated ? null : WalWarning());
     }
 
-    private string WalWarning(string done = "the rows are deleted") =>
-        done + ", but the write-ahead log (" + _path + "-wal) may still hold their text until it is " +
+    private string WalWarning(string done = "the rows are deleted", string held = "their text") =>
+        done + ", but the write-ahead log (" + _path + "-wal) may still hold " + held + " until it is " +
         "checkpointed: another process has the database open; close it (or stop total-recall) and run the command again";
 
     /// <summary>
@@ -781,7 +936,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         var truncated = CheckpointTruncate();
         return new RescanResult(chunks, changed, unparsed, titles, truncated,
-            truncated ? null : WalWarning("the text is replaced"));
+            truncated ? null : WalWarning("the text is replaced", "the text that was replaced"));
     }
 
     // ------------------------------------------------------------------
@@ -804,7 +959,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
         ArgumentNullException.ThrowIfNull(derive);
         ArgumentNullException.ThrowIfNull(adapterFor);
 
-        long sessions = 0, moved = 0, left = 0, skipped = 0, unparsed = 0, reembed = 0, added = 0;
+        long sessions = 0, moved = 0, left = 0, skipped = 0, lineBreak = 0, unparsed = 0, reembed = 0, added = 0;
         var wrote = false;
 
         try
@@ -877,7 +1032,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
                     if (keyChanged && (key.Contains('\n') || key.Contains('\r')))
                     {
                         // No one-line header can carry such a key (ChunkLayout.TryReplaceProject refuses it).
-                        skipped++;
+                        lineBreak++;
                         continue;
                     }
 
@@ -929,8 +1084,8 @@ public sealed partial class TranscriptStore : ITranscriptStore
         }
 
         var truncated = CheckpointTruncate();
-        return new ReprojectResult(sessions, moved, left, skipped, unparsed, reembed, added, truncated,
-            truncated ? null : WalWarning("the headers are rewritten"));
+        return new ReprojectResult(sessions, moved, left, skipped, lineBreak, unparsed, reembed, added, truncated,
+            truncated ? null : WalWarning("the headers are rewritten", "the old headers"));
     }
 
     private sealed record ReprojectRow(
@@ -1044,10 +1199,14 @@ public sealed partial class TranscriptStore : ITranscriptStore
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(hostSessionId);
-        using var cmd = Command(null,
-            "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
-            ("$h", host), ("$s", hostSessionId));
-        return cmd.ExecuteScalar() as string;
+        return ReadSessionCutoff(null, host, hostSessionId);
+    }
+
+    public IngestCutoff? EffectiveCutoff(string host, string hostSessionId)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(hostSessionId);
+        return ReadEffectiveCutoff(null, host, hostSessionId);
     }
 
     private bool IsExcludedCore(SqliteTransaction? tx, string host, string hostSessionId, string? projectKey, string? cwd)
@@ -1124,15 +1283,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
             NullableStr(r, 15));
     }
 
-    public IngestCutoff? IngestNotBefore()
-    {
-        var raw = ReadCutoffText(null);
-        if (raw is null)
-            return null;
-        // An unreadable value counts as no cutoff time (as IsBeforeCutoff treats it) but keeps its text, so a pass built
-        // under it still compares equal.
-        return new IngestCutoff(TranscriptTime.TryParse(raw, out var at) ? at : DateTimeOffset.MinValue, raw);
-    }
+    public IngestCutoff? IngestNotBefore() => ReadGlobalCutoff(null);
 
     /// <summary>
     /// Rejects a pass the rebuild rule cannot apply, before any transaction: a negative first rebuilt unit, a chunk below
@@ -1165,7 +1316,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         if (IsExcludedCore(tx, ingest.Host, ingest.HostSessionId, ingest.ProjectKey, ingest.Cwd))
             return new IngestOutcome(IngestOutcomeKind.Excluded);
-        if (!string.Equals(EffectiveCutoffText(tx, ingest.Host, ingest.HostSessionId), ingest.BuiltUnderCutoff, StringComparison.Ordinal))
+        if (!string.Equals(ReadEffectiveCutoff(tx, ingest.Host, ingest.HostSessionId)?.Raw, ingest.BuiltUnderCutoff, StringComparison.Ordinal))
             return new IngestOutcome(IngestOutcomeKind.Stale);
         if (GetIngestStateCore(tx, ingest.Host, ingest.HostSessionId) != ingest.ExpectedPrior)
             return new IngestOutcome(IngestOutcomeKind.Conflict);
@@ -1308,7 +1459,7 @@ public sealed partial class TranscriptStore : ITranscriptStore
 
         if (IsExcludedCore(tx, host, hostSessionId, projectKey, cwd))
             return SkipWriteOutcome.Excluded;
-        if (!string.Equals(EffectiveCutoffText(tx, host, hostSessionId), builtUnderCutoff, StringComparison.Ordinal)
+        if (!string.Equals(ReadEffectiveCutoff(tx, host, hostSessionId)?.Raw, builtUnderCutoff, StringComparison.Ordinal)
             || Count(tx, "SELECT count(*) FROM tx_session WHERE host = $h AND host_session_id = $s",
                 ("$h", host), ("$s", hostSessionId)) > 0)
             return SkipWriteOutcome.Stale;
@@ -1356,24 +1507,23 @@ public sealed partial class TranscriptStore : ITranscriptStore
         return cmd.ExecuteScalar() as string;
     }
 
-    /// <summary>
-    /// The raw text of the effective cutoff of one session (<see cref="TranscriptIngester.Effective"/> over the global
-    /// cutoff and the session's pruned row), read inside <paramref name="tx"/>, so a prune that lands between an
-    /// ingester's read and its write makes the write stale.
-    /// </summary>
-    private string? EffectiveCutoffText(SqliteTransaction tx, string host, string hostSessionId)
+    private IngestCutoff? ReadGlobalCutoff(SqliteTransaction? tx) =>
+        ReadCutoffText(tx) is { } raw ? IngestCutoff.FromRaw(raw) : null;
+
+    private string? ReadSessionCutoff(SqliteTransaction? tx, string host, string hostSessionId)
     {
-        var raw = ReadCutoffText(tx);
-        var global = raw is null
-            ? null
-            : new IngestCutoff(TranscriptTime.TryParse(raw, out var at) ? at : DateTimeOffset.MinValue, raw);
-        string? session;
-        using (var cmd = Command(tx,
-                   "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
-                   ("$h", host), ("$s", hostSessionId)))
-            session = cmd.ExecuteScalar() as string;
-        return TranscriptIngester.Effective(global, session)?.Raw;
+        using var cmd = Command(tx,
+            "SELECT at FROM tx_forgotten WHERE kind = 'session' AND pruned = 1 AND host = $h AND host_session_id = $s",
+            ("$h", host), ("$s", hostSessionId));
+        return cmd.ExecuteScalar() as string;
     }
+
+    /// <summary>
+    /// The effective cutoff of one session. A write reads it inside its own transaction, so a prune that lands between
+    /// an ingester's read and that write makes the write stale.
+    /// </summary>
+    private IngestCutoff? ReadEffectiveCutoff(SqliteTransaction? tx, string host, string hostSessionId) =>
+        IngestCutoff.Effective(ReadGlobalCutoff(tx), ReadSessionCutoff(tx, host, hostSessionId));
 
     private static readonly JsonWriterOptions RootsWriterOptions = new()
     {

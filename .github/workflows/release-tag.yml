@@ -1,0 +1,293 @@
+name: Release tag
+
+# Tags the merged release pull request once CI is green on its merge commit, and finishes the release
+# once the Release workflow has published it.
+#
+# pending: wakes on any completed `.NET CI` or `Release` run (or a manual run) and only asks which
+# merged pull request still carries `autorelease: pending`. It has no environment and no secret, only
+# the read-only built-in token, so an ordinary push never reaches the release credential. The `if`
+# lets through a successful push run of this repository: `.NET CI` on main, or `Release` on a `v*` tag
+# (a pull request, a fork or another branch is refused before anything else runs).
+#
+# tag (environment release): works on the release the pending job found, not on the commit that woke
+# it. It needs a successful `.NET CI` push run for the merge commit M, M to be an ancestor of
+# origin/main and the version files at M to agree with the pull request's version. A tag that already
+# points at M ends the job quietly, a tag at any other commit fails it. It then builds the annotated
+# tag message from CHANGELOG.md, checks it with release-notes.js and only then pushes that one tag,
+# which starts release.yml.
+#
+# finish (environment release): runs after tag, also when tag failed, so a rerun of either workflow
+# can complete the release. It does nothing unless the tag is at M and a `Release` run succeeded for
+# M. It then moves the pull request from `autorelease: pending` to `autorelease: tagged` and starts
+# release-please.yml, so the commits that landed during the pause get their release pull request. If that last
+# step fails, use "Re-run failed jobs", not "Re-run all jobs": a full re-run finds no pending pull request,
+# because the relabel already happened; any push to main also restarts release pull requests.
+#
+# Both jobs take a success as proven by the run that woke them, when it is that workflow's run of M (for
+# Release, of the tag v<version>); the pending job's `if` already let only successful push runs through.
+# Woken any other way, they list M's runs and read each conclusion: GitHub's status filter can leave a
+# successful run out, so it is not used.
+#
+# The pause is on purpose: release.yml has no concurrency control, so a second release must not start
+# while the first is publishing. The release credential (RELEASE_PLEASE_TOKEN, an admin's token)
+# reaches steps only as GH_TOKEN or `token:`, and scripts/check-release-token.js checks it first.
+# Event fields, step outputs and the version reach shell steps through env, never an interpolated
+# expression. Only actions/* actions are used. scripts/release-automation.test.js pins all of this.
+
+on:
+  workflow_run:
+    workflows: [".NET CI", "Release"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# No workflow-level concurrency on purpose: every `.NET CI` completion, pull requests included, starts
+# this workflow, and GitHub keeps one waiting run per group, so a run whose jobs are all skipped could
+# replace a waiting run that has to tag or finish. The lock is on the `tag` and `finish` jobs, which a
+# skipped run never reaches; a waiting job replaced by a later run is harmless, since every run works
+# out its own state.
+
+jobs:
+  pending:
+    name: Find the release waiting to be tagged
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.name == '.NET CI' && github.event.workflow_run.head_branch == 'main') ||
+      (github.event.workflow_run.name == 'Release' && startsWith(github.event.workflow_run.head_branch, 'v'))))
+    runs-on: ubuntu-latest
+    outputs:
+      found: ${{ steps.select.outputs.found }}
+      number: ${{ steps.select.outputs.number }}
+      version: ${{ steps.select.outputs.version }}
+      sha: ${{ steps.select.outputs.sha }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: List the merged release pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh pr list --state merged --label "autorelease: pending" --base main --limit 100 --json number,title,headRefName,baseRefName,mergeCommit > "$RUNNER_TEMP/prs.json"
+
+      - name: Select the pending release
+        id: select
+        run: |
+          node scripts/release-pending.js --prs "$RUNNER_TEMP/prs.json" > "$RUNNER_TEMP/pending.out" || { cat "$RUNNER_TEMP/pending.out"; exit 1; }
+          cat "$RUNNER_TEMP/pending.out" >> "$GITHUB_OUTPUT"
+
+  tag:
+    name: Tag the release commit
+    needs: pending
+    if: needs.pending.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    concurrency:
+      group: release-tag
+      cancel-in-progress: false
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Check the release credential
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: node scripts/check-release-token.js
+
+      - name: Fetch main and the tags
+        run: git fetch --force --tags origin main
+
+      - name: Look for a successful CI run of the merge commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.pending.outputs.sha }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # As in the finish job: the CI success that woke this run is the proof, else list with no --status (#272).
+          if [ "$RUN_NAME" = ".NET CI" ] && [ "$RUN_SHA" = "$SHA" ]; then
+            runs=1
+          else
+            runs=$(gh run list --workflow dotnet-ci.yml --event push --commit "$SHA" --limit 100 --json conclusion --jq '[.[]|select(.conclusion=="success")]|length')
+          fi
+          if [ "${runs:-0}" -gt 0 ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No successful .NET CI run for the merge commit yet; the next run of this workflow tries again."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require the merge commit to be on main
+        if: steps.gate.outputs.proceed != 'false'
+        env:
+          SHA: ${{ needs.pending.outputs.sha }}
+        run: |
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::The merge commit is not an ancestor of origin/main."; exit 1; }
+
+      - name: Check out the merge commit
+        if: steps.gate.outputs.proceed != 'false'
+        env:
+          SHA: ${{ needs.pending.outputs.sha }}
+        run: git checkout --detach "$SHA"
+
+      - name: Check the version files
+        if: steps.gate.outputs.proceed != 'false'
+        env:
+          VERSION: ${{ needs.pending.outputs.version }}
+        run: node scripts/sync-version.js --check --expect "$VERSION"
+
+      - name: Look for an existing tag
+        id: existing
+        if: steps.gate.outputs.proceed != 'false'
+        env:
+          SHA: ${{ needs.pending.outputs.sha }}
+          VERSION: ${{ needs.pending.outputs.version }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then
+            if [ "$(git rev-parse "v$VERSION^{commit}")" = "$SHA" ]; then
+              echo "::notice::The tag v$VERSION is already at the merge commit."
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::The tag v$VERSION exists at another commit than the merge commit."
+              exit 1
+            fi
+          else
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the tag message
+        if: steps.gate.outputs.proceed != 'false' && steps.existing.outputs.proceed != 'false'
+        env:
+          VERSION: ${{ needs.pending.outputs.version }}
+        run: node scripts/release-tag-message.js "$VERSION" --changelog CHANGELOG.md --out "$RUNNER_TEMP/tag-message.txt"
+
+      - name: Create the annotated tag
+        if: steps.gate.outputs.proceed != 'false' && steps.existing.outputs.proceed != 'false'
+        env:
+          SHA: ${{ needs.pending.outputs.sha }}
+          VERSION: ${{ needs.pending.outputs.version }}
+        run: git -c user.name='total-recall release' -c user.email='release@users.noreply.github.com' tag -a "v$VERSION" --cleanup=whitespace -F "$RUNNER_TEMP/tag-message.txt" "$SHA"
+
+      - name: Check the release notes of the tag
+        if: steps.gate.outputs.proceed != 'false' && steps.existing.outputs.proceed != 'false'
+        env:
+          VERSION: ${{ needs.pending.outputs.version }}
+        run: node scripts/release-notes.js "v$VERSION" --check
+
+      - name: Push the tag
+        if: steps.gate.outputs.proceed != 'false' && steps.existing.outputs.proceed != 'false'
+        env:
+          VERSION: ${{ needs.pending.outputs.version }}
+        run: git push origin "refs/tags/v$VERSION"
+
+  finish:
+    name: Finish the release
+    needs: [pending, tag]
+    if: ${{ !cancelled() && needs.pending.outputs.found == 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    concurrency:
+      group: release-tag
+      cancel-in-progress: false
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Check the release credential
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: node scripts/check-release-token.js
+
+      - name: Look for the tag at the merge commit
+        id: tagged
+        env:
+          SHA: ${{ needs.pending.outputs.sha }}
+          VERSION: ${{ needs.pending.outputs.version }}
+        run: |
+          git fetch --force --tags origin
+          if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null && [ "$(git rev-parse "v$VERSION^{commit}")" = "$SHA" ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The tag v$VERSION is not at the merge commit, so the release is not finished here."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Look for a successful Release run
+        id: published
+        if: steps.tagged.outputs.proceed != 'false'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.pending.outputs.sha }}
+          VERSION: ${{ needs.pending.outputs.version }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # The Release success that woke this run is the proof. Otherwise list the runs with no --status:
+          # GitHub's status filter can leave a successful run out (#272).
+          if [ "$RUN_NAME" = "Release" ] && [ "$RUN_SHA" = "$SHA" ] && [ "$RUN_BRANCH" = "v$VERSION" ]; then
+            runs=1
+          else
+            runs=$(gh run list --workflow release.yml --event push --commit "$SHA" --limit 100 --json conclusion --jq '[.[]|select(.conclusion=="success")]|length')
+          fi
+          if [ "${runs:-0}" -gt 0 ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The Release workflow has not succeeded for the tag yet; its success runs this workflow again."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mark the release pull request as tagged
+        if: steps.tagged.outputs.proceed != 'false' && steps.published.outputs.proceed != 'false'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ needs.pending.outputs.number }}
+        run: |
+          gh label create "autorelease: tagged" --color ededed --description "A release pull request whose release was published" || true
+          # REST, not `gh pr edit`: its GraphQL query needs read:org, which the release credential does not have.
+          # pending is removed last, so a failure in between leaves release-please paused and the job rerunnable.
+          gh api --silent "repos/$GH_REPO/issues/$NUMBER/labels" -f "labels[]=autorelease: tagged"
+          # Two runs can finish one release, and the second finds pending already gone: that is done, not failed.
+          if ! gh api --silent -X DELETE "repos/$GH_REPO/issues/$NUMBER/labels/autorelease%3A%20pending"; then
+            labels=$(gh api "repos/$GH_REPO/issues/$NUMBER/labels" --jq '.[].name')
+            if grep -qx "autorelease: pending" <<< "$labels"; then
+              echo "::error::The label autorelease: pending could not be removed."
+              exit 1
+            fi
+          fi
+
+      - name: Start release-please for the commits that landed meanwhile
+        if: steps.tagged.outputs.proceed != 'false' && steps.published.outputs.proceed != 'false'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run release-please.yml --ref main

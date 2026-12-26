@@ -38,7 +38,7 @@ internal sealed class IsolatedGitProcess(IReadOnlyDictionary<string, string?> is
 public sealed class PanelSyncReaderTests
 {
     /// <summary>A machine that ran <c>sync init</c> against a local bare repository, so it has a clone and helper files.</summary>
-    private sealed class JoinedMachine : IDisposable
+    internal sealed class JoinedMachine : IDisposable
     {
         private readonly BareRemote _remote = BareRemote.Create(0);
 
@@ -73,6 +73,14 @@ public sealed class PanelSyncReaderTests
             using var connection = open.Connection!;
             return PanelSyncReader.Read(
                 connection, settings ?? GuardSettings.For(Url), Rig.DbPath, environment ?? Environment());
+        }
+
+        public SyncCheck Check()
+        {
+            var open = ReadOnlyDatabase.Open(Rig.DbPath);
+            Assert.Null(open.Unknown);
+            using var connection = open.Connection!;
+            return PanelSyncReader.Check(connection, GuardSettings.For(Url), Rig.DbPath, Environment());
         }
 
         public PanelStatus ReadStatus(string mode = "git")
@@ -291,7 +299,7 @@ public sealed class PanelSyncReaderTests
 
             Assert.True(machine.Read()!.Joined);
 
-            Assert.Equal(before, SyncDb.Snapshot(machine.DataDirectory));
+            SyncDb.AssertUnchanged(before, machine.DataDirectory);
             Assert.Empty(machine.Git.Calls);
             paths.EnsureCreated();
         }
@@ -307,7 +315,7 @@ public sealed class PanelSyncReaderTests
 
         Assert.True(status.Sync!.Joined);
         Assert.NotEmpty(machine.Git.Calls); // the join check did read the clone
-        Assert.Equal(before, SyncDb.Snapshot(machine.DataDirectory));
+        SyncDb.AssertUnchanged(before, machine.DataDirectory);
     }
 
     [GitFact]
@@ -322,4 +330,128 @@ public sealed class PanelSyncReaderTests
 
         Assert.Null(machine.Read());
     }
+
+    /// <summary>A migrated database with the given <c>_meta</c> keys and a machine that has no clone.</summary>
+    private static (SyncCheck Check, PanelSync? Read) ReadSeeded(params string[] keys)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tr-panelsync-" + Guid.NewGuid().ToString("N"));
+        var db = Path.Combine(root, "total-recall.db");
+        try
+        {
+            using (var connection = SyncDb.OpenMigrated(db))
+            {
+                foreach (var key in keys)
+                    SyncDb.Exec(connection, "INSERT INTO _meta (key, value) VALUES ($k, 'x')", ("$k", key));
+            }
+            var environment = new PanelSyncEnvironment(
+                null,
+                new IsolatedGitProcess(new Dictionary<string, string?>()),
+                path => new HostIdentity(() => new MachineIdResult(MachineIdKind.Found, "machine-one"), path, false),
+                CaseInsensitive: false);
+            using var open = ReadOnlyDatabase.Open(db).Connection!;
+            var settings = GuardSettings.For("https://host/o/r");
+            return (PanelSyncReader.Check(open, settings, db, environment),
+                PanelSyncReader.Read(open, settings, db, environment));
+        }
+        finally
+        {
+            MsSqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Check_NoRepositoryRecorded_IsNoRepository()
+    {
+        var (check, read) = ReadSeeded();
+
+        Assert.Equal(new SyncCheck(SyncCheckKind.NoRepository, null), check);
+        Assert.Null(read);
+    }
+
+    [Fact]
+    public void Check_UnjoinedRecord_IsNotJoined()
+    {
+        var (check, read) = ReadSeeded(SyncIdentity.MetaKeys.Remote, SyncIdentity.MetaKeys.RepoId);
+
+        Assert.Equal(new SyncCheck(SyncCheckKind.NotJoined, null), check);
+        Assert.Equal(NotJoined, read);
+    }
+
+    [GitFact]
+    public async Task Check_JoinedWithoutGitSyncTables_IsUnreadable()
+    {
+        using var machine = await JoinedMachine.CreateAsync();
+        machine.Sql(c =>
+        {
+            foreach (var table in new[] { "git_sync_entry", "git_sync_issue", "git_sync_review" })
+                SyncDb.Exec(c, $"DROP TABLE {table}");
+        });
+
+        Assert.Equal(new SyncCheck(SyncCheckKind.Unreadable, null), machine.Check());
+    }
+
+    [GitFact]
+    public async Task Check_Joined_CarriesTheCounts()
+    {
+        using var machine = await JoinedMachine.CreateAsync();
+        machine.Sql(c =>
+        {
+            SyncDb.Exec(c, "INSERT INTO git_sync_review (entry_id, kind, state, arrived_at) VALUES "
+                + "('a','conflict','unseen',1), ('b','conflict','open',1)");
+            SyncDb.Exec(c, "INSERT INTO git_sync_entry (entry_id, state, blocked_reason) VALUES "
+                + "('e','active','token')");
+        });
+
+        var check = machine.Check();
+
+        Assert.Equal(SyncCheckKind.Joined, check.Kind);
+        Assert.Equal(1, check.Block!.Blocked);
+        Assert.Equal(2, check.Block.Conflicts);
+    }
+
+    /// <summary>Answers every call with one result and starts nothing.</summary>
+    private sealed class VersionGitProcess(string? version) : IGitProcess
+    {
+        public List<TimeSpan> Timeouts { get; } = [];
+
+        public Task<GitResult> RunAsync(
+            SyncGit.GitCommand command, GitContext context, GitRunOptions options, CancellationToken cancellationToken)
+        {
+            Timeouts.Add(options.Timeout);
+            return Task.FromResult(version is null
+                ? new GitResult(1, [], "", SyncGit.FailureKind.Other, TimeSpan.Zero)
+                : new GitResult(0, System.Text.Encoding.UTF8.GetBytes($"git version {version}\n"), "", null, TimeSpan.Zero));
+        }
+    }
+
+    private static bool GitTooOld(VersionGitProcess git)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tr-panelsync-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, OperatingSystem.IsWindows() ? "git.exe" : "git"), "");
+            var environment = new PanelSyncEnvironment(
+                root, git, _ => throw new InvalidOperationException("the host is not asked about"), CaseInsensitive: false);
+            var answer = PanelSyncReader.GitTooOld(
+                GuardSettings.For("https://host/o/r"), Path.Combine(root, "total-recall.db"), environment);
+            Assert.False(Directory.Exists(Path.Combine(root, "sync"))); // asking the version creates nothing
+            Assert.Equal(TimeSpan.FromSeconds(3), Assert.Single(git.Timeouts));
+            return answer;
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GitTooOld_Git220_IsTrue() => Assert.True(GitTooOld(new VersionGitProcess("2.20.0")));
+
+    [Fact]
+    public void GitTooOld_Git240_IsFalse() => Assert.False(GitTooOld(new VersionGitProcess("2.40.0")));
+
+    [Fact]
+    public void GitTooOld_FailedCall_IsFalse() => Assert.False(GitTooOld(new VersionGitProcess(null)));
 }

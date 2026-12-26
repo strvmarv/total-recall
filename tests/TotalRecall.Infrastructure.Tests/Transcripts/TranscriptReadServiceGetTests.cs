@@ -553,9 +553,10 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         var path = Path.Combine(_db.Dir, "missing", "archive.db");
         var svc = Service(path);
 
-        Assert.Equal(TranscriptReadService.UnknownSession("claude-code:s1", anyChunk: false),
+        var hint = " (" + TranscriptSearchService.NoTablesNote + ")";
+        Assert.Equal(TranscriptReadService.UnknownSession("claude-code:s1", anyChunk: true) + hint,
             svc.Get(Range("claude-code:s1", 0), default).Error);
-        Assert.Equal(TranscriptReadService.UnknownChunk(7, anyChunk: false), svc.Get(ById(7), default).Error);
+        Assert.Equal(TranscriptReadService.UnknownChunk(7, anyChunk: true) + hint, svc.Get(ById(7), default).Error);
 
         Assert.False(File.Exists(path));
         Assert.False(File.Exists(path + "-wal"));
@@ -729,6 +730,7 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
         public bool ClearCutoff() => throw new NotSupportedException();
         public bool IsExcluded(string host, string hostSessionId, string? projectKey, string? cwd) => throw new NotSupportedException();
         public string? SessionCutoff(string host, string hostSessionId) => throw new NotSupportedException();
+        public IngestCutoff? EffectiveCutoff(string host, string hostSessionId) => throw new NotSupportedException();
         public SessionIngestState? GetIngestState(string host, string hostSessionId) => throw new NotSupportedException();
         public IngestCutoff? IngestNotBefore() => throw new NotSupportedException();
         public IngestOutcome ApplyIngest(SessionIngest ingest) => throw new NotSupportedException();
@@ -757,10 +759,26 @@ public sealed class TranscriptReadServiceGetTests : IDisposable
             throw new NotSupportedException();
         public RebuildMarkers? ReadRebuildMarkers() => throw new NotSupportedException();
         public RebuildProgress? ReadRebuildProgress() => throw new NotSupportedException();
+        public bool IsEmbedRunActive(string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive) =>
+            throw new NotSupportedException();
         public bool ClearRebuildMarkersIfDone() => throw new NotSupportedException();
         public EmbeddingCounts CountEmbedding() => throw new NotSupportedException();
         public void WriteEmbedRun(EmbedRunRecord run) => throw new NotSupportedException();
         public EmbedRunRecord? ReadEmbedRun() => throw new NotSupportedException();
         public ITranscriptSearchReads BeginSearchReads() => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void Get_OlderArchive_IsTheNoteAsAnError_AndLeavesItAlone()
+    {
+        _db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+        const string expected =
+            "the transcript archive is at schema version 4 and this total-recall needs 5; it is updated at the next " +
+            "session start, or run total-recall transcripts backfill (which also archives your existing sessions)";
+
+        var r = Service().Get(ById(1), default);
+
+        Assert.Equal(expected, r.Error);
+        Assert.Equal(4, _db.Scalar("SELECT max(version) FROM tx_schema_version"));
     }
 }

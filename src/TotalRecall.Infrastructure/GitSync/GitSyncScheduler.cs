@@ -1,8 +1,8 @@
 // src/TotalRecall.Infrastructure/GitSync/GitSyncScheduler.cs
 //
-// Git sync milestone 2 part 1 (#182), D10: the background timer of the MCP server. It is started from exactly one
-// place, Program.RunServeAsync, and runs a timer sync through the long-lived GitSyncRunner every interval_seconds,
-// the first one interval after start (never at start). A tick that finds a run holding the runner's gate is skipped,
+// Git sync milestone 2 part 1 (#182), D10: the background timer of the MCP server. It is started only by
+// GitSyncFollower (#354), which is itself started only in Program.RunServeAsync, and runs a timer sync through the
+// long-lived GitSyncRunner every interval_seconds, the first one interval after start (never at start). A tick that finds a run holding the runner's gate is skipped,
 // not queued. Every ending but done and cancelled writes one line `[total-recall] git sync: <state>: <line>` to the
 // error writer; a public-repo or no-git ending adds `; the timer is stopped for this process` and ends the loop. The
 // next wait is the interval, or until the result's RetryNotBefore when that is later. Nothing here writes to standard

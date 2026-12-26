@@ -43,12 +43,31 @@ jobs:
       - name: Build
         run: dotnet build src/TotalRecall.sln --no-restore --configuration Release
 
+      # The model is cached by the hash of the fetch script, which holds the pinned revision and both
+      # checksums. A hit means the fetch step below finds both files already verified and downloads
+      # nothing; the script still checks them, so a bad cache entry cannot be used.
+      - name: Restore the bge-small model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/bge-small-en-v1.5
+          key: bge-small-${{ hashFiles('scripts/fetch-bge-small.sh') }}
+
       # The bge-small model is no longer committed / in Git LFS (it is fetched +
       # sha256-verified at release build time). The tokenizer/ONNX tests load it
       # from models/bge-small-en-v1.5/, so fetch it here too — otherwise those
       # tests fail with "tokenizer.json not found" and CI is red on every push.
       - name: Fetch bge-small model (tests load it; not committed)
         run: sh scripts/fetch-bge-small.sh
+
+      # Saved right after the fetch step, so only files that passed their checksums are cached and a
+      # failing test later in the job does not stop the save.
+      - name: Save the bge-small model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/bge-small-en-v1.5
+          key: bge-small-${{ hashFiles('scripts/fetch-bge-small.sh') }}
 
       - name: Catalog drift guard
         shell: bash
@@ -103,8 +122,27 @@ jobs:
           fi
           clang --version
 
+      # The model is cached by the hash of the fetch script, which holds the pinned revision and both
+      # checksums. A hit means the fetch step below finds both files already verified and downloads
+      # nothing; the script still checks them, so a bad cache entry cannot be used.
+      - name: Restore the bge-small model cache
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models/bge-small-en-v1.5
+          key: bge-small-${{ hashFiles('scripts/fetch-bge-small.sh') }}
+
       - name: Fetch bge-small model (not committed)
         run: sh scripts/fetch-bge-small.sh
+
+      # Saved right after the fetch step, so only files that passed their checksums are cached and a
+      # failing test later in the job does not stop the save.
+      - name: Save the bge-small model cache
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models/bge-small-en-v1.5
+          key: bge-small-${{ hashFiles('scripts/fetch-bge-small.sh') }}
 
       - name: Publish (AOT)
         run: |

@@ -462,6 +462,7 @@ public sealed class TranscriptSyncServiceTests : IDisposable
     {
         var plain = Path.Combine(Home.Root, "plain", "dir");
         Directory.CreateDirectory(plain);
+        File.WriteAllText(Path.Combine(Home.Root, ".git"), ""); // no repository, even when TMPDIR is inside one
 
         var result = Sync(Service(Adapter(), WorkingDir(() => "pi", () => plain)));
         Assert.Equal(CurrentKind.None, result.Current.Kind);
@@ -494,6 +495,19 @@ public sealed class TranscriptSyncServiceTests : IDisposable
 
         // No host seam at all: the same.
         Assert.Null(Sync(Service(Adapter(), new TranscriptSyncOptions(WorkingDirectory: () => sub))).ProjectKey);
+    }
+
+    [Fact]
+    public void Sync_NoProjectDefaultWanted_TheWorkingDirectoryIsNotLookedAt()
+    {
+        var sub = RepoSubdir();
+        var lookups = 0;
+        var service = Service(Adapter(), WorkingDir(() => "pi", () => { lookups++; return sub; }));
+
+        var result = service.SyncCurrent(null, CancellationToken.None, workingDirectoryDefault: false);
+
+        Assert.Null(result.ProjectKey);
+        Assert.Equal(0, lookups);
     }
 
     [Fact]
@@ -654,6 +668,22 @@ public sealed class TranscriptSyncServiceTests : IDisposable
         Assert.NotNull(result.Note);
         Assert.Null(result.ProjectKey);
         Assert.Equal(0, Sessions());
+    }
+
+    [Fact]
+    public void Sync_OlderArchive_SyncsNothing_WithoutANote_AndLeavesItAlone()
+    {
+        var s = Home.Place("decision", _h.Cwd, "older-1");
+        Marker(s);
+        Db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+
+        var result = Sync(Service(Adapter()));
+
+        Assert.Equal(CurrentKind.Marker, result.Current.Kind);
+        Assert.True(result.Complete);
+        Assert.Null(result.Note);
+        Assert.Equal(0, Sessions());
+        Assert.Equal(4, Db.Scalar("SELECT max(version) FROM tx_schema_version"));
     }
 
     [Fact]
@@ -1206,6 +1236,41 @@ public sealed class TranscriptSyncServiceTests : IDisposable
         Assert.Empty(embedder.Calls);
         Assert.Equal(held, Db.Text("SELECT value FROM tx_state WHERE key = 'embed.lease'"));
         Assert.Equal(0, SessionEmbedded("embed-lease"));
+    }
+
+    [Fact]
+    public void SyncEmbed_ReleaseFails_TheLeaseIsReleasedLater_WithoutAnotherRun()
+    {
+        PlaceMarked("embed-retry", 0);
+        using var writer = Db.Connect();
+        void Run(string sql)
+        {
+            using var cmd = writer.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.ExecuteNonQuery();
+        }
+
+        var locked = false;
+        var embedder = new ScriptedEmbedder
+        {
+            // another writer takes the lock while the lease is held, and keeps it past the release's own wait
+            OnCall = _ => { if (!locked) { Run("BEGIN IMMEDIATE;"); locked = true; } },
+        };
+
+        Service(Adapter()).SyncCurrent(Plan(embedder), CancellationToken.None);
+        Run("ROLLBACK;");
+        Assert.NotNull(Db.Text("SELECT value FROM tx_state WHERE key = 'embed.lease'"));
+        var calls = embedder.Calls.Count;
+
+        var until = DateTime.UtcNow + Wait;
+        while (Db.Text("SELECT value FROM tx_state WHERE key = 'embed.lease'") is not null && DateTime.UtcNow < until)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(5));
+            Thread.Sleep(50);
+        }
+
+        Assert.Null(Db.Text("SELECT value FROM tx_state WHERE key = 'embed.lease'"));
+        Assert.Equal(calls, embedder.Calls.Count);
     }
 
     [Fact]

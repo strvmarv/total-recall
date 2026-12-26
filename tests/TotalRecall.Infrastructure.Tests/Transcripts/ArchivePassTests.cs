@@ -375,6 +375,18 @@ public sealed class ArchivePassTests : IDisposable
     }
 
     [Fact]
+    public async Task Pass_OlderArchive_IsUpgraded()
+    {
+        SeedChunks(1);
+        Db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+        var p = Pass(() => Context(new RecordingInspect(new TestEmbedder()).Inspect));
+
+        await Run(p);
+
+        Assert.Equal(5, Db.Scalar("SELECT max(version) FROM tx_schema_version"));
+    }
+
+    [Fact]
     public async Task Pass_SettingOff_StopsSilently()
     {
         var adapter = new ControlAdapter(Claude());

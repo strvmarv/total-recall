@@ -75,6 +75,7 @@ public sealed class TranscriptEmbedWorker
     private readonly int _pid;
     private readonly Func<string, int, bool> _holderIsAlive;
     private readonly Action? _betweenReadAndWrite;
+    private readonly Action<EmbedLeaseHolder>? _releaseFailed;
 
     /// <param name="store">The archive; the worker uses only its embed members.</param>
     /// <param name="embedder">The embedder the run uses (not disposed here).</param>
@@ -85,6 +86,10 @@ public sealed class TranscriptEmbedWorker
     /// Whether a lease holder of this machine still runs; defaults to a process check by pid.
     /// </param>
     /// <param name="betweenReadAndWrite">A test seam run after a batch is embedded and before it is written.</param>
+    /// <param name="releaseFailed">
+    /// Told which lease could not be released, so it can be retried (<see cref="LeaseReleaseRetry"/>). A process that
+    /// ends with its run passes none: its lease is taken over at once.
+    /// </param>
     public TranscriptEmbedWorker(
         ITranscriptStore store,
         IEmbedder embedder,
@@ -92,7 +97,8 @@ public sealed class TranscriptEmbedWorker
         string? machineName = null,
         int? pid = null,
         Func<string, int, bool>? holderIsAlive = null,
-        Action? betweenReadAndWrite = null)
+        Action? betweenReadAndWrite = null,
+        Action<EmbedLeaseHolder>? releaseFailed = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _embedder = embedder ?? throw new ArgumentNullException(nameof(embedder));
@@ -101,6 +107,7 @@ public sealed class TranscriptEmbedWorker
         _pid = pid ?? Environment.ProcessId;
         _holderIsAlive = holderIsAlive ?? ProcessIsAlive;
         _betweenReadAndWrite = betweenReadAndWrite;
+        _releaseFailed = releaseFailed;
     }
 
     /// <summary>
@@ -189,6 +196,14 @@ public sealed class TranscriptEmbedWorker
             catch (Exception ex)
             {
                 ExceptionLogger.LogChain(LogPrefix + ": releasing the lease", ex);
+                try
+                {
+                    _releaseFailed?.Invoke(holder);
+                }
+                catch (Exception hookEx)
+                {
+                    ExceptionLogger.LogChain(LogPrefix + ": scheduling the lease release", hookEx);
+                }
             }
         }
 

@@ -1,0 +1,39 @@
+name: PR title
+
+# Checks that a pull request title is `type(scope)!: subject`, because the squash-merge commit takes
+# the title and release-please reads it.
+#
+# This runs on pull_request. It first ran on pull_request_target, so that a pull request could not change
+# the check that judges it, but GitHub blocks that event on public repositories by default: every run ended
+# as startup_failure and this required check never started. On pull_request the workflow and the script come
+# from the pull request's own merge commit, so a pull request can edit the check. That is accepted: the
+# maintainer sees the title at merge, and commit-title.yml reports a squash commit on main that is not a
+# conventional title. Two quick title edits start two runs that each judge the title as it was at that event;
+# if they finish out of order the last one to finish sets the check, which is accepted for the same reason.
+# What must stay true is pinned by scripts/release-automation.test.js: the token is contents: read only,
+# no secret reaches the job, nothing can skip the job, the checkout is the default one, and the title
+# reaches the script through the environment, never through a shell command.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: PR title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Check the pull request title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/check-pr-title.js

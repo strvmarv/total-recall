@@ -32,9 +32,15 @@ public sealed class ToolRegistry
 {
     // session_start and session_refresh return the whole session context. Claude Code saves a result
     // above its default limit to a file and hands the model an error instead, so these two declare
-    // the largest limit it allows (500,000 characters). Other hosts ignore the setting.
-    private static readonly JsonElement SessionContextMeta = ParseMeta(
+    // the largest limit it allows (500,000 characters). memory_get declares it too: the panel shows
+    // one memory whole, and one set aside in a file could not be shown. insights declares it for the same
+    // panel, which reads the whole report, near-duplicate groups included. Other hosts ignore the setting.
+    // panel_search is the panel's too, and also asks to be kept from the model (ui.visibility).
+    private static readonly JsonElement LargeAnswerMeta = ParseMeta(
         """{"anthropic/maxResultSizeChars":500000}""");
+
+    private static readonly JsonElement PanelOnlyMeta = ParseMeta(
+        """{"anthropic/maxResultSizeChars":500000,"ui":{"visibility":["app"]}}""");
 
     private static JsonElement ParseMeta(string json)
     {
@@ -84,7 +90,12 @@ public sealed class ToolRegistry
                 Name = h.Name,
                 Description = h.Description,
                 InputSchema = h.InputSchema,
-                Meta = h.Name is "session_start" or "session_refresh" ? SessionContextMeta : null,
+                Meta = h.Name switch
+                {
+                    "session_start" or "session_refresh" or "memory_get" or "insights" => LargeAnswerMeta,
+                    "panel_search" => PanelOnlyMeta,
+                    _ => null,
+                },
             };
         }
         return specs;

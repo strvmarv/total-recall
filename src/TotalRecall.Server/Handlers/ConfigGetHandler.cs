@@ -81,7 +81,7 @@ public sealed class ConfigGetHandler : IToolHandler
             if (key is null)
             {
                 writer.WritePropertyName("config");
-                WriteTomlValue(writer, table);
+                WriteTomlValue(writer, ConfigRedactor.Redact(table));
             }
             else
             {
@@ -92,7 +92,7 @@ public sealed class ConfigGetHandler : IToolHandler
                 }
                 writer.WriteString("key", key);
                 writer.WritePropertyName("value");
-                WriteTomlValue(writer, value);
+                WriteTomlValue(writer, ConfigRedactor.RedactValue(key, value));
             }
             writer.WriteEndObject();
         }

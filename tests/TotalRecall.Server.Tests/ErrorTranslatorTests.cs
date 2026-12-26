@@ -29,6 +29,42 @@ public sealed class ErrorTranslatorTests
         }
     }
 
+    // ---------- installed files gone (#302) ----------
+
+    [Fact]
+    public void Translate_InstallGone_SaysRestart_WithoutPathOrMessage_AndStillLogs()
+    {
+        var ex = ThrowAndCatch(() => new InvalidOperationException("Model not found at /secret/path"));
+        var stderr = new StringWriter();
+
+        var result = ErrorTranslator.Translate(ex, stderr, installGone: () => true);
+
+        Assert.True(result.IsError);
+        Assert.Equal(InstallFiles.RestartMessage + " (InvalidOperationException)", Assert.Single(result.Content).Text);
+        Assert.DoesNotContain("/secret/path", result.Content[0].Text);
+        Assert.Contains("/secret/path", stderr.ToString());
+    }
+
+    [Fact]
+    public void Translate_InstallPresent_KeepsTheInternalErrorAnswer()
+    {
+        var result = ErrorTranslator.Translate(
+            new InvalidOperationException("x"), new StringWriter(), installGone: () => false);
+
+        Assert.Equal(
+            "Internal error: InvalidOperationException. Check server logs for details.",
+            Assert.Single(result.Content).Text);
+    }
+
+    [Fact]
+    public void Translate_InstallGone_StillReportsInvalidArguments()
+    {
+        var result = ErrorTranslator.Translate(
+            new ArgumentException("query is required"), new StringWriter(), installGone: () => true);
+
+        Assert.Equal("Invalid arguments: query is required", Assert.Single(result.Content).Text);
+    }
+
     // ---------- ModelNotReadyException ----------
 
     [Fact]

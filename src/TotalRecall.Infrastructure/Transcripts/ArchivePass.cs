@@ -340,7 +340,7 @@ public sealed class ArchivePass : IArchivePass, IDisposable
             return new ArchivePassResult(at, OutcomeCancelled, 0, null);
 
         // Open logs its own failures; a refused or absent archive ends the pass without a word.
-        var open = TranscriptStore.Open(context.Location, create: false);
+        var open = TranscriptStore.Open(context.Location, create: false, migrate: true);
         if (open.Status == TranscriptOpenStatus.Absent)
         {
             open.Store?.Dispose();
@@ -600,7 +600,10 @@ public sealed class ArchivePass : IArchivePass, IDisposable
             if (inspected.Embedder is null || current is null)
                 return new EmbedRun(0, Waiting(store), 0, EmbedGate.NotReady("no embedder"), EmbedStopReason.Gate);
 
-            return new TranscriptEmbedWorker(store, inspected.Embedder, _time).Run(gate, current, _embedBudget, ct);
+            var worker = new TranscriptEmbedWorker(
+                store, inspected.Embedder, _time,
+                releaseFailed: LeaseReleaseRetry.InBackground(context.Location!, _time));
+            return worker.Run(gate, current, _embedBudget, ct);
         }
         finally
         {

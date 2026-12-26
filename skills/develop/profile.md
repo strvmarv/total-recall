@@ -36,8 +36,9 @@ npm run test:shim
   `[A-Za-z0-9][A-Za-z0-9._/-]*`. A `base` that is not the default branch is allowed; the PR then says `Refs #<n>` ([Commits and
   PRs](SKILL.md#commits-and-prs)), because GitHub closes an issue only for a PR merged into the default
   branch.
-- `gh.account`: the logged-in `gh` account to use for this repository ([Preflight](SKILL.md#preflight),
-  check 4). It must have write access, else the run stops, naming it. Optional.
+- `gh.account`: the login a run of this repository must act as ([Preflight](SKILL.md#preflight),
+  check 4). It must be the active github.com account and have write access, else the run stops, naming the
+  accounts; the run never switches accounts. Optional.
 - `ticket.standard`: `on` (default) or `off`. `off` skips the shape and quality rules of the ticket standard
   ([ticket-standard.md](ticket-standard.md#repository-overrides)).
 - `ticket.template.<type>`: a file under `.github/ISSUE_TEMPLATE/` for `feature`, `bug` or `chore`. It
@@ -57,8 +58,9 @@ CRLF line endings. The parser's output is the contract.
 Read the profile from `origin`'s default branch only, never from the feature branch or the worktree,
 so a feature branch cannot change the commands its own run trusts. Preflight reads it once and Define
 and Deliver reuse that read, so both see the same file and agree on `base`. Every command below goes
-through `ghpin.js run` (tool `git`, the picked login), which is how its output reaches a file in the
-scratch directory. They are local commands, so the account pin does not change their output.
+through `ghpin.js run` (tool `git`, `login` as in [Preflight](SKILL.md#preflight) check 4), which is how
+its output reaches a file in the scratch directory. `ls-tree` and `show` are local reads, so `run` checks no
+account for them.
 
 1. **Find it.** Run `["ls-tree","--name-only","origin/<default>","--",".github/develop.md"]` with `out` set to a
    file in the scratch directory. The exit status decides, and no error text is parsed:
@@ -109,7 +111,7 @@ Finish runs the `verify` list in order, from the worktree ([Finish and close-out
 `/develop initialize` writes the profile with the person. No issue is involved, so there is no `defined`
 comment and no checkpoint. Like every run it works in a worktree ([Worktrees](SKILL.md#worktrees)), cut
 from `origin`'s default branch on `develop-profile/<date>` (`<date>` is the day as `YYYY-MM-DD`), with every
-GitHub call pinned to the chosen account ([Preflight](SKILL.md#preflight)). A branch, local or on origin, or a
+`gh` and network `git` call by [GitHub calls](SKILL.md#github-calls). A branch, local or on origin, or a
 worktree left by an earlier Initialize is never reused: suffix the name and tell the person.
 
 1. **Read.** Read the repository's own docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md` and the
@@ -140,8 +142,10 @@ worktree left by an earlier Initialize is never reused: suffix the name and tell
      nothing is committed or pushed.
 6. **Commit and PR.** Commit only that file on the worktree's branch with a message that
    follows the repository's own conventions. The commit message, the PR title and the PR body carry no
-   AI attribution unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one. Push it and open a PR against the default branch, with the title and body written
-   to files and sent from them. The PR is never
+   AI attribution unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one. Push it
+   (`git -C <worktree> push origin <branch>`, through `ghpin.js run`) and open a PR against the default branch, with the title and body written
+   to files and sent from them. The PR title follows the repository's own convention, as the commit
+   message does. The PR is never
    merged: `/develop` stops after opening it, says where it is, and leaves the merge to the person.
    Until it is merged the profile does not exist for any run, since it is read from the default
    branch only.

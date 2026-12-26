@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using TotalRecall.Cli.Commands.Transcripts;
@@ -183,6 +184,161 @@ public sealed class EmbedCommandTests : IDisposable
         Assert.Equal(0, code);
         Assert.Equal(16, Embedded);
         Assert.Contains("interrupted: embedded 16 chunks, 4 remaining", _h.Out.ToString());
+    }
+
+    // ---- --progress json -------------------------------------------------------------------------------------------
+
+    private static (string? State, string? Reason) Outcome(JsonElement end) =>
+        (end.GetProperty("state").GetString(), end.GetProperty("reason").GetString());
+
+    [Fact]
+    public void Json_Success_OneEmbedLinePerBatch_ThenOneEnd()
+    {
+        EnableArchive();
+        _h.SeedChunks(40);
+
+        Assert.Equal(0, Embed("--progress", "json"));
+
+        var lines = _h.JsonLines();
+        Assert.Equal(
+            [
+                """{"type":"embed","embedded":16,"total":40,"remaining":24}""",
+                """{"type":"embed","embedded":32,"total":40,"remaining":8}""",
+                """{"type":"embed","embedded":40,"total":40,"remaining":0}""",
+                """{"type":"end","state":"done","reason":null,"embedded":40,"remaining":0,"couldNotEmbed":0}""",
+            ],
+            lines.Select(l => l.GetRawText()));
+        Assert.Equal(40, Embedded);
+    }
+
+    [Fact]
+    public void Json_NothingToEmbed_Done_NoOtherText()
+    {
+        EnableArchive();
+
+        Assert.Equal(0, Embed("--retry-failed", "--progress", "json"));
+
+        Assert.Single(_h.JsonLines());
+        Assert.Equal(("done", null), Outcome(_h.JsonEnd()));
+    }
+
+    [Fact]
+    public void Json_NothingWaiting_SomeGivenUp_CountsThem()
+    {
+        EnableArchive();
+        _h.SeedChunks(2);
+        using (var conn = _h.Connect())
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE tx_chunk SET embed_attempts = 3";
+            cmd.ExecuteNonQuery();
+        }
+
+        Assert.Equal(0, Embed("--progress", "json"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal(("done", null), Outcome(end));
+        Assert.Equal(2, end.GetProperty("couldNotEmbed").GetInt64());
+    }
+
+    [Fact]
+    public void Json_LeaseHeld_Busy_Exit1()
+    {
+        EnableArchive();
+        _h.SeedChunks(2);
+        using (var store = _h.OpenArchive())
+        {
+            Assert.True(store.TryAcquireEmbedLease(
+                new EmbedLeaseHolder("another-machine", 1, "run"), _h.Time.GetUtcNow(), (_, _) => true));
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        Assert.Equal(1, Embed("--progress", "json"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal("busy", end.GetProperty("state").GetString());
+        Assert.Contains("another embed run is active", end.GetProperty("reason").GetString());
+        Assert.Equal(2, end.GetProperty("remaining").GetInt64());
+        Assert.Contains("another embed run is active; try again later", _h.Err.ToString());
+    }
+
+    [Fact]
+    public void Json_ArchiveOff_Failed_Exit1()
+    {
+        _h.CreateArchive();
+
+        Assert.Equal(1, Embed("--progress", "json"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal("failed", end.GetProperty("state").GetString());
+        Assert.Contains("the transcript archive is off", end.GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, end.GetProperty("remaining").ValueKind);
+        Assert.False(end.TryGetProperty("failedFiles", out _));
+    }
+
+    [Fact]
+    public void Json_GateRefusal_Failed_WithTheGateText()
+    {
+        Remote(allow: false);
+        _h.SeedChunks(3);
+
+        Assert.Equal(1, Embed("--progress", "json"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal(("failed", RemoteOff), Outcome(end));
+        Assert.Equal(3, end.GetProperty("remaining").GetInt64());
+    }
+
+    [Fact]
+    public void Json_UnresolvableArchive_Failed_WithTheReason()
+    {
+        _h.WriteConfig("[transcripts]\nenabled = true\ndb_path = \"relative.db\"\n");
+
+        Assert.Equal(1, Embed("--progress", "json"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal("failed", end.GetProperty("state").GetString());
+        Assert.Contains("the archive is unavailable", end.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public void Json_Cancelled_Interrupted()
+    {
+        EnableArchive();
+        _h.SeedChunks(20);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.Equal(0, Embed(cts.Token, "--progress", "json"));
+
+        var end = _h.JsonEnd();
+        Assert.Equal(("interrupted", null), Outcome(end));
+        Assert.Equal(20, end.GetProperty("remaining").GetInt64());
+    }
+
+    [Theory]
+    [InlineData("--progress", "xml")]
+    [InlineData("--progress")]
+    [InlineData("--progress", "json", "--progress", "json")]
+    [InlineData("--progress", "json", "--all")]
+    public void Json_BadProgressArguments_Exit2_StdoutEmpty(params string[] args)
+    {
+        EnableArchive();
+
+        Assert.Equal(2, Embed(args));
+        Assert.Equal("", _h.Out.ToString());
+        Assert.Contains("[--progress json]", _h.Err.ToString());
+    }
+
+    [Fact]
+    public void Json_WithRebuild_Exit2_NoPrompt_StdoutEmpty()
+    {
+        EnableArchive();
+
+        Assert.Equal(2, Embed("--rebuild", "--progress", "json"));
+        Assert.Equal("", _h.Out.ToString());
+        Assert.Empty(_h.Prompts);
+        Assert.Contains("--rebuild cannot be used with --progress json", _h.Err.ToString());
     }
 
     // ---- gate refusals ---------------------------------------------------------------------------------------------

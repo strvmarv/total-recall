@@ -20,18 +20,20 @@ internal static class TranscriptSyncCall
 
     /// <summary>
     /// Runs <paramref name="sync"/> (nothing when null) with the plan of <paramref name="embedPlan"/> (none when null)
-    /// and returns the current session as a search sees it and the note of an incomplete catch-up. A throw maps to
+    /// and returns the current session as a search sees it and the note of an incomplete catch-up.
+    /// <paramref name="workingDirectoryDefault"/> says whether the caller uses the working directory's project of a
+    /// session with no marker (only the search does). A throw maps to
     /// <c>none</c> with <see cref="FailedNote"/>; an <see cref="OperationCanceledException"/> of <paramref name="ct"/> is
     /// rethrown.
     /// </summary>
     public static (CurrentSessionInfo? Current, string? Note) Run(
-        ITranscriptSync? sync, Func<SyncEmbedPlan?>? embedPlan, string tool, CancellationToken ct)
+        ITranscriptSync? sync, Func<SyncEmbedPlan?>? embedPlan, bool workingDirectoryDefault, string tool, CancellationToken ct)
     {
         if (sync is null) return (null, null);
         try
         {
             var plan = embedPlan?.Invoke();
-            var result = sync.SyncCurrent(plan, ct);
+            var result = sync.SyncCurrent(plan, ct, workingDirectoryDefault);
             return (new CurrentSessionInfo(result.Current.Wire, result.Current.Ref, result.ProjectKey,
                 result.CurrentSkippedAutomated), result.Note);
         }

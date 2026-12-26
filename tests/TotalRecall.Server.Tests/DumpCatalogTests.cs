@@ -2,10 +2,11 @@
 //
 // Contract test for CatalogDumper.DumpLocalCatalogJson():
 //   - output is valid JSON with shape { "tools": [...] }
-//   - exactly 56 tools (local/sqlite mode registers 56: 45 core + 8 sqlite-only + 3 archive tools)
+//   - exactly 57 tools (local/sqlite mode registers 57: 46 core + 8 sqlite-only + 3 archive tools)
 //   - contains memory_store and usage_status (always in local mode)
 //   - does NOT contain skill_delete (cortex-only)
 
+using System.Linq;
 using System.Text.Json;
 using TotalRecall.Server;
 using Xunit;
@@ -22,7 +23,7 @@ public class DumpCatalogTests
         var json = CatalogDumper.DumpLocalCatalogJson();
         using var doc = JsonDocument.Parse(json);
         var tools = doc.RootElement.GetProperty("tools");
-        Assert.Equal(56, tools.GetArrayLength());
+        Assert.Equal(57, tools.GetArrayLength());
 
         var names = new System.Collections.Generic.HashSet<string>();
         foreach (var t in tools.EnumerateArray())
@@ -34,14 +35,16 @@ public class DumpCatalogTests
         Assert.Contains("transcript_get", names);
         Assert.Contains("transcript_sessions", names);
         Assert.Contains("task_create", names);
+        Assert.Contains("panel_search", names);
         Assert.DoesNotContain("skill_delete", names); // cortex-only
     }
 
-    // Claude Code diverts a tool result above its default limit to a file, so the two tools that
-    // return the session context declare the largest limit it allows. No other tool carries _meta:
+    // Claude Code diverts a tool result above its default limit to a file, so five tools declare the
+    // largest limit it allows: session_start and session_refresh, which return the session context,
+    // and memory_get, insights and panel_search, whose whole answers the panel reads. No other tool carries _meta:
     // a client that validates the tool list could reject "_meta": null.
     [Fact]
-    public void LocalCatalog_DeclaresTheResultLimitOnTheSessionContextToolsOnly()
+    public void LocalCatalog_DeclaresTheResultLimitOnTheLargeAnswerToolsOnly()
     {
         using var doc = JsonDocument.Parse(CatalogDumper.DumpLocalCatalogJson());
 
@@ -49,10 +52,12 @@ public class DumpCatalogTests
         foreach (var tool in doc.RootElement.GetProperty("tools").EnumerateArray())
         {
             var name = tool.GetProperty("name").GetString();
-            if (name is "session_start" or "session_refresh")
+            if (name is "session_start" or "session_refresh" or "memory_get" or "insights" or "panel_search")
             {
                 Assert.Equal(500000, tool.GetProperty("_meta").GetProperty("anthropic/maxResultSizeChars").GetInt32());
                 limited++;
+                if (name == "panel_search")
+                    Assert.Equal(new[] { "app" }, tool.GetProperty("_meta").GetProperty("ui").GetProperty("visibility").EnumerateArray().Select(v => v.GetString()).ToArray());
             }
             else
             {
@@ -60,6 +65,6 @@ public class DumpCatalogTests
             }
         }
 
-        Assert.Equal(2, limited);
+        Assert.Equal(5, limited);
     }
 }

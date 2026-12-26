@@ -96,4 +96,28 @@ public class ConfigGetHandlerTests
         var handler = new ConfigGetHandler(() => BuildTable());
         Assert.Equal("config_get", handler.Name);
     }
+
+    private static TomlTable SecretTable() => new()
+    {
+        ["storage"] = new TomlTable { ["connection_string"] = "Host=db;Password=hunter2" },
+        ["cortex"] = new TomlTable { ["pat"] = "tr_hunter2" },
+        ["embedding"] = new TomlTable { ["api_key"] = "sk-hunter2" },
+    };
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("""{"key":"storage"}""")]
+    [InlineData("""{"key":"storage.connection_string"}""")]
+    [InlineData("""{"key":"cortex"}""")]
+    [InlineData("""{"key":"cortex.pat"}""")]
+    [InlineData("""{"key":"embedding.api_key"}""")]
+    public async Task Secrets_AreNeverInTheAnswer(string? args)
+    {
+        var handler = new ConfigGetHandler(() => SecretTable());
+
+        var result = await handler.ExecuteAsync(args is null ? null : Args(args), CancellationToken.None);
+
+        Assert.DoesNotContain("hunter2", result.Content[0].Text);
+        Assert.Contains("***", result.Content[0].Text);
+    }
 }

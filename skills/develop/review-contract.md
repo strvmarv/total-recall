@@ -28,6 +28,15 @@ Build every reviewer prompt from these five parts, in this order:
 - Who edits: you edit documents. On the plan track code fixes go to an implementer; on the small track you fix inline.
 - Put the round counts in the next checkpoint (`rounds.plan`, `rounds.final`) so the caps survive a resume ([Checkpoints](handoff.md#checkpoints)).
 
+## Model choice
+
+Most reviews run on the session's model: give the dispatch no model. Where the dispatch tool takes a model, name a mid-tier one (never the cheapest) for these only:
+
+- a review on the small track, the approach loop included;
+- a re-review (round 2 or later) when the fixes since the previous round are small: a few lines that add no behaviour.
+
+The session's model stays, small or not, for a change to security, permissions, data deletion or concurrency, and for a paired round. Per-task reviews keep subagent-driven-development's own model selection. If the host has no model option, or the session already runs a mid-tier or smaller model, change nothing.
+
 ## Task reviews
 
 The per-task reviews of subagent-driven-development, re-reviews included (override O6). The prompt replaces that skill's output format with the required ending of the [Dispatch frame](#dispatch-frame), so the reply has one format, and says how that skill's categories go into it:

@@ -18,7 +18,7 @@ the review and `finish` from verify on.
 
 ## Gather
 
-Read-only. Start with `git fetch origin --prune`, pinned.
+Read-only. Start with `git -C <main> fetch origin --prune`, through `ghpin.js run`.
 
 1. **Patterns.** Before any command uses them, `branch` (the checkpoint's), `spec` (the pin's) and every
    sha taken from either (`head`, `planSha`, `approvedSha`) pass the patterns of
@@ -140,7 +140,7 @@ With nothing unpushed (`git log origin/<branch>..HEAD` is empty) there is nothin
    - Read the pull request again and fetch. Do not push when it is no longer open, its `base.ref` is no
      longer `<base>`, `origin/<branch>` is not `<tip>`, or `HEAD` is not `<sha>`.
    - Push exactly the reviewed commit from the worktree, never force:
-     `git push origin <sha>:refs/heads/<branch>`.
+     `git -C <worktree> push origin <sha>:refs/heads/<branch>`, through `ghpin.js run`.
 
    When this step does not push, the pass ends: no reply, nothing resolved, no `pr-open`, and a report.
 

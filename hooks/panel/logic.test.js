@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canScroll,
-  parseStatus, serverOf, sessionServer, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
+  canScroll, canDrawBars, usageBars, barColor,
+  parseStatus, serverOf, sessionServer, followsStorage, withStorage, attentionOf, movesMemories, choiceOnClose, isDue, counterOf, countAfter, tasksAfter, tasksText, parseChoice,
   canDock, paneWanted, isBarShown, hasSidebarButton, barText, agoText, sidebarModel, cardText, formatCount,
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
   repoOf, issuesPath, issuesOf, issuesMoreOf, cutToWidth, ISSUE_WIDTH, isIssuesOn, isPullsOn,
   ISSUES_EVERY, isIssuesDue, countsAsOn, isTrafficOff, needsGh,
+  pullMark, issueMark, statusArgv, statusListOf,
 } from './logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -377,12 +378,27 @@ test('tasksAfter keeps its list when such a tool fails or answers something else
   assert.deepEqual(after(held, 'mcp__other__task_list', {}, listed(good)), held);
 });
 
-test('tasksText counts the finished tasks, and says nothing without any', () => {
+test('tasksText counts the unfinished tasks, and says nothing without any', () => {
   assert.equal(tasksText([]), null);
   assert.equal(tasksText(undefined), null);
-  assert.equal(tasksText([task('1', 'a')]), 'tasks 0/1');
+  assert.equal(tasksText([task('1', 'a', 'completed')]), null);
+  assert.equal(tasksText([task('1', 'a')]), 'tasks 1 open');
   assert.equal(tasksText([task('1', 'a', 'completed'), task('2', 'b', 'completed'), task('3', 'c', 'in_progress'),
-    task('4', 'd'), task('5', 'e')]), 'tasks 2/5');
+    task('4', 'd'), task('5', 'e')]), 'tasks 3 open');
+});
+
+test('sidebarModel lists five unfinished tasks, those in progress first, and counts the rest', () => {
+  const tasks = [task('1', 'a', 'completed'), task('2', 'b'), task('3', 'c'), task('4', 'd'), task('5', 'e'),
+    task('6', 'f'), task('7', 'g', 'in_progress'), task('8', 'h')];
+
+  const found = section({ ...MODEL, tasks }, 'tasks');
+
+  assert.equal(found.note, '7 open');
+  assert.deepEqual(found.rows, ['● g', '○ b', '○ c', '○ d', '○ e', '+2 more']);
+});
+
+test('sidebarModel has no TASKS section once every task is finished', () => {
+  assert.equal(section({ ...MODEL, tasks: [task('1', 'a', 'completed')] }, 'tasks'), undefined);
 });
 
 test('parseChoice reads one word, trimmed and in any case', () => {
@@ -447,7 +463,7 @@ test('barText draws each state', () => {
   assert.equal(barText({ engine: 'ready', status: ready(null), counts: at(14, 3) }),
     '● total-recall · searches 14 · stored 3');
   assert.equal(barText({ engine: 'missing', status: null, counts: at(0, 0) }),
-    '● total-recall · engine not installed yet · searches 0 · stored 0');
+    '● total-recall · waiting for the engine download · searches 0 · stored 0');
   assert.equal(barText({ engine: 'failed', status: null, counts: at(2, 0) }),
     '● total-recall · status unavailable · searches 2 · stored 0');
   assert.equal(barText({ engine: 'pending', status: null, counts: at(0, 0) }),
@@ -471,9 +487,9 @@ test('barText counts the tasks after stored', () => {
   const tasks = [task('1', 'a', 'completed'), task('2', 'b', 'completed'), task('3', 'c'), task('4', 'd'), task('5', 'e')];
 
   assert.equal(barText({ engine: 'ready', status, counts, tasks }),
-    '● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 2/5');
+    '● total-recall · 3 pins ~69 tok · searches 14 · stored 3 · tasks 3 open');
   assert.equal(barText({ engine: 'failed', status: null, counts, tasks }),
-    '● total-recall · status unavailable · searches 14 · stored 3 · tasks 2/5');
+    '● total-recall · status unavailable · searches 14 · stored 3 · tasks 3 open');
   assert.equal(barText({ engine: 'ready', status, counts, tasks: [] }),
     '● total-recall · 3 pins ~69 tok · searches 14 · stored 3');
 });
@@ -560,9 +576,9 @@ test('barText puts the count where the pin part goes', () => {
   assert.equal(line({ engine: 'failed', status: null, server: { ...SERVER, isRetrievalDropped: true } }),
     `● total-recall · status unavailable · ! 1 needs attention · ${tail}`);
   assert.equal(line({ engine: 'missing', status: null, server: BROKEN_SERVER }),
-    `● total-recall · engine not installed yet · ! 3 need attention · ${tail}`);
-  assert.equal(line({ engine: 'pending', status: null, server: BROKEN_SERVER, tasks: [{ status: 'completed' }] }),
-    `● total-recall · ! 3 need attention · ${tail} · tasks 1/1`);
+    `● total-recall · waiting for the engine download · ! 3 need attention · ${tail}`);
+  assert.equal(line({ engine: 'pending', status: null, server: BROKEN_SERVER, tasks: [{ status: 'pending' }] }),
+    `● total-recall · ! 3 need attention · ${tail} · tasks 1 open`);
 });
 
 const STATUS = {
@@ -596,8 +612,8 @@ test('sidebarModel builds the status line and the sections', () => {
       },
       { key: 'memory', title: 'MEMORY', note: '3 pins', rows: ['0 hot · 103 warm · 0 cold'], button: null },
       {
-        key: 'tasks', title: 'TASKS', note: '1 of 3',
-        rows: ['✓ brainstorm', '● spec review', '○ sign-off'], button: 'clear',
+        key: 'tasks', title: 'TASKS', note: '2 open',
+        rows: ['● spec review', '○ sign-off'], button: 'clear',
       },
     ],
   });
@@ -614,7 +630,7 @@ test('sidebarModel says what the engine is doing, and when it answered only if i
   // A result that named no storage leaves the configured one.
   assert.equal(line({ server: { ...SERVER, storage: null } }).text, '● ready · sqlite');
   assert.deepEqual(line({ engine: 'missing', status: null, server: git }),
-    { text: 'engine not installed yet', checked: null });
+    { text: 'waiting for the engine download · restart Claude if this stays', checked: null });
   assert.deepEqual(line({ engine: 'failed', status: null }), { text: 'status unavailable', checked: null });
   assert.deepEqual(line({ engine: 'pending', status: null, at: null }), { text: 'checking', checked: null });
 
@@ -989,6 +1005,7 @@ test('sidebarModel lists the bar\'s buttons: those that apply, in the alphabetic
   for (const review of [0, null]) assert.deepEqual(buttons(withSync(syncOf({ review }))), ['bar', 'hide', 'sync']);
   // A run of the panel's is out: no second one can start.
   assert.deepEqual(buttons(withSync(SYNC, { isSyncing: true })), ['bar', 'hide']);
+  assert.deepEqual(buttons(withSync(SYNC, { isSettingUp: true })), ['bar', 'hide']);
   assert.deepEqual(buttons(all), ['bar', 'compact', 'hide', 'review', 'sync']);
   assert.deepEqual(buttons({ ...all, isSyncing: true }), ['bar', 'compact', 'hide', 'review']);
   // Not joined, stopped or unreadable: no Sync and no Review.
@@ -1043,7 +1060,7 @@ test('sidebarModel leaves the status line as it was when sync is not joined, unr
     assert.equal(text(sync, { isSyncing: true }), '● ready · sqlite', JSON.stringify(sync));
   }
   assert.equal(sidebarModel(MODEL).statusLine.text, '● ready · sqlite');
-  const words = { missing: 'engine not installed yet', failed: 'status unavailable', pending: 'checking' };
+  const words = { missing: 'waiting for the engine download · restart Claude if this stays', failed: 'status unavailable', pending: 'checking' };
   for (const [engine, word] of Object.entries(words)) {
     assert.equal(text(SYNC, { engine, isSyncing: true }), word, engine);
   }
@@ -1429,9 +1446,9 @@ test('issuesOf for pull requests keeps only items that carry pull_request, and l
   assert.deepEqual(issuesOf(answer(many), PULL_REPO, 'pull').map((one) => one.number), [1, 2, 3, 4, 5]);
 });
 
-test('a draft pull request is labelled `draft: ` before the title, only when draft is true', () => {
+test('a draft pull request is marked before its number, only when draft is true', () => {
   const label = (extra) => issuesOf(answer([pull(23, 'Add the thing', extra)]), PULL_REPO, 'pull')[0].label;
-  assert.equal(label({ draft: true }), '#23 draft: Add the thing');
+  assert.equal(label({ draft: true }), '📝 #23 Add the thing');
   for (const draft of [false, 'true', 1, null, undefined, {}]) assert.equal(label({ draft }), '#23 Add the thing', String(draft));
   // An issue is never a draft, whatever the answer says.
   assert.equal(issuesOf(answer([item(23, 'Add the thing', { draft: true })]), PULL_REPO)[0].label, '#23 Add the thing');
@@ -1441,14 +1458,14 @@ test('the draft marker survives the cut of a long, a wide or an emoji title', ()
   const label = (title) => issuesOf(answer([pull(23, title, { draft: true })]), PULL_REPO, 'pull')[0].label;
   for (const title of ['x'.repeat(200), '日本語のとても長い題名'.repeat(6), '🚀'.repeat(40)]) {
     const text = label(title);
-    assert.ok(text.startsWith('#23 draft: '), text);
+    assert.ok(text.startsWith('📝 #23 '), text);
     assert.ok(text.endsWith('…'), text);
     assert.ok([...text].reduce((sum, ch) => sum + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\u{1f300}-\u{1faff}]/u.test(ch) ? 2 : 1), 0) <= ISSUE_WIDTH, text);
   }
   // A short draft is not cut.
-  assert.equal(label('Short'), '#23 draft: Short');
+  assert.equal(label('Short'), '📝 #23 Short');
   // A title that is empty after cleaning still names the draft.
-  assert.equal(label('\u202e\u200b'), '#23 draft:');
+  assert.equal(label('\u202e\u200b'), '📝 #23');
 });
 
 test('issuesMoreOf for pull requests links to the repository\'s pulls page', () => {
@@ -1486,7 +1503,7 @@ test('isPullsOn is on unless the pullRequests setting says no, and does not read
 });
 
 const PULL_ROWS = [
-  { number: 23, label: '#23 draft: Add the thing', href: 'https://github.com/strvmarv/total-recall/pull/23' },
+  { number: 23, label: '📝 #23 Add the thing', href: 'https://github.com/strvmarv/total-recall/pull/23' },
   { number: 9, label: '#9 Another', href: 'https://github.com/strvmarv/total-recall/pull/9' },
 ];
 const PULLS_MORE = { count: 3, href: 'https://github.com/strvmarv/total-recall/pulls' };
@@ -1500,7 +1517,7 @@ test('sidebarModel shows the pull requests as link rows after the issues and bef
     title: 'PRS',
     note: null,
     rows: [
-      { link: { label: '#23 draft: Add the thing', href: PULL_ROWS[0].href } },
+      { link: { label: '📝 #23 Add the thing', href: PULL_ROWS[0].href } },
       { link: { label: '#9 Another', href: PULL_ROWS[1].href } },
     ],
     button: null,
@@ -1548,4 +1565,170 @@ test('a list of the wrong kind in state draws nothing in either section', () => 
   // At most five rows are drawn, as for issues.
   const seven = Array.from({ length: 7 }, (_, n) => ({ number: n + 1, label: `#${n + 1} x`, href: `https://github.com/a/b/pull/${n + 1}` }));
   assert.equal(section({ ...MODEL, pulls: seven }, 'pulls').rows.length, 5);
+});
+
+// What a desktop drawing tells: whether the app docks panes, which it may leave unsaid.
+const desktop = (isFullscreen, columns) => ({ surface: 'desktop', isFullscreen, columns });
+
+test('the desktop docks unless it says it cannot, at any width', () => {
+  for (const seen of [desktop(true, 40), desktop(undefined, undefined), desktop(true, 300)]) {
+    assert.equal(canDock(seen), true, JSON.stringify(seen));
+  }
+  assert.equal(canDock(desktop(false, 300)), false);
+});
+
+test('a desktop that cannot dock is offered no Sidebar button, whatever the choice', () => {
+  for (const choice of ['line', 'sidebar']) assert.equal(hasSidebarButton(choice, desktop(false, 300)), false);
+  assert.equal(hasSidebarButton('line', desktop(undefined)), true);
+  assert.equal(hasSidebarButton('sidebar', desktop(true, 40)), true);
+  assert.equal(hasSidebarButton('off', desktop(true, 40)), false);
+});
+
+test('canDrawBars is true from the build seen to draw a Progress', () => {
+  for (const version of ['2.1.355', '2.1.356', '2.2.0', '3.0.0']) assert.equal(canDrawBars(version), true, version);
+  for (const version of ['2.1.354', '2.1.346', '', 'dev', null, undefined]) assert.equal(canDrawBars(version), false, String(version));
+});
+
+const AT = Date.parse('2026-12-24T06:00:00Z');
+const limit = (kind, percentUsed, resetsAt) => ({ kind, percentUsed, ...(resetsAt === undefined ? {} : { resetsAt }) });
+const inMinutes = (minutes) => new Date(AT + minutes * 60000).toISOString();
+
+test('usageBars gives context, 5h and 7d, with whole percentages and the time left', () => {
+  const reading = {
+    context: { tokens: 456702, window: 1000000, percent: 46 },
+    rateLimits: [limit('seven_day', 12.4, inMinutes(4 * 1440 + 60)), limit('five_hour', 27, inMinutes(179))],
+  };
+
+  assert.deepEqual(usageBars(reading, AT), [
+    { label: 'context', percent: 46, text: '46% · 457k of 1.0M', color: '#4caf7a' },
+    { label: '5h', percent: 27, text: '27% · resets in 2h', color: '#5b8def' },
+    { label: '7d', percent: 12, text: '12% · resets in 4d', color: '#a277e0' },
+  ]);
+});
+
+test('usageBars rounds the time left down: minutes, hours under 48, then days', () => {
+  for (const [minutes, text] of [[0.5, '0m'], [59, '59m'], [60, '1h'], [47 * 60 + 59, '47h'], [48 * 60, '2d']]) {
+    assert.equal(usageBars({ rateLimits: [limit('five_hour', 1, inMinutes(minutes))] }, AT)[0].text, `1% · resets in ${text}`);
+  }
+});
+
+test('usageBars leaves out what has no reading, has passed or is not known', () => {
+  assert.deepEqual(usageBars(null, AT), []);
+  assert.deepEqual(usageBars({ context: { window: 200000 }, rateLimits: [] }, AT), []);
+  assert.deepEqual(usageBars({ context: { window: 200000, percent: 3 } }, AT), []);
+  assert.deepEqual(usageBars({ rateLimits: [limit('five_hour', 90, inMinutes(0)), limit('spend_limit', 5, inMinutes(60))] }, AT), []);
+  for (const resetsAt of [undefined, 'soon']) {
+    assert.equal(usageBars({ rateLimits: [limit('seven_day', 8, resetsAt)] }, AT)[0].text, '8%');
+  }
+});
+
+test('barColor keeps its own colour to 50, then blends to yellow at 75 and red from 95', () => {
+  for (const [percent, color] of [
+    [0, '#5b8def'], [50, '#5b8def'], [75, '#e0b341'], [95, '#e05d52'], [100, '#e05d52'], [130, '#e05d52'],
+    [85, '#e0884a'],
+  ]) assert.equal(barColor('#5b8def', percent), color, String(percent));
+  assert.equal(barColor('#000000', 62.5), '#705a21');
+});
+
+test('sidebarModel puts the running list directly above the tasks, and changes nothing without one', () => {
+  const tasks = [{ id: '1', status: 'pending', subject: 'a' }];
+  const pulls = [{ label: '#1 x', href: 'https://github.com/o/r/pull/1' }];
+  const model = { ...MODEL, tasks, pulls };
+  assert.deepEqual(sidebarModel({ ...model, running: null }), sidebarModel(model));
+  const running = { rows: ['running Explore a'], note: '1 running' };
+  assert.deepEqual(keys({ ...model, running }), ['session', 'memory', 'pulls', 'running', 'tasks']);
+  assert.deepEqual(section({ ...model, running }, 'running'),
+    { key: 'running', title: 'RUNNING', note: '1 running', rows: ['running Explore a'], button: null });
+});
+
+// ---- Status marks ----
+
+const MARKED_REPO = 'strvmarv/total-recall';
+
+const prNode = (more = {}) => ({ number: 7, title: 'T', isDraft: false, reviewDecision: null, mergeable: 'MERGEABLE',
+  latestOpinionatedReviews: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] }, ...more });
+const checks = (state) => ({ commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] } });
+const reviews = (...states) => ({ latestOpinionatedReviews: { nodes: states.map((state) => ({ state })) } });
+
+test('pullMark shows the first status that applies, blockers first', () => {
+  const all = { isDraft: true, ...checks('FAILURE'), mergeable: 'CONFLICTING', ...reviews('CHANGES_REQUESTED') };
+  assert.equal(pullMark(prNode(all)), '📝');
+  assert.equal(pullMark(prNode({ ...all, isDraft: false })), '❌');
+  assert.equal(pullMark(prNode(checks('ERROR'))), '❌');
+  assert.equal(pullMark(prNode({ mergeable: 'CONFLICTING', ...reviews('CHANGES_REQUESTED') })), '💥');
+  assert.equal(pullMark(prNode({ ...checks('PENDING'), ...reviews('APPROVED', 'CHANGES_REQUESTED') })), '🔁');
+  assert.equal(pullMark(prNode({ reviewDecision: 'CHANGES_REQUESTED' })), '🔁');
+  assert.equal(pullMark(prNode({ ...checks('PENDING'), reviewDecision: 'APPROVED' })), '🟠');
+  assert.equal(pullMark(prNode(checks('EXPECTED'))), '🟠');
+  assert.equal(pullMark(prNode({ reviewDecision: 'APPROVED' })), '✅');
+  assert.equal(pullMark(prNode(reviews('APPROVED'))), '✅');
+  assert.equal(pullMark(prNode({ reviewDecision: 'REVIEW_REQUIRED', ...reviews('APPROVED') })), '👀');
+  assert.equal(pullMark(prNode()), '👀');
+});
+
+test('pullMark says nothing it does not know', () => {
+  assert.equal(pullMark(prNode({ mergeable: 'UNKNOWN' })), '👀');
+  for (const more of [{ commits: { nodes: [] } }, { commits: null }, checks(undefined), { latestOpinionatedReviews: null }]) {
+    assert.equal(pullMark(prNode(more)), '👀');
+  }
+});
+
+test('issueMark: a linked PR, else an assignee, else neither', () => {
+  const issue = (linked, assigned) => ({ closedByPullRequestsReferences: { totalCount: linked }, assignees: { totalCount: assigned } });
+  assert.equal(issueMark(issue(1, 1)), '🔗');
+  assert.equal(issueMark(issue(0, 1)), '👤');
+  assert.equal(issueMark(issue(0, 0)), '⚪');
+});
+
+test('statusArgv passes the search as a variable, pinned to github.com', () => {
+  const argv = statusArgv(MARKED_REPO, 'pull');
+  assert.deepEqual(argv.slice(0, 5), ['gh', 'api', 'graphql', '--hostname', 'github.com']);
+  assert.ok(argv.includes(`q=repo:${MARKED_REPO} is:pr is:open sort:updated-desc`));
+  assert.ok(argv.some((one) => one.startsWith('query=query($q:String!)')));
+  assert.ok(statusArgv(MARKED_REPO).includes(`q=repo:${MARKED_REPO} is:issue is:open sort:updated-desc`));
+  assert.equal(statusArgv('not a repo'), null);
+  assert.equal(statusArgv(MARKED_REPO, 'other'), null);
+});
+
+const graph = (nodes, issueCount = nodes.length, extra = {}) => JSON.stringify({ data: { search: { issueCount, nodes } }, ...extra });
+
+test('statusListOf marks each row, builds its link and counts the rest', () => {
+  assert.deepEqual(statusListOf(graph([null, {}, prNode()], 9), MARKED_REPO, 'pull'), {
+    issues: [{ number: 7, label: '👀 #7 T', href: `https://github.com/${MARKED_REPO}/pull/7` }],
+    more: { count: 8, href: `https://github.com/${MARKED_REPO}/pulls` },
+  });
+});
+
+test('statusListOf tells nothing open from an answer it cannot use', () => {
+  assert.deepEqual(statusListOf(graph([]), MARKED_REPO), { issues: null, more: null });
+  for (const text of ['oops', '{}', '{"data":{"search":null}}', graph([prNode()], 1, { errors: [{}] }), 'x'.repeat(1100000)]) {
+    assert.equal(statusListOf(text, MARKED_REPO, 'pull'), null);
+  }
+});
+
+test('a marked row stays within the issue width', () => {
+  for (const title of ['x'.repeat(80), '日'.repeat(40), '🚀'.repeat(40)]) {
+    const { label } = statusListOf(graph([prNode({ title })]), MARKED_REPO, 'pull').issues[0];
+    assert.equal(cutToWidth(label, ISSUE_WIDTH), label);
+  }
+});
+
+test('statusListOf falls back when GitHub counts items it gives no usable row for', () => {
+  assert.equal(statusListOf(graph([null, {}], 5), MARKED_REPO), null);
+});
+
+test('followsStorage: only a name the server runs on local storage', () => {
+  for (const name of ['sqlite', 'git', 'sqlite (git failed)']) assert.equal(followsStorage(name), true, name);
+  for (const name of [null, undefined, '', 'cortex', 'postgres', 'sqlite (cortex failed)', 'sqlite (postgres failed)']) {
+    assert.equal(followsStorage(name), false, String(name));
+  }
+});
+
+test('withStorage sets the name and its fallback, keeping the other warnings', () => {
+  assert.deepEqual(withStorage(null, 'sqlite (git failed)'),
+    { storage: 'sqlite (git failed)', isFallback: true, isRetrievalDropped: false, isSelfTestFailed: false });
+  assert.deepEqual(
+    withStorage({ storage: 'sqlite (git failed)', isFallback: true, isRetrievalDropped: true, isSelfTestFailed: true }, 'git'),
+    { storage: 'git', isFallback: false, isRetrievalDropped: true, isSelfTestFailed: true },
+  );
 });

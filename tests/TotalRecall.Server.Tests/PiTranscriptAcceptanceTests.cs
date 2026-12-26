@@ -85,6 +85,7 @@ public sealed class PiTranscriptAcceptanceTests : IDisposable
         Directory.CreateDirectory(DataDir);
         Directory.CreateDirectory(UserHome);
         Directory.CreateDirectory(Outside);
+        File.WriteAllText(Path.Combine(_dir, ".git"), ""); // alpha, beta and outside: no repository, even when TMPDIR is inside one
         Directory.CreateDirectory(Alpha);
         Directory.CreateDirectory(Beta);
         Set("TOTAL_RECALL_HOME", DataDir);

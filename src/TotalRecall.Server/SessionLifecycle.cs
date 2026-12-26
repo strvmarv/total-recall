@@ -47,12 +47,14 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private readonly IReadOnlyList<IImporter> _importers;
     private readonly IStore _store;
     private readonly ICompactionLogReader _compactionLog;
+    private readonly Func<string, string, int>? _coldSweep;
     private readonly Func<long> _nowMs;
     // When this lifecycle (the server process) came up. Everything at or after
     // it belongs to the running session, so lastSessionAge ignores it.
     private readonly long _startedAtMs;
     private readonly string _sessionId;
     private readonly string _storageMode;
+    private readonly Func<string>? _currentStorage;
     private readonly TotalRecall.Infrastructure.Usage.UsageIndexer? _usageIndexer;
     private readonly TotalRecall.Infrastructure.Usage.UsageQueryService? _usageQuery;
     private readonly ISkillImportService? _skillImportService;
@@ -119,7 +121,9 @@ public sealed class SessionLifecycle : ISessionLifecycle
         Func<IReadOnlyList<TotalRecall.Infrastructure.Eval.RegressionFinding>?>? regressionCheck = null,
         Func<SmokeTestResult?>? smokeTest = null,
         Func<long, long?>? lastRetrievalBefore = null,
-        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
+        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
+        Func<string, string, int>? coldSweep = null,
+        Func<string>? currentStorage = null)
     {
         ArgumentNullException.ThrowIfNull(importers);
         ArgumentNullException.ThrowIfNull(store);
@@ -133,6 +137,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         _usageIndexer = usageIndexer;
         _usageQuery = usageQuery;
         _storageMode = storageMode;
+        _currentStorage = currentStorage;
         _skillImportService = skillImportService;
         _embedder = embedder;
         _tokenBudget = tokenBudget > 0 ? tokenBudget : 4000;
@@ -153,6 +158,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         _regressionCheck = regressionCheck;
         _smokeTest = smokeTest;
         _transcriptTasks = transcriptTasks;
+        _coldSweep = coldSweep;
         _promoteMinAccess = promoteMinAccess > 0 ? promoteMinAccess : 5;
         _promoteThreshold = promoteThreshold > 0 ? promoteThreshold : 0.7;
         _compactionConfig = compactionConfig ?? new Core.Config.CompactionConfig(
@@ -177,21 +183,25 @@ public sealed class SessionLifecycle : ISessionLifecycle
     /// <inheritdoc />
     public async Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default)
     {
-        if (_cached is not null) return _cached;
+        if (_cached is not null) return WithCurrentStorage(_cached);
 
         await _initLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is not null) return _cached;
+            if (_cached is not null) return WithCurrentStorage(_cached);
             _cached = RunInit();
             _sessionStartedAt = DateTimeOffset.UtcNow;
-            return _cached;
+            return WithCurrentStorage(_cached);
         }
         finally
         {
             _initLock.Release();
         }
     }
+
+    // The storage name can change while the server runs (#354), so the cached result carries the current one.
+    private SessionInitResult WithCurrentStorage(SessionInitResult result) =>
+        _currentStorage is null ? result : result with { Storage = _currentStorage() };
 
     private SessionInitResult RunInit()
     {
@@ -347,6 +357,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         // Task 7 — access-earned warm→hot promotion happens inside the sweep
         // (after demotions); the promoted ids feed the hints block below.
         var (warmPromoted, warmPromotedIds, warmDemoted) = RunWarmSweep();
+        var coldDemoted = RunColdSweep();
 
         // 3. Hot entries listing — used for both context and hot count.
         // I1 (tier model v2): EXCLUDE sticky rows here — they are injected
@@ -544,7 +555,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
             SessionId: _sessionId,
             Project: detectedProject,
             ImportSummary: importSummary,
-            WarmSweep: warmDemoted is int demoted ? new WarmSweepResult(demoted) : null,
+            WarmSweep: warmDemoted is null && coldDemoted is null or 0 ? null : new WarmSweepResult(warmDemoted, coldDemoted),
             WarmPromoted: warmPromoted,
             ProjectDocs: docsFiles > 0 ? new ProjectDocsResult(docsFiles, docsChunks) : null,
             HotEntryCount: hotEntries.Count,
@@ -732,6 +743,22 @@ public sealed class SessionLifecycle : ISessionLifecycle
         {
             Console.Error.WriteLine($"total-recall: warm sweep failed: {ex.Message}");
             return (0, Array.Empty<string>(), null);
+        }
+    }
+
+    /// <summary>The warm-to-cold pass (#257), apart from the hot sweep so neither failure stops the other.</summary>
+    /// <returns>How many memories moved to cold, or null when the pass failed or is not wired.</returns>
+    private int? RunColdSweep()
+    {
+        if (_coldSweep is null) return null;
+        try
+        {
+            return _coldSweep(_sessionId, _configSnapshot?.Resolve() ?? "default");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"total-recall: warm-to-cold sweep failed: {ex.Message}");
+            return null;
         }
     }
 
@@ -1491,6 +1518,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         // I1: before/after hot counts are total occupancy — INCLUDE sticky.
         var beforeHotCount = _store.Count(Tier.Hot, ContentType.Memory);
         try { RunWarmSweep(); } catch { /* best-effort */ } // return value unused here
+        RunColdSweep();
         var afterHotCount = _store.Count(Tier.Hot, ContentType.Memory);
 
         // 2. Re-assemble context.
@@ -1813,10 +1841,14 @@ public sealed record TierSummary(
     [property: JsonPropertyName("kb")] int Kb,
     [property: JsonPropertyName("collections")] int Collections);
 
-/// <summary>Warm sweep outcome: how many entries were demoted out of hot (promotions are in
-/// <c>WarmPromoted</c>). The sweep result is null only when the sweep failed.</summary>
+/// <summary>
+/// <c>Demoted</c> counts entries moved out of hot, null when that sweep failed. <c>ColdDemoted</c> counts
+/// warm entries moved to cold, null when that pass failed or is not wired. The whole record is null when the
+/// hot sweep failed and nothing went cold.
+/// </summary>
 public sealed record WarmSweepResult(
-    [property: JsonPropertyName("demoted")] int Demoted);
+    [property: JsonPropertyName("demoted")] int? Demoted,
+    [property: JsonPropertyName("coldDemoted")] int? ColdDemoted = null);
 
 /// <summary>Project docs ingested during this call: files ingested and the chunks they produced.
 /// Null when nothing was ingested (including a re-run deduplicated by import_log).</summary>

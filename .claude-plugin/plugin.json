@@ -1,7 +1,7 @@
 {
   "name": "total-recall",
   "description": "Multi-tiered memory and knowledge base with semantic search, auto-compaction, and built-in evaluation. Works across Claude Code, Copilot CLI, OpenCode, Cline, Cursor, pi, and Codex CLI.",
-  "version": "4.13.0",
+  "version": "4.27.0",
   "author": {
     "name": "strvmarv"
   },
@@ -13,13 +13,13 @@
     "issues": {
       "type": "boolean",
       "title": "Show open GitHub issues in the panel",
-      "description": "Lists the open issues of the session's GitHub repository in the panel's sidebar. About every 10 minutes it sends the repository name to api.github.com (no login, no other data), and runs gh for a private repository. Set TOTAL_RECALL_NO_UPDATE_CHECK to turn it off for good.",
+      "description": "Lists the open issues of the session's GitHub repository in the panel's sidebar. About every 10 minutes it sends the repository name to GitHub (no other data): through gh with your login when it is signed in, public repositories included, else to api.github.com without a login. Set TOTAL_RECALL_NO_UPDATE_CHECK to turn it off for good.",
       "default": true
     },
     "pullRequests": {
       "type": "boolean",
       "title": "Show open GitHub pull requests in the panel",
-      "description": "Lists the open pull requests of the session's GitHub repository in the panel's sidebar. About every 10 minutes it sends the repository name to api.github.com (no login, no other data), and runs gh for a private repository. Set TOTAL_RECALL_NO_UPDATE_CHECK to turn it off for good.",
+      "description": "Lists the open pull requests of the session's GitHub repository in the panel's sidebar. About every 10 minutes it sends the repository name to GitHub (no other data): through gh with your login when it is signed in, public repositories included, else to api.github.com without a login. Set TOTAL_RECALL_NO_UPDATE_CHECK to turn it off for good.",
       "default": true
     }
   },

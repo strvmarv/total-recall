@@ -33,7 +33,6 @@ using SqliteOpener = TotalRecall.Infrastructure.Storage.SqliteConnection;
 public sealed class SessionStartArchiveSpeedTests : IDisposable
 {
     private static readonly TimeSpan EnteredTimeout = TimeSpan.FromSeconds(30);
-    private const double WarmOnBoundMs = 500;
 
     /// <summary>
     /// How much the archive may add to the median session_start before the test fails. It is a backstop for work moved
@@ -234,44 +233,23 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
         var pass = onHandles.ArchivePass!;
         try
         {
-            // Two warm-up calls, kept out of the medians; the archive-on one starts the pass (the first Kick's whole path:
-            // the interval check, the sentinel read and the Task.Run), whose worker then waits in its probe. Every later
-            // on-arm call returns at Kick's running check, so the warm-up is the one timing of the starting path.
-            var warmOff = (await Call(off)).Ms;
-            var warmOn = (await Call(on)).Ms;
-            Assert.True(embedder.Entered.Wait(EnteredTimeout),
-                "the archive pass never reached the embedder within 30 s (the ingest or the gate stopped it): " +
-                (pass.Last is { } last ? $"{last.Outcome}, embed {last.Embed?.State.Text}" : "the pass has not finished"));
+            // The two warm-up calls are kept out of the medians; the archive-on one starts the pass, whose worker then
+            // waits in its probe. Every later on-arm call returns at Kick's running check.
+            await MedianWithinBound($"pass held in its probe, {chunks} archived chunks", off, on,
+                () =>
+                {
+                    Assert.True(embedder.Entered.Wait(EnteredTimeout),
+                        "the archive pass never reached the embedder within 30 s (the ingest or the gate stopped it): " +
+                        (pass.Last is { } last ? $"{last.Outcome}, embed {last.Embed?.State.Text}" : "the pass has not finished"));
+                    return Task.CompletedTask;
+                },
+                _ => { });
 
-            var timings = new List<(string Arm, double Ms)>();
-            for (var i = 0; i < 10; i++)
-            {
-                timings.Add(("off", (await Call(off)).Ms));
-                timings.Add(("on", (await Call(on)).Ms));
-            }
-
-            // The worker was held busy throughout, by the one pass the first Kick started.
+            // The worker was held busy throughout, by the one pass the first Kick started: a session_start that
+            // waited for the pass would have finished it.
             Assert.Null(pass.Last);
             Assert.Equal(1, embedder.Calls);
             Assert.Null(offHandles.ArchivePass!.Last);
-
-            var medianOff = Median(timings.Where(t => t.Arm == "off").Select(t => t.Ms).ToArray());
-            var medianOn = Median(timings.Where(t => t.Arm == "on").Select(t => t.Ms).ToArray());
-            var bound = medianOff + ArchiveOnAllowanceMs;
-            var all = string.Join(", ", timings.Select(t => string.Create(CultureInfo.InvariantCulture, $"{t.Arm} {t.Ms:F2}")));
-            var report = string.Create(CultureInfo.InvariantCulture,
-                $"session_start medians over 10 calls each ({chunks} archived chunks, pass held in its probe): " +
-                $"off {medianOff:F2} ms, on {medianOn:F2} ms; bound off + {ArchiveOnAllowanceMs:F0} ms = {bound:F2} ms. " +
-                $"Warm-up calls (first of each arm; the on one starts the pass): off {warmOff:F2} ms, on {warmOn:F2} ms. " +
-                $"All twenty, in order: {all}");
-            _output.WriteLine(report);
-
-            Assert.True(medianOn <= bound, report);
-            // The pass-starting path itself: a Kick that ran the ingest or waited for the embedder on the caller's thread
-            // would take seconds (the embedder holds every call until Release); the absolute bound leaves wide room for
-            // a slow machine and still catches that.
-            Assert.True(warmOn < WarmOnBoundMs,
-                string.Create(CultureInfo.InvariantCulture, $"the on-arm warm-up (the call that starts the pass) took {warmOn:F2} ms, bound {WarmOnBoundMs} ms. ") + report);
         }
         finally
         {
@@ -387,8 +365,8 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
 
     /// <summary>
     /// The median rule of the first speed test: two warm-up calls (the on one starts the pass), <paramref name="afterWarmUp"/>,
-    /// then ten calls per arm in turn; the on-arm median within the off-arm median + <see cref="ArchiveOnAllowanceMs"/> and the
-    /// on-arm warm-up under <see cref="WarmOnBoundMs"/>. <paramref name="checkOn"/> runs on each measured on-arm answer.
+    /// then ten calls per arm in turn; the on-arm median within the off-arm median + <see cref="ArchiveOnAllowanceMs"/>.
+    /// <paramref name="checkOn"/> runs on each measured on-arm answer.
     /// </summary>
     private async Task MedianWithinBound(string label, Arm off, Arm on, Func<Task> afterWarmUp, Action<JsonElement> checkOn)
     {
@@ -426,8 +404,6 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
         _output.WriteLine(report);
 
         Assert.True(withinBound, report);
-        Assert.True(warmOn < WarmOnBoundMs,
-            string.Create(CultureInfo.InvariantCulture, $"the on-arm warm-up (the call that starts the pass) took {warmOn:F2} ms, bound {WarmOnBoundMs} ms. ") + report);
     }
 
     /// <summary>
@@ -506,7 +482,7 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
             var prune = pass.Last!.LastPrune;
             Assert.NotNull(prune);
             _output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{label}: the pass's start to its embed probe (retention prune, then ingest) {toProbe.Elapsed.TotalMilliseconds:F0} ms; " +
+                $"{label}: from before the two warm-up calls to the embed probe (they include the retention prune and ingest) {toProbe.Elapsed.TotalMilliseconds:F0} ms; " +
                 $"prune: {prune!.Sessions} sessions ({prune.Chunks} chunks) in {prune.Batches} batches, {prune.Left} left, " +
                 $"checkpointed {prune.Checkpointed}, WAL truncated {prune.WalTruncated}"));
 

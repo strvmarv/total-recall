@@ -12,7 +12,7 @@ namespace TotalRecall.Infrastructure.Ingestion;
 /// <summary>
 /// Options for <see cref="HierarchicalIndex.CreateCollection"/>.
 /// </summary>
-public sealed record CreateCollectionOpts(string Name, string SourcePath);
+public sealed record CreateCollectionOpts(string Name, string SourcePath, string? Scope = null);
 
 /// <summary>
 /// A single chunk to be added under a document. <c>HeadingPath</c>,
@@ -31,7 +31,16 @@ public sealed record ChunkInput(
 public sealed record AddDocumentOpts(
     string CollectionId,
     string SourcePath,
-    IReadOnlyList<ChunkInput> Chunks);
+    IReadOnlyList<ChunkInput> Chunks,
+    string? Scope = null);
+
+/// <summary>
+/// A document and its chunks with their embeddings, computed before anything is written.
+/// </summary>
+public sealed record PreparedDocument(
+    string Content,
+    float[] Embedding,
+    IReadOnlyList<float[]> ChunkEmbeddings);
 
 /// <summary>
 /// Resolved collection entry with the collection name extracted from
@@ -47,7 +56,8 @@ public sealed record CollectionEntry(Entry Entry, string Name);
 /// (chunk/document -> collection); the metadata JSON carries a
 /// <c>type</c> discriminator (<c>collection</c> | <c>document</c> | <c>chunk</c>).
 ///
-/// All operations write to <c>cold_knowledge</c> exclusively.
+/// All operations write to <c>cold_knowledge</c> exclusively. Every write embeds first and inserts
+/// after, so a failing embedder leaves no partial collection or document behind (#306).
 /// </summary>
 public sealed class HierarchicalIndex
 {
@@ -80,6 +90,7 @@ public sealed class HierarchicalIndex
         ArgumentNullException.ThrowIfNull(opts);
         var content = $"Collection: {opts.Name}";
         var metadataJson = EncodeCollectionMetadata(opts.Name, opts.SourcePath);
+        var embedding = _embedder.Embed(content);
 
         var id = _store.Insert(
             Tier.Cold,
@@ -88,9 +99,9 @@ public sealed class HierarchicalIndex
                 Content: content,
                 Source: opts.SourcePath,
                 MetadataJson: metadataJson,
-                EntryType: EntryType.Ingested));
+                EntryType: EntryType.Ingested,
+                Scope: opts.Scope));
 
-        var embedding = _embedder.Embed(content);
         _vectorSearch.InsertEmbedding(
             Tier.Cold,
             ContentType.Knowledge,
@@ -101,21 +112,43 @@ public sealed class HierarchicalIndex
     }
 
     /// <summary>
-    /// Insert a new document row plus one chunk row per chunk. The document
-    /// content is the first 500 chars of all chunks joined with <c>\n\n</c>.
-    /// Returns the document id.
+    /// Embed a document and its chunks without writing anything. The document content is the first 500
+    /// chars of all chunks joined with <c>\n\n</c>.
+    /// </summary>
+    public PreparedDocument PrepareDocument(IReadOnlyList<ChunkInput> chunks)
+    {
+        ArgumentNullException.ThrowIfNull(chunks);
+
+        var joined = string.Join("\n\n", AsContents(chunks));
+        var docContent = joined.Length > 500
+            ? joined.Substring(0, 500)
+            : joined;
+
+        var docEmbedding = _embedder.Embed(docContent);
+        var chunkEmbeddings = new float[chunks.Count][];
+        for (var i = 0; i < chunks.Count; i++)
+            chunkEmbeddings[i] = _embedder.Embed(chunks[i].Content);
+
+        return new PreparedDocument(docContent, docEmbedding, chunkEmbeddings);
+    }
+
+    /// <summary>
+    /// Insert a new document row plus one chunk row per chunk. Returns the document id.
     /// </summary>
     public string AddDocumentToCollection(AddDocumentOpts opts)
     {
         ArgumentNullException.ThrowIfNull(opts);
-        ArgumentNullException.ThrowIfNull(opts.Chunks);
+        return AddDocumentToCollection(opts, PrepareDocument(opts.Chunks));
+    }
 
-        // Join all chunk content with \n\n, then take the first 500 chars as
-        // the document's "preview" content (matches TS slice(0, 500)).
-        var joined = string.Join("\n\n", AsContents(opts.Chunks));
-        var docContent = joined.Length > 500
-            ? joined.Substring(0, 500)
-            : joined;
+    /// <summary>
+    /// The same, with the embeddings already made by <see cref="PrepareDocument"/> over
+    /// <see cref="AddDocumentOpts.Chunks"/>.
+    /// </summary>
+    public string AddDocumentToCollection(AddDocumentOpts opts, PreparedDocument prepared)
+    {
+        ArgumentNullException.ThrowIfNull(opts);
+        ArgumentNullException.ThrowIfNull(prepared);
 
         var docMetadata = EncodeDocumentMetadata(opts.SourcePath, opts.Chunks.Count);
 
@@ -123,21 +156,22 @@ public sealed class HierarchicalIndex
             Tier.Cold,
             ContentType.Knowledge,
             new InsertEntryOpts(
-                Content: docContent,
+                Content: prepared.Content,
                 Source: opts.SourcePath,
                 CollectionId: opts.CollectionId,
                 MetadataJson: docMetadata,
-                EntryType: EntryType.Ingested));
+                EntryType: EntryType.Ingested,
+                Scope: opts.Scope));
 
-        var docEmbedding = _embedder.Embed(docContent);
         _vectorSearch.InsertEmbedding(
             Tier.Cold,
             ContentType.Knowledge,
             docId,
-            docEmbedding);
+            prepared.Embedding);
 
-        foreach (var chunk in opts.Chunks)
+        for (var i = 0; i < opts.Chunks.Count; i++)
         {
+            var chunk = opts.Chunks[i];
             var chunkMetadata = EncodeChunkMetadata(chunk.HeadingPath, chunk.Name, chunk.Kind);
             var chunkId = _store.Insert(
                 Tier.Cold,
@@ -148,14 +182,14 @@ public sealed class HierarchicalIndex
                     ParentId: docId,
                     CollectionId: opts.CollectionId,
                     MetadataJson: chunkMetadata,
-                    EntryType: EntryType.Ingested));
+                    EntryType: EntryType.Ingested,
+                    Scope: opts.Scope));
 
-            var chunkEmbedding = _embedder.Embed(chunk.Content);
             _vectorSearch.InsertEmbedding(
                 Tier.Cold,
                 ContentType.Knowledge,
                 chunkId,
-                chunkEmbedding);
+                prepared.ChunkEmbeddings[i]);
         }
 
         return docId;

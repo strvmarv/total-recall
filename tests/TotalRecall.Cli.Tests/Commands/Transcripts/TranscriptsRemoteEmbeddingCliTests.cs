@@ -329,7 +329,7 @@ public sealed class TranscriptsRemoteEmbeddingCliTests : IDisposable
         EmbedRun result;
         try
         {
-            otherRun = Task.Run(() => new TranscriptEmbedWorker(otherStore, other)
+            otherRun = Task.Run(() => new TranscriptEmbedWorker(otherStore, other, _h.Time) // the CLI's clock: one machine, one clock
                 .Run(new EmbedGateResult(EmbedState.Ready, "ready"), new ArchiveFingerprint("local", "bge-small-en-v1.5", "rev1", 384),
                     new EmbedBudget(null, null), CancellationToken.None));
             Assert.True(other.Entered.Wait(TimeSpan.FromSeconds(30)), "the other run never reached its probe");

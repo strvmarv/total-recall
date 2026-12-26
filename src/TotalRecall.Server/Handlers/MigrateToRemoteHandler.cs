@@ -15,7 +15,7 @@
 //   2. Iterate all 6 (Tier × ContentType) pairs.
 //   3. Optionally skip Knowledge types.
 //   4. For each entry in the source store:
-//      a. Check if target already has the same id → skip (idempotent).
+//      a. Check if target already has the id in any tier or type → skip (idempotent).
 //      b. dry_run → just count.
 //      c. Otherwise: embed with targetEmbedder, then InsertWithEmbedding
 //         into target using InsertEntryOpts built from source entry, preserving
@@ -36,6 +36,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.FSharp.Core;
 using Npgsql;
+using Pgvector.Npgsql;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
@@ -60,8 +61,7 @@ public sealed class MigrateToRemoteHandler : IToolHandler
         """).RootElement.Clone();
 
     // (Tier, ContentType) cartesian product — drives iteration order.
-    // Uses TierNames.AllTablePairs but pinned is skipped at loop time
-    // (local-only; Cortex has no pinned support yet).
+    // Pinned entries are hot entries with the sticky flag, and arrive pinned.
     private static readonly (Tier Tier, ContentType Type)[] _allPairs =
         TierNames.AllTablePairs;
 
@@ -161,6 +161,22 @@ public sealed class MigrateToRemoteHandler : IToolHandler
     // Production self-bootstrap
     // -----------------------------------------------------------------------
 
+    /// <summary>The data source the migration writes through.</summary>
+    public static NpgsqlDataSource CreateTargetDataSource(string connectionString)
+    {
+        PostgresConnectionString.EnsureParses(connectionString);
+
+        // Without UseVector no embedding can be written, so every entry would fail.
+        var builder = new NpgsqlDataSourceBuilder(connectionString);
+        builder.UseVector();
+        return builder.Build();
+    }
+
+    /// <summary>The store the migration writes into, with the configured hot-tier limit.</summary>
+    public static PostgresStore CreateTargetStore(
+        NpgsqlDataSource dataSource, Core.Config.TotalRecallConfig cfg, string ownerId) =>
+        new(dataSource, ownerId, cfg.Tiers.Hot.MaxEntries);
+
     private static MigrateToRemoteResultDto RunProduction(
         bool dryRun,
         bool includeKnowledge,
@@ -190,7 +206,7 @@ public sealed class MigrateToRemoteHandler : IToolHandler
 
             // Target: Postgres
             var dims = cfg.Embedding.Dimensions;
-            var dataSource = NpgsqlDataSource.Create(connStr);
+            var dataSource = CreateTargetDataSource(connStr);
             try
             {
                 PostgresMigrationRunner.RunMigrations(dataSource, dims);
@@ -203,7 +219,7 @@ public sealed class MigrateToRemoteHandler : IToolHandler
                 else
                     ownerId = Environment.GetEnvironmentVariable("TOTAL_RECALL_USER_ID") ?? "local";
 
-                var targetStore = new PostgresStore(dataSource, ownerId);
+                var targetStore = CreateTargetStore(dataSource, cfg, ownerId);
                 var targetEmbedder = EmbedderFactory.CreateFromConfig(cfg.Embedding);
 
                 return RunMigration(sourceStore, targetStore, targetEmbedder, dryRun, includeKnowledge, visibility, ct);
@@ -260,9 +276,9 @@ public sealed class MigrateToRemoteHandler : IToolHandler
 
                 try
                 {
-                    // Idempotency check — skip if already present in target.
-                    var existing = target.Get(tier, type, entry.Id);
-                    if (existing is not null)
+                    // Idempotency check: skip an id found anywhere in the target,
+                    // because it may have changed tier or type since it was copied.
+                    if (MoveHelpers.Locate(target, entry.Id) is not null)
                     {
                         skipped++;
                         continue;
@@ -293,7 +309,9 @@ public sealed class MigrateToRemoteHandler : IToolHandler
                         CollectionId: FSharpOption<string>.get_IsSome(entry.CollectionId) ? entry.CollectionId.Value : null,
                         MetadataJson: metadataJson,
                         Id: entry.Id,
-                        EntryType: entry.EntryType);
+                        EntryType: entry.EntryType,
+                        Scope: entry.Scope,
+                        Sticky: tier.IsHot && source.IsSticky(type, entry.Id));
 
                     var embedding = targetEmbedder.Embed(entry.Content);
                     target.InsertWithEmbedding(tier, type, opts, embedding);

@@ -38,15 +38,18 @@ public sealed class TranscriptSessionsHandler : IToolHandler
     private readonly Func<bool> _isActive;
     private readonly TranscriptReadService? _service;
     private readonly ITranscriptSync? _sync;
+    private readonly Func<bool>? _installGone;
 
     /// <param name="isActive">Reads whether the archive is on; evaluated on every call.</param>
     /// <param name="service">The reads; null answers "not set up" while the archive is on.</param>
     /// <param name="sync">The sync-on-read (no embed plan); null syncs nothing.</param>
-    public TranscriptSessionsHandler(Func<bool> isActive, TranscriptReadService? service = null, ITranscriptSync? sync = null)
+    public TranscriptSessionsHandler(Func<bool> isActive, TranscriptReadService? service = null, ITranscriptSync? sync = null,
+        Func<bool>? installGone = null)
     {
         _isActive = isActive ?? throw new ArgumentNullException(nameof(isActive));
         _service = service;
         _sync = sync;
+        _installGone = installGone;
     }
 
     public string Name => "transcript_sessions";
@@ -66,10 +69,10 @@ public sealed class TranscriptSessionsHandler : IToolHandler
             return TranscriptToolAnswers.ForNotSetUp(active);
 
         var request = ParseArguments(arguments);
-        TranscriptSyncCall.Run(_sync, null, Name, ct); // the tail is brought in; the answer does not report it
+        TranscriptSyncCall.Run(_sync, null, false, Name, ct); // the tail is brought in; the answer does not report it
         var response = _service.Sessions(request, ct);
         if (response.Error is not null)
-            return TranscriptToolAnswers.Text(response.Error, isError: true);
+            return TranscriptToolAnswers.Failure(response.Error, _installGone);
 
         var json = JsonSerializer.Serialize(TranscriptSessionsResponseDto.From(response), JsonContext.Default.TranscriptSessionsResponseDto);
         return TranscriptToolAnswers.Text(json, isError: false);

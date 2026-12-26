@@ -96,13 +96,29 @@ public sealed record TranscriptSearchContext(
 /// The archive search (search the archive, spec section 5): the effective scope, the meaning decision through
 /// <see cref="EmbedGate"/>, the vector, phrase and words candidates under the same filters, the archive's own ranking
 /// (<see cref="RankFusion"/>), <c>pendingEmbedding</c> and the 40,000-character text cap. The archive is opened per
-/// call with <c>create: false</c> and closed before returning; nothing is written (opening may apply a pending schema
-/// step) and the memory store is never touched.
+/// call with <c>create: false</c> and closed before returning; nothing is written (an archive at an older schema version
+/// is not upgraded: the answer says so) and the memory store is never touched.
 /// </summary>
 public sealed class TranscriptSearchService
 {
-    /// <summary>The note of an absent or empty archive.</summary>
+    /// <summary>The note of an archive that exists and holds nothing.</summary>
     public const string NothingArchivedNote = "nothing is archived yet; run total-recall transcripts backfill";
+
+    /// <summary>The note of an archive with no tables yet, where <c>backfill</c> would refuse.</summary>
+    public const string NoTablesNote =
+        "nothing is archived yet: the archive tables do not exist; run total-recall transcripts enable in a terminal";
+
+    /// <summary>The note of an absent archive; <paramref name="refusal"/> is why <c>enable</c> would not create it.</summary>
+    public static string AbsentNote(string? refusal) =>
+        refusal is null ? NoTablesNote : "nothing is archived yet: " + refusal;
+
+    /// <summary>
+    /// The note of an archive at an older schema version, which a reader never upgrades;
+    /// <paramref name="found"/> is the open's message with both versions.
+    /// </summary>
+    public static string OutdatedNote(string? found) =>
+        found + "; it is updated at the next session start, or run total-recall transcripts backfill " +
+        "(which also archives your existing sessions)";
 
     /// <summary>
     /// The note of a session-scoped search of the current session when the sync-on-read skipped it as automated
@@ -230,7 +246,9 @@ public sealed class TranscriptSearchService
         switch (open.Status)
         {
             case TranscriptOpenStatus.Absent:
-                return Empty(request, plan, Gate(context, null, null), NothingArchivedNote);
+                return Empty(request, plan, Gate(context, null, null), AbsentNote(open.Message));
+            case TranscriptOpenStatus.Outdated:
+                return Empty(request, plan, Gate(context, null, null), OutdatedNote(open.Message));
             case TranscriptOpenStatus.Refused:
             case TranscriptOpenStatus.Failed:
             case TranscriptOpenStatus.Opened when open.Store is null:

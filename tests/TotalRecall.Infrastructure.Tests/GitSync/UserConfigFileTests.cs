@@ -1,3 +1,4 @@
+using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
 
@@ -29,23 +30,25 @@ public sealed class UserConfigFileTests : IDisposable
     }
 
     [Fact]
-    public void Write_CreatesTheParentDirectory_AndWritesTheText()
+    public void Set_CreatesTheParentDirectory_AndWritesTheKeys()
     {
         var path = Path.Combine(_root, "deeper", "config.toml");
         IUserConfigFile file = new UserConfigFile(path);
-        file.Write("[storage]\nmode = \"git\"\n");
+        file.Set([("storage.mode", "git")]);
         Assert.Equal("[storage]\nmode = \"git\"\n", File.ReadAllText(path));
     }
 
     [Fact]
-    public void RenderThenWrite_RoundTripsThroughTheSameFile()
+    public void Set_KeepsWhatAnEarlierWriterSet()
     {
         var path = Path.Combine(_root, "config.toml");
         var file = new UserConfigFile(path);
-        file.Write(file.Render([("git_sync.remote", "a:b/c")]));
-        file.Write(file.Render([("git_sync.branch", "main")]));
+        file.Set([("git_sync.remote", "a:b/c")]);
+        ConfigWriter.SaveUserOverride(path, "transcripts.enabled", false);
+        file.Set([("git_sync.branch", "main")]);
         var text = File.ReadAllText(path);
         Assert.Contains("remote = \"a:b/c\"", text);
         Assert.Contains("branch = \"main\"", text);
+        Assert.Contains("enabled = false", text);
     }
 }

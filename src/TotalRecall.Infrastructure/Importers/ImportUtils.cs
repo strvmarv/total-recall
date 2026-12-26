@@ -122,7 +122,7 @@ public static class ImportUtils
     /// <summary>
     /// Standard markdown-import pipeline shared across host importers:
     /// read file → hash → dedupe check → (optionally) parse frontmatter →
-    /// insert entry → embed → insert vector → log import row.
+    /// embed → insert entry → insert vector → log import row (a memory is repaired on retry instead).
     ///
     /// Returns one of:
     /// <list type="bullet">
@@ -226,8 +226,9 @@ public static class ImportUtils
             }
             else
             {
-                var entryId = store.Insert(tier, contentType, opts);
+                // Embed first: a row left by a failed embed would be added again on every retry.
                 var embedding = embedder.Embed(content);
+                var entryId = store.Insert(tier, contentType, opts);
                 vectorSearch.InsertEmbedding(tier, contentType, entryId, embedding);
                 importLog.LogImport(sourceToolName, filePath, hash, entryId, tier, contentType);
             }

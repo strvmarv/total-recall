@@ -29,6 +29,7 @@ public sealed class TranscriptReadAcceptanceTests : IDisposable
     private const string Host = "claude-code";
     private const string OffText = "Run `total-recall transcripts enable` in a terminal to turn the archive on.";
     private const string NothingArchived = "nothing is archived yet; run total-recall transcripts backfill";
+    private const string NoTables = "nothing is archived yet: the archive tables do not exist; run total-recall transcripts enable in a terminal";
     private const string NothingArchivedSuffix = " (nothing is archived yet; run total-recall transcripts backfill)";
     private const string CutMarker = "[cut: raise max_tokens to read the rest]";
     private const int Day = 86_400;
@@ -744,8 +745,8 @@ public sealed class TranscriptReadAcceptanceTests : IDisposable
         var empty = await Call(h, "transcript_sessions", null);
         Assert.True(empty.GetProperty("enabled").GetBoolean());
         Assert.Equal(0, empty.GetProperty("total").GetInt64());
-        Assert.Equal(NothingArchived, empty.GetProperty("note").GetString());
-        Assert.Equal($"no archived session {Key("x")}; use transcript_sessions to list sessions" + NothingArchivedSuffix,
+        Assert.Equal(NoTables, empty.GetProperty("note").GetString());
+        Assert.Equal($"no archived session {Key("x")}; use transcript_sessions to list sessions ({NoTables})",
             await ErrorResult(h, "transcript_get", GetArgs(Key("x"), 0)));
         Assert.False(File.Exists(archive)); // read with create: false
 

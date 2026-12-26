@@ -23,6 +23,11 @@ namespace TotalRecall.Infrastructure.Panel;
 /// </summary>
 public sealed record PanelSync(bool Joined, long? LastSuccess, bool LastError, int IntervalSeconds, int Review, int Blocked);
 
+public enum SyncCheckKind { NoRepository, NotJoined, Joined, Unreadable }
+
+/// <summary>What the machine's sync state reads as; <see cref="Block"/> is set only when <see cref="Kind"/> is Joined.</summary>
+public sealed record SyncCheck(SyncCheckKind Kind, SyncReport.Block? Block);
+
 /// <summary>What the join check needs from the machine; <c>Host</c> makes the identity for a database path.</summary>
 public sealed record PanelSyncEnvironment(
     string? PathVariable, IGitProcess Process, Func<string, HostIdentity> Host, bool CaseInsensitive)
@@ -45,25 +50,10 @@ public static class PanelSyncReader
     public static PanelSync? Read(
         MsSqliteConnection connection, Core.Config.GitSyncConfig settings, string databasePath, PanelSyncEnvironment env)
     {
-        ArgumentNullException.ThrowIfNull(connection);
-        ArgumentNullException.ThrowIfNull(settings);
-        ArgumentNullException.ThrowIfNull(databasePath);
-        ArgumentNullException.ThrowIfNull(env);
-
-        var meta = new ReadOnlyMeta(connection);
-        var stored = new GitSyncIdentityStore(meta).Read();
-        if (FSharpOption<string>.get_IsNone(stored.Remote) || FSharpOption<string>.get_IsNone(stored.RepoId))
-            return null;
-
-        var remote = FSharpOption<string>.get_IsSome(settings.Remote) ? settings.Remote.Value : null;
-        // the one reason the local check cannot see: a repository recreated on the server is found after a fetch
-        var recreated = meta.GetMeta(SyncIdentity.MetaKeys.LastError)?.Contains(
-            SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.RepositoryReplaced), StringComparison.Ordinal) == true;
-        if (recreated || !IsJoinedAsync(meta, settings, remote, databasePath, env).GetAwaiter().GetResult())
+        var check = Check(connection, settings, databasePath, env);
+        if (check.Kind == SyncCheckKind.NotJoined)
             return new PanelSync(false, null, false, 0, 0, 0);
-
-        var block = GitSyncStatusReader.Read(connection, new SyncStatusSource(remote, null, null));
-        if (block.Unreadable is not null)
+        if (check.Block is not { } block)
             return null;
         return new PanelSync(
             true,
@@ -73,6 +63,65 @@ public static class PanelSyncReader
             block.PinsAwaitingReview + block.Conflicts + block.HeldDeletions,
             block.Blocked);
     }
+
+    /// <summary>
+    /// <see cref="Read"/>'s checks, telling "no repository recorded" from "could not be read". A read error other than
+    /// the counts' propagates to the caller.
+    /// </summary>
+    public static SyncCheck Check(
+        MsSqliteConnection connection, Core.Config.GitSyncConfig settings, string databasePath, PanelSyncEnvironment env)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(databasePath);
+        ArgumentNullException.ThrowIfNull(env);
+
+        var meta = new ReadOnlyMeta(connection);
+        var stored = new GitSyncIdentityStore(meta).Read();
+        if (FSharpOption<string>.get_IsNone(stored.Remote) || FSharpOption<string>.get_IsNone(stored.RepoId))
+            return new SyncCheck(SyncCheckKind.NoRepository, null);
+
+        var remote = Remote(settings);
+        // the one reason the local check cannot see: a repository recreated on the server is found after a fetch
+        var recreated = meta.GetMeta(SyncIdentity.MetaKeys.LastError)?.Contains(
+            SyncIdentity.reasonText(SyncIdentity.NotJoinedReason.RepositoryReplaced), StringComparison.Ordinal) == true;
+        if (recreated || !IsJoinedAsync(meta, settings, remote, databasePath, env).GetAwaiter().GetResult())
+            return new SyncCheck(SyncCheckKind.NotJoined, null);
+
+        var block = GitSyncStatusReader.Read(connection, new SyncStatusSource(remote, null, null));
+        return block.Unreadable is not null
+            ? new SyncCheck(SyncCheckKind.Unreadable, null)
+            : new SyncCheck(SyncCheckKind.Joined, block);
+    }
+
+    /// <summary>
+    /// Whether the installed git is older than sync needs. False when there is no git, or it cannot be asked: asking
+    /// for the version creates nothing.
+    /// </summary>
+    public static bool GitTooOld(Core.Config.GitSyncConfig settings, string databasePath, PanelSyncEnvironment env)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(databasePath);
+        ArgumentNullException.ThrowIfNull(env);
+
+        try
+        {
+            var executable = GitExecutable.TryFind(env.PathVariable);
+            if (executable is null)
+                return false;
+            var paths = GitSyncPaths.For(databasePath, Remote(settings) ?? "none", env.CaseInsensitive);
+            var client = new GitClient(env.Process, executable, paths, new GitClientOptions { LocalTimeout = GitTimeout });
+            var version = client.VersionAsync().GetAwaiter().GetResult();
+            return !version.IsOk && version.Failure.Failure is { IsGitTooOld: true };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
+
+    private static string? Remote(Core.Config.GitSyncConfig settings) =>
+        FSharpOption<string>.get_IsSome(settings.Remote) ? settings.Remote.Value : null;
 
     private static async Task<bool> IsJoinedAsync(
         ReadOnlyMeta meta, Core.Config.GitSyncConfig settings, string? remote, string databasePath,

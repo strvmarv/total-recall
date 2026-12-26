@@ -89,14 +89,16 @@ public sealed class SqliteStoreTransaction : IDisposable
     /// </summary>
     public void Move(
         Tier fromTier, ContentType fromType, Tier toTier, ContentType toType,
-        string id, ReadOnlyMemory<float>? embedding = null)
+        string id, ReadOnlyMemory<float>? embedding = null, bool keepUpdatedAt = false)
     {
         var tx = Tx;
         var fromTable = MigrationRunner.TableName(fromTier, fromType);
         var toTable = MigrationRunner.TableName(toTier, toType);
         var fromVec = MigrationRunner.VecTableName(fromTier, fromType);
         var toVec = MigrationRunner.VecTableName(toTier, toType);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var now = keepUpdatedAt && SqlRows.ReadRow(_conn, tx, fromTable, id) is { } source
+            ? source.UpdatedAt
+            : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         Step("move-copy");
         var sourceRowid = SqlRows.RowId(_conn, tx, fromTable, id);

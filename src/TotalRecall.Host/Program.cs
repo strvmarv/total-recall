@@ -68,6 +68,7 @@ using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Migration;
+using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Transcripts;
 using TotalRecall.Infrastructure.WhatsNew;
 using TotalRecall.Server;
@@ -79,6 +80,10 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        // Every SqliteStore this process builds, server or CLI, writes this scope
+        // for an entry given none. Read lazily, on the first store.
+        ScopeDefault.SetSource(() => ScopeDefault.FromConfig(new ConfigLoader().LoadEffectiveConfig()));
+
         if (args.Length == 0 || args[0] == "serve")
         {
             return await RunServeAsync().ConfigureAwait(false);
@@ -111,6 +116,9 @@ internal static class Program
 
     private static async Task<int> RunServeAsync()
     {
+        // Before anything can remove them: a later tool failure says "restart" when these are gone (#302).
+        InstallFiles.CaptureCurrent(AppContext.BaseDirectory);
+
         // MCP stdio protocol is UTF-8. Force both streams before any I/O so
         // Windows OEM code page (CP437/850) never touches the wire.
         Console.InputEncoding = Encoding.UTF8;
@@ -204,6 +212,8 @@ internal static class Program
         catch (Exception ex)
         {
             ExceptionLogger.LogChain("total-recall: failed to open composition", ex);
+            // The mirror below is never reached: with an unreadable config.toml the marker must not stay behind.
+            TranscriptSentinel.RemoveIfConfigUnreadable(ConfigLoader.GetDataDir());
             return 1;
         }
 
@@ -244,10 +254,11 @@ internal static class Program
             updateCheck = null;
         }
 
-        // The git sync timer (exact `git` mode only; null otherwise). Started here and nowhere else:
-        // ServerComposition is also reached by `ui`, `dump-catalog` and tests, which build it unstarted.
-        // Start returns at once (the first tick is one interval away, on its own task) and writes nothing
-        // to stdout, so it cannot touch the MCP handshake. Any failure here means no timer.
+        // The git sync follower (local storage only; null on cortex and postgres), which starts and stops the git
+        // sync timer as config.toml changes. Started here and nowhere else: ServerComposition is also reached by
+        // `ui`, `dump-catalog` and tests, which build it unstarted. Start returns at once (its work is on its own
+        // tasks) and writes nothing to stdout, so it cannot touch the MCP handshake. Any failure here means no
+        // git sync.
         GitSyncSchedulerRun? gitSync = null;
         try
         {
@@ -297,6 +308,9 @@ internal static class Program
 
     private static async Task<int> RunUiAsync(string[] args)
     {
+        // Before anything can remove them: a later tool failure says "restart" when these are gone (#302).
+        InstallFiles.CaptureCurrent(AppContext.BaseDirectory);
+
         int port = 5577;
         string host = "127.0.0.1";
         bool open = true;

@@ -74,11 +74,16 @@ internal static class ApplyPlanning
         var colderResult = SyncApply.demotesToWarm(hotMaxContentChars, d, theirs ?? throw new InvalidOperationException("a merge needs a record"), local);
 
         var content = m.Content.Item1;
-        var takes = content.IsTakeTheirs;
+        // The record's body, source and created_at; the entry type is taken separately (#256).
+        var takes = content.IsTakeTheirs || content.IsTakeTheirsKeepType;
+        // A held edit keeps the body here but not the old default type (#256): a later decline or local edit pushes this
+        // entry, and it must not push Preference over the record's specific type.
+        var takesType = content.IsTakeTheirs || content.IsTakeTheirsType
+            || (content.IsHeldAsPinEdit && l.Content.EntryType.IsPreference && !theirs.EntryType.IsPreference);
         var textChanged = takes && theirs.Content != l.Content.Text;
         var apply = m.Tags.ApplyLocal;
         UpdateEntryOpts? update = null;
-        if (takes || content.IsAdoptCreatedAt || apply)
+        if (takes || takesType || content.IsAdoptCreatedAt || apply)
         {
             var project = takes ? Unopt(theirs.Project) : null;
             var scope = takes ? Unopt(theirs.Scope) : null;
@@ -89,7 +94,7 @@ internal static class ApplyPlanning
                 Project = project,
                 ClearProject = takes && project is null,
                 Scope = takes ? scope ?? "" : null,
-                EntryType = takes ? theirs.EntryType : null,
+                EntryType = takesType ? theirs.EntryType : null,
                 SourceTool = source,
                 ClearSourceTool = takes && source is null,
                 CreatedAt = takes || content.IsAdoptCreatedAt ? theirs.CreatedAtMs : null,
@@ -132,7 +137,7 @@ internal static class ApplyPlanning
     /// The entry as the store holds it after <paramref name="plan"/> is carried out (pin review D4, "When it runs"), read the
     /// way <see cref="LocalEntryReader.ToLocalEntry"/> reads it: null for a deletion; for an insert the record's content
     /// and tags, non-sticky, in the insert tier; otherwise <paramref name="local"/> with the update applied (the content
-    /// group of a TakeTheirs, a <c>created_at</c>, the tags), in <c>MoveTo</c> or its own tier, and not sticky after an
+    /// group of a TakeTheirs, all or without or only its entry type, a <c>created_at</c>, the tags), in <c>MoveTo</c> or its own tier, and not sticky after an
     /// unpin or a move (a move does not carry the flag). An empty project or scope becomes none. Null when there is no entry.
     /// </summary>
     internal static SyncMerge.LocalEntry? ExpectedEntry(StorePlan plan, SyncRecord? theirs, SyncMerge.LocalEntry? local)
@@ -203,13 +208,20 @@ internal static class ApplyPlanning
     /// or clear, scope, entry type, source or clear, <c>created_at</c>) and the hot limit are those of a <c>TakeTheirs</c>;
     /// <paramref name="vector"/> is the vector of the base's text (null when the text does not change). Written with
     /// <see cref="WriteStore"/> inside the caller's transaction; returns the entry as read back.
+    /// One exception (#256): a base type of <c>Preference</c> never replaces a specific local type. The apply is then a
+    /// <c>TakeTheirsKeepType</c>, the returned entry's type differs from the base's, and the caller must leave a content
+    /// stamp above the base's pending so the kept type is pushed.
     /// </summary>
     internal static SyncMerge.LocalEntry ApplyBaseContent(
         SqliteStoreTransaction tx, string id, LocalRead.Present current, SyncRecord baseRecord, float[]? vector, int hotMaxContentChars)
     {
         var keep = SyncMerge.StampAction.KeepPending;
         var merged = new SyncMerge.Merged(
-            Tuple.Create(SyncMerge.ContentApply.TakeTheirs, keep),
+            Tuple.Create(
+                baseRecord.EntryType.IsPreference && !current.View.Content.EntryType.IsPreference
+                    ? SyncMerge.ContentApply.TakeTheirsKeepType
+                    : SyncMerge.ContentApply.TakeTheirs,
+                keep),
             new SyncMerge.TagsOutcome(current.View.Tags, false, false),
             Tuple.Create(SyncMerge.StickyApply.LeaveSticky, keep),
             Tuple.Create<FSharpOption<Tier>, SyncMerge.StampAction>(null!, keep),

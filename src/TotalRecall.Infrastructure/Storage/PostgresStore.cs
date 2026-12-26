@@ -19,11 +19,12 @@ namespace TotalRecall.Infrastructure.Storage;
 /// All inserts stamp <c>owner_id</c> from the value supplied at construction.
 /// Tags are stored as JSONB; embeddings use the pgvector <c>vector</c> type.
 /// </summary>
-public sealed class PostgresStore : IStore, IMetaStore
+public sealed class PostgresStore : IStore, IMetaStore, ITierMaintenance
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly string _ownerId;
     private readonly int _hotMaxEntries;
+    private readonly string _defaultScope;
 
     /// <summary>
     /// Constructs a <see cref="PostgresStore"/> that writes <paramref name="ownerId"/>
@@ -32,13 +33,14 @@ public sealed class PostgresStore : IStore, IMetaStore
     /// <param name="dataSource">Configured Npgsql data source.</param>
     /// <param name="ownerId">Owner identifier stamped on every inserted row.</param>
     /// <param name="hotMaxEntries">Maximum hot memory entries before write-time eviction.</param>
-    public PostgresStore(NpgsqlDataSource dataSource, string ownerId, int hotMaxEntries = 50)
+    public PostgresStore(NpgsqlDataSource dataSource, string ownerId, int hotMaxEntries = 50, string? defaultScope = null)
     {
         ArgumentNullException.ThrowIfNull(dataSource);
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
         _dataSource = dataSource;
         _ownerId = ownerId;
         _hotMaxEntries = hotMaxEntries > 0 ? hotMaxEntries : 50;
+        _defaultScope = defaultScope is null ? ScopeDefault.Current : ScopeDefault.Resolve(defaultScope);
     }
 
     private static void ThrowIfCreatedAtSet(InsertEntryOpts opts)
@@ -62,7 +64,7 @@ public sealed class PostgresStore : IStore, IMetaStore
         using var conn = _dataSource.OpenConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = BuildInsertSql(table);
-        BindInsertParameters(cmd, id, tierStr, opts, now, _ownerId);
+        BindInsertParameters(cmd, id, tierStr, opts, now, _ownerId, _defaultScope);
         cmd.ExecuteNonQuery();
 
         if (tier == Tier.Hot && type == ContentType.Memory)
@@ -91,7 +93,7 @@ public sealed class PostgresStore : IStore, IMetaStore
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = BuildInsertWithEmbeddingSql(table);
-            BindInsertParameters(cmd, id, tierStr, opts, now, _ownerId);
+            BindInsertParameters(cmd, id, tierStr, opts, now, _ownerId, _defaultScope);
             cmd.Parameters.Add(new NpgsqlParameter { ParameterName = "@embedding", Value = new Vector(embedding.ToArray()) });
             cmd.ExecuteNonQuery();
 
@@ -114,24 +116,24 @@ INSERT INTO {table}
   (id, tier, content, summary, source, source_tool, project, tags,
    created_at, updated_at, last_accessed_at, access_count,
    decay_score, parent_id, collection_id, metadata, owner_id, scope, entry_type,
-   times_injected)
+   times_injected, sticky)
 VALUES
   (@id, @tier, @content, @summary, @source, @source_tool, @project, @tags,
    @created_at, @updated_at, @last_accessed_at, @access_count,
    @decay_score, @parent_id, @collection_id, @metadata, @owner_id, @scope, @entry_type,
-   @times_injected)";
+   @times_injected, @sticky)";
 
     private static string BuildInsertWithEmbeddingSql(string table) => $@"
 INSERT INTO {table}
   (id, tier, content, summary, source, source_tool, project, tags,
    created_at, updated_at, last_accessed_at, access_count,
    decay_score, parent_id, collection_id, metadata, owner_id, scope, entry_type,
-   times_injected, embedding)
+   times_injected, sticky, embedding)
 VALUES
   (@id, @tier, @content, @summary, @source, @source_tool, @project, @tags,
    @created_at, @updated_at, @last_accessed_at, @access_count,
    @decay_score, @parent_id, @collection_id, @metadata, @owner_id, @scope, @entry_type,
-   @times_injected, @embedding)";
+   @times_injected, @sticky, @embedding)";
 
     private static void BindInsertParameters(
         NpgsqlCommand cmd,
@@ -139,7 +141,8 @@ VALUES
         string tierStr,
         InsertEntryOpts opts,
         long now,
-        string ownerId)
+        string ownerId,
+        string defaultScope)
     {
         cmd.Parameters.AddWithValue("@id", id);
         cmd.Parameters.AddWithValue("@tier", tierStr);
@@ -170,11 +173,13 @@ VALUES
         cmd.Parameters.Add(new NpgsqlParameter("@metadata", NpgsqlDbType.Jsonb)
             { Value = opts.MetadataJson ?? "{}" });
         cmd.Parameters.AddWithValue("@owner_id", ownerId);
-        cmd.Parameters.AddWithValue("@scope", opts.Scope ?? "");
+        cmd.Parameters.AddWithValue(
+            "@scope", string.IsNullOrWhiteSpace(opts.Scope) ? defaultScope : opts.Scope);
         cmd.Parameters.AddWithValue(
             "@entry_type",
             EntryTypeMapping.ToDbValue(opts.EntryType ?? EntryType.Preference));
         cmd.Parameters.AddWithValue("@times_injected", 0);
+        cmd.Parameters.AddWithValue("@sticky", opts.Sticky && tierStr == TierString(Tier.Hot));
     }
 
     public Entry? Get(Tier tier, ContentType type, string id)
@@ -357,12 +362,13 @@ VALUES
 
         if (opts?.Scopes is { Count: > 0 } scopes)
         {
+            var matching = ScopeDefault.Matching(scopes, _defaultScope);
             var scopeParams = new List<string>();
-            for (var i = 0; i < scopes.Count; i++)
+            for (var i = 0; i < matching.Count; i++)
             {
                 var paramName = $"@scope{i}";
                 scopeParams.Add(paramName);
-                cmd.Parameters.AddWithValue(paramName, scopes[i]);
+                cmd.Parameters.AddWithValue(paramName, matching[i]);
             }
             sql.Append($" AND scope IN ({string.Join(", ", scopeParams)})");
         }
@@ -454,7 +460,7 @@ VALUES
                     nameof(metadataFilter));
             var paramName = $"@mv{i}";
             // Use Postgres JSONB arrow operator to extract by key
-            where.Add($"metadata->>${EscapeLiteral(kv.Key)} = {paramName}");
+            where.Add($"metadata->>{EscapeLiteral(kv.Key)} = {paramName}");
             cmd.Parameters.AddWithValue(paramName, kv.Value);
             i++;
         }
@@ -473,6 +479,43 @@ VALUES
         cmd.CommandText = sql.ToString();
         return ReadAll(cmd);
     }
+
+    /// <inheritdoc />
+    public void SetDecayScore(Tier tier, ContentType type, string id, double score)
+    {
+        using var conn = _dataSource.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"UPDATE {TableName(type)} SET decay_score = @score WHERE tier = @tier AND id = @id";
+        cmd.Parameters.AddWithValue("@score", score);
+        cmd.Parameters.AddWithValue("@tier", TierString(tier));
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <inheritdoc />
+    public bool MoveForMaintenance(
+        Tier fromTier, Tier toTier, ContentType type, string id, int accessCount, long lastAccessedAt)
+    {
+        // A memory tier move is a column change on the row, so the embedding stays with it.
+        using var conn = _dataSource.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            $"UPDATE {TableName(type)} SET tier = @to_tier WHERE tier = @from_tier AND id = @id " +
+            "AND access_count = @access_count AND last_accessed_at = @last_accessed_at";
+        cmd.Parameters.AddWithValue("@to_tier", TierString(toTier));
+        cmd.Parameters.AddWithValue("@from_tier", TierString(fromTier));
+        cmd.Parameters.AddWithValue("@id", id);
+        cmd.Parameters.AddWithValue("@access_count", accessCount);
+        cmd.Parameters.AddWithValue("@last_accessed_at", lastAccessedAt);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>Always empty: a move never separates a row from its embedding here.</summary>
+    public IReadOnlyList<MemoryWithoutVector> ListMemoriesWithoutVector(int limit) =>
+        Array.Empty<MemoryWithoutVector>();
+
+    /// <summary>Never needed: see <see cref="ListMemoriesWithoutVector"/>.</summary>
+    public bool TryRestoreVector(Tier tier, string id, string content, ReadOnlyMemory<float> embedding) => false;
 
     public void Move(
         Tier fromTier,
@@ -603,18 +646,19 @@ VALUES
 
     private void EvictHotIfOverLimit(ContentType type)
     {
-        // I1 (tier model v2): count includes sticky; sticky-immune eviction is
-        // Task 7. Task 5 only owns injection sourcing — no sticky guard here yet.
-        if (Count(Tier.Hot, type) <= _hotMaxEntries) return;
-
+        // Pinned rows do not count against the limit and are never evicted,
+        // the same rule as SessionLifecycle's hot sweep over SQLite.
         var table = TableName(type);
         var tierStr = TierString(Tier.Hot);
         string? lowestId;
         using (var conn = _dataSource.OpenConnection())
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = $"SELECT id FROM {table} WHERE tier = @tier ORDER BY decay_score ASC LIMIT 1";
+            cmd.CommandText = $"SELECT COUNT(*) FROM {table} WHERE tier = @tier AND sticky = FALSE";
             cmd.Parameters.AddWithValue("@tier", tierStr);
+            if (Convert.ToInt64(cmd.ExecuteScalar()) <= _hotMaxEntries) return;
+
+            cmd.CommandText = $"SELECT id FROM {table} WHERE tier = @tier AND sticky = FALSE ORDER BY decay_score ASC LIMIT 1";
             lowestId = cmd.ExecuteScalar() as string;
         }
         if (lowestId is null) return;

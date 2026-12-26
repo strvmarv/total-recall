@@ -56,6 +56,21 @@ public interface IStore
     /// <summary>List entries, optionally filtered and ordered.</summary>
     IReadOnlyList<Entry> List(Tier tier, ContentType type, ListEntriesOpts? opts = null);
 
+    /// <summary>
+    /// Every entry of a (tier, type) pair, in <see cref="List"/>'s default order. A store that can reads one row
+    /// at a time as the caller moves on, so the whole table is never held in memory; the default reads them all
+    /// with <see cref="List"/>.
+    /// </summary>
+    IEnumerable<Entry> Enumerate(Tier tier, ContentType type) => List(tier, type);
+
+    /// <summary>
+    /// Begin a read snapshot: until it is disposed, this store's reads see the data as of the first read,
+    /// whatever other connections write. <c>null</c> when the store has no snapshots. While it is open, the
+    /// store must not be written through. Only <see cref="Enumerate"/> and <see cref="IsSticky"/> are
+    /// guaranteed to work while the snapshot is open.
+    /// </summary>
+    IDisposable? BeginReadSnapshot() => null;
+
     /// <summary>Count rows in the table for a (tier, type) pair.</summary>
     int Count(Tier tier, ContentType type);
 
@@ -152,7 +167,12 @@ public sealed record InsertEntryOpts(
     /// throws <see cref="NotSupportedException"/> when it is set (git sync
     /// never runs on Postgres, and a caller must not be silently ignored).
     /// </summary>
-    long? CreatedAt = null);
+    long? CreatedAt = null,
+    /// <summary>
+    /// Pin the entry in the insert itself, so write-time eviction never sees it
+    /// unpinned. Only the hot tier has pins: ignored for warm and cold.
+    /// </summary>
+    bool Sticky = false);
 
 /// <summary>
 /// Options for <see cref="IStore.Update"/>. Each non-null field becomes

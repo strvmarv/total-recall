@@ -30,7 +30,7 @@ public sealed class LegacyDatabaseProbeTests : IDisposable
         var before = SyncDb.Snapshot(_root);
         var result = LegacyDatabaseProbe.Check(DbPath);
         MsSqliteConnection.ClearAllPools();
-        Assert.Equal(before, SyncDb.Snapshot(_root));
+        SyncDb.AssertUnchanged(before, _root);
         return result;
     }
 
@@ -144,7 +144,7 @@ public sealed class LegacyDatabaseProbeTests : IDisposable
         var before = SyncDb.Snapshot(_root);
         Assert.ThrowsAny<Exception>(() => LegacyDatabaseProbe.Check(DbPath));
         MsSqliteConnection.ClearAllPools();
-        Assert.Equal(before, SyncDb.Snapshot(_root));
+        SyncDb.AssertUnchanged(before, _root);
     }
 
     [Fact]

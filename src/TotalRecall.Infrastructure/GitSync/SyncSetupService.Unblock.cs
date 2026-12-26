@@ -8,7 +8,7 @@ namespace TotalRecall.Infrastructure.GitSync;
 
 // Git sync secret block (#161, spec decision D7): `sync unblock <id>` allows the current fields of a memory the scan held
 // back. Same environment, sync lock and refusals as `leave`; it opens the database read-write as `init` does. The checks
-// run in one immediate transaction in a fixed order (the entry, then the row, then the key) and the release is local
+// run in one immediate transaction in a fixed order (the entry, the row, the shown hash if given, the key) and the release is local
 // state of this machine only: `allowed_hash` is never synced.
 
 public sealed partial class SyncSetupService
@@ -24,13 +24,15 @@ public sealed partial class SyncSetupService
     /// <summary>
     /// Releases a memory held back by a secret (decision D7): under the sync lock and in one immediate transaction, reads
     /// the entry (none: <c>unknown-entry</c>; in two tiers or unreadable: <c>unreadable-entry</c>), then its row (none, not
-    /// <c>active</c>, or a reason other than <c>secret-detected</c>: <c>not-blocked</c>), then compares the current key with
+    /// <c>active</c>, or a reason other than <c>secret-detected</c>: <c>not-blocked</c>), then, when
+    /// <paramref name="shownHash"/> (the lower-case key of what the person was shown) is given and is not the current key,
+    /// refuses <c>stale-item</c>, then compares the current key with
     /// the row's <c>blocked_hash</c> (different: <c>changed-since-blocked</c>), and writes <c>allowed_hash</c> = the key with
     /// the mark cleared. Only after the commit it runs the detector on the content it read and prints the categories found,
     /// never a value; a detector that throws then still leaves the release done, with a line saying the categories could
     /// not be checked. A refusal writes nothing; a missing database (<c>unknown-entry</c>) or a missing sync directory (<c>not-blocked</c>: no cycle ever ran) is refused before anything is opened or created.
     /// </summary>
-    public async Task<SetupResult> UnblockAsync(string entryId, CancellationToken ct = default)
+    public async Task<SetupResult> UnblockAsync(string entryId, string? shownHash = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(entryId);
         try
@@ -67,7 +69,7 @@ public sealed partial class SyncSetupService
 
                 _phase = "releasing the memory";
                 using var tx = store.BeginImmediateTransaction();
-                var (refusal, view) = ReleaseEntry(tx, entryId);
+                var (refusal, view) = ReleaseEntry(tx, entryId, shownHash);
                 if (refusal is not null)
                     return refusal;
                 tx.Commit();
@@ -104,7 +106,7 @@ public sealed partial class SyncSetupService
     private const string NotBlockedText = "not blocked by a secret; nothing changed";
 
     /// <summary>The checks of decision D7 and the write, inside the caller's transaction; a refusal, or the entry that was released.</summary>
-    private static (SetupResult? Refusal, SyncMerge.LocalEntry? Released) ReleaseEntry(SqliteStoreTransaction tx, string entryId)
+    private static (SetupResult? Refusal, SyncMerge.LocalEntry? Released) ReleaseEntry(SqliteStoreTransaction tx, string entryId, string? shownHash)
     {
         var read = LocalEntryReader.Read(t => tx.Get(t, ContentType.Memory, entryId), () => tx.IsSticky(ContentType.Memory, entryId));
         switch (read)
@@ -123,6 +125,8 @@ public sealed partial class SyncSetupService
             return (Refuse(SyncSetup.Refusal.NotBlocked, NotBlockedText), null);
 
         var key = SyncSecret.secretKey(view.Content, view.Tags);
+        if (shownHash is not null && shownHash != key)
+            return (Refuse(SyncSetup.Refusal.StaleItem, "changed since it was shown; nothing changed"), null);
         if (row.BlockedHash != key)
         {
             return (Refuse(

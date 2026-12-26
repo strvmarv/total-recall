@@ -22,6 +22,9 @@ public sealed partial class TranscriptStore
     private const int VectorDimensions = 384;
     private const long LeaseStaleMs = 10L * 60 * 1000;
 
+    /// <summary>How far after now a lease may be dated and still count: clocks differ a little between machines.</summary>
+    private const long LeaseSkewMs = 60L * 1000;
+
     private const string LeaseKey = "embed.lease";
     private const string LastRunKey = "embed.last_run";
     private const string ProviderKey = "embed.provider";
@@ -232,7 +235,7 @@ public sealed partial class TranscriptStore
         var existing = ReadState(tx, LeaseKey);
         var take = existing is null || !TryParseLease(existing, out var machine, out var pid, out var runId, out var atMs)
             || runId == holder.RunId
-            || now.ToUnixTimeMilliseconds() - atMs > LeaseStaleMs
+            || LeaseIsStale(atMs, now)
             || (string.Equals(machine, holder.Machine, StringComparison.Ordinal) && !holderIsAlive(machine, pid));
         if (!take)
             return false;
@@ -240,6 +243,15 @@ public sealed partial class TranscriptStore
         WriteState(tx, LeaseKey, LeaseValue(holder, now));
         tx.Commit();
         return true;
+    }
+
+    public bool IsEmbedRunActive(string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        ArgumentNullException.ThrowIfNull(holderIsAlive);
+
+        using var tx = _conn.BeginTransaction(deferred: true);
+        return LeaseHeldByLiveRun(tx, machine, now, holderIsAlive);
     }
 
     /// <summary>
@@ -280,6 +292,13 @@ public sealed partial class TranscriptStore
     /// command timeout does not cut short), so a sync that fails busy still frees the lease within about 4 s.
     /// </summary>
     internal const int ReleaseBusyTimeoutMs = 4000;
+
+    /// <summary>Too old, or dated further in the future than the clocks can explain (a clock was set back).</summary>
+    private static bool LeaseIsStale(long atMs, DateTimeOffset now)
+    {
+        var ageMs = now.ToUnixTimeMilliseconds() - atMs;
+        return ageMs > LeaseStaleMs || ageMs < -LeaseSkewMs;
+    }
 
     private static string LeaseValue(EmbedLeaseHolder h, DateTimeOffset now) =>
         string.Create(CultureInfo.InvariantCulture, $"{h.Machine}:{h.Pid}:{h.RunId}:{now.ToUnixTimeMilliseconds()}");
@@ -508,7 +527,7 @@ public sealed partial class TranscriptStore
         var value = ReadState(tx, LeaseKey);
         if (value is null || !TryParseLease(value, out var leaseMachine, out var pid, out _, out var atMs))
             return false;
-        if (now.ToUnixTimeMilliseconds() - atMs > LeaseStaleMs)
+        if (LeaseIsStale(atMs, now))
             return false;
         return !string.Equals(leaseMachine, machine, StringComparison.Ordinal) || holderIsAlive(leaseMachine, pid);
     }

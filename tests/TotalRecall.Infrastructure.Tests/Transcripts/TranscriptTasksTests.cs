@@ -194,7 +194,20 @@ public sealed class TranscriptTasksTests : IDisposable
             new ConfigLoader().LoadDefaults().Embedding,
             () => true,
             memoryStamp ?? (() => new EmbedderDescriptor(Third.Provider, Third.Model, Third.Revision, Third.Dimensions)),
+            () => true,
             inspect);
+
+    [Fact]
+    public void Read_OlderArchive_HasNoTask_AndLeavesItAlone()
+    {
+        Embedded();
+        _db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+        var tasks = Tasks(_ => new EmbedderInspectionResult(
+            new FakeEmbedder(Other), Other, new EmbedderReadiness(true, null), null));
+
+        Assert.Null(tasks.Read());
+        Assert.Equal(4, _db.Scalar("SELECT max(version) FROM tx_schema_version"));
+    }
 
     [Fact]
     public void Read_UsesInjectedInspect()
@@ -230,6 +243,7 @@ public sealed class TranscriptTasksTests : IDisposable
             new ConfigLoader().LoadDefaults().Embedding,
             () => true,
             () => new EmbedderDescriptor(Third.Provider, Third.Model, Third.Revision, Third.Dimensions),
+            () => true,
             _ =>
             {
                 Interlocked.Increment(ref calls);
@@ -245,6 +259,28 @@ public sealed class TranscriptTasksTests : IDisposable
         clock.Advance(TimeSpan.FromSeconds(2));       // 4 s after the first read: expired
         Assert.Equal(new TranscriptTaskState("waiting", 0, 5), tasks.Read());
         Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public void Read_MarkerOff_Null_AtOnceEvenWithACachedState()
+    {
+        Embedded();
+        var on = true;
+        var tasks = new TranscriptTasks(() => Settings(),
+            () => new TranscriptLocation(_db.Path, IsMainDatabase: false),
+            "sqlite",
+            new ConfigLoader().LoadDefaults().Embedding,
+            () => true,
+            () => new EmbedderDescriptor(Third.Provider, Third.Model, Third.Revision, Third.Dimensions),
+            () => on,
+            _ => new EmbedderInspectionResult(new FakeEmbedder(Other), Other, new EmbedderReadiness(true, null), null),
+            cacheFor: TimeSpan.FromMinutes(1));
+
+        Assert.Equal(new TranscriptTaskState("waiting", 0, 5), tasks.Read());
+        on = false;
+        Assert.Null(tasks.Read());
+        on = true;
+        Assert.Equal(new TranscriptTaskState("waiting", 0, 5), tasks.Read());
     }
 
     [Fact]

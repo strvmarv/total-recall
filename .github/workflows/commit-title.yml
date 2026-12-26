@@ -1,0 +1,34 @@
+name: Commit title
+
+# Reports a commit on main whose subject is not `type(scope)!: subject`. The squash merge takes the pull
+# request's title as the subject and release-please reads it, so a title that slipped past the PR title
+# check (a pull request can edit that check) would be left out of the changelog and the version bump.
+#
+# This reports and blocks nothing: it starts only on a push to main, after the merge, it is not a required
+# check, and no other workflow waits for it. A failed run, with its annotation, is the report. Only the head
+# commit of a push is checked, which is the squash commit. scripts/release-automation.test.js pins all of
+# this, and that the message reaches the script through the environment, never through a shell command.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  commit-title:
+    name: Commit title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Check the commit subject
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: node scripts/check-commit-subject.js

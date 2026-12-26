@@ -117,7 +117,7 @@ public sealed class SyncEnvironmentFactoryTests : IDisposable
         var env = SyncEnvironmentFactory.Create(config, null, Db, Cfg, "1.2.3", _ => { }, null, out var p);
         p.Dispose();
         Assert.NotNull(env);
-        Assert.Equal(before, SyncDb.Snapshot(_root));
+        SyncDb.AssertUnchanged(before, _root);
         Assert.False(File.Exists(Cfg));
     }
 }

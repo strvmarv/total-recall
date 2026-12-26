@@ -112,7 +112,7 @@ public static class EmbedGate
     public static EmbedGateResult AnotherRun() =>
         new(EmbedState.AnotherRunActive, "another embed run is active");
 
-    private static bool IsLocal(string? provider) =>
+    internal static bool IsLocal(string? provider) =>
         string.IsNullOrWhiteSpace(provider) || string.Equals(provider.Trim(), "local", StringComparison.OrdinalIgnoreCase);
 
     private static string Render(ArchiveFingerprint? f) => f is null ? "unknown" : $"{f.Provider}/{f.Model}";

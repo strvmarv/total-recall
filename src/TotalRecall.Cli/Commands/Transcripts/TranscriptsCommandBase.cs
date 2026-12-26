@@ -5,12 +5,17 @@
 // without a terminal. A terminal means standard input is not redirected; there is no override flag (scripts and the
 // documented hand edit use config.toml).
 //
+// `backfill` and `embed` take `--progress json` (the panel reads it): standard output then holds only one JSON object
+// per line, progress lines first and exactly one `end` line last, on every exit after the arguments were parsed; the
+// error text is unchanged. A usage error writes no JSON.
+//
 // The parameterless constructor stores nothing: the registry is rebuilt on every invocation, so every production input
 // (config, data directory, database path) is resolved when the command runs.
 
 using System;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.FSharp.Core;
@@ -18,6 +23,7 @@ using Spectre.Console;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.Embedding;
+using TotalRecall.Infrastructure.Json;
 using TotalRecall.Infrastructure.Transcripts;
 using EmbeddingConfig = TotalRecall.Core.Config.EmbeddingConfig;
 
@@ -70,6 +76,9 @@ public abstract class TranscriptsCommandBase : ICliCommand
         _quietInspector = quietInspector;
     }
 
+    /// <summary>True when the test constructor supplied the inputs.</summary>
+    protected bool Injected => _settings is not null;
+
     public abstract string Name { get; }
     public string? Group => "transcripts";
     public abstract string Description { get; }
@@ -83,12 +92,14 @@ public abstract class TranscriptsCommandBase : ICliCommand
 
     // ---- seams ---------------------------------------------------------------------------------------------------
 
-    protected TextWriter Out => _output ?? Console.Out;
+    /// <summary>The text output; discarded under <c>--progress json</c>, where only JSON may reach standard output.</summary>
+    protected TextWriter Out => _json ? TextWriter.Null : StandardOutput;
+    private TextWriter StandardOutput => _output ?? Console.Out;
     protected TextWriter Err => _error ?? Console.Error;
 
-    protected TranscriptsSettings ReadSettings() => _settings is not null ? _settings() : ConfigLoader.LoadTranscriptsSettings();
+    protected virtual TranscriptsSettings ReadSettings() => _settings is not null ? _settings() : ConfigLoader.LoadTranscriptsSettings();
 
-    protected string ReadStorageMode() => _storageMode is not null
+    protected virtual string ReadStorageMode() => _storageMode is not null
         ? _storageMode()
         : TranscriptSentinel.EffectiveStorageMode(new ConfigLoader().LoadEffectiveConfig());
 
@@ -100,7 +111,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
     protected string MainDbPath() => _mainDbPath ?? ConfigLoader.GetDbPath();
 
     /// <summary>The effective <c>[embedding]</c> configuration.</summary>
-    protected EmbeddingConfig ReadEmbeddingConfig() => _embeddingConfig is not null
+    protected virtual EmbeddingConfig ReadEmbeddingConfig() => _embeddingConfig is not null
         ? _embeddingConfig()
         : new ConfigLoader().LoadEffectiveConfig().Embedding;
 
@@ -166,9 +177,124 @@ public abstract class TranscriptsCommandBase : ICliCommand
 
     protected int Fail(string message)
     {
-        Err.WriteLine($"{Prefix}: {message}");
+        ReportError(message);
         return 1;
     }
+
+    /// <summary>Prints an error and keeps it as the reason of a <c>--progress json</c> run that fails.</summary>
+    private void ReportError(string message)
+    {
+        _lastError = message;
+        Err.WriteLine($"{Prefix}: {message}");
+    }
+
+    // ---- --progress json (backfill, embed) ------------------------------------------------------------------------
+
+    private bool _json;
+    private string? _lastError;
+
+    /// <summary>What the one <c>end</c> line reports. A null count is one the command could not read.</summary>
+    protected sealed class ProgressEnd
+    {
+        /// <summary><c>done</c>, <c>interrupted</c>, <c>busy</c> or <c>failed</c>; unset, the exit code decides.</summary>
+        public string? State { get; set; }
+
+        public string? Reason { get; set; }
+
+        /// <summary>Backfill only: null leaves the field out.</summary>
+        public int? FailedFiles { get; set; }
+
+        public long? Embedded { get; set; } = 0;
+        public long? Remaining { get; set; }
+        public long? CouldNotEmbed { get; set; } = 0;
+    }
+
+    /// <summary>
+    /// Reads <c>--progress json</c> at <paramref name="args"/>[<paramref name="i"/>], moving past the value: false for
+    /// any other value, a missing one or a repeat.
+    /// </summary>
+    protected static bool TryReadProgress(string[] args, ref int i, ref bool json)
+    {
+        if (json || i + 1 >= args.Length || args[i + 1] != "json")
+            return false;
+        i++;
+        json = true;
+        return true;
+    }
+
+    protected const string ProgressUsageError = "--progress takes 'json' and is given once";
+
+    /// <summary>
+    /// Runs <paramref name="body"/>; with <paramref name="json"/>, writes <paramref name="end"/> exactly once after it,
+    /// also when it throws (the exception still propagates).
+    /// </summary>
+    protected int RunWithProgress(bool json, ProgressEnd end, Func<int> body)
+    {
+        _json = json;
+        _lastError = null;
+        if (!json)
+            return body();
+
+        int code;
+        try
+        {
+            code = body();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            end.State = "failed";
+            end.Reason = ex.Message;
+            WriteEnd(end);
+            throw;
+        }
+
+        end.State ??= code == 0 ? "done" : "failed";
+        if (end.State is "failed" or "busy")
+            end.Reason ??= _lastError;
+        WriteEnd(end);
+        return code;
+    }
+
+    /// <summary><c>{"type":"sessions",...}</c>; nothing without <c>--progress json</c>.</summary>
+    protected void WriteSessionsProgress(string host, int done, int total)
+    {
+        if (!_json)
+            return;
+        var sb = new StringBuilder("{\"type\":\"sessions\",\"host\":");
+        JsonWriter.AppendString(sb, host);
+        sb.Append(",\"done\":").Append(N(done)).Append(",\"total\":").Append(N(total)).Append('}');
+        StandardOutput.WriteLine(sb.ToString());
+    }
+
+    private void WriteEmbedProgress(long embedded, long total, long remaining)
+    {
+        if (!_json)
+            return;
+        StandardOutput.WriteLine(
+            "{\"type\":\"embed\",\"embedded\":" + N(embedded) + ",\"total\":" + N(total) +
+            ",\"remaining\":" + N(remaining) + "}");
+    }
+
+    private void WriteEnd(ProgressEnd end)
+    {
+        var sb = new StringBuilder("{\"type\":\"end\",\"state\":");
+        JsonWriter.AppendString(sb, end.State!);
+        sb.Append(",\"reason\":");
+        if (end.Reason is null)
+            sb.Append("null");
+        else
+            JsonWriter.AppendString(sb, end.Reason.ReplaceLineEndings(" "));
+        if (end.FailedFiles is { } failedFiles)
+            sb.Append(",\"failedFiles\":").Append(N(failedFiles));
+        AppendCount(sb, "embedded", end.Embedded);
+        AppendCount(sb, "remaining", end.Remaining);
+        AppendCount(sb, "couldNotEmbed", end.CouldNotEmbed);
+        sb.Append('}');
+        StandardOutput.WriteLine(sb.ToString());
+    }
+
+    private static void AppendCount(StringBuilder sb, string name, long? value) =>
+        sb.Append(",\"").Append(name).Append("\":").Append(value is { } v ? N(v) : "null");
 
     /// <summary>For the commands that take no arguments: a usage error (exit 2) or null.</summary>
     protected int? RejectArguments(string[] args) =>
@@ -179,7 +305,8 @@ public abstract class TranscriptsCommandBase : ICliCommand
     {
         if (IsInteractive())
             return null;
-        Err.WriteLine($"{Prefix} must be run in a terminal: it asks for confirmation, and there is no flag to skip it.");
+        _lastError = $"{Prefix} must be run in a terminal: it asks for confirmation, and there is no flag to skip it.";
+        Err.WriteLine(_lastError);
         return 2;
     }
 
@@ -188,8 +315,8 @@ public abstract class TranscriptsCommandBase : ICliCommand
     {
         if (Path.IsPathRooted(path))
             return true;
-        Err.WriteLine($"{Prefix}: the data directory cannot be resolved ('{path}' is not an absolute path); " +
-                      "set HOME or TOTAL_RECALL_HOME");
+        ReportError($"the data directory cannot be resolved ('{path}' is not an absolute path); " +
+                    "set HOME or TOTAL_RECALL_HOME");
         return false;
     }
 
@@ -211,7 +338,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
         }
         catch (Exception ex) when (ex is SqliteDbPathException or ArgumentException)
         {
-            Err.WriteLine($"{Prefix}: {ex.Message}");
+            ReportError(ex.Message);
             return null;
         }
         if (!RequireAbsolute(mainDbPath))
@@ -219,7 +346,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
 
         var location = TranscriptStore.ResolveLocation(settings, mainDbPath, out var error);
         if (location is null)
-            Err.WriteLine($"{Prefix}: the archive is unavailable: {error}");
+            ReportError($"the archive is unavailable: {error}");
         return location;
     }
 
@@ -314,10 +441,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
         var provider = FSharpOption<string>.get_IsSome(cfg.Provider) ? cfg.Provider.Value : "local";
         var allowRemote = settings.AllowRemoteEmbedding;
 
-        var preliminary = EmbedGate.Evaluate(new EmbedGateInput(
-            ArchiveActive: archiveActive, Postgres: postgres, Provider: provider, AllowRemoteEmbedding: allowRemote,
-            Dimensions: null, Fingerprint: null, Stored: null, Current: null,
-            Readiness: new EmbedderReadiness(true, null), MemoryReindexRunning: false, ServerPass: false));
+        var preliminary = ArchiveGateCheck.Preliminary(provider, allowRemote, archiveActive, postgres);
         if (!preliminary.CanEmbed)
             return new EmbedCheck(preliminary, null, null, null);
 
@@ -345,31 +469,8 @@ public abstract class TranscriptsCommandBase : ICliCommand
     {
         try
         {
-            var current = inspected.Current;
-            FingerprintState? state = null;
-            ArchiveFingerprint? stored = null;
-            if (current is not null)
-            {
-                state = store.CheckFingerprint(current);
-                if (state == FingerprintState.Mismatch)
-                    stored = store.ReadEmbedFingerprint();
-            }
-
-            var gate = EmbedGate.Evaluate(new EmbedGateInput(
-                ArchiveActive: archiveActive,
-                Postgres: postgres,
-                Provider: provider,
-                AllowRemoteEmbedding: allowRemote,
-                Dimensions: current?.Dimensions,
-                Fingerprint: state,
-                Stored: stored,
-                Current: current,
-                Readiness: inspected.Readiness,
-                MemoryReindexRunning: false,
-                ServerPass: false));
-            if (gate.CanEmbed && (inspected.Embedder is null || current is null))
-                gate = EmbedGate.NotReady(inspected.FactoryError ?? "no embedder");
-            return new EmbedCheck(gate, inspected, state, stored);
+            var check = ArchiveGateCheck.Evaluate(store, provider, allowRemote, archiveActive, postgres, inspected);
+            return new EmbedCheck(check.Gate, inspected, check.Fingerprint, check.Stored);
         }
         catch
         {
@@ -430,7 +531,8 @@ public abstract class TranscriptsCommandBase : ICliCommand
 
     /// <summary>
     /// Runs the worker with no budget through a ready <paramref name="check"/>, printing
-    /// <c>embedded N of M (K remaining)</c> after the first batch and then at most once per <see cref="ProgressInterval"/>.
+    /// <c>embedded N of M (K remaining)</c> after the first batch and then at most once per <see cref="ProgressInterval"/>
+    /// (under <c>--progress json</c>: an <c>embed</c> line after every batch).
     /// </summary>
     protected EmbedRun RunWorker(ITranscriptStore store, EmbedCheck check, long total, TimeProvider time,
         CancellationToken ct, string indent)
@@ -439,6 +541,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
         var worker = new TranscriptEmbedWorker(store, check.Inspected!.Embedder!, time);
         return worker.Run(check.Gate, check.Current!, new EmbedBudget(null, null), ct, p =>
         {
+            WriteEmbedProgress(p.Embedded, total, p.Remaining);
             var now = time.GetUtcNow();
             if (last is { } at && now - at < ProgressInterval)
                 return;
@@ -574,7 +677,7 @@ public abstract class TranscriptsCommandBase : ICliCommand
     /// </summary>
     protected ITranscriptStore? OpenExisting(TranscriptLocation location, string nothingToDo, out int exitCode)
     {
-        var result = TranscriptStore.Open(location, create: false);
+        var result = TranscriptStore.Open(location, create: false, migrate: true);
         switch (result.Status)
         {
             case TranscriptOpenStatus.Opened when result.Store is not null:

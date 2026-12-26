@@ -64,8 +64,7 @@ public static class SqliteConnection
         try
         {
             conn.Open();
-            conn.EnableExtensions(true);
-            conn.LoadExtension(ResolveVecExtensionPath());
+            LoadVectorExtension(conn);
 
             using (var cmd = conn.CreateCommand())
             {
@@ -88,6 +87,13 @@ public static class SqliteConnection
             conn.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Loads sqlite-vec into an open connection. Writes nothing and applies no pragma.</summary>
+    internal static void LoadVectorExtension(MsSqliteConnection conn)
+    {
+        conn.EnableExtensions(true);
+        conn.LoadExtension(ResolveVecExtensionPath());
     }
 
     /// <summary>

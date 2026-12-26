@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveEngine as realResolveEngine, runFloor as realRunFloor } from './floor.js';
 import { registerCommands } from './command.js';
 import { registerDevelop } from './develop.js';
-import { resolveUserServer as realResolveUserServer } from './userServer.js';
+import { createUserServerResolver } from './userServer.js';
 import {
   isDisplayableNotice, runWhatsNew as realRunWhatsNew, writeDirectStamp as realWriteDirectStamp,
 } from './whatsNew.js';
@@ -359,7 +359,8 @@ export default function totalRecallPiExtension(pi) {
     readFile: (p) => fs.readFileSync(p, 'utf8'),
     resolveEngine: realResolveEngine,
     runFloor: realRunFloor,
-    resolveUserServer: (cwd) => realResolveUserServer({ env: process.env, cwd }),
+    // One resolver for the instance: the two mcp.json files are read again only when one changes.
+    resolveUserServer: createUserServerResolver({ env: process.env }),
     runWhatsNew: realRunWhatsNew,
     writeDirectStamp: realWriteDirectStamp,
     resolveDataDir: realResolveDataDir,

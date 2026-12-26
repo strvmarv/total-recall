@@ -18,9 +18,15 @@ public static class ReadOnlyDatabase
 {
     public const string PendingWalText = "a write-ahead log is pending: start total-recall once";
 
-    public static ReadOnlyOpen Open(string dbPath)
+    /// <param name="timeoutSeconds">
+    /// How long the open and each later statement wait for a locked database, at least 1; null keeps the driver's 30 s
+    /// (0 would mean forever and is refused).
+    /// </param>
+    public static ReadOnlyOpen Open(string dbPath, int? timeoutSeconds = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
+        if (timeoutSeconds is { } given)
+            ArgumentOutOfRangeException.ThrowIfLessThan(given, 1, nameof(timeoutSeconds));
         try
         {
             var path = Path.GetFullPath(dbPath);
@@ -41,6 +47,8 @@ public static class ReadOnlyDatabase
                 Mode = SqliteOpenMode.ReadOnly,
                 Pooling = false,
             };
+            if (timeoutSeconds is { } seconds)
+                csb.DefaultTimeout = seconds;
             var conn = new MsSqliteConnection(csb.ConnectionString);
             try
             {

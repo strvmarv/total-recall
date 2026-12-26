@@ -617,7 +617,7 @@ public sealed class TranscriptSearchServiceTests : IDisposable
         var r = Service(new QueryEmbedder(), location: new TranscriptLocation(missing, IsMainDatabase: false))
             .Search(Req("database locked", current: Marker(), syncNote: "a note"), default);
         Assert.Null(r.Error);
-        Assert.Equal(TranscriptSearchService.NothingArchivedNote, r.Note);
+        Assert.Equal(TranscriptSearchService.NoTablesNote, r.Note);
         Assert.Equal("marker", r.CurrentSession);
         Assert.Equal("claude-code:sess-1", r.CurrentSessionRef);
         Assert.Equal("a note", r.SyncNote);
@@ -1006,10 +1006,31 @@ public sealed class TranscriptSearchServiceTests : IDisposable
         var r = Service(embedder, location: missing).Search(Req("anything"), default);
         Assert.Null(r.Error);
         Assert.Empty(r.Results);
-        Assert.Equal(TranscriptSearchService.NothingArchivedNote, r.Note);
-        Assert.Equal("nothing is archived yet; run total-recall transcripts backfill", r.Note);
+        Assert.Equal("nothing is archived yet: the archive tables do not exist; run total-recall transcripts enable in a terminal", r.Note);
         Assert.Empty(embedder.Calls);
         Assert.False(File.Exists(missing.Path));
+    }
+
+    [Fact]
+    public void Search_DbPathNamesAnotherDatabase_SaysSo_NotToRunACommandThatWouldRefuse()
+    {
+        var other = Path.Combine(_db.Dir, "other.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={other};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TABLE recipes (id INTEGER)";
+            cmd.ExecuteNonQuery();
+        }
+
+        var r = Service(new QueryEmbedder(), location: new TranscriptLocation(other, IsMainDatabase: false))
+            .Search(Req("anything"), default);
+
+        Assert.Null(r.Error);
+        Assert.Equal(
+            $"nothing is archived yet: {other} is an existing database that does not hold the transcript archive; " +
+            "choose another transcripts.db_path",
+            r.Note);
     }
 
     [Fact]
@@ -1282,5 +1303,21 @@ public sealed class TranscriptSearchServiceTests : IDisposable
         using var r = cmd.ExecuteReader();
         Assert.True(r.Read());
         Assert.Equal(0L, r.GetInt64(0)); // not busy
+    }
+
+    [Fact]
+    public void Search_OlderArchive_IsEmptyWithTheNote_AndLeavesItAlone()
+    {
+        _db.Exec("DROP TABLE tx_skipped; DELETE FROM tx_schema_version WHERE version = 5");
+        const string expected =
+            "the transcript archive is at schema version 4 and this total-recall needs 5; it is updated at the next " +
+            "session start, or run total-recall transcripts backfill (which also archives your existing sessions)";
+
+        var r = Service(new QueryEmbedder()).Search(Req("anything"), default);
+
+        Assert.Null(r.Error);
+        Assert.Empty(r.Results);
+        Assert.Equal(expected, r.Note);
+        Assert.Equal(4, _db.Scalar("SELECT max(version) FROM tx_schema_version"));
     }
 }

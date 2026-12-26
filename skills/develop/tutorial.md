@@ -44,7 +44,8 @@ A pull request URL is refused: give the issue.
 ## What the repository needs
 
 - A git repository whose `origin` is on github.com and is not a fork.
-- `gh`, logged in to an account with write access to the repository.
+- `gh`, whose active github.com account has write access to the repository (the account `gh.account` names,
+  when the profile names one). The run never switches accounts.
 - superpowers 7 or later.
 - A subagent tool for reviews (Claude Code, or pi with pi-subagents and `ask_user`) and the
   `adversarial-reviewer` agent, shipped with this plugin; on a host lacking either of them, the session

@@ -114,9 +114,9 @@ Before committing to the schema migration, verify whether `KnowledgeChunk.Label`
 
 ### Cortex Sticky-Pin Support
 
-The Cortex server must add sticky-pin support; until then sticky pins are local-only (not synced, not migrated). (As of 4.0 the Pinned tier is merged into Hot as a `sticky` flag, so the sync gates key on the flag rather than a distinct tier.) The plugin gates are deliberate: `RoutingStore` never enqueues sticky upserts/deletes to `sync_queue`, `SyncService` pull/reconcile excludes sticky entries (remote updates/tombstones can never mutate a local pin), and `migrate_to_remote` silently skips sticky entries. Accepted edge until then: pinning an entry that already exists remotely leaves the remote copy untouched, and a later re-pull can reintroduce it as a separate non-sticky entry. When Cortex supports sticky pins: lift the RoutingStore/SyncService/MigrateToRemote sticky gates.
+The Cortex server must add sticky-pin support; until then a pinned entry syncs like any other hot entry and only the pin flag stays local, so a remote change or delete applies to a pin too. `migrate_to_remote` (to Postgres, not Cortex) copies pinned entries as pinned.
 
-**Files:** `src/TotalRecall.Infrastructure/Sync/RoutingStore.cs`, `src/TotalRecall.Infrastructure/Sync/SyncService.cs`, `src/TotalRecall.Server/Handlers/MigrateToRemoteHandler.cs` (plugin); the Cortex server (sticky-pin support)
+**Files:** `src/TotalRecall.Infrastructure/Sync/RoutingStore.cs`, `src/TotalRecall.Infrastructure/Sync/SyncService.cs` (plugin); the Cortex server (sticky-pin support)
 
 ### Reranker (Cortex-Side)
 
@@ -221,9 +221,9 @@ Done. Every action used in `release.yml` and `dotnet-ci.yml` has the Node 24 act
 
 ### ~~Plugin Version Single Source of Truth~~
 
-Implemented in `scripts/sync-version.js` (issue #62). One list of the seven version files (eight fields: `package.json`, both `package-lock.json` fields, the four plugin manifests, `hermes-plugin/plugin.yaml`) lives in the script. `node scripts/sync-version.js <version>` sets all of them at once, staging every change before replacing any file and editing the two lockfile fields by position (no `npm install`, so the multi-platform lockfile cannot be broken). `--check` verifies them against `package.json` and fails on any tracked `plugin.json`/`plugin.yaml` that is not in the list. `codex/manifest.test.js` runs `--check` in CI's shim-tests job, and the `check-version` job in `release.yml` runs `--check --expect "${REF_NAME#v}"` before any build, so a tag that differs from the version files never reaches a build or the npm publish. See `AGENTS.md` § "Version sync — seven files, one version".
+Implemented in `scripts/sync-version.js` (issue #62). One list of the version files (originally seven files in eight fields: `package.json`, both `package-lock.json` fields, the four plugin manifests, `hermes-plugin/plugin.yaml`; `.release-please-manifest.json` is the eighth file since the release automation) lives in the script. `node scripts/sync-version.js <version>` sets all of them at once, staging every change before replacing any file and editing the two lockfile fields by position (no `npm install`, so the multi-platform lockfile cannot be broken). `--check` verifies them against `package.json` and fails on any tracked `plugin.json`/`plugin.yaml` that is not in the list. `codex/manifest.test.js` runs `--check` in CI's shim-tests job, and the `check-version` job in `release.yml` runs `--check --expect "${REF_NAME#v}"` before any build, so a tag that differs from the version files never reaches a build or the npm publish. See `AGENTS.md` § "Version sync — eight files, one version".
 
-A pre-commit auto-sync hook was considered and dropped: a release agent running one command removes the "find all seven places" step directly, a hook only runs where `npm install` set `core.hooksPath` and is skipped by `--no-verify` and web edits, and CI already catches what a bypassed hook would miss.
+A pre-commit auto-sync hook was considered and dropped: a release agent running one command removes the "find all the places" step directly, a hook only runs where `npm install` set `core.hooksPath` and is skipped by `--no-verify` and web edits, and CI already catches what a bypassed hook would miss.
 
 History (the reason this exists): `.copilot-plugin/plugin.json` was stuck at `0.1.0` across many releases; `.claude-plugin/plugin.json` and `.cursor-plugin/plugin.json` stayed on `0.7.2` through the strip series while `package.json` advanced to `0.8.0-beta.3`; `package-lock.json`'s top-level `version` drifted until the beta.6 lockfile regeneration; and `hermes-plugin/plugin.yaml` stayed on `1.4.0` through the 2.0.0 release.
 
@@ -323,19 +323,13 @@ All UI sections poll on-demand or on page load. Real-time updates (e.g. "new mem
 
 **Files:** `src/TotalRecall.Web/WebUiServer.cs` (add SSE endpoint), `src/TotalRecall.Web/ClientApp/src/lib/` (new `useEventSource.ts`)
 
-### MemoryStoreHandler ignores caller entryType for the column
-
-`memory_store` parses and validates the `entryType` argument into metadata JSON but hardcodes `EntryType.Preference` for the `entry_type` column in the `InsertWithEmbedding` call. `memory_extract` (Phase 3) maps the validated string to the correct `EntryType` discriminated union value and writes it to the column — the two siblings diverge. Fix `MemoryStoreHandler` to map the validated string to the `EntryType` DU (consider per-type decay accuracy impact on existing rows that were silently written as Preference). Found during Phase 3 code review.
-
-**Files:** `src/TotalRecall.Server/Handlers/MemoryStoreHandler.cs` (`InsertWithEmbedding` call), `src/TotalRecall.Server/Handlers/MemoryExtractHandler.cs` (reference implementation)
-
 ## Follow-ups deferred from the MCP bootstrap shim
 
 Items identified during the MCP bootstrap shim implementation but intentionally deferred.
 
 ### Mode-aware catalog
 
-`catalog.json` captures the local/sqlite tool surface (45 core + mode-dependent tools). Postgres mode exposes fewer tools, so the pre-engine `tools/list` served by the shim is cosmetically broad until the engine starts and emits `notifications/tools/list_changed` with the authoritative mode-specific list. Tool calls always proxy correctly once the engine is up — only the initial discovery list is approximate. A follow-up would generate and commit a separate `catalog-postgres.json` and have the shim select the right one based on config/env.
+`catalog.json` captures the local/sqlite tool surface (46 core + mode-dependent tools). Postgres mode exposes fewer tools, so the pre-engine `tools/list` served by the shim is cosmetically broad until the engine starts and emits `notifications/tools/list_changed` with the authoritative mode-specific list. Tool calls always proxy correctly once the engine is up — only the initial discovery list is approximate. A follow-up would generate and commit a separate `catalog-postgres.json` and have the shim select the right one based on config/env.
 
 **Files:** `bin/shim/server-surface.js`, `.github/workflows/release.yml` (catalog generation step), `catalog.json`
 

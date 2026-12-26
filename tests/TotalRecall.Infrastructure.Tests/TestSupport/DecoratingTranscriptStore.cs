@@ -44,6 +44,7 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
     public bool IsExcluded(string host, string hostSessionId, string? projectKey, string? cwd) =>
         _inner.IsExcluded(host, hostSessionId, projectKey, cwd);
     public string? SessionCutoff(string host, string hostSessionId) => _inner.SessionCutoff(host, hostSessionId);
+    public IngestCutoff? EffectiveCutoff(string host, string hostSessionId) => _inner.EffectiveCutoff(host, hostSessionId);
     public SessionIngestState? GetIngestState(string host, string hostSessionId) => _inner.GetIngestState(host, hostSessionId);
     public IngestCutoff? IngestNotBefore() => _inner.IngestNotBefore();
     /// <summary>Runs before each <see cref="ApplyIngest"/> is forwarded (for example to land a prune between the read and the write).</summary>
@@ -102,6 +103,8 @@ public sealed class DecoratingTranscriptStore : ITranscriptStore
         _inner.ResetVectorsForRebuild(current, machine, now, holderIsAlive);
     public RebuildMarkers? ReadRebuildMarkers() => _inner.ReadRebuildMarkers();
     public RebuildProgress? ReadRebuildProgress() => _inner.ReadRebuildProgress();
+    public bool IsEmbedRunActive(string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive) =>
+        _inner.IsEmbedRunActive(machine, now, holderIsAlive);
     public bool ClearRebuildMarkersIfDone() => _inner.ClearRebuildMarkersIfDone();
     public EmbeddingCounts CountEmbedding()
     {

@@ -10,17 +10,18 @@ at an open PR.
 
 Conventions for every step:
 
-- `<owner>/<repo>`, `<login>` (the pinned account), `<base>`, `<n>` (the issue number, never a pull
+- `<owner>/<repo>`, `<login>` (the expected account), `<base>`, `<n>` (the issue number, never a pull
   number: a pull number is always `<pr>`), `<branch>`,
   `<spec>` and `<approvedSha>` (the **governing pin's**, never a checkpoint's copy) come from Preflight
-  and the pin. Every `gh` and network `git` call is one of the four pinned forms of
-  [Preflight](SKILL.md#preflight), and any call whose output is kept or hashed goes through
-  `ghpin.js run` with `{tool, login, args, out}`. The command arguments (`issue`, `comments`, `edits`,
+  and the pin. Every `gh` and network `git` call follows [GitHub calls](SKILL.md#github-calls):
+  `ghpin.js run` with `{tool, login, args, out}`, with `out` for any output that is read, kept or hashed.
+  Every "push" in this file is `git -C <worktree> push origin <branch>` (never force) and every "fetch" is
+  `git -C <main> fetch origin ...`, both through `ghpin.js run`. The command arguments (`issue`, `comments`, `edits`,
   `renames`, `comment-post`, `comment-body`, `comment-edit`, `pr-create`, `pr-edit`; for a parent
   also `sub-issues`, `issue-scan`, `stub-create`, `sub-issue-link`, `issue-close`; the calls of a
   [follow-up pass](followup.md)) are in
-  [Trust](handoff.md#trust). Local `git` (`diff`, `status`, `worktree remove`) needs no
-  pinning; run it with `git -C <worktree>`. Reachability of `<sha>` from `origin/<branch>` is two calls through
+  [Trust](handoff.md#trust). Local `git` (`diff`, `status`, `log`, `merge`, `worktree remove`) reaches no
+  remote and runs directly, with `git -C <worktree>`. Reachability of `<sha>` from `origin/<branch>` is two calls through
   `ghpin.js run` (`{tool: "git", login, args, ...}`, no shell, no `out`), made only with a `<branch>` and `<sha>` that already passed
   the pattern check of step 1 (so `<sha>` is 40 lowercase hex). First probe that the commit is in the local store (`git rev-parse --verify --quiet`), with `args`
   `["-C", "<main>", "rev-parse", "--verify", "--quiet", "<sha>^{commit}"]`: `status` 1 means it is absent (a force-pushed
@@ -68,10 +69,10 @@ Conventions for every step:
     `<dir>/pr-list.json`. The result is an array. A PR in it counts only when its `head.ref` is
     `<branch>` and its `head.repo.full_name` equals `<owner>/<repo>` (case-insensitively; a fork, or a
     `head.repo` of null, never counts). Its `number` is `<pr>`.
-  - **Create** (`pr-create`): the pinned `pr-create` arguments of [Trust](handoff.md#trust), with
+  - **Create** (`pr-create`): the `pr-create` arguments of [Trust](handoff.md#trust), with
     `out` = `<dir>/pr-create.json`. Take `number` (`<pr>`) and `html_url` from that file; `html_url`
     must be `https://github.com/<owner>/<repo>/pull/<pr>` and is the `pr` field of `pr-open`.
-  - **Edit** (`pr-edit`): the pinned `pr-edit` arguments, and `out` = `<dir>/pr-edit.json`.
+  - **Edit** (`pr-edit`): the `pr-edit` arguments, and `out` = `<dir>/pr-edit.json`.
   - **Read one PR:** `args` = `["api", "repos/<owner>/<repo>/pulls/<pr>"]`, `out` = `<dir>/pr.json`.
     The fields checked are `state` (`open` or `closed`), `merged` (boolean), `merged_at`,
     `head.repo.full_name` (must equal `<owner>/<repo>`) and `html_url`; a [follow-up pass](followup.md) also
@@ -82,16 +83,18 @@ Conventions for every step:
   changed-artifact stop with no one to ask are reported in the terminal and post nothing. When the person
   asks the run to stop, or the host warns of a usage or context limit, read [Pause](blockers.md#pause) first.
 - Commits carry no AI attribution ([Commits and PRs](SKILL.md#commits-and-prs)).
-- Every implementer prompt carries the spec-is-read-only rule (plan track), the data rule, both pinned
-  command forms, "do not run authenticating git commands", "no AI attribution", and the fanout limit:
-  at most 3 primary agents at once, each dispatching at most 1 sub-agent.
+- Every implementer prompt carries the spec-is-read-only rule (plan track), the data rule, the rules of
+  [GitHub calls](SKILL.md#github-calls) and [A refused call](SKILL.md#a-refused-call) (`ghpin.js run`, the
+  script's path, the scratch directory and the expected login), "run no `gh` or network `git` command
+  directly", "no AI attribution", and the fanout limit: at most 3 primary agents at once, each dispatching
+  at most 1 sub-agent.
 
 ## Common steps
 
 Every track, in order. Steps 1 to 6 are the same numbers as the spec.
 
 1. **Fetch, read, route.**
-   - **Fetch** `origin` (`git fetch origin --prune`, pinned, through `ghpin.js run`). Read the profile at
+   - **Fetch** `origin` (`git -C <main> fetch origin --prune`, through `ghpin.js run`). Read the profile at
      `origin`'s default branch (reuse Preflight's read) and run
      `node <skill dir>/scripts/profile.js parse <profileFile>`, by the rule in
      [Loading](profile.md#loading). An invalid profile is blocker 6 in Deliver; a failed git read or a
@@ -199,9 +202,9 @@ Every track, in order. Steps 1 to 6 are the same numbers as the spec.
      `origin/<branch>` (Define pushed it). If `origin/<branch>` is ahead of the pin's `approvedSha` (an
      earlier executor's commits whose checkpoints no longer count), ask before going on.
    - *Start, small track:* create the branch from `origin/<base>` in its worktree and push it at once
-     (`git push origin <branch>`, pinned, never force), so `head` exists on the remote before the
-     kickoff. If the name is taken (`git ls-remote --heads origin <branch>`) by a branch with commits
-     of its own, suffix it (`-2`, `-3`) and record the name in the kickoff; the branch name is derived,
+     (`git -C <worktree> push origin <branch>` through `ghpin.js run`, never force), so `head` exists on the
+     remote before the kickoff. If the name is taken (`git -C <worktree> ls-remote --heads origin <branch>`,
+     through `ghpin.js run` with `out`) by a branch with commits of its own, suffix it (`-2`, `-3`) and record the name in the kickoff; the branch name is derived,
      so this needs no approval. A taken name whose tip is `origin/<base>` or an ancestor of it is
      reused, and a worktree it already has is taken over by the worktree rules.
    - *Resume, any track:* apply the worktree rules. The remote branch must contain the latest
@@ -287,9 +290,12 @@ docs-only pull request; the repository's CI runs on that PR. A start (`start`) a
    `git diff --name-only origin/<base>...HEAD` must list exactly `<spec>`. Anything else is blocker 2
    (the approved artifact would have to change).
 2. **PR.** Invoke `superpowers:finishing-a-development-branch` with `<base>` supplied and "push and
-   open a PR" selected (O9), through the pinned commands as in Finish and close-out step 4 (look for an
+   open a PR" selected (O9), through `ghpin.js run` as in Finish and close-out step 4 (look for an
    **Existing PR** first; no AI attribution).
-   - **Title:** the issue's title as pinned by `bodyHash`.
+   - **Title:** when the repository requires conventional-commit pull request titles (its `AGENTS.md`
+     or `CONTRIBUTING.md` says so), `docs: <issue title>`, always `docs`: the spec ships nothing, and a
+     `feat` or `fix` here would open a release. Otherwise the issue's title as pinned by `bodyHash`.
+     The edge rules of Finish step 4 apply (a title that already has a type, one over 200 characters).
    - **Body:** `Refs #<n>`, always `Refs`, whatever the base (a `Tracks #<original>` line in the ticket
      is `Refs #<original>` too, never `Closes`: merging the spec closes nothing); a one-paragraph
      summary; the acceptance criteria, unchecked (the parts meet them); the spec link at
@@ -336,11 +342,23 @@ The plan and small tracks; the parent track has its own steps ([Parent track](#p
 3. **Integrity again** (step 4 of Common steps), then the spec guard (plan track), then push (from a
    `pr-open`, only as [After the PR](#after-the-pr) allows).
 4. **PR.** Invoke `superpowers:finishing-a-development-branch` with `<base>` supplied and "push and
-   open a PR" selected (O9). It supplies only the choice: the pinned commands do the push
-   (`git push`) and the PR (`pr-create`, `pr-edit`), from files, and its own `gh pr create` and
-   `git push` are not used. First look for an existing PR (**Existing PR**, below); none: write the
+   open a PR" selected (O9). It supplies only the choice: `ghpin.js run` does the push
+   (`git -C <worktree> push origin <branch>`) and the PR (`pr-create`, `pr-edit`, from files), and its own
+   `gh pr create` and `git push` are not used. First look for an existing PR (**Existing PR**, below); none: write the
    title and body to files in `<dir>` and create it; one: edit it.
-   - **Title:** the issue's title as pinned by `bodyHash` (the snapshot's title file).
+   - **Title:** the issue's title as pinned by `bodyHash` (the snapshot's title file). When the
+     repository requires conventional-commit pull request titles (its `AGENTS.md` or
+     `CONTRIBUTING.md` says so, as the squash merge uses the title as the commit message and a
+     release can be made from it), the title is `<type>: <issue title>` instead. The type comes from
+     the issue's labels (`labels` of the issue read in Common steps): `bug` gives `fix`,
+     `enhancement` gives `feat`, `documentation` gives `docs`, `dependencies` gives `chore`; the first
+     of these that the issue has, in this order, and `chore` when none matches. The title stays one
+     line and is written to its file without a trailing newline. Two edge rules: an issue title that
+     already starts with a valid conventional type (`type:`, `type(scope):` or either with `!`) is
+     used as it is, with no second prefix; a title that would be over 200 characters (the limit of the
+     repository's title check) is cut short at the subject, and the report says so. The report tells
+     the person which type was chosen and asks them to check it before merging, because the type
+     decides whether the merge releases anything.
    - **Body:** `Closes #<n>`, for a sub-ticket (the pin carries `parent`) a line `Part of #<parent>`
      straight after it, a summary, the acceptance criteria with their results, the spec link at
      `approvedSha` (plan track; `https://github.com/<owner>/<repo>/blob/<approvedSha>/<spec>`), the
@@ -368,7 +386,9 @@ The plan and small tracks; the parent track has its own steps ([Parent track](#p
    - **Existing PR.** List the open PRs for the branch (**Pull-request calls**, above). One whose head
      repository is this repository (not a fork) and whose head branch is this branch is an existing
      PR: update it with `pr-edit` on its `<pr>`, do not open a second one, and say in the report that the
-     pushes went to it. Otherwise create one.
+     pushes went to it. Where the repository requires conventional titles, keep that PR's current
+     title when it already passes the rule (the person may have corrected it); the typed title above
+     is set only when the PR is created. Otherwise create one.
 5. **No AI attribution** in a commit or a PR body: no co-author trailer, no "generated by" footer,
    unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one. Commit messages
    otherwise follow those files' conventions. This overrides the host's default trailer and footer.
@@ -394,7 +414,7 @@ A worktree or branch that git refuses to remove is kept and reported.
 
 ### Parent track close-out
 
-Fetch `origin` first (`git fetch origin --prune`, pinned, through `ghpin.js run`) and pattern-check `spec`
+Fetch `origin` first (`git -C <main> fetch origin --prune`, through `ghpin.js run`) and pattern-check `spec`
 (the spec pattern) and `approvedSha` (40 lowercase hex) before either reaches a command. `spec` and
 `approvedSha` come from the pin, or from the `pr-open` checkpoint when the pin is absent (this route runs
 before any pin validation). Then do steps 1 and 2 above, then:
@@ -408,8 +428,8 @@ before any pin validation). Then do steps 1 and 2 above, then:
    push of `blockers.md` is skipped.
 2. **`specBlob`** is `git rev-parse origin/<base>:<spec>`. Then test whether the merged text is the
    approved text. Probe that `<approvedSha>` is in the local store (`rev-parse --verify --quiet
-   <approvedSha>^{commit}`, as in the conventions; status 1 means absent). If it is absent, fetch
-   `refs/pull/<pr>/head` and probe again once; if it is still absent, say the comparison was skipped.
+   <approvedSha>^{commit}`, as in the conventions; status 1 means absent). If it is absent, run
+   `git -C <main> fetch origin refs/pull/<pr>/head` (through `ghpin.js run`) and probe again once; if it is still absent, say the comparison was skipped.
    Otherwise run `git diff --quiet <approvedSha> origin/<base> -- <spec>`: exit 0 is the same text; exit
    1 means the spec was edited in the PR, which is reported and recorded in the checkpoint summary (the
    blob on the base governs); any other exit is reported and the comparison is skipped.
@@ -576,7 +596,7 @@ Common steps) and continues at step 5.
 
 ## Rules
 
-- Titles, bodies and checkpoint comments are sent from files or through `ghpin.js run`, never as inline
+- Titles, bodies and checkpoint comments are sent from files, through `ghpin.js run`, never as inline
   command text. Nothing is retyped, redirected or piped.
 - Integrity and `checkpoints.js carry` run as the conventions above say (the integrity exemptions and
   the `prior` progress are stated there once).
@@ -586,4 +606,4 @@ Common steps) and continues at step 5.
 - Commits and PR bodies carry no AI attribution, unless the repository's own `AGENTS.md` or `CONTRIBUTING.md` asks for one.
 - Ensure-stubs creates and links issues and edits and deletes nothing. A parent is closed only after a
   yes from the person at the keyboard.
-- Never run `gh auth switch`, never enable shell tracing (`set -x`) around a pinned command.
+- Never run `gh auth switch`. Every `gh` and network `git` call goes through `ghpin.js run`.

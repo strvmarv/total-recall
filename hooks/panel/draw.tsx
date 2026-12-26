@@ -1,16 +1,47 @@
 // hooks/panel/draw.tsx — draws the sidebar pane from what logic.js says. It takes the surface's
 // elements and what each button does from register.tsx, and touches no mod API.
-import type { Elements } from 'claude-code'
+import type { Elements, RenderNode } from 'claude-code'
+import type { PanelNow } from '../../types'
 
 type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
-type Table = CardTable & Pick<Elements['terminal'], 'Link'>
+type Table = CardTable & Pick<Elements['terminal'], 'Link' | 'Progress'>
 type Press = () => unknown
+
+// From the build that draws the bars, a rule is a line as wide as the pane and what is under it stops
+// short of its end, so it reads as nested. Before it, a rule is a run of characters: whether an older
+// build takes a filled box is not known. `width` is that run's columns.
+export function drawRule({ Box, Text }: Pick<CardTable, 'Box' | 'Text'>, isLined: boolean, width: number) {
+  return isLined
+    ? <Box width="100%" height={0.08} backgroundColor="promptBorder" marginBottom={1} />
+    : <Text dimColor wrap="truncate-end">{'─'.repeat(width)}</Text>
+}
+export const insetOf = (isLined: boolean) => (isLined ? { paddingRight: 2 } : {})
+
+/**
+ * The view tabs at the top, and what the Memory, Search, Stats or Sync view draws in the place of the sections,
+ * or null. `width` is the pane's columns, `isLined` is the desktop on 2.1.355 or later, which also
+ * underlines the view tabs and puts Clear in the tasks' heading, and `bars` are
+ * the usage bars over the commands.
+ */
+export type SidebarViews = {
+  current: PanelNow['view']
+  width: number
+  isLined: boolean
+  // `Search` and `Sync` need the build that draws the bars; `Search` is the desktop's alone.
+  hasSearch: boolean
+  hasSync: boolean
+  // The desktop draws the commands without a frame.
+  isPlain: boolean
+  press: Record<PanelNow['view'], Press>
+  body: RenderNode | null
+  bars: { label: string; percent: number; text: string; color: string }[]
+}
 
 type BarButton = 'bar' | 'compact' | 'hide' | 'review' | 'sync'
 
 export type SidebarModel = {
   statusLine: { text: string; checked: string | null }
-  // The top bar's buttons, in the order they are drawn.
+  // The command buttons, those that apply, in the terminal's order.
   buttons: BarButton[]
   sections: {
     key: string
@@ -24,14 +55,26 @@ export type SidebarModel = {
 }
 
 const LABELS = { bar: 'Bar', compact: 'Compact', hide: 'Hide', review: 'Review', sync: 'Sync', clear: 'Clear' }
+const VIEWS = [['overview', 'Overview'], ['now', 'Memory'], ['search', 'Search'], ['stats', 'Stats'], ['sync', 'Sync']] as const
+// With views, the Overview says what each does, the actions before the two that change what is shown.
+const VIEW_COMMANDS = [
+  ['sync', 'Sync now'],
+  ['compact', 'Compact hot tier'],
+  ['review', 'Review sync items'],
+  ['bar', 'Show as bar'],
+  ['hide', 'Hide panel'],
+] as const
 
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
-// says the build takes a box that scrolls.
+// says the build takes a box that scrolls. `views` is null where there is only this one view, and the
+// commands are then in the header. With views the header is their tabs, and the commands follow the
+// last section of the Overview.
 export function drawSidebar(
-  { Box, Button, Link, Text }: Table,
+  { Box, Button, Link, Progress, Text }: Table,
   { statusLine, buttons, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
+  views: SidebarViews | null = null,
 ) {
   // A box of its own keeps a button to its label's width.
   const buttonRow = (key: 'clear') => (
@@ -40,17 +83,66 @@ export function drawSidebar(
     </Box>
   )
 
+  // `plain` and `variant` are kept to the builds that take a box that scrolls: whether an older one
+  // takes them is not known, and a refused prop leaves the pane empty.
+  const isStyled = views !== null && isScrolling
+
+  // A button keeps its width, so the row wraps rather than cutting or squeezing a label.
+  const commandRow = (commands: readonly (readonly [BarButton, string])[]) => (
+    <Box flexDirection="row" flexWrap="wrap" columnGap={views === null ? 1 : 2}>
+      {commands.map(([key, label]) => (
+        <Box key={key} flexShrink={0}>
+          <Button key={key} label={label} onPress={press[key]} {...(isStyled && views.isPlain ? { plain: true as const } : {})} />
+        </Box>
+      ))}
+    </Box>
+  )
+  const viewButtons = views !== null && (
+    <Box flexDirection="row" flexWrap="wrap" columnGap={views.isLined ? 3 : 1}>
+      {/* Search needs a field and a choice, taken to be there from the same build as the bars. */}
+      {VIEWS.filter(([key]) => (key !== 'search' || views.hasSearch) && (key !== 'sync' || views.hasSync)).map(([key, label]) => (
+        <Box key={`view-${key}`} flexShrink={0}>
+          {views.isLined ? (
+            // The button is the label and the line under it: `plain` takes the app's own frame off.
+            <Button key={`view-${key}`} label={label} onPress={views.press[key]} plain>
+              <Box flexDirection="column">
+                <Text bold={key === views.current} dimColor={key !== views.current}>{label}</Text>
+                <Box width="100%" height={0.15} backgroundColor={key === views.current ? 'claude' : 'promptBorder'} />
+              </Box>
+            </Button>
+          ) : (
+            <Button
+              key={`view-${key}`}
+              label={label}
+              onPress={views.press[key]}
+              {...(isStyled ? { variant: key === views.current ? ('primary' as const) : ('secondary' as const) } : {})}
+            />
+          )}
+        </Box>
+      ))}
+    </Box>
+  )
+  if (views !== null && views.body !== null) {
+    return (
+      <Box flexDirection="column">
+        {viewButtons}
+        {views.body}
+      </Box>
+    )
+  }
+
+  // The desktop's rules set the GitHub lists, what is running and the tasks apart. Without issues the lists' rule is above PRS.
+  const hasIssues = sections.some(({ key }) => key === 'issues')
+  const isRuled = (key: string) => key === 'issues' || key === 'running' || key === 'tasks' || (key === 'pulls' && !hasIssues)
+
+  const isLined = views?.isLined === true
+  const inset = insetOf(isLined)
+
   return (
     <Box flexDirection="column">
-      {/* A button keeps its width, so the row wraps rather than cutting or squeezing a label. */}
-      <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-        {buttons.map(key => (
-          <Box key={key} flexShrink={0}>
-            <Button key={key} label={LABELS[key]} onPress={press[key]} />
-          </Box>
-        ))}
-      </Box>
-      <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1}>
+      {viewButtons}
+      {views === null && commandRow(buttons.map(key => [key, LABELS[key]] as const))}
+      <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2} marginTop={1} {...inset}>
         {/* It wraps: a long storage name must not cut the sync state that follows it. */}
         <Text wrap="wrap">{statusLine.text}</Text>
         {statusLine.checked !== null && <Text dimColor>{statusLine.checked}</Text>}
@@ -58,30 +150,56 @@ export function drawSidebar(
       <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
         {sections.map(({ key, title, note, rows, button }) => (
           <Box key={key} flexDirection="column" marginTop={1}>
-            <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
-              <Text bold>{title}</Text>
-              {note !== null && <Text>{note}</Text>}
-            </Box>
-            {rows.map(row => {
-              if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
-              // The blank line is a margin on a box of its own, as in the first-time card.
-              if ('text' in row) {
-                return (
-                  <Box marginTop={1}>
-                    <Text wrap="truncate-end">{row.text}</Text>
+            {views !== null && isRuled(key) && drawRule({ Box, Text }, isLined, views.width)}
+            <Box flexDirection="column" {...inset}>
+              <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+                <Text bold>{title}</Text>
+                {button !== null && isLined ? (
+                  <Box flexDirection="row" columnGap={2}>
+                    {note !== null && <Text>{note}</Text>}
+                    <Button key={button} label={LABELS[button]} onPress={press[button]} plain dimColor />
                   </Box>
+                ) : (
+                  note !== null && <Text>{note}</Text>
+                )}
+              </Box>
+              {rows.map(row => {
+                if (typeof row === 'string') return <Text wrap="truncate-end">{row}</Text>
+                // The blank line is a margin on a box of its own, as in the first-time card.
+                if ('text' in row) {
+                  return (
+                    <Box marginTop={1}>
+                      <Text wrap="truncate-end">{row.text}</Text>
+                    </Box>
+                  )
+                }
+                // The label is already cut to the pane; the Text keeps a link to one line.
+                return (
+                  <Text wrap="truncate-end">
+                    <Link href={row.link.href}>{row.link.label}</Link>
+                  </Text>
                 )
-              }
-              // The label is already cut to the pane; the Text keeps a link to one line.
-              return (
-                <Text wrap="truncate-end">
-                  <Link href={row.link.href}>{row.link.label}</Link>
-                </Text>
-              )
-            })}
-            {button !== null && buttonRow(button)}
+              })}
+              {button !== null && !isLined && buttonRow(button)}
+            </Box>
           </Box>
         ))}
+        {views !== null && views.bars.length > 0 && (
+          <Box flexDirection="column" marginTop={1}>
+            {drawRule({ Box, Text }, isLined, views.width)}
+            <Box flexDirection="column" {...inset}>
+              {views.bars.map(({ label, percent, text, color }) => (
+                <Progress key={label} label={label} value={percent} max={100} valueText={text} color={color} />
+              ))}
+            </Box>
+          </Box>
+        )}
+        {views !== null && (
+          <Box flexDirection="column" marginTop={1}>
+            {drawRule({ Box, Text }, isLined, views.width)}
+            <Box flexDirection="column" {...inset}>{commandRow(VIEW_COMMANDS.filter(([key]) => buttons.includes(key)))}</Box>
+          </Box>
+        )}
       </Box>
     </Box>
   )

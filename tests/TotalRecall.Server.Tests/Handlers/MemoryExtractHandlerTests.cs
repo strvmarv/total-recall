@@ -125,6 +125,22 @@ public sealed class MemoryExtractHandlerTests
         Assert.Empty(store.InsertWithEmbeddingCalls);
     }
 
+    [Fact]
+    public async Task Extract_DuplicateOfColdEntry_SkipsAndCounts()
+    {
+        var (handler, store, _) = MakeHandler();
+        store.Seed(Tier.Cold, ContentType.Memory, EntryBuilder.Build("cold-id", "already cold"));
+
+        var result = await handler.ExecuteAsync(ParseArgs("""
+            { "source": "test", "facts": [{"type": "fact", "content": "already cold"}] }
+            """), CancellationToken.None);
+
+        var dto = JsonSerializer.Deserialize(result.Content[0].Text,
+            JsonContext.Default.MemoryExtractResultDto);
+        Assert.Equal(1, dto!.DuplicatesSkipped);
+        Assert.Empty(store.InsertWithEmbeddingCalls);
+    }
+
     // -------------------------------------------------------------------------
     // Test 2b: content already stored in Warm is also a duplicate
     // -------------------------------------------------------------------------

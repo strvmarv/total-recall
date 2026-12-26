@@ -46,8 +46,8 @@ public sealed class MemoryPinHandler : IToolHandler
     private readonly IVectorSearch _vec;
     private readonly IEmbedder _embedder;
     private readonly CompactionLog? _compactionLog;
-    // Intentionally retained but currently unused: pinned tier movements are not synced to
-    // Cortex (local-only); kept for ctor-signature stability and future use.
+    // Unused: in Cortex mode the RoutingStore does the queueing. Kept for
+    // ctor-signature stability.
     private readonly SyncQueue? _syncQueue;
     private readonly TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? _configSnapshot;
     private readonly int _maxContentChars;
@@ -156,7 +156,8 @@ public sealed class MemoryPinHandler : IToolHandler
             });
         }
 
-        // Sticky (pin) movements are not synced to Cortex (local-only policy).
+        // Nothing is queued here. In Cortex mode the RoutingStore queues the move and
+        // the update above, so the entry syncs; only the sticky flag stays local.
         if (!alreadySticky && _compactionLog is not null)
         {
             var fromTierName = TierNames.TierName(fromTier);

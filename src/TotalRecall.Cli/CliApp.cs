@@ -23,6 +23,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 using Spectre.Console;
+using TotalRecall.Infrastructure.Config;
 
 namespace TotalRecall.Cli;
 
@@ -43,6 +44,11 @@ public interface ICliCommand
 
     /// <summary>One-line description shown in --help output.</summary>
     string Description { get; }
+
+    /// <summary>
+    /// Optional usage line(s) shown under the description in <c>--help</c>. Null for none.
+    /// </summary>
+    string? Usage => null;
 
     /// <summary>
     /// True for a command that still dispatches and answers its own <c>--help</c> but is left out of the top-level help
@@ -78,6 +84,7 @@ public static class CliApp
     internal static string CurrentVersion => AppVersion;
 
     private const int ExitOk = 0;
+    private const int ExitFailure = 1;
     private const int ExitUsage = 2;
 
     private static string ResolveAppVersion()
@@ -103,6 +110,20 @@ public static class CliApp
     /// closes Plan 5 carry-forward #7 (sync-over-async at CliApp dispatch).
     /// </summary>
     public static async Task<int> RunAsync(string[] args)
+    {
+        try
+        {
+            return await DispatchAsync(args).ConfigureAwait(false);
+        }
+        // A command that reads a path setting outside its own error handling says why instead of crashing.
+        catch (SqliteDbPathException ex)
+        {
+            Console.Error.WriteLine($"{AppName}: {ex.Message}");
+            return ExitFailure;
+        }
+    }
+
+    private static async Task<int> DispatchAsync(string[] args)
     {
         if (args.Length == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help")
         {
@@ -207,6 +228,9 @@ public static class CliApp
             new Commands.StatusCommand(),
             new Commands.PinnedFloorCommand(),
             new Commands.Panel.PanelStatusCommand(),
+            new Commands.Panel.PanelStatsCommand(),
+            new Commands.Panel.PanelSyncCommand(),
+            new Commands.Panel.PanelReviewCommand(),
             new Commands.WhatsNewCommand(),
             new Commands.UsageCommand(),
             new Commands.MigrateCommand(),
@@ -362,11 +386,19 @@ public static class CliApp
 
     private static void PrintCommandHelp(ICliCommand cmd)
     {
-        var header = cmd.Group is null
-            ? $"Usage: total-recall {cmd.Name} [options]"
-            : $"Usage: total-recall {cmd.Group} {cmd.Name} [options]";
-        Console.WriteLine(header);
-        Console.WriteLine("");
+        // A command with its own usage text gets no generated usage line beside it.
+        if (cmd.Usage is null)
+        {
+            Console.WriteLine(cmd.Group is null
+                ? $"Usage: total-recall {cmd.Name} [options]"
+                : $"Usage: total-recall {cmd.Group} {cmd.Name} [options]");
+            Console.WriteLine("");
+        }
         Console.WriteLine(cmd.Description);
+        if (cmd.Usage is not null)
+        {
+            Console.WriteLine("");
+            Console.WriteLine(cmd.Usage);
+        }
     }
 }

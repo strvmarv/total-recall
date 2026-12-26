@@ -152,6 +152,40 @@ public sealed class TaskHandlersTests
     }
 
     [Fact]
+    public async Task Create_PastFiftyWithCompletedTasks_DropsTheOldestCompletedOnes()
+    {
+        await Create(new { subjects = Subjects(20) });
+        await Create(new { subjects = Subjects(20) });
+        await Create(new { subjects = Subjects(10) });
+        foreach (var id in new[] { "2", "4", "6" })
+            await Update(new { id, status = "completed" });
+
+        var ids = Rows(await Create(new { subjects = Subjects(2) })).Select(row => row.Split(' ')[0]).ToArray();
+
+        // Room for two: the two oldest finished tasks go, the third stays.
+        Assert.Equal(50, ids.Length);
+        Assert.DoesNotContain("2", ids);
+        Assert.DoesNotContain("4", ids);
+        Assert.Contains("6", ids);
+        Assert.Contains("52", ids);
+    }
+
+    [Fact]
+    public async Task Create_PastFiftyUnfinishedTasks_IsRefused_AndDropsNothing()
+    {
+        await Create(new { subjects = Subjects(20) });
+        await Create(new { subjects = Subjects(20) });
+        await Create(new { subjects = Subjects(10) });
+        await Update(new { id = "1", status = "completed" });
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Create(new { subjects = Subjects(2) }));
+
+        var rows = Rows(await List());
+        Assert.Equal(50, rows.Length);
+        Assert.Equal("1 completed s", rows[0]);
+    }
+
+    [Fact]
     public async Task Create_AfterEveryTaskIsCompleted_StartsANewList_WithFreshIds()
     {
         await Create(new { subjects = new[] { "one", "two" } });

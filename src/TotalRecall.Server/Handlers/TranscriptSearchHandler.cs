@@ -39,6 +39,7 @@ public sealed class TranscriptSearchHandler : IToolHandler
     private readonly Func<bool> _isActive;
     private readonly TranscriptSearchService? _service;
     private readonly ITranscriptSync? _sync;
+    private readonly Func<bool>? _installGone;
     private readonly Func<SyncEmbedPlan?>? _embedPlan;
 
     /// <param name="isActive">Reads whether the archive is on; evaluated on every call.</param>
@@ -47,11 +48,12 @@ public sealed class TranscriptSearchHandler : IToolHandler
     /// <param name="embedPlan">Builds the sync's embed plan per call; null (or a null plan) embeds nothing.</param>
     public TranscriptSearchHandler(
         Func<bool> isActive, TranscriptSearchService? service = null, ITranscriptSync? sync = null,
-        Func<SyncEmbedPlan?>? embedPlan = null)
+        Func<SyncEmbedPlan?>? embedPlan = null, Func<bool>? installGone = null)
     {
         _isActive = isActive ?? throw new ArgumentNullException(nameof(isActive));
         _service = service;
         _sync = sync;
+        _installGone = installGone;
         _embedPlan = embedPlan;
     }
 
@@ -99,13 +101,13 @@ public sealed class TranscriptSearchHandler : IToolHandler
         var includeAutomated = ArgumentParsing.ReadOptionalBool(args, "include_automated") ?? false;
         var topK = ArgumentParsing.ReadOptionalInt(args, "top_k", 1, 50) ?? 10;
 
-        var (current, syncNote) = TranscriptSyncCall.Run(_sync, _embedPlan, Name, ct);
+        var (current, syncNote) = TranscriptSyncCall.Run(_sync, _embedPlan, true, Name, ct);
 
         var response = _service.Search(
             new TranscriptSearchRequest(query, scope, project, session, since, includeAutomated, topK, current, syncNote), ct);
 
         if (response.Error is not null)
-            return TranscriptToolAnswers.Text(response.Error, isError: true);
+            return TranscriptToolAnswers.Failure(response.Error, _installGone);
 
         var json = JsonSerializer.Serialize(TranscriptSearchResponseDto.From(response), JsonContext.Default.TranscriptSearchResponseDto);
         return TranscriptToolAnswers.Text(json, isError: false);

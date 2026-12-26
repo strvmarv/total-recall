@@ -388,6 +388,50 @@ public sealed class SyncSetupUnblockTests : IDisposable
         AssertNoToken(result, token);
     }
 
+    // ---- the shown hash -------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task UnblockWithTheCurrentKeyReleases()
+    {
+        Blocked(A, Fakes.Get("github-token"), tags: ["one"]);
+        var key = KeyOf(A);
+
+        var result = await Service().UnblockAsync(A, key);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(result.Refusal);
+        Assert.Equal(key, Row(A)!.AllowedHash);
+        Assert.Null(Row(A)!.BlockedReason);
+    }
+
+    [Fact]
+    public async Task UnblockWithAnotherHashIsStaleAndWritesNothing()
+    {
+        var token = Blocked(A, Fakes.Get("github-token"));
+        var shown = KeyOf(A);
+        // the edit after the listing: the key is neither the shown one nor the blocked one, and staleness is what is said
+        Store.Update(Tier.Warm, ContentType.Memory, A, new UpdateEntryOpts { Content = "now: " + token });
+        var before = RowText(A);
+
+        var result = await Service().UnblockAsync(A, shown);
+
+        AssertRefused(result, SyncSetup.Refusal.StaleItem);
+        Assert.Equal("changed since it was shown; nothing changed", result.RefusalText);
+        Assert.Equal(before, RowText(A));
+        AssertNoToken(result, token);
+    }
+
+    [Fact]
+    public async Task AShownHashForAMemoryThatIsNotBlocked_IsNotBlocked()
+    {
+        AddMemory(Tier.Warm, A, "Use bun, not npm.");
+
+        var result = await Service().UnblockAsync(A, new string('0', 64));
+
+        AssertRefused(result, SyncSetup.Refusal.NotBlocked);
+        Assert.Equal("none", RowText(A));
+    }
+
     // ---- busy, settings, the database ---------------------------------------------------------------------------
 
     [Fact]
@@ -492,14 +536,14 @@ public sealed class SyncSetupUnblockTests : IDisposable
         foreach (var t in new[] { "git_sync_entry", "git_sync_review", "git_sync_issue", "git_sync_alias" })
             SyncDb.Exec(Conn, $"DROP TABLE {t}");
         SyncDb.Exec(Conn, "DROP INDEX idx_import_log_target_entry_id");
-        SyncDb.Exec(Conn, "DELETE FROM _schema_version WHERE version = 18");
+        SyncDb.Exec(Conn, "DELETE FROM _schema_version WHERE version >= 18");
 
         var result = await Service().UnblockAsync(A);
 
         AssertRefused(result, SyncSetup.Refusal.NotBlocked);
         using var cmd = Conn.CreateCommand();
         cmd.CommandText = "SELECT MAX(version) FROM _schema_version";
-        Assert.Equal(18L, (long)cmd.ExecuteScalar()!);
+        Assert.Equal(19L, (long)cmd.ExecuteScalar()!);
         Assert.Equal("none", RowText(A));
     }
 }

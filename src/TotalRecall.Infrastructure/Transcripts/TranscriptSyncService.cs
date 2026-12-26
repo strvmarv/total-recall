@@ -13,8 +13,12 @@ namespace TotalRecall.Infrastructure.Transcripts;
 /// <summary>Brings the current session's new tail into the archive before a transcript tool reads (spec section 3).</summary>
 public interface ITranscriptSync
 {
-    /// <summary>Never throws, except an <see cref="OperationCanceledException"/> from <paramref name="ct"/>.</summary>
-    SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct);
+    /// <summary>
+    /// Never throws, except an <see cref="OperationCanceledException"/> from <paramref name="ct"/>.
+    /// <paramref name="workingDirectoryDefault"/> is true for a caller that uses the working directory's project of a
+    /// session with no marker; false skips that lookup.
+    /// </summary>
+    SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct, bool workingDirectoryDefault = true);
 }
 
 /// <summary>
@@ -32,8 +36,9 @@ public sealed record SyncEmbedPlan(
 /// What one sync did. <paramref name="Complete"/> is false when the catch-up of the current session did not finish
 /// (<paramref name="Note"/> then says why, as one short sentence). <paramref name="ProjectKey"/> is, for a
 /// <see cref="CurrentKind.Marker"/> session, the key the archive stored for it, else (when the session was not excluded)
-/// the key derived from the head of its file, else null; with no marker it is the working directory's key when the host
-/// is pi and that directory lies inside a git repository (spec 2026-11-27, section 5), else null. A guessed session's own
+/// the key derived from the head of its file, else null; with no marker it is the working directory's key when the
+/// caller asked for it, the host is pi and that directory lies inside a git repository (spec 2026-11-27, section 5),
+/// else null. A guessed session's own
 /// key is never reported. <paramref name="CurrentSkippedAutomated"/> is true when the ingest of the current session
 /// ended as <see cref="SessionIngestStatus.SkippedAutomated"/> (an automated session left out under
 /// <c>[transcripts] automated = "skip"</c>; skip-automated spec, call 7): the sync is then complete and has no note.
@@ -134,10 +139,11 @@ public sealed class TranscriptSyncService : ITranscriptSync
         _finder = new Lazy<LiveSessionFinder>(BuildFinder, LazyThreadSafetyMode.PublicationOnly);
     }
 
-    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct)
+    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct, bool workingDirectoryDefault = true)
     {
         var result = SyncCurrentCore(embed, ct);
-        return result.Current.Kind == CurrentKind.Marker ? result : result with { ProjectKey = WorkingDirectoryKey() };
+        if (result.Current.Kind == CurrentKind.Marker) return result;
+        return result with { ProjectKey = workingDirectoryDefault ? WorkingDirectoryKey() : null };
     }
 
     private SyncResult SyncCurrentCore(SyncEmbedPlan? embed, CancellationToken ct)
@@ -221,7 +227,8 @@ public sealed class TranscriptSyncService : ITranscriptSync
                 open.Store?.Dispose();
                 return new SyncResult(current, true, null, KeyOf(current, adapter, null, null, archiveAbsent: true, deadline));
             case TranscriptOpenStatus.Refused:
-                // Nothing to sync; the read answers as it does today.
+            case TranscriptOpenStatus.Outdated:
+                // Nothing to sync (a sync never upgrades the archive); the read says why it has nothing.
                 open.Store?.Dispose();
                 return new SyncResult(current, true, null, null);
             case TranscriptOpenStatus.Failed:
@@ -283,7 +290,7 @@ public sealed class TranscriptSyncService : ITranscriptSync
 
         // Step 5 (search only): the new tail gets its vectors within a small budget, or is found by its words.
         if (embed is not null)
-            EmbedTail(store, adapter.Host, source.HostSessionId, embed, deadline, ct);
+            EmbedTail(store, context.Location, adapter.Host, source.HostSessionId, embed, deadline, ct);
 
         var key = status == SessionIngestStatus.Excluded ? null : KeyOf(current, adapter, store, source, archiveAbsent: false, deadline);
         return new SyncResult(current, note is null, note, key,
@@ -298,7 +305,8 @@ public sealed class TranscriptSyncService : ITranscriptSync
     /// own); nothing but the caller's cancellation is thrown, and nothing starts once the total deadline has passed.
     /// </summary>
     private void EmbedTail(
-        ITranscriptStore store, string host, string hostSessionId, SyncEmbedPlan embed, CancellationToken deadline, CancellationToken ct)
+        ITranscriptStore store, TranscriptLocation location, string host, string hostSessionId, SyncEmbedPlan embed,
+        CancellationToken deadline, CancellationToken ct)
     {
         if (deadline.IsCancellationRequested) return;
         try
@@ -312,7 +320,9 @@ public sealed class TranscriptSyncService : ITranscriptSync
             if (deadline.IsCancellationRequested) return;
 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline);
-            new TranscriptEmbedWorker(store, embed.Embedder, _time).Run(
+            var worker = new TranscriptEmbedWorker(
+                store, embed.Embedder, _time, releaseFailed: LeaseReleaseRetry.InBackground(location, _time));
+            worker.Run(
                 gate, current, _options.EmbedBudget ?? DefaultEmbedBudget, linked.Token,
                 preferSession: (host, hostSessionId), recordRun: false);
             ct.ThrowIfCancellationRequested();
@@ -445,11 +455,11 @@ public sealed class TranscriptSyncService : ITranscriptSync
 
     private LiveSessionFinder BuildFinder()
     {
-        // The real walk is kept only when it ended normally (a failed or timed-out ps on macOS is walked again next
-        // time); a test seam's non-empty chain is kept as before.
+        // The real walk is kept for good only when it ended normally (a failed or timed-out ps on macOS is walked again
+        // after a minute); a test seam's non-empty chain is kept as before.
         var ancestry = _options.Ancestors is { } seam
-            ? new CachedAncestry(seam)
-            : new CachedAncestry(() => ProcessAncestry.Walk(Environment.ProcessId, ProcessAncestry.PlatformTimed()));
+            ? new CachedAncestry(seam, _time)
+            : new CachedAncestry(() => ProcessAncestry.Walk(Environment.ProcessId, ProcessAncestry.PlatformTimed()), _time);
         var dataDir = _options.DataDir ?? ConfigLoader.GetDataDir();
         return new LiveSessionFinder(dataDir, ancestry, _options.ProcessStart);
     }

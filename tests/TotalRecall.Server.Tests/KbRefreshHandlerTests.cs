@@ -49,7 +49,8 @@ public class KbRefreshHandlerTests : IDisposable
         string id,
         string? metadataJson = "{}",
         string? parentId = null,
-        string? collectionId = null) =>
+        string? collectionId = null,
+        string scope = "") =>
         new(
             id, "content-" + id,
             FSharpOption<string>.None, FSharpOption<string>.None,
@@ -58,7 +59,7 @@ public class KbRefreshHandlerTests : IDisposable
             100L, 200L, 300L, 0, 0.5,
             parentId is null ? FSharpOption<string>.None : FSharpOption<string>.Some(parentId),
             collectionId is null ? FSharpOption<string>.None : FSharpOption<string>.Some(collectionId),
-            "",
+            scope,
             EntryType.Preference,
             metadataJson ?? "{}", 0);
 
@@ -132,6 +133,28 @@ public class KbRefreshHandlerTests : IDisposable
         Assert.Empty(ingester.FileCalls);
     }
 
+    [Theory]
+    [InlineData("project:x", "project:x", false)]
+    [InlineData("project:x", "project:x", true)]
+    [InlineData("", null, false)]
+    [InlineData("", null, true)]
+    public async Task Refresh_KeepsRootScope(string stored, string? expected, bool directory)
+    {
+        var (handler, store, _, ingester) = MakeHandler();
+        var source = directory ? _tmpDir : _tmpFile;
+        var meta = $$"""{"type":"collection","source_path":"{{source.Replace("\\", "\\\\")}}"}""";
+        var root = MakeEntry("c", metadataJson: meta, collectionId: "c", scope: stored);
+        store.Seed(Tier.Cold, ContentType.Knowledge, root);
+        store.SeedList(Tier.Cold, ContentType.Knowledge, root);
+
+        await handler.ExecuteAsync(Args("""{"collection":"c"}"""), CancellationToken.None);
+
+        var scope = directory
+            ? Assert.Single(ingester.DirCalls).Scope
+            : Assert.Single(ingester.FileCalls).Scope;
+        Assert.Equal(expected, scope);
+    }
+
     [Fact]
     public async Task MissingCollection_Throws()
     {
@@ -162,7 +185,7 @@ public class KbRefreshHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task SourcePathDoesNotExist_Throws()
+    public async Task SourcePathDoesNotExist_SaysSo_AndDeletesNothing()
     {
         var (handler, store, _, _) = MakeHandler();
         var root = MakeEntry(
@@ -171,8 +194,30 @@ public class KbRefreshHandlerTests : IDisposable
             collectionId: "c");
         store.Seed(Tier.Cold, ContentType.Knowledge, root);
         store.SeedList(Tier.Cold, ContentType.Knowledge, root);
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            handler.ExecuteAsync(Args("""{"collection":"c"}"""), CancellationToken.None));
+
+        var result = await handler.ExecuteAsync(Args("""{"collection":"c"}"""), CancellationToken.None);
+
+        Assert.True(result.IsError);
+        Assert.Contains("Source path does not exist", result.Content[0].Text);
+        Assert.Empty(store.DeleteCalls);
+    }
+
+    [Fact]
+    public async Task FileErrors_AreNamed_AndOnlyTheNewCopyIsRemoved()
+    {
+        var (handler, store, _, ingester) = MakeHandler();
+        var meta = $$"""{"type":"collection","source_path":"{{_tmpDir.Replace("\\", "\\\\")}}"}""";
+        var root = MakeEntry("old", metadataJson: meta, collectionId: "old");
+        store.Seed(Tier.Cold, ContentType.Knowledge, root);
+        store.SeedList(Tier.Cold, ContentType.Knowledge, root);
+        ingester.NextDirResult = new IngestDirectoryResult(
+            "new", 1, 1, new[] { "/src/b.md: denied" }, true, Array.Empty<string>());
+
+        var result = await handler.ExecuteAsync(Args("""{"collection":"old"}"""), CancellationToken.None);
+
+        Assert.True(result.IsError);
+        Assert.Contains("/src/b.md: denied", result.Content[0].Text);
+        Assert.Equal("new", Assert.Single(store.DeleteCalls).Id);
     }
 
     [Fact]

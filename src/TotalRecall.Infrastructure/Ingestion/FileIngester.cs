@@ -70,17 +70,29 @@ public sealed class FileIngester : IFileIngester
     /// Read <paramref name="filePath"/>, chunk it, write a document +
     /// chunks under <paramref name="collectionId"/> (or a new collection
     /// derived from the parent directory name if null), and return the
-    /// document id along with a validation probe result.
+    /// document id along with a validation probe result. A blank
+    /// <paramref name="scope"/> takes the given collection's stored scope; if
+    /// that is blank too, the store fills its default.
     /// </summary>
     public IngestFileResult IngestFile(string filePath, string? collectionId = null, string? scope = null)
     {
         ArgumentNullException.ThrowIfNull(filePath);
-        // scope is accepted for interface parity and future wiring; HierarchicalIndex
-        // will honour it once Task 13 threads scope through the ingestion chain.
-
         var content = File.ReadAllText(filePath);
         var chunks = Chunker.chunkFile(content, filePath, DefaultChunkerOpts);
         var chunkArray = ListModule.ToArray(chunks);
+
+        if (string.IsNullOrWhiteSpace(scope))
+        {
+            scope = collectionId is null ? null : _index.GetCollection(collectionId)?.Entry.Scope;
+            if (string.IsNullOrWhiteSpace(scope)) scope = null;
+        }
+
+        var chunkInputs = new ChunkInput[chunkArray.Length];
+        for (var i = 0; i < chunkArray.Length; i++)
+            chunkInputs[i] = ConvertChunk(chunkArray[i]);
+
+        // Embed before making a collection for the file, so a failure leaves no empty one.
+        var prepared = _index.PrepareDocument(chunkInputs);
 
         var resolvedCollectionId = collectionId;
         if (resolvedCollectionId is null)
@@ -88,21 +100,27 @@ public sealed class FileIngester : IFileIngester
             var dirPath = Path.GetDirectoryName(filePath) ?? string.Empty;
             var dirName = Path.GetFileName(dirPath);
             resolvedCollectionId = _index.CreateCollection(
-                new CreateCollectionOpts(dirName, dirPath));
+                new CreateCollectionOpts(dirName, dirPath, scope));
         }
 
-        var chunkInputs = new ChunkInput[chunkArray.Length];
-        for (var i = 0; i < chunkArray.Length; i++)
-            chunkInputs[i] = ConvertChunk(chunkArray[i]);
-
         var docId = _index.AddDocumentToCollection(new AddDocumentOpts(
-            resolvedCollectionId, filePath, chunkInputs));
+            resolvedCollectionId, filePath, chunkInputs, scope), prepared);
 
         var chunkContents = new string[chunkArray.Length];
         for (var i = 0; i < chunkArray.Length; i++)
             chunkContents[i] = chunkArray[i].Content;
 
-        var validation = _validator.ValidateChunks(chunkContents, resolvedCollectionId);
+        ValidationResult validation;
+        try
+        {
+            validation = _validator.ValidateChunks(chunkContents, resolvedCollectionId);
+        }
+        catch (Exception ex)
+        {
+            // The rows are stored. Throwing here would make an import store the file again on its retry.
+            Console.Error.WriteLine($"total-recall: could not check the ingest of {filePath}: {ex.Message}");
+            validation = new ValidationResult(false, Array.Empty<ProbeResult>());
+        }
 
         return new IngestFileResult(
             docId,
@@ -120,18 +138,16 @@ public sealed class FileIngester : IFileIngester
     public IngestDirectoryResult IngestDirectory(string dirPath, string? glob = null, string? scope = null)
     {
         ArgumentNullException.ThrowIfNull(dirPath);
-        // scope is accepted for interface parity and future wiring; see IngestFile.
-
         var trimmed = dirPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var dirName = Path.GetFileName(trimmed);
         if (string.IsNullOrEmpty(dirName)) dirName = trimmed;
-        var collectionId = _index.CreateCollection(new CreateCollectionOpts(dirName, dirPath));
+        var collectionId = _index.CreateCollection(new CreateCollectionOpts(dirName, dirPath, scope));
 
-        var files = WalkDirectory(dirPath);
+        var errors = new List<string>();
+        var files = WalkDirectory(dirPath, errors);
 
         var documentCount = 0;
         var totalChunks = 0;
-        var errors = new List<string>();
         var validationFailures = new List<string>();
 
         foreach (var filePath in files)
@@ -205,22 +221,25 @@ public sealed class FileIngester : IFileIngester
 
     // --- directory walker ------------------------------------------------
 
-    private static List<string> WalkDirectory(string root)
+    // A directory or entry that cannot be read goes into errors: dropped silently, a refresh would take
+    // its documents for deleted (#306). A dangling link is not an error.
+    private static List<string> WalkDirectory(string root, List<string> errors)
     {
         var files = new List<string>();
-        WalkDirectoryRecursive(root, files);
+        WalkDirectoryRecursive(root, files, errors);
         return files;
     }
 
-    private static void WalkDirectoryRecursive(string dir, List<string> files)
+    private static void WalkDirectoryRecursive(string dir, List<string> files, List<string> errors)
     {
-        IEnumerable<string> entries;
+        List<string> entries;
         try
         {
-            entries = Directory.EnumerateFileSystemEntries(dir);
+            entries = Directory.EnumerateFileSystemEntries(dir).ToList();
         }
-        catch
+        catch (Exception ex)
         {
+            errors.Add($"{dir}: {ex.Message}");
             return;
         }
 
@@ -233,9 +252,12 @@ public sealed class FileIngester : IFileIngester
 
             try
             {
+                // .NET reports a dangling link as an existing file; it holds nothing to ingest.
+                if (IsDanglingLink(entry)) continue;
+
                 if (Directory.Exists(entry))
                 {
-                    WalkDirectoryRecursive(entry, files);
+                    WalkDirectoryRecursive(entry, files, errors);
                 }
                 else if (File.Exists(entry))
                 {
@@ -243,11 +265,33 @@ public sealed class FileIngester : IFileIngester
                     if (IngestableExtensions.Contains(ext))
                         files.Add(entry);
                 }
+                else
+                {
+                    // Neither: an entry that may not be read throws here.
+                    File.GetAttributes(entry);
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                // skip unreadable entries
+                errors.Add($"{entry}: {ex.Message}");
             }
+        }
+    }
+
+    // The system follows the link: .NET's Exists and ResolveLinkTarget answer "not there" for a target that
+    // may not be read, and resolve a relative ".." from the wrong folder under a linked directory. Any failure
+    // other than "not found" reaches the walker's errors.
+    private static bool IsDanglingLink(string path)
+    {
+        if (new FileInfo(path).LinkTarget is null || Directory.Exists(path)) return false;
+        try
+        {
+            using var handle = File.OpenHandle(path);
+            return false;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
         }
     }
 

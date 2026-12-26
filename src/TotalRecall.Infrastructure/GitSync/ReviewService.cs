@@ -52,9 +52,10 @@ internal sealed record Embedded(string BaseJson, float[] Vector);
 /// <c>stale-item</c>, <c>shown-hash-required</c> or (a remote <c>Accept</c>) <c>edited-locally</c> and change nothing. It also
 /// answers the pin items (pin review D6, D7: <see cref="ApproveAsync"/>, <see cref="DeclineAsync"/>) and the conflict items
 /// (conflict review D6: <see cref="KeepAsync"/>, <see cref="SwapAsync"/>, <see cref="MergeAsync"/>) in the same frame.
-/// Disposing it disposes the embedder it created.
+/// Disposing it disposes the embedder it created. <c>readTimeoutSeconds</c> is how long <see cref="List"/> and
+/// <see cref="Show"/> wait for a locked database; null keeps <see cref="ReadOnlyDatabase.Open"/>'s default.
 /// </summary>
-public sealed partial class ReviewService(ReviewEnvironment env) : IDisposable
+public sealed partial class ReviewService(ReviewEnvironment env, int? readTimeoutSeconds = null) : IDisposable
 {
     private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(3);
 

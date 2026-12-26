@@ -61,6 +61,11 @@ const yamlField = {
   write: (text, version) => replaceValue(YAML_RE, version)(text),
 };
 
+// release-please's manifest: the version of the root package sits under the "." key
+const MANIFEST_RE = /^(\s*"\."\s*:\s*")([^"\r\n]*)(")/m;
+
+const manifestField = jsonField('.', (o) => o?.['.'], MANIFEST_RE);
+
 export const VERSION_FILES = [
   { file: 'package.json', fields: [jsonField('version', topLevel, TOP_RE)] },
   { file: 'package-lock.json', fields: [jsonField('version', topLevel, TOP_RE), jsonField('packages[""].version', lockRoot, LOCK_ROOT_RE)] },
@@ -69,6 +74,7 @@ export const VERSION_FILES = [
   { file: '.cursor-plugin/plugin.json', fields: [jsonField('version', topLevel, TOP_RE)] },
   { file: '.codex-plugin/plugin.json', fields: [jsonField('version', topLevel, TOP_RE)] },
   { file: 'hermes-plugin/plugin.yaml', fields: [yamlField] },
+  { file: '.release-please-manifest.json', fields: [manifestField] },
 ];
 
 function readText(root, rel) {

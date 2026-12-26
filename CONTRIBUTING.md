@@ -10,7 +10,7 @@ total-recall is a **.NET 10 NativeAOT** plugin since 0.8.0 — a C# imperative s
 
 - **.NET 10 SDK** — pinned by `global.json` at the repo root (`{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}`). The projects target `net10.0`, declared once in `Directory.Build.props` at the repo root. Install from [dotnet.microsoft.com/download](https://dotnet.microsoft.com/download).
 - **Node.js >= 20** — used only by `npm install` to pull the per-platform `sqlite-vec` native extension into `node_modules/`. The Infrastructure csproj's `<Content Include="node_modules/sqlite-vec-<rid>/vec0.*">` step copies the matching variant into the build output.
-- **Model fetch** — run `sh scripts/fetch-bge-small.sh` once before building or running the ONNX integration tests. It downloads + SHA256-verifies the `bge-small-en-v1.5` ONNX model into `models/bge-small-en-v1.5/` (133 MB, not committed).
+- **Model fetch** — run `sh scripts/fetch-bge-small.sh` once before building or running the ONNX integration tests. It downloads + SHA256-verifies the `bge-small-en-v1.5` ONNX model into `models/bge-small-en-v1.5/` (133 MB, not committed). Rerunning it is safe and cheap: a file that already verifies is not downloaded again, and it stops if the directory holds any file besides the two model files, `.verified` (which `dotnet test` writes) and `.DS_Store`.
 - **ClientApp build (optional)** — the React SPA in `src/TotalRecall.Web/ClientApp/` is **not** built by default. `dotnet build` and the full test suite are Node-free. To build the SPA, run `npm ci && npm run build` inside `src/TotalRecall.Web/ClientApp/`, or pass `-p:BuildSpa=true` to `dotnet build`/`dotnet publish`, which runs those commands automatically. Release publishes always include `-p:BuildSpa=true`.
 
 ### Clone and build
@@ -80,7 +80,7 @@ src/
 │   ├── Diagnostics/              — ExceptionLogger.LogChain (walks InnerException chain, AOT-safe)
 │   └── Config/                   — TOML loader, defaults.toml as embedded resource
 │
-├── TotalRecall.Server/           — JSON-RPC stdio MCP server, 45 core tool handlers (56–57 with mode-dependent tools)
+├── TotalRecall.Server/           — JSON-RPC stdio MCP server, 46 core tool handlers (57–58 with mode-dependent tools)
 │   ├── McpServer.cs              — request dispatch, lifecycle, error translation
 │   ├── Handlers/                 — one file per MCP tool (memory_*, kb_*, eval_*, session_*, status, …)
 │   └── AutoMigrationGuard.cs     — 5-state migration state machine (TS → .NET on first launch)
@@ -110,6 +110,10 @@ scripts/verify-binaries.js        — prepublishOnly safety check (4 RIDs presen
 .github/workflows/dotnet-ci.yml   — push/PR CI: dotnet build + test + shim tests + catalog drift guard
 .github/workflows/release.yml     — v* tag CI: version check, then 4-platform AOT matrix + npm publish + GitHub Release
                                     (also generates and attaches provisioning.manifest.json)
+.github/workflows/pr-title.yml    — pull request title check (`type(scope)!: subject`, scripts/check-pr-title.js)
+.github/workflows/commit-title.yml — reports a commit on main whose subject is not conventional (scripts/check-commit-subject.js)
+.github/workflows/release-please.yml — opens and updates the release PR; a manual run with a version forces one (a beta)
+.github/workflows/release-tag.yml — tags the merged release PR once CI passed, then finishes the release after `Release`
 ```
 
 ---
@@ -352,7 +356,7 @@ Run all tests once:
 dotnet test src/TotalRecall.sln --no-build --configuration Release
 ```
 
-The git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (they always run when `CI` is set and in the `/develop` verify). A change to git sync code must be tested with it on, for example `TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --no-build --configuration Release`. A test that starts git must carry `[GitFact]`, `[GitTheory]`, `[GitShFact]` or `[NonRootShFact(RequiresGit = true)]` so that it is gated.
+The git sync tests that start git are skipped on a local run unless `TR_GITSYNC_TESTS=1` is set (they always run when `CI` is set; the `/develop` verify turns them on only when the branch touches git sync code or the SQLite write path). A change to git sync code, or to how `SqliteStore` writes rows, must be tested with it on, for example `TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --no-build --configuration Release`. A test that starts git must carry `[GitFact]`, `[GitTheory]`, `[GitShFact]` or `[NonRootShFact(RequiresGit = true)]` so that it is gated.
 
 Run a specific test project:
 
@@ -429,7 +433,8 @@ Before opening a pull request:
 3. **AOT publish smoke test** (if you touched anything in the publish path) — `dotnet publish src/TotalRecall.Host/TotalRecall.Host.csproj -c Release -r linux-x64 -p:PublishAot=true` produces a binary that runs `status` against a scratch DB without errors.
 4. **Benchmark does not regress** — run `/total-recall:commands eval --compare baseline` and include the output in your PR description if you changed retrieval, scoring, or compaction logic.
 5. **New behavior is tested** — new importers, parsers, and content types all require corresponding test files in the matching `tests/TotalRecall.*.Tests/` project.
-6. **Plugin manifest version sync** — if you're cutting a release, the `version` field must match across all seven files: `package.json`, `package-lock.json` (two fields), `.claude-plugin/plugin.json`, `.github/plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `hermes-plugin/plugin.yaml`. Don't edit them by hand: run `node scripts/sync-version.js <version>`, which sets all of them, and `node scripts/sync-version.js --check` (also run by CI) verifies them. The canonical list (with exclusions) is the "Version sync" standing rule in `AGENTS.md`. The binary's own version is stamped from the git tag by the release workflow — nothing to edit in-repo.
+6. **Plugin manifest version sync** — the `version` field must match across all eight files: `package.json`, `package-lock.json` (two fields), `.claude-plugin/plugin.json`, `.github/plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.codex-plugin/plugin.json`, `hermes-plugin/plugin.yaml` and `.release-please-manifest.json`. A contributor normally touches none of them: release-please writes them in the release pull request. For a release by hand (the fallback, see "Release flow" in `AGENTS.md`) don't edit them by hand either: run `node scripts/sync-version.js <version>`, which sets all of them, and `node scripts/sync-version.js --check` (also run by CI) verifies them. A maintainer forces a version, such as a beta, from Actions, Release PR, Run workflow, with the version typed in; that release still needs at least one `feat`, `fix`, `perf` or `refactor` commit since the last release, because the tag message is built from the Added, Changed and Fixed sections (see "Release flow" in `AGENTS.md`). The canonical list (with exclusions) is the "Version sync" standing rule in `AGENTS.md`. The binary's own version is stamped from the git tag by the release workflow — nothing to edit in-repo.
 7. **No `Co-Authored-By: Claude ...` trailers** in commit messages. Project-wide rule.
+8. **A conventional pull request title** — the title is `type(scope)!: subject`, for example `fix(shim): keep the connection open while the engine restarts`. It becomes the commit message on `main` (pull requests are squash-merged with the title as the commit message and no body), and release-please reads it to decide the next release and write the changelog; the `PR title` check fails a title that does not fit. It runs on `pull_request`, so a pull request can edit the check that judges it, and `Commit title` reports after the merge a squash commit on `main` whose subject is not conventional (it blocks nothing; check the title yourself before you merge). Pick the type for what the change does to users: `feat` for something new they can see (a minor release), `fix` for a bug (a patch), `refactor` or `perf` for a user-visible change that is neither (a patch release, listed under Changed), and `docs`, `test`, `build`, `ci`, `chore` or `style` for a change that ships no behaviour (no release). Add `!` after the type or scope (`feat!: ...`) for a breaking change, which makes a major release (a `BREAKING CHANGE:` footer would also, but the squash commit has no body, so write the `!`). `revert` is also accepted; a title GitHub generates (`Revert "..."`) or a bot's (`Bump x from 1 to 2`) must be renamed to fit. Commits inside the branch can say anything; only the title counts.
 
 If you're adding a new host tool importer, include the `Detect()` logic rationale in your PR description — false positives will silently corrupt imports for users who don't have the tool installed.

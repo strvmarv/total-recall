@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Data;
 using System.Text;
@@ -22,7 +23,7 @@ namespace TotalRecall.Infrastructure.Storage;
 /// already-opened connection and skips migrations. The borrowed-connection
 /// form does NOT own disposal.
 /// </summary>
-public sealed class SqliteStore : IStore, IMetaStore, IDisposable
+public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposable
 {
     private readonly MsSqliteConnection _conn;
     private readonly bool _ownsConnection;
@@ -31,8 +32,9 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
     /// Production constructor. Opens a new connection at <paramref name="dbPath"/>,
     /// loads sqlite-vec, applies pragmas, and runs all pending migrations.
     /// </summary>
-    public SqliteStore(string dbPath)
+    public SqliteStore(string dbPath, string? defaultScope = null)
     {
+        DefaultScope = ResolveDefaultScope(defaultScope);
         _conn = SqliteConnection.Open(dbPath);
         _ownsConnection = true;
         MigrationRunner.RunMigrations(_conn);
@@ -48,12 +50,25 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
     /// the caller owns. Does NOT run migrations — the caller is expected to
     /// have already done so. Disposal is the caller's responsibility.
     /// </summary>
-    public SqliteStore(MsSqliteConnection connection)
+    public SqliteStore(MsSqliteConnection connection, string? defaultScope = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
+        DefaultScope = ResolveDefaultScope(defaultScope);
         _conn = connection;
         _ownsConnection = false;
     }
+
+    /// <summary>
+    /// The scope this store writes for an entry given none (the non-transactional
+    /// writes only; <see cref="SqliteStoreTransaction"/> stores what it is given).
+    /// </summary>
+    public string DefaultScope { get; }
+
+    private static string ResolveDefaultScope(string? defaultScope) =>
+        defaultScope is null ? ScopeDefault.Current : ScopeDefault.Resolve(defaultScope);
+
+    private InsertEntryOpts WithScope(InsertEntryOpts opts) =>
+        string.IsNullOrWhiteSpace(opts.Scope) ? opts with { Scope = DefaultScope } : opts;
 
     /// <summary>
     /// The underlying SQLite connection. Exposed so app-layer, one-time
@@ -117,7 +132,10 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         var id = opts.Id ?? Guid.NewGuid().ToString();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        SqlRows.InsertRow(_conn, null, table, id, opts, now);
+        // A pin is a second statement, so both go in one transaction.
+        using var tx = opts.Sticky ? _conn.BeginTransaction() : null;
+        SqlRows.InsertRow(_conn, tx, table, id, WithScope(opts), now);
+        tx?.Commit();
         return id;
     }
 
@@ -136,7 +154,7 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         using var tx = _conn.BeginTransaction();
         try
         {
-            var rowid = SqlRows.InsertRow(_conn, tx, table, id, opts, now);
+            var rowid = SqlRows.InsertRow(_conn, tx, table, id, WithScope(opts), now);
             // Remove any orphan vec row at this rowid before inserting. An
             // orphan exists when a previous content row was deleted without
             // cleaning its vec counterpart (e.g. via the pre-fix write-time
@@ -167,6 +185,9 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         ArgumentNullException.ThrowIfNull(opts);
         var table = MigrationRunner.TableName(tier, type);
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // Null leaves the scope as it is; a blank one means the default.
+        if (opts.Scope is not null && string.IsNullOrWhiteSpace(opts.Scope))
+            opts = opts with { Scope = DefaultScope };
         SqlRows.UpdateRow(_conn, null, table, id, opts, now);
     }
 
@@ -223,12 +244,13 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
 
         if (opts?.Scopes is { Count: > 0 } scopes)
         {
+            var matching = ScopeDefault.Matching(scopes, DefaultScope);
             var scopeParams = new List<string>();
-            for (var i = 0; i < scopes.Count; i++)
+            for (var i = 0; i < matching.Count; i++)
             {
                 var paramName = $"$scope{i}";
                 scopeParams.Add(paramName);
-                cmd.Parameters.AddWithValue(paramName, scopes[i]);
+                cmd.Parameters.AddWithValue(paramName, matching[i]);
             }
             whereClauses.Add($"scope IN ({string.Join(", ", scopeParams)})");
         }
@@ -272,6 +294,52 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         cmd.CommandText = sql.ToString();
         return ReadAll(cmd);
     }
+
+    /// <summary>
+    /// Every entry of the table in <see cref="List"/>'s default order, holding one row at a time. It reads the
+    /// rowids in that order first (8 bytes per entry), then each row by its rowid. One
+    /// <c>SELECT * ... ORDER BY created_at</c> would not do: no index gives that order, so SQLite sorts whole
+    /// rows, content included, and merging its sorted runs holds a record of every run in memory, which grows
+    /// with the size of the database. Without a read snapshot, a row deleted after the rowids were read is
+    /// skipped. A caller that needs one consistent view must take <see cref="BeginReadSnapshot"/>.
+    /// </summary>
+    public IEnumerable<Entry> Enumerate(Tier tier, ContentType type)
+    {
+        var table = MigrationRunner.TableName(tier, type);
+
+        var rowids = new List<long>();
+        using (var idCmd = _conn.CreateCommand())
+        {
+            idCmd.CommandText = $"SELECT rowid FROM {table} ORDER BY {ParseOrderBy(null)}";
+            using var ids = idCmd.ExecuteReader();
+            while (ids.Read())
+                rowids.Add(ids.GetInt64(0));
+        }
+
+        using var cmd = _conn.CreateCommand();
+        cmd.CommandText = $"SELECT * FROM {table} WHERE rowid = $rowid";
+        var rowid = cmd.Parameters.Add("$rowid", SqliteType.Integer);
+        foreach (var id in rowids)
+        {
+            rowid.Value = id;
+            Entry entry;
+            // Closed before the yield, so no statement is left running while the caller works.
+            using (var reader = cmd.ExecuteReader())
+            {
+                if (!reader.Read()) continue;
+                entry = RowToEntry(reader);
+            }
+            yield return entry;
+        }
+    }
+
+    /// <summary>
+    /// A deferred transaction on this store's connection: it only reads, so in WAL mode it does not block a
+    /// writer on another connection. The same rule as <see cref="BeginTransaction"/> applies to what else may
+    /// use the connection: of this store's methods, only <see cref="Enumerate"/> and <see cref="IsSticky"/>
+    /// are meant to be called while it is open.
+    /// </summary>
+    public IDisposable? BeginReadSnapshot() => _conn.BeginTransaction(deferred: true);
 
     public int Count(Tier tier, ContentType type)
     {
@@ -344,24 +412,72 @@ public sealed class SqliteStore : IStore, IMetaStore, IDisposable
         ContentType toType,
         string id)
     {
-        var fromTable = MigrationRunner.TableName(fromTier, fromType);
-        var toTable = MigrationRunner.TableName(toTier, toType);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // The row and its vector move together: a row left without its vector is no longer found by
+        // meaning, and the vector left behind could be read as a later row's (#257).
+        using var tx = BeginImmediateTransaction();
+        tx.Move(fromTier, fromType, toTier, toType, id);
+        tx.Commit();
+    }
 
-        using var tx = _conn.BeginTransaction();
-        try
+    /// <inheritdoc />
+    public void SetDecayScore(Tier tier, ContentType type, string id, double score)
+    {
+        using var cmd = _conn.CreateCommand();
+        cmd.CommandText = $"UPDATE {MigrationRunner.TableName(tier, type)} SET decay_score = $score WHERE id = $id";
+        cmd.Parameters.AddWithValue("$score", score);
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <inheritdoc />
+    public bool MoveForMaintenance(
+        Tier fromTier, Tier toTier, ContentType type, string id, int accessCount, long lastAccessedAt)
+    {
+        using var tx = BeginImmediateTransaction();
+        var entry = tx.Get(fromTier, type, id);
+        if (entry is null || entry.AccessCount != accessCount || entry.LastAccessedAt != lastAccessedAt)
+            return false;
+        tx.Move(fromTier, type, toTier, type, id, keepUpdatedAt: true);
+        tx.Commit();
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool TryRestoreVector(Tier tier, string id, string content, ReadOnlyMemory<float> embedding)
+    {
+        var table = MigrationRunner.TableName(tier, ContentType.Memory);
+        using var tx = _conn.BeginTransaction(deferred: false);
+        using var cmd = _conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText =
+            $"SELECT rowid FROM {table} WHERE id = $id AND content = $content " +
+            $"AND rowid NOT IN (SELECT rowid FROM {table}_vec)";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$content", content);
+        if (cmd.ExecuteScalar() is not long rowid)
+            return false;
+        VecRows.InsertBytes(_conn, tx, $"{table}_vec", rowid, MemoryMarshal.AsBytes(embedding.Span).ToArray());
+        tx.Commit();
+        return true;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<MemoryWithoutVector> ListMemoriesWithoutVector(int limit)
+    {
+        var found = new List<MemoryWithoutVector>();
+        foreach (var tier in new[] { Tier.Hot, Tier.Warm, Tier.Cold })
         {
-            // Read + insert into the target, then delete the source, all in
-            // this one transaction.
-            SqlRows.CopyRow(_conn, tx, fromTable, toTable, id, now);
-            SqlRows.DeleteRow(_conn, tx, fromTable, id);
-            tx.Commit();
+            if (found.Count >= limit) break;
+            var table = MigrationRunner.TableName(tier, ContentType.Memory);
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText =
+                $"SELECT id, content FROM {table} WHERE rowid NOT IN (SELECT rowid FROM {table}_vec) LIMIT $n";
+            cmd.Parameters.AddWithValue("$n", limit - found.Count);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                found.Add(new MemoryWithoutVector(tier, reader.GetString(0), reader.GetString(1)));
         }
-        catch
-        {
-            tx.Rollback();
-            throw;
-        }
+        return found;
     }
 
     // --- row deserialization ---------------------------------------------

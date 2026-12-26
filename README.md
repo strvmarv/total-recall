@@ -35,6 +35,10 @@
 
 Your AI assistant forgets everything when the session ends. total-recall keeps your corrections, preferences, decisions and project knowledge in one local store and gives them back to every supported tool, session after session. Everything is local by default: SQLite, a bundled embedding model, no external services and no API keys. Teams can point the same binary at Postgres or Cortex.
 
+<p align="center"><img src="docs/images/panel-loop.gif" alt="An animated illustration of the total-recall panel in Claude Code: session and memory counts, issues and pull requests, the Memory, Search and Stats views" width="800"></p>
+
+<p align="center"><sub>The <a href="docs/panel.md">panel</a> the plugin adds to Claude Code and Claude desktop. An illustration with demo data. <a href="https://youtu.be/DYKY1v9yEk0">Watch the 80-second video</a>.</sub></p>
+
 ## Install
 
 Requires Node.js 20 or later, on Linux (x64 or arm64), macOS (Apple Silicon) or Windows (x64). Intel Macs are not supported.
@@ -126,7 +130,7 @@ New memories land in the **warm** tier, where they are searched for every questi
 | [Relocating the database](docs/database-location.md) | Cloud-synced and shared databases |
 | [Connecting to Cortex](docs/cortex.md) | The shared backend for teams |
 | [Skills](docs/skills.md) | Advertising your own skills at session start |
-| [The develop skill](docs/develop.md) | Requirements, trust, account pinning, tool allowlist |
+| [The develop skill](docs/develop.md) | Requirements, trust, the expected account, tool allowlist |
 | [MCP tools](docs/tools.md) | The tool reference |
 | [Architecture](docs/architecture.md) | Layers, data flow, backends, core technologies |
 | [What the install script changes](docs/npm-postinstall.md) | Other tools that installing the npm package can configure |
@@ -138,7 +142,45 @@ New memories land in the **warm** tier, where they are searched for every questi
 
 ## Privacy
 
-Your data stays on your machine by default and no memory or usage data goes to any analytics service or third party. It leaves your machine only if you configure a Postgres backend, Cortex or a remote embedder. Three things contact GitHub on their own: a plugin install downloads the engine from GitHub Releases on first launch, and a periodic version check, about once a day, asks `api.github.com` for the newest release (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), and on Claude Code the [panel](docs/panel.md) lists the open issues and the open pull requests of the repository you work in, which names that repository to `api.github.com` about every 10 minutes for each list while the sidebar is docked (the plugin's `issues` and `pullRequests` options turn them off one by one, `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off both, and `updates.check` does not apply to them). The detail is in [PRIVACY.md](PRIVACY.md).
+Your data stays on your machine by default and no memory or usage data goes to any analytics service or third party. It leaves your machine only if you configure a Postgres backend, Cortex, git sync or a remote embedder. Three things contact GitHub on their own: a plugin install downloads the engine from GitHub Releases on first launch, and a periodic version check, about once a day, asks `api.github.com` for the newest release (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), and on Claude Code the [panel](docs/panel.md) lists the open issues and the open pull requests of the repository you work in, which names that repository to `api.github.com` about every 10 minutes for each list while the sidebar is docked (the plugin's `issues` and `pullRequests` options turn them off one by one, `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off both, and `updates.check` does not apply to them). The detail is in [PRIVACY.md](PRIVACY.md).
+
+### What the Claude Code panel does
+
+The [panel](docs/panel.md) is a mod: code that Claude Code runs inside itself (`hooks/panel/`). `/total-recall-panel off` turns it off.
+
+**Programs it runs**
+
+| Program | Why |
+|---|---|
+| `node hooks/engine-path.js` | Finds the installed total-recall engine |
+| `<engine> panel status` | Reads the counts and warnings it shows |
+| `<engine> panel sync` | Only while the `Sync` tab is shown: reads the state of git sync and the transcript archive |
+| `<engine> sync now` | Only when you press `Sync` or `Sync now`, and after a join or start that worked: syncs memories and pins with the git repository you set up |
+| `<engine> sync join`, `sync init`, `sync leave` | Only when you press `Join`, `Start new` (with the address you typed) or `Confirm leave` on the `Sync` tab: turns git sync on or off |
+| `<engine> transcripts backfill`, `transcripts embed`, `transcripts disable` | Only when you press `Backfill`, `Embed` or `Turn off` (twice) on the `Sync` tab: imports and embeds the transcript archive, or turns it off. Text goes to a remote embedding provider only if you allowed that |
+| `git remote get-url origin` | Finds your project's GitHub repository, for the issues and pull requests lists |
+| `gh api graphql --hostname github.com` | First, for each of those lists and its statuses; uses your `gh` login, public repositories included |
+| `gh api --hostname github.com search/issues…` | Only if the query above gives nothing and GitHub refuses or limits the request below; uses your `gh` login |
+
+**Network.** The panel reads the open issues and pull requests of your repository from one host, `api.github.com`: through `gh` with your login when it is signed in, otherwise by a request of its own without one. Each request names the repository and carries no memory, conversation or usage data.
+
+**Environment variables.** It reads two, `TOTAL_RECALL_NO_UPDATE_CHECK` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, and only to switch those lists off.
+
+**Prompts it submits.** Only when you press a button. `Compact` submits a fixed request to run `/total-recall:commands compact`. `Review` submits a fixed request to list the sync items waiting for review; the only part that varies is the plugin's install path.
+
+**What its hooks do.** None of them blocks or changes a prompt, a tool call or its result.
+
+| Hook | What it does |
+|---|---|
+| `session.start`, `session.end` | Registers `/total-recall-panel`; resets the panel's counts and task list |
+| `prompt.submit` | Starts a status refresh; on the desktop, also reads the session's agent list and checks only where the prompt came from (its origin kind), never its text |
+| `tool.call` | Counts total-recall memory calls, follows task tools for the task list and reads total-recall's `session_start` result for warnings |
+| `turn.complete` | Refreshes the status; on the desktop, records how an agent's turn ended and reads the session's agent list |
+| `agent.spawn`, `turn.start`, `session.attach` | On the desktop, reads the session's agent list (description, type, status) for the `RUNNING` section; does not read an agent's prompt or output |
+| `session.detach` | Only notes that the desktop app left; reads nothing |
+| `classic.Stop`, `classic.SubagentStop` | Keeps the type, status and description of the background tasks still running, for the same section |
+| `command.run` | Answers `/total-recall-panel` only |
+| `ui.render`, `ui.close` | Draws the sidebar and the line bar, and remembers your choice |
 
 ## Contributing
 

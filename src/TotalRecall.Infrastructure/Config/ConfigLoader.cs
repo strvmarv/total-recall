@@ -12,7 +12,8 @@ using TotalRecall.Core;
 namespace TotalRecall.Infrastructure.Config;
 
 /// <summary>
-/// Raised when <c>TOTAL_RECALL_DB_PATH</c> fails validation. Mirrors the TS
+/// Raised when a data or database path setting fails validation (<c>TOTAL_RECALL_DB_PATH</c>,
+/// <c>transcripts.db_path</c>, or a data directory that names two places). Mirrors the TS
 /// <c>SqliteDbPathError</c> — callers can distinguish config-time failures
 /// from runtime SQLite errors via type.
 /// </summary>
@@ -56,16 +57,29 @@ public sealed class ConfigLoader : IConfigLoader
 {
     /// <summary>
     /// Returns the data directory for total-recall. Honors
-    /// <c>TOTAL_RECALL_HOME</c> if set, otherwise <c>$HOME/.total-recall</c>.
+    /// <c>TOTAL_RECALL_HOME</c> if set, otherwise <c>$HOME/.total-recall</c>. Throws
+    /// <see cref="SqliteDbPathException"/> when the value names two places (<see cref="TwoWayPath"/>).
     /// </summary>
     public static string GetDataDir()
     {
         var explicitHome = Environment.GetEnvironmentVariable("TOTAL_RECALL_HOME");
-        if (!string.IsNullOrEmpty(explicitHome)) return explicitHome;
-        var home = Environment.GetEnvironmentVariable("HOME")
-            ?? Environment.GetEnvironmentVariable("USERPROFILE")
-            ?? "~";
-        return Path.Combine(home, ".total-recall");
+        if (!string.IsNullOrEmpty(explicitHome))
+        {
+            TwoWayPath.Require(explicitHome, "TOTAL_RECALL_HOME");
+            return explicitHome;
+        }
+
+        var setting = "HOME";
+        var home = Environment.GetEnvironmentVariable("HOME");
+        if (home is null)
+        {
+            setting = "USERPROFILE";
+            home = Environment.GetEnvironmentVariable("USERPROFILE") ?? "~";
+        }
+
+        var dir = Path.Combine(home, ".total-recall");
+        TwoWayPath.Require(dir, setting);
+        return dir;
     }
 
     /// <summary>
@@ -142,6 +156,8 @@ public sealed class ConfigLoader : IConfigLoader
                 $"{settingName} must be absolute or start with ~/. Got: \"{trimmed}\"");
         }
 
+        TwoWayPath.Require(expanded, settingName);
+
         return expanded;
     }
 
@@ -207,58 +223,66 @@ public sealed class ConfigLoader : IConfigLoader
     {
         try
         {
-            var table = new ConfigLoader().LoadEffectiveTable(userConfigPath);
-            if (!table.TryGetValue("transcripts", out var tObj) || tObj is not TomlTable t)
-            {
-                return new TranscriptsSettings(false, string.Empty, null, 0, false);
-            }
-
-            var enabled = t.TryGetValue("enabled", out var e) && e is bool eb && eb;
-            var allowRemote = t.TryGetValue("allow_remote_embedding", out var a) && a is bool ab && ab;
-
-            var retention = 0;
-            if (t.TryGetValue("retention_days", out var r) && r is long rl && rl > 0)
-            {
-                retention = rl > int.MaxValue ? int.MaxValue : (int)rl;
-            }
-
-            var dbPath = string.Empty;
-            string? dbPathError = null;
-            if (t.TryGetValue("db_path", out var d))
-            {
-                if (d is string ds)
-                {
-                    if (!string.IsNullOrWhiteSpace(ds))
-                    {
-                        try
-                        {
-                            dbPath = ValidateDbPath(ds, "transcripts.db_path");
-                            // On Windows "C:archive.db" and "\\archive.db" are rooted but relative to the current
-                            // directory, so a later command run elsewhere would look in the wrong place.
-                            if (!Path.IsPathFullyQualified(dbPath))
-                            {
-                                dbPath = string.Empty;
-                                dbPathError = $"transcripts.db_path must be an absolute path or start with ~/. Got: \"{ds.Trim()}\"";
-                            }
-                        }
-                        catch (SqliteDbPathException ex) { dbPathError = ex.Message; }
-                    }
-                }
-                else
-                {
-                    dbPathError = "transcripts.db_path must be a string.";
-                }
-            }
-
-            var (automated, automatedInvalid) = ReadAutomated(t);
-
-            return new TranscriptsSettings(enabled, dbPath, dbPathError, retention, allowRemote, automated, automatedInvalid);
+            return TranscriptsSettingsFrom(new ConfigLoader().LoadEffectiveTable(userConfigPath));
         }
         catch (Exception)
         {
             // Any read or parse problem leaves the archive off.
             return new TranscriptsSettings(false, string.Empty, null, 0, false);
         }
+    }
+
+    /// <summary>
+    /// <see cref="LoadTranscriptsSettings"/> over a table already loaded, for a caller that reads the configuration
+    /// once for several things.
+    /// </summary>
+    public static TranscriptsSettings TranscriptsSettingsFrom(TomlTable table)
+    {
+        if (!table.TryGetValue("transcripts", out var tObj) || tObj is not TomlTable t)
+        {
+            return new TranscriptsSettings(false, string.Empty, null, 0, false);
+        }
+
+        var enabled = t.TryGetValue("enabled", out var e) && e is bool eb && eb;
+        var allowRemote = t.TryGetValue("allow_remote_embedding", out var a) && a is bool ab && ab;
+
+        var retention = 0;
+        if (t.TryGetValue("retention_days", out var r) && r is long rl && rl > 0)
+        {
+            retention = rl > int.MaxValue ? int.MaxValue : (int)rl;
+        }
+
+        var dbPath = string.Empty;
+        string? dbPathError = null;
+        if (t.TryGetValue("db_path", out var d))
+        {
+            if (d is string ds)
+            {
+                if (!string.IsNullOrWhiteSpace(ds))
+                {
+                    try
+                    {
+                        dbPath = ValidateDbPath(ds, "transcripts.db_path");
+                        // On Windows "C:archive.db" and "\\archive.db" are rooted but relative to the current
+                        // directory, so a later command run elsewhere would look in the wrong place.
+                        if (!Path.IsPathFullyQualified(dbPath))
+                        {
+                            dbPath = string.Empty;
+                            dbPathError = $"transcripts.db_path must be an absolute path or start with ~/. Got: \"{ds.Trim()}\"";
+                        }
+                    }
+                    catch (SqliteDbPathException ex) { dbPathError = ex.Message; }
+                }
+            }
+            else
+            {
+                dbPathError = "transcripts.db_path must be a string.";
+            }
+        }
+
+        var (automated, automatedInvalid) = ReadAutomated(t);
+
+        return new TranscriptsSettings(enabled, dbPath, dbPathError, retention, allowRemote, automated, automatedInvalid);
     }
 
     private const int AutomatedInvalidMaxChars = 40;
@@ -357,6 +381,9 @@ public sealed class ConfigLoader : IConfigLoader
     {
         return Project(LoadEffectiveTable(userConfigPath));
     }
+
+    /// <summary>The typed configuration of a table from <see cref="LoadEffectiveTable"/>.</summary>
+    public static Core.Config.TotalRecallConfig ConfigFrom(TomlTable table) => Project(table);
 
     /// <inheritdoc/>
     public TomlTable LoadEffectiveTable(string? userConfigPath = null)

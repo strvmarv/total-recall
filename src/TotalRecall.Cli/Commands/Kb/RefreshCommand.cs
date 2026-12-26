@@ -1,16 +1,13 @@
 // src/TotalRecall.Cli/Commands/Kb/RefreshCommand.cs
 //
 // Plan 5 Task 5.7 — `total-recall kb refresh <collection_id>`.
-// Reads the collection's metadata.source_path, deletes all its children + the collection row +
-// corresponding vector embeddings, then re-ingests the source via
-// IFileIngester.IngestFile or IFileIngester.IngestDirectory.
+// Reads the collection's metadata.source_path and hands it to CollectionRefresher, which replaces the collection
+// only when the new copy is whole; otherwise the command says why and exits 1.
 
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.FSharp.Core;
 using TotalRecall.Cli.Internal;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
@@ -130,65 +127,17 @@ public sealed class RefreshCommand : ICliCommand
                 return 1;
             }
 
-            // Delete children (by ParentId OR CollectionId match, excluding the root itself).
-            var all = store.List(Tier.Cold, ContentType.Knowledge, null);
-            var children = new List<Entry>();
-            foreach (var e in all)
-            {
-                if (e.Id == collectionId) continue;
-                var isChild = false;
-                if (FSharpOption<string>.get_IsSome(e.ParentId) && e.ParentId.Value == collectionId)
-                    isChild = true;
-                else if (FSharpOption<string>.get_IsSome(e.CollectionId) && e.CollectionId.Value == collectionId)
-                    isChild = true;
-                if (isChild) children.Add(e);
-            }
-            foreach (var child in children)
-            {
-                var childRowid = store.GetInternalKey(Tier.Cold, ContentType.Knowledge, child.Id);
-                if (childRowid is not null)
-                    vec.DeleteEmbedding(Tier.Cold, ContentType.Knowledge, childRowid.Value);
-                store.Delete(Tier.Cold, ContentType.Knowledge, child.Id);
-            }
+            // Blank means the default scope.
+            var scope = string.IsNullOrWhiteSpace(entry.Scope) ? null : entry.Scope;
 
-            // Delete the root.
-            var rootRowid = store.GetInternalKey(Tier.Cold, ContentType.Knowledge, collectionId);
-            if (rootRowid is not null)
-                vec.DeleteEmbedding(Tier.Cold, ContentType.Knowledge, rootRowid.Value);
-            store.Delete(Tier.Cold, ContentType.Knowledge, collectionId);
-
-            // Figure out if the source is a file or a directory.
-            bool isDir;
-            if (Directory.Exists(sourcePath))
+            var refresh = CollectionRefresher.Refresh(store, vec, ingester, collectionId, sourcePath, scope);
+            if (refresh.Error is not null)
             {
-                isDir = true;
-            }
-            else if (File.Exists(sourcePath))
-            {
-                isDir = false;
-            }
-            else
-            {
-                Console.Error.WriteLine($"kb refresh: Source path does not exist: {sourcePath}");
+                Console.Error.WriteLine($"kb refresh: the collection was left as it was: {refresh.Error}");
                 return 1;
             }
 
-            int files;
-            int chunks;
-            if (isDir)
-            {
-                var result = ingester.IngestDirectory(sourcePath, null);
-                files = result.DocumentCount;
-                chunks = result.TotalChunks;
-            }
-            else
-            {
-                var result = ingester.IngestFile(sourcePath, null);
-                files = 1;
-                chunks = result.ChunkCount;
-            }
-
-            WriteOut($"refreshed {collectionId}: {files} files, {chunks} chunks");
+            WriteOut($"refreshed {collectionId}: {refresh.Files} files, {refresh.Chunks} chunks");
             return 0;
         }
         catch (Exception ex)

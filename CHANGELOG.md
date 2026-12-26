@@ -5,7 +5,240 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 4.13.0 - 2026-12-18
+## [4.27.0](https://github.com/strvmarv/total-recall/compare/v4.26.0...v4.27.0) (2026-12-26)
+
+
+### Added
+
+* Start, join and leave git sync from the Sync tab ([#374](https://github.com/strvmarv/total-recall/issues/374)) ([89d798e](https://github.com/strvmarv/total-recall/commit/89d798e01a8dc89b8614550ecf6d4f567eb32135))
+
+## [4.26.0](https://github.com/strvmarv/total-recall/compare/v4.25.0...v4.26.0) (2026-12-26)
+
+
+### Added
+
+* Backfill, embed and turn off the transcript archive from the Sync tab ([#372](https://github.com/strvmarv/total-recall/issues/372)) ([5d56bab](https://github.com/strvmarv/total-recall/commit/5d56bab037b76306c3ae64eb7d9cfe0d00b01598))
+
+## [4.25.0](https://github.com/strvmarv/total-recall/compare/v4.24.0...v4.25.0) (2026-12-26)
+
+
+### Added
+
+* **develop:** use a mid-tier model for small reviews ([#369](https://github.com/strvmarv/total-recall/issues/369)) ([1de0f82](https://github.com/strvmarv/total-recall/commit/1de0f82d546c497e112d9768fbddfeaccf5b478a))
+
+## [4.24.0](https://github.com/strvmarv/total-recall/compare/v4.23.0...v4.24.0) (2026-12-26)
+
+
+### Added
+
+* Answer review items and release held-back memories in the Sync tab ([#367](https://github.com/strvmarv/total-recall/issues/367)) ([79c9359](https://github.com/strvmarv/total-recall/commit/79c9359530ec5bfdaa73ad13510f92c41c949546))
+
+## [4.23.0](https://github.com/strvmarv/total-recall/compare/v4.22.3...v4.23.0) (2026-12-25)
+
+
+### Added
+
+* The Sync tab shows git sync and archive state, with Sync now ([#358](https://github.com/strvmarv/total-recall/issues/358)) ([3cba28a](https://github.com/strvmarv/total-recall/commit/3cba28a04d7c99849037cadab3e0e16173e6fdee))
+
+## [4.22.3](https://github.com/strvmarv/total-recall/compare/v4.22.2...v4.22.3) (2026-12-25)
+
+
+### Fixed
+
+* hide the panel's Search tab in the terminal ([#356](https://github.com/strvmarv/total-recall/issues/356)) ([20a022c](https://github.com/strvmarv/total-recall/commit/20a022cbf43ac77e80ad98bb28be826fd7baae98))
+
+## [4.22.2](https://github.com/strvmarv/total-recall/compare/v4.22.1...v4.22.2) (2026-12-25)
+
+
+### Fixed
+
+* The engine refuses a data path whose ".." leads to two places ([#347](https://github.com/strvmarv/total-recall/issues/347)) ([c8e32f5](https://github.com/strvmarv/total-recall/commit/c8e32f52dfe3812cd52eba15cb48f7f102af0527))
+
+## [4.22.1](https://github.com/strvmarv/total-recall/compare/v4.22.0...v4.22.1) (2026-12-25)
+
+
+### Fixed
+
+* The pi extension reads mcp.json only when it changes ([#344](https://github.com/strvmarv/total-recall/issues/344)) ([82f7ec4](https://github.com/strvmarv/total-recall/commit/82f7ec43cf5c4008ea163c0d7a77d178f1386103))
+
+## [4.22.0](https://github.com/strvmarv/total-recall/compare/v4.21.0...v4.22.0) (2026-12-25)
+
+
+### Added
+
+* **panel:** show store health and payoff in Stats, rename Now to Memory ([#340](https://github.com/strvmarv/total-recall/issues/340)) ([c6ab686](https://github.com/strvmarv/total-recall/commit/c6ab6865de814b6745aff3ef732c41f29841ab03))
+
+
+### Fixed
+
+* Embed lease and process ancestry are bounded in time ([#341](https://github.com/strvmarv/total-recall/issues/341)) ([d24efa3](https://github.com/strvmarv/total-recall/commit/d24efa3b392c08e7600f40adbd56786a24543abf))
+
+## [4.21.0](https://github.com/strvmarv/total-recall/compare/v4.20.0...v4.21.0) (2026-12-25)
+
+
+### Added
+
+* **panel:** show the Now, Search and Stats views and usage bars in the terminal ([#337](https://github.com/strvmarv/total-recall/issues/337)) ([673863b](https://github.com/strvmarv/total-recall/commit/673863b487b8e25ce3c8dcefb375d92786b4397b))
+* Show a status emoji on the panel's issue and pull request rows ([#338](https://github.com/strvmarv/total-recall/issues/338)) ([8919bd3](https://github.com/strvmarv/total-recall/commit/8919bd3e4abee1d25d089bd4726e3c8ee663c9bf))
+
+## [4.20.0](https://github.com/strvmarv/total-recall/compare/v4.19.2...v4.20.0) (2026-12-25)
+
+
+### Added
+
+* Search memories, knowledge and past sessions from the desktop panel ([#335](https://github.com/strvmarv/total-recall/issues/335)) ([fe6cf59](https://github.com/strvmarv/total-recall/commit/fe6cf59d492ebc414133b3ff105bac0507ba4283))
+
+## [4.19.2](https://github.com/strvmarv/total-recall/compare/v4.19.1...v4.19.2) (2026-12-25)
+
+
+### Fixed
+
+* Reading an older transcript archive leaves it unchanged ([#333](https://github.com/strvmarv/total-recall/issues/333)) ([54da91f](https://github.com/strvmarv/total-recall/commit/54da91f52556f97806139877a19e9d6a72853a3a))
+
+## [4.19.1](https://github.com/strvmarv/total-recall/compare/v4.19.0...v4.19.1) (2026-12-24)
+
+
+### Fixed
+
+* Archive command output and exit codes are accurate ([#330](https://github.com/strvmarv/total-recall/issues/330)) ([6249113](https://github.com/strvmarv/total-recall/commit/6249113bc7cc2c07b35d2a766774fd6d51165109))
+
+## [4.19.0](https://github.com/strvmarv/total-recall/compare/v4.18.1...v4.19.0) (2026-12-24)
+
+
+### Added
+
+* See token, recall, tier and duplicate figures in the desktop panel ([#329](https://github.com/strvmarv/total-recall/issues/329)) ([03cfcdd](https://github.com/strvmarv/total-recall/commit/03cfcdd4017aee9833e823ea944581e2a2c484f7))
+
+## [4.18.1](https://github.com/strvmarv/total-recall/compare/v4.18.0...v4.18.1) (2026-12-24)
+
+
+### Fixed
+
+* Archive status and configuration stay consistent ([#327](https://github.com/strvmarv/total-recall/issues/327)) ([abf7c49](https://github.com/strvmarv/total-recall/commit/abf7c49dd04a6feb2a293616f756dac669701310))
+
+## [4.18.0](https://github.com/strvmarv/total-recall/compare/v4.17.3...v4.18.0) (2026-12-24)
+
+
+### Added
+
+* Show running subagents and background tasks in the desktop panel ([#317](https://github.com/strvmarv/total-recall/issues/317)) ([0d4d459](https://github.com/strvmarv/total-recall/commit/0d4d459b09222987e95c69054256c06f7a7e9269))
+
+
+### Changed
+
+* develop works without reading a GitHub token ([#318](https://github.com/strvmarv/total-recall/issues/318)) ([ac6a311](https://github.com/strvmarv/total-recall/commit/ac6a311cde09fc84987dca059d08255e8d636caa))
+
+## [4.17.3](https://github.com/strvmarv/total-recall/compare/v4.17.2...v4.17.3) (2026-12-24)
+
+
+### Fixed
+
+* Config outputs show the Postgres password, Cortex token and API key ([#313](https://github.com/strvmarv/total-recall/issues/313)) ([d719b20](https://github.com/strvmarv/total-recall/commit/d719b20670e6417063630d42831ac927786fa903))
+* migrate_to_remote keeps pins and honors the configured hot-tier limit ([#314](https://github.com/strvmarv/total-recall/issues/314)) ([f373fcf](https://github.com/strvmarv/total-recall/commit/f373fcf1dab5888f0682e4bb22225f61e8e524a0))
+
+## [4.17.2](https://github.com/strvmarv/total-recall/compare/v4.17.1...v4.17.2) (2026-12-24)
+
+
+### Changed
+
+* Draw the desktop panel's lines full width and underline its view tabs ([#311](https://github.com/strvmarv/total-recall/issues/311)) ([fe3f247](https://github.com/strvmarv/total-recall/commit/fe3f2478b31561309ec745d6c078efe53ec67f0a))
+
+## [4.17.1](https://github.com/strvmarv/total-recall/compare/v4.17.0...v4.17.1) (2026-12-24)
+
+
+### Changed
+
+* Separate the desktop panel's sections with lines ([#307](https://github.com/strvmarv/total-recall/issues/307)) ([0c51c22](https://github.com/strvmarv/total-recall/commit/0c51c228f7999caa3ed46a49fbebc084c72790b8))
+
+
+### Fixed
+
+* A failed knowledge ingest or refresh leaves the knowledge base as it was ([#309](https://github.com/strvmarv/total-recall/issues/309)) ([6d85a85](https://github.com/strvmarv/total-recall/commit/6d85a85c68fb7b614d0ca71e0b2f819b9a3fb3a9))
+
+## [4.17.0](https://github.com/strvmarv/total-recall/compare/v4.16.0...v4.17.0) (2026-12-24)
+
+
+### Added
+
+* List at most five unfinished tasks in the panel ([#303](https://github.com/strvmarv/total-recall/issues/303)) ([92e2185](https://github.com/strvmarv/total-recall/commit/92e21850cfb0d99c03fc00590252a37d46f71439))
+
+
+### Fixed
+
+* A tool that fails after a plugin reinstall says to restart the session ([#304](https://github.com/strvmarv/total-recall/issues/304)) ([41723cf](https://github.com/strvmarv/total-recall/commit/41723cf4dbfe6c80bc4ef53ae151de26b5af8bac))
+* Postgres: session_start and status work, and a new database accepts vectors ([#299](https://github.com/strvmarv/total-recall/issues/299)) ([980c0b5](https://github.com/strvmarv/total-recall/commit/980c0b5eaf56ccf052bcbf33e047812837c4f5e6))
+
+## [4.16.0](https://github.com/strvmarv/total-recall/compare/v4.15.1...v4.16.0) (2026-12-24)
+
+
+### Added
+
+* Show context size and 5-hour and 7-day account usage in the desktop panel ([#300](https://github.com/strvmarv/total-recall/issues/300)) ([6ad1852](https://github.com/strvmarv/total-recall/commit/6ad1852be41d266138abd5576978cd2a89c0b2c0))
+
+## [4.15.1](https://github.com/strvmarv/total-recall/compare/v4.15.0...v4.15.1) (2026-12-24)
+
+
+### Fixed
+
+* Postgres storage can store and list memories by scope ([#292](https://github.com/strvmarv/total-recall/issues/292)) ([5f6b60f](https://github.com/strvmarv/total-recall/commit/5f6b60f467618a36ed8af69f9ff1c1b29c0159e6))
+* the panel draws in Claude Desktop again ([#295](https://github.com/strvmarv/total-recall/issues/295)) ([de51684](https://github.com/strvmarv/total-recall/commit/de5168435aa2c5755c1c45cb95fc37163f0d6a82))
+* the panel says it is waiting for the engine, and looks again ([#296](https://github.com/strvmarv/total-recall/issues/296)) ([85e8a14](https://github.com/strvmarv/total-recall/commit/85e8a14af18c4458465e8607923145818cc72c86))
+
+## [4.15.0](https://github.com/strvmarv/total-recall/compare/v4.14.1...v4.15.0) (2026-12-24)
+
+
+### Added
+
+* See and fix what this session used in the desktop panel ([#290](https://github.com/strvmarv/total-recall/issues/290)) ([3439ef6](https://github.com/strvmarv/total-recall/commit/3439ef6785add62f269125cfecd3970155675eed))
+
+## [4.14.1](https://github.com/strvmarv/total-recall/compare/v4.14.0...v4.14.1) (2026-12-24)
+
+
+### Changed
+
+* first pass at the plugin directory findings ([#286](https://github.com/strvmarv/total-recall/issues/286)) ([0bb0286](https://github.com/strvmarv/total-recall/commit/0bb0286205d04e05bea03ee65e7889c3f36fae78))
+
+
+### Fixed
+
+* `memory export` and `memory import` work on a database of any size ([#283](https://github.com/strvmarv/total-recall/issues/283)) ([9849e94](https://github.com/strvmarv/total-recall/commit/9849e94baeecf70446430feb101e79646decdd78))
+
+## [4.14.0](https://github.com/strvmarv/total-recall/compare/v4.13.4...v4.14.0) (2026-12-24)
+
+
+### Added
+
+* The panel's sidebar docks in Claude Desktop's Code tab ([#275](https://github.com/strvmarv/total-recall/issues/275)) ([c16d6a5](https://github.com/strvmarv/total-recall/commit/c16d6a5f7bdb5094ce65fb1c121f69d6b96add5b))
+
+## [4.13.4](https://github.com/strvmarv/total-recall/compare/v4.13.3...v4.13.4) (2026-12-23)
+
+
+### Fixed
+
+* memory_store saves the given entryType, and stored memories are repaired ([#268](https://github.com/strvmarv/total-recall/issues/268)) ([69812a4](https://github.com/strvmarv/total-recall/commit/69812a487087dda7ebfb62999b34d9022757fd4d))
+
+## [4.13.3](https://github.com/strvmarv/total-recall/compare/v4.13.2...v4.13.3) (2026-12-23)
+
+
+### Fixed
+
+* **memory:** move idle warm memories to cold, and keep vectors on tier moves ([#266](https://github.com/strvmarv/total-recall/issues/266)) ([a450f08](https://github.com/strvmarv/total-recall/commit/a450f082550c005eab6a7dfbb9aec7202700d11c))
+
+## [4.13.2](https://github.com/strvmarv/total-recall/compare/v4.13.1...v4.13.2) (2026-12-23)
+
+
+### Fixed
+
+* **scope:** find ingested and imported content by default, and honour ingest scope ([#264](https://github.com/strvmarv/total-recall/issues/264)) ([ac82525](https://github.com/strvmarv/total-recall/commit/ac82525c2a2394d70ecc47a1e20d75d4bee93159))
+
+## [4.13.1](https://github.com/strvmarv/total-recall/compare/v4.13.0...v4.13.1) (2026-12-23)
+
+
+### Fixed
+
+* **kiro:** run session_end and memory_feedback from the Stop hook, drop slash commands ([#260](https://github.com/strvmarv/total-recall/issues/260)) ([d779553](https://github.com/strvmarv/total-recall/commit/d7795531c1d70c4e2326e5ebea339a7f10f15f2e))
+
+## [4.13.0](https://github.com/strvmarv/total-recall/compare/v4.12.0...v4.13.0) (2026-12-18)
 
 The Claude Code panel shows the tokens used again, as three rows under the memory counts.
 
@@ -13,7 +246,7 @@ The Claude Code panel shows the tokens used again, as three rows under the memor
 
 - **The panel shows the tokens used again, as three rows under the memory counts.** On Claude Code, the MEMORY section ends with `today`, `7 days` and `30 days` rows of input and output tokens (`today   1.2M in · 38k out`), without a heading of their own, so a full sidebar grows by 3 lines to about 36. They come from the same figures as before, all the harnesses total-recall imports usage from; a figure nothing counted is a dash, and the rows are left out when usage was never counted. The `counted <n>m ago` line is not shown.
 
-## 4.12.0 - 2026-12-17
+## [4.12.0](https://github.com/strvmarv/total-recall/compare/v4.11.0...v4.12.0) (2026-12-17)
 
 The panel lists the open issues and pull requests of the repository the session is in, and its sidebar is a third shorter, with every button in one bar.
 
@@ -27,7 +260,7 @@ The panel lists the open issues and pull requests of the repository the session 
 - **The panel's issues list says when there are more.** When the repository has more open issues than the five listed, the ISSUES section ends with `+<n> more on GitHub`, a link to the repository's issues page. The count comes from the total GitHub returns with the same search, so no further request is made; with no total, or with every open issue listed, the line is absent.
 - **The panel lists the open issues of the repository the session is in.** On Claude Code, the sidebar gets an ISSUES section between MEMORY and TASKS: the five most recently updated open issues of the session's github.com repository, each a link that opens its page on a click. The panel reads them itself about every 10 minutes while the sidebar is docked (an unauthenticated GitHub search, then `gh` for a private repository), and the section is absent when there is nothing to show. It is on by default, with an `issues` plugin option to turn it off, and `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` also stop it; `updates.check` does not apply. [PRIVACY.md](PRIVACY.md) item 6 says what is sent.
 
-## 4.11.0 - 2026-12-13
+## [4.11.0](https://github.com/strvmarv/total-recall/compare/v4.10.0...v4.11.0) (2026-12-13)
 
 The panel shows tasks without Claude Code's task tools, the startup instructions reach the model whole, and the bundled SQLite is fixed.
 
@@ -41,7 +274,7 @@ The panel shows tasks without Claude Code's task tools, the startup instructions
 - **The `SessionStart` hook no longer takes about 6 seconds with macOS's own `bash`** while preparing those instructions.
 - **The bundled SQLite is no longer a version with a known memory-corruption flaw** (CVE-2025-6965). Releases up to 4.10.0 carried SQLite 3.49.1; `Microsoft.Data.Sqlite` 10.0.16 brings 3.54.0. total-recall runs only its own SQL, so the flaw was not reachable through any input we know of.
 
-## 4.10.0 - 2026-12-13
+## [4.10.0](https://github.com/strvmarv/total-recall/compare/v4.9.1...v4.10.0) (2026-12-13)
 
 The Claude Code panel, and a fix for git sync in the released binaries.
 
@@ -60,7 +293,7 @@ The Claude Code panel, and a fix for git sync in the released binaries.
 - **Git sync works in the released binaries.** In the NativeAOT builds, text built with F# format strings failed with `... is missing native code`: `sync now` with something to send was refused at the commit, `sync status` crashed, and an invalid `git_sync` value made the configuration unreadable. The tests run on the JIT and did not see it. CI now publishes an AOT binary and drives git sync with it (`scripts/aot-sync-smoke.sh`).
 - **A large session context reaches Claude Code whole.** A `session_start` or `session_refresh` result too large for Claude Code's default limit, which many long pinned directives are enough to produce, was saved to a file with an error message put in its place. The two tools now declare the largest limit Claude Code allows (500,000 characters).
 
-## 4.9.1 - 2026-12-12
+## [4.9.1](https://github.com/strvmarv/total-recall/compare/v4.9.0...v4.9.1) (2026-12-12)
 
 A patch for the transcript archive: 4.9.0 could store some secrets in plain text. **If you have the archive on, run `total-recall transcripts rescan` after updating** to redact what is already stored. Also corrects Claude Code token usage figures.
 
@@ -89,7 +322,7 @@ A patch for the transcript archive: 4.9.0 could store some secrets in plain text
 - **Claude Code token usage is now counted once per message, subagents included (#197).** Usage was counted once per transcript line, several per message, so the figures were too high, subagent transcripts were left out, and the daily rollup could lose part of a day. The first session start after the update corrects the stored usage where the transcript still exists; totals already rolled up and data already sent to Cortex stay as they are.
 - **The git sync settings are documented.** `docs/configuration.md` lists the `[git_sync]` keys and says which ones do nothing yet, and the built-in config no longer says that sync is not available.
 
-## 4.9.0 - 2026-12-12
+## [4.9.0](https://github.com/strvmarv/total-recall/compare/v4.8.0...v4.9.0) (2026-12-12)
 
 The transcript archive, marked internal in the entries below while it was being built, is announced with this release. It stays off until you turn it on. Git sync stays experimental.
 
@@ -117,7 +350,7 @@ The transcript archive, marked internal in the entries below while it was being 
 - **The transcript archive no longer stores automated sessions by default; `[transcripts] automated = "keep"` restores them (#189, internal, still not announced).** A new hand-edited setting, `[transcripts] automated` (`"skip"` by default, or `"keep"`; any other value reads as `"skip"` and `transcripts status` says so; `config_set` and `config set` refuse it like every `transcripts.*` key), decides whether automated sessions (subagent runs and one-shot runs such as `claude -p`, by the existing kind rule) are archived. Under `"skip"` a session that is automated when read and has nothing stored is not stored; the archive keeps only a text-free record of the skipped file (host, session id, size, modification time, the cutoff it was decided under), so the file is not read again until it or the cutoff changes. A skipped session that later becomes interactive (a second prompt for Claude Code, a third for a pi child) is stored whole at the next pass; a session already stored keeps being updated whatever its kind and the setting, so neither switch loses data, and `"keep"` behaves exactly as before. It is said in the `transcripts enable` confirmation and closing line, the `backfill` summary (`skipped N automated sessions ...`), `transcripts status` (`automated sessions: ...`), the `transcript_search` and `transcript_sessions` descriptions, and in the answer of `transcript_search` when the current session is a skipped automated one (`note: the current session is an automated one and the archive skips those; set [transcripts] automated = "keep"`). `forget --session` removes the skipped record of that id, and `forget --all`, `forget --project`, `unforget --project` and a `reproject` that adds an exclusion remove every record. The archive's fifth migration adds the `tx_skipped` table; it is applied once when an older archive is opened. See `docs/transcripts.md#automated-sessions`.
 - **`total-recall config set` and the `config_set` tool now refuse `storage.mode`, `storage.connection_string` and every `git_sync` setting (#128, part of #93).** These settings decide where the store lives and which repository memories are synced to, so only the user changes them, by hand in `config.toml`; an agent that read a planted memory can no longer redirect them. `config set storage.mode cortex` used to work and is refused now. The web UI already showed both storage keys as read-only.
 
-## 4.8.0 - 2026-11-16
+## [4.8.0](https://github.com/strvmarv/total-recall/compare/v4.7.0...v4.8.0) (2026-11-16)
 
 ### Added
 
@@ -150,7 +383,7 @@ The transcript archive, marked internal in the entries below while it was being 
 - **The web UI has seven sections, not six (#79).** The commands skill and `AGENTS.md` said six and left out Eval; both now list all seven, as `docs/web-ui.md` does.
 - **`PRIVACY.md` no longer ties the first-launch engine download to Claude Code alone (#79).** The Copilot CLI, Codex CLI and Cursor plugin installs download the engine the same way; the disclosure now says "a git-sourced plugin install" and names the four.
 
-## 4.7.0 - 2026-11-14
+## [4.7.0](https://github.com/strvmarv/total-recall/compare/v4.6.0...v4.7.0) (2026-11-14)
 
 The first stable release with the release attestation, the engine archive cache and the one-command version bump. It was validated on the prereleases 4.7.0-beta.1 and 4.7.0-beta.2 (npm `beta`); 4.7.0-beta.1's GitHub release has no assets, so use 4.7.0-beta.2 or 4.7.0.
 
@@ -168,7 +401,7 @@ The first stable release with the release attestation, the engine archive cache 
 
 - **A prerelease could not be attached to a GitHub release (found with 4.7.0-beta.1).** This repository has immutable releases, which lock a release's assets once it is published. A stable release uploads its assets before it is published, but a prerelease is published first by default, so the upload failed with "Cannot upload asset ... to an immutable release" and left `v4.7.0-beta.1` as a published prerelease with no archives and no manifest (npm and the attestation had already succeeded). The release workflow now creates a prerelease as a draft and publishes it, by release id, in a following step; `scripts/release-workflow.test.js` pins both.
 
-## 4.6.0 - 2026-11-12
+## [4.6.0](https://github.com/strvmarv/total-recall/compare/v4.5.0...v4.6.0) (2026-11-12)
 
 ### Added
 
@@ -180,7 +413,7 @@ The first stable release with the release attestation, the engine archive cache 
 - **Config snapshot lookups are deterministic when two snapshots share a millisecond.** `latest`, a name lookup and the recent list ordered by timestamp alone, so snapshots created in the same millisecond resolved in arbitrary order; ties now go to the one inserted last. Also stops a flaky CI test.
 - **Retrieval and compaction events carry a real config snapshot id (#49).** `session_start` created no snapshot, so every `memory_search`, `kb_search`, promote, demote, pin, unpin and session-end compaction event was logged with the placeholder `"default"` (or `""`), and `eval_compare` and `eval_report`'s `config_snapshot` filter had nothing to separate. The sqlite and cortex servers now snapshot the config they run with (reusing the latest snapshot when the config is unchanged) and tag each event with its id, so periods before and after a config change can be compared. A snapshot only reflects the settings the config serializer writes. Postgres mode, the one-time tier migration and the CLI `compact` path keep the placeholder. Existing events are not rewritten. When a named snapshot (`eval_snapshot <name>`, CLI `config set`) is requested for a config that matches the unnamed session snapshot, the name is now attached to that row.
 
-## 4.5.0 - 2026-11-11
+## [4.5.0](https://github.com/strvmarv/total-recall/compare/v4.4.0...v4.5.0) (2026-11-11)
 
 ### Changed
 
@@ -207,7 +440,7 @@ The first stable release with the release attestation, the engine archive cache 
   if it failed). `projectDocs` is `{filesIngested, totalChunks}` when project docs were ingested during
   the call, otherwise `null`. `smokeTest` and `regressionAlerts` are still not implemented (#47).
 
-## 4.4.0 - 2026-11-11
+## [4.4.0](https://github.com/strvmarv/total-recall/compare/v4.3.0...v4.4.0) (2026-11-11)
 
 ### Added
 
@@ -228,7 +461,7 @@ The first stable release with the release attestation, the engine archive cache 
   `clang --version`), and `dotnet-ci.yml`, which never publishes, drops the step. A package-mirror
   outage can no longer fail CI or the release.
 
-## 4.3.0 - 2026-11-10
+## [4.3.0](https://github.com/strvmarv/total-recall/compare/v4.2.3...v4.3.0) (2026-11-10)
 
 ### Added
 
@@ -310,7 +543,7 @@ The first stable release with the release attestation, the engine archive cache 
 
 - **Release workflow: the macOS build runs on `macos-15`.** GitHub no longer serves the `macos-14` image ("The configuration 'macos-14-arm64-us-default' is not supported"), so the first v4.3.0 tag push cancelled the osx-arm64 leg before it started and skipped the npm publish. Nothing was published from that run; v4.3.0 was re-tagged on the fix.
 
-## 4.2.3 - 2026-09-04
+## [4.2.3](https://github.com/strvmarv/total-recall/compare/v4.2.2...v4.2.3) (2026-09-04)
 
 ### Fixed
 
@@ -330,7 +563,7 @@ The first stable release with the release attestation, the engine archive cache 
   test (`hooks/hooks.config.test.js`) asserting the timeout stays set and
   within Claude Code's supported range.
 
-## 4.2.2 - 2026-09-02
+## [4.2.2](https://github.com/strvmarv/total-recall/compare/v4.2.1...v4.2.2) (2026-09-02)
 
 ### Fixed
 
@@ -344,7 +577,7 @@ The first stable release with the release attestation, the engine archive cache 
   gate the upload; local scanning and `skill_get`/`skill_search` are
   unaffected either way. (#27)
 
-## 4.2.1 - 2026-08-28
+## [4.2.1](https://github.com/strvmarv/total-recall/compare/v4.2.0...v4.2.1) (2026-08-28)
 
 ### Fixed
 
@@ -362,7 +595,7 @@ The first stable release with the release attestation, the engine archive cache 
   `serve` path's existing UTF-8 stdio contract, to rule out Windows OEM
   code-page corruption of non-ASCII pinned content on either stream. (#24)
 
-## 4.2.0 - 2026-08-17
+## [4.2.0](https://github.com/strvmarv/total-recall/compare/v4.1.0...v4.2.0) (2026-08-17)
 
 ### Added
 
@@ -419,7 +652,7 @@ The first stable release with the release attestation, the engine archive cache 
 - **No install-script tests:** Merge logic is untested at the JS level (consistent
   with existing codebase patterns).
 
-## 4.1.0 - 2026-08-17
+## [4.1.0](https://github.com/strvmarv/total-recall/compare/v4.0.4...v4.1.0) (2026-08-17)
 
 ### Added
 
@@ -489,7 +722,7 @@ The first stable release with the release attestation, the engine archive cache 
   `npx`. The session-start/retrieve/capture agent hooks are only active in
   workspaces that vendor `.kiro/hooks/` at their root.
 
-## 4.0.4 - 2026-07-11
+## [4.0.4](https://github.com/strvmarv/total-recall/compare/v4.0.3...v4.0.4) (2026-07-11)
 
 ### Fixed
 
@@ -503,7 +736,7 @@ The first stable release with the release attestation, the engine archive cache 
   not-intact failure, so provisioning re-downloads instead of trusting a partial
   tree. (Follow-up to the 4.0.3 fix, from PR #15 review.)
 
-## 4.0.3 - 2026-07-10
+## [4.0.3](https://github.com/strvmarv/total-recall/compare/v4.0.2...v4.0.3) (2026-07-10)
 
 ### Fixed
 
@@ -527,7 +760,7 @@ The first stable release with the release attestation, the engine archive cache 
   being trusted indefinitely). This also closes the gap on the unverified
   background-provisioner path, which extracted with no checksum at all.
 
-## 4.0.2 - 2026-07-10
+## [4.0.2](https://github.com/strvmarv/total-recall/compare/v4.0.1...v4.0.2) (2026-07-10)
 
 ### Documentation
 
@@ -540,7 +773,7 @@ The first stable release with the release attestation, the engine archive cache 
   new `[tiers.hot] max_content_chars` / `[compaction] promote_min_access` config,
   and the compaction "compact" terminology. Code-only release — no behavior change.
 
-## 4.0.1 - 2026-07-10
+## [4.0.1](https://github.com/strvmarv/total-recall/compare/v4.0.0...v4.0.1) (2026-07-10)
 
 ### Fixed
 
@@ -556,7 +789,7 @@ The first stable release with the release attestation, the engine archive cache 
   `InsertWithEmbedding` documents; a regression test seeds an orphan at a reused
   rowid and asserts the re-embed succeeds.
 
-## 4.0.0 - 2026-07-10
+## [4.0.0](https://github.com/strvmarv/total-recall/compare/v3.7.0...v4.0.0) (2026-07-10)
 
 Tier model v2 — the Pinned tier is merged into Hot as a `sticky` flag, new
 memories default to Warm and *earn* their way into Hot by access evidence, and
@@ -605,7 +838,7 @@ existing data is migrated automatically on first `session_start`.
 - Legacy `tier:"pinned"` imports map to sticky-hot; current pins round-trip via
   a new `sticky` export field.
 
-## 3.7.0 - 2026-06-25
+## [3.7.0](https://github.com/strvmarv/total-recall/compare/v3.6.1...v3.7.0) (2026-06-25)
 
 ### Added
 
@@ -617,13 +850,13 @@ existing data is migrated automatically on first `session_start`.
 
 - **`SessionEnd` hook crash.** `hooks/session-end/run.sh` now emits schema-valid output only (`{}`, or a user-facing `systemMessage` at/above threshold), ending the `Hook JSON output validation failed — (root): Invalid input` error. A golden test asserts the output never carries `hookSpecificOutput`/`additionalContext`.
 
-## 3.6.1 - 2026-06-22
+## [3.6.1](https://github.com/strvmarv/total-recall/compare/v3.6.0...v3.6.1) (2026-06-22)
 
 ### Fixed
 
 - **Release plumbing.** Re-publish so the GitHub Release carries the per-RID binary archives and `provisioning.manifest.json`. The 3.6.0 release published the npm package and built all four platform binaries, but its GitHub Release was created out-of-band and could not receive the asset uploads. No functional changes from 3.6.0.
 
-## 3.6.0 - 2026-06-22
+## [3.6.0](https://github.com/strvmarv/total-recall/compare/v3.5.2...v3.6.0) (2026-06-22)
 
 ### Added
 
@@ -633,7 +866,7 @@ existing data is migrated automatically on first `session_start`.
 - **`ProjectKey.FromRemoteUrl`** (`src/TotalRecall.Infrastructure/Memory/ProjectKey.cs`) — pure URL-to-slug reducer shared by `ProjectResolver` and tests.
 - **`PinnedScope.OptsFor`** (`src/TotalRecall.Infrastructure/Memory/PinnedScope.cs`) — single policy function: scoping off → all pins; scoping on + repo detected → repo pins + globals; scoping on + no repo → globals only.
 
-## 3.5.2 - 2026-06-17
+## [3.5.2](https://github.com/strvmarv/total-recall/compare/v3.5.1...v3.5.2) (2026-06-17)
 
 ### Security
 
@@ -644,13 +877,13 @@ existing data is migrated automatically on first `session_start`.
 
 - **`eval.grow.sensitive_terms` config** (string array, default empty) — caller-supplied internal terms (product names, customers, hostnames) to block from the grow benchmark, on top of the always-on generic secret/PII detection. Matched case-insensitively as substrings and kept in your **local** config, so no internal names ship in the public defaults.
 
-## 3.5.1 - 2026-06-17
+## [3.5.1](https://github.com/strvmarv/total-recall/compare/v3.5.0...v3.5.1) (2026-06-17)
 
 ### Fixed
 
 - **Web UI "Run benchmark" no longer fails with "Benchmark failed."** `eval_benchmark` (and the CLI `eval benchmark`) defaulted the bundled corpus/benchmark to working-directory-relative paths, so the run threw `FileNotFoundException: corpus not found: eval\corpus\memories.jsonl` whenever the host process (the Web UI server, the MCP host) was launched from anywhere other than the package root. The bundled `eval/` files now resolve relative to the binary location (walking up from `AppContext.BaseDirectory`), the same way the embedder locates `models/`. The shared resolution lives in a new `EvalPaths` helper, which also replaces the two duplicated path-resolvers that `eval_grow` had been carrying.
 
-## 3.5.0 - 2026-06-16
+## [3.5.0](https://github.com/strvmarv/total-recall/compare/v3.4.1...v3.5.0) (2026-06-16)
 
 ### Added
 
@@ -666,7 +899,7 @@ existing data is migrated automatically on first `session_start`.
 
 > **Upgrade note:** because un-acted assistant retrievals are now inferred as misses after the grace window, the "Retrieval quality" / health-score metric may *dip* immediately after upgrading and stay lower until the assistant adopts `memory_feedback`. This reflects real measurement (previously these retrievals were silently treated as hits), not a regression.
 
-## 3.4.1 - 2026-06-15
+## [3.4.1](https://github.com/strvmarv/total-recall/compare/v3.4.0...v3.4.1) (2026-06-15)
 
 ### Fixed
 
@@ -675,7 +908,7 @@ existing data is migrated automatically on first `session_start`.
 - **Deleting a near-duplicate cluster removes the card immediately.** The Insights page now optimistically drops a cluster the moment its deletes succeed instead of waiting for a refetch (which could lag behind the delete under the cortex backend).
 - **The left nav rail is now sticky.** Only the page body scrolls; the rail — including the light/dark toggle — stays fixed to the viewport on long pages.
 
-## 3.4.0 - 2026-06-15
+## [3.4.0](https://github.com/strvmarv/total-recall/compare/v3.3.1...v3.4.0) (2026-06-15)
 
 ### Added
 
@@ -690,7 +923,7 @@ existing data is migrated automatically on first `session_start`.
 
 - README and the AGENTS guides updated for the new Eval page, the `insights` tool, and the rebuilt Insights page.
 
-## 3.3.1 - 2026-06-15
+## [3.3.1](https://github.com/strvmarv/total-recall/compare/v3.3.0...v3.3.1) (2026-06-15)
 
 ### Fixed
 
@@ -705,7 +938,7 @@ existing data is migrated automatically on first `session_start`.
 
 - Added a sanitized Dashboard screenshot to the README **Web UI** section.
 
-## 3.3.0 - 2026-06-15
+## [3.3.0](https://github.com/strvmarv/total-recall/compare/v3.2.1...v3.3.0) (2026-06-15)
 
 ### Changed
 
@@ -720,13 +953,13 @@ existing data is migrated automatically on first `session_start`.
 
 - **The Dashboard tier-composition bar now renders.** The stacked `layout="vertical"` bar chart was missing its category axis, so it drew zero segments; adding a hidden category `YAxis` restores the proportional pinned/hot/warm/cold/KB bar.
 
-## 3.2.1 - 2026-06-15
+## [3.2.1](https://github.com/strvmarv/total-recall/compare/v3.2.0...v3.2.1) (2026-06-15)
 
 ### Fixed
 
 - **The built-in web UI (`total-recall ui`) now actually ships in the published binaries.** The release workflow built the engine with `-p:PublishAot=true` but never passed `-p:BuildSpa=true`, so every published binary since the UI landed (3.1.0) served only the Node-free placeholder ("SPA assets were not built"). The `Publish (Unix)` and `Publish (Windows)` steps now pass `-p:BuildSpa=true`, so Vite builds the React SPA and it is embedded (served via `ManifestEmbeddedFileProvider`, AOT-safe) into each released RID. No source changes to the UI itself — it was complete since 3.1.0, just not bundled.
 
-## 3.2.0 - 2026-06-14
+## [3.2.0](https://github.com/strvmarv/total-recall/compare/v3.1.0...v3.2.0) (2026-06-14)
 
 ### Changed
 
@@ -739,13 +972,13 @@ existing data is migrated automatically on first `session_start`.
 - **`dump-catalog` engine command** (`dotnet run --project src/TotalRecall.Host -- dump-catalog`) emits the local/sqlite `tools/list` JSON used to (re)generate the committed `catalog.json`.
 - **Shim test suite** (`npm run test:shim`) — `node:test`, zero-dependency, runs as a Node-only CI job independent of .NET.
 
-## 3.1.0 - 2026-06-14
+## [3.1.0](https://github.com/strvmarv/total-recall/compare/v3.0.4...v3.1.0) (2026-06-14)
 
 ### Added
 
 - **Built-in local web UI (`total-recall ui`).** The single NativeAOT binary now serves an embedded React SPA on a local Kestrel server (default port 5577). Six sections: Dashboard (tier composition, retrieval quality, token usage, recent activity, trend sparklines), Memory (browse/search/filter/promote/demote/pin/delete), Knowledge Base (collections, search, ingest, refresh, remove), Usage (token spend by host/project/model/time with client-side cost estimates), ✨ Insights (memory-health score + suggestion cards — cost-spike, capture-mix, pinned pressure, retrieval misses, empty KB — pure heuristics, no LLM), and Config (edit a safe subset of tuning knobs, persisted via `config_set`; storage/embedding read-only). Security model: loopback-only bind by default, ephemeral per-launch bearer token injected directly into the served HTML, Host-header allowlist against DNS-rebinding. The SPA build is opt-in (`-p:BuildSpa=true`); default builds and the full test suite remain Node-free. **v1 deferrals** (tracked in `docs/TODO.md`): server-side `/api/insights` engine, editable/persisted `[pricing]` config section, usage activity heatmap (needs hourly `GroupBy`), per-project trend sparklines, Cortex remote phase, SSE/live push.
 
-## 3.0.4 - 2026-06-13
+## [3.0.4](https://github.com/strvmarv/total-recall/compare/v3.0.3...v3.0.4) (2026-06-13)
 
 ### Fixed
 
@@ -757,27 +990,27 @@ existing data is migrated automatically on first `session_start`.
 - **Background-task progress is surfaced to the user, portably.** `session_start` and the `status` tool now return a `backgroundTasks` block: `reindex` (state + done/total + model) while a re-index runs, plus a one-time `setup` notice when first-run binary provisioning just completed. These ride in tool results — the host-agnostic, MCP-standard channel — and the `using-total-recall` skill surfaces them, so during a re-index you're told local semantic retrieval is degraded until it finishes (FTS still works), in any harness. It self-heals when the pass completes.
 - **First-run binary download now reports progress.** The detached provisioner records download bytes/total into its lockfile so `bin/start.js` prints `downloading memory engine — N/M MB (X%)…` on a launch while the download is still in flight, and writes a `binaries/<rid>/.provisioned.json` marker the server consumes once to confirm setup completed.
 
-## 3.0.3 - 2026-06-13
+## [3.0.3](https://github.com/strvmarv/total-recall/compare/v3.0.2...v3.0.3) (2026-06-13)
 
 ### Fixed
 
 - **First launch on the git/marketplace install path no longer risks bricking the MCP server.** `bin/start.js` used to download the ~90 MB binary archive *synchronously* before it could answer the MCP startup handshake; on a slow connection that exceeded Claude Code's stdio startup timeout (a hard wall-clock with no retry), so the server was killed and the partial download discarded — leaving the binary unprovisioned on every subsequent launch. Now a missing binary triggers a **detached background download** (pid-stamped lockfile guards against duplicates) and `start.js` exits fast with a one-time "downloading in the background, available next launch" message. The next launch finds the binary and starts instantly. npm installs are unaffected (the binary ships in the tarball).
 - **Windows binary extraction no longer fails when a GNU `tar` is on `PATH`.** `scripts/fetch-binary.js` extracted the release archive with bare `tar`; if Git for Windows / msys `tar` resolved first, it treated the `C:\...` destination as a remote host and failed (`Cannot connect to C:`). It now pins to the bundled `%SystemRoot%\System32\tar.exe` (bsdtar) on Windows.
 
-## 3.0.2 - 2026-06-13
+## [3.0.2](https://github.com/strvmarv/total-recall/compare/v3.0.1...v3.0.2) (2026-06-13)
 
 ### Fixed
 
 - **The cortex backend now auto-migrates its local vector index on a model change, like sqlite.** Embedder-fingerprint stamping had only ever been wired into the sqlite and postgres startup paths — never the cortex path — so a cortex database was never stamped. After the bge model swap it ended up *unstamped but populated* with stale vectors, and the local index silently kept producing degraded retrieval (no auto-migration, no warning). The migration is now wired into the cortex composition (`OpenCortexCore`) and re-embeds the **local** vec0 index in place under `embedding.on_model_change = "auto"`; the remote cortex re-embeds independently as before.
 - **An unstamped-but-populated index is now treated as a model change instead of "fresh DB".** Previously a database with no fingerprint was assumed brand-new and simply stamped — correct only when the index is empty. If it holds vectors (from an unknown prior model), the startup migration now re-embeds them (`auto`), warns (`warn`), or refuses to start (`block`), the same as a detected fingerprint mismatch. A genuinely empty database is still just stamped. This applies to both the sqlite and cortex local indexes and closes a silent-degradation window for databases that predate fingerprint stamping.
 
-## 3.0.1 - 2026-06-13
+## [3.0.1](https://github.com/strvmarv/total-recall/compare/v3.0.0...v3.0.1) (2026-06-13)
 
 ### Fixed
 
 - **Release packaging: strip debug symbols so `npm publish` stops exceeding the registry payload limit.** v3.0.0 failed to publish with `npm error 413 Payload Too Large` — the release artifacts had been bundling developer-only debug symbols (`.pdb`/`.dbg`/`.dsym`, roughly half of every tarball since v2.2.0), and stacking the new 133 MB bge model on top pushed the publish payload past npm's ceiling. The release workflow now removes those symbols from each staged publish tree (the runtime never loaded them), which trims both the npm package and the per-RID release tarballs back under the limit, and a pre-publish size guard now fails the build if the packed tarball regresses past a safe ceiling. No code or runtime behavior change; this is the release that actually ships the v3.0.0 changes below.
 
-## 3.0.0 - 2026-06-13
+## [3.0.0](https://github.com/strvmarv/total-recall/compare/v2.2.0...v3.0.0) (2026-06-13)
 
 ### Breaking Changes
 
@@ -795,7 +1028,7 @@ existing data is migrated automatically on first `session_start`.
 
 - **`total-recall reindex-embeddings` CLI command** — re-embeds existing local vectors into the new model's vector space after an embedder swap. With `on_model_change = "auto"` (the default) sqlite handles this automatically at startup; the command remains for cortex local-index re-embedding, for `warn`/`block` users who deferred the migration, and for a manual offline re-embed.
 
-## 2.2.0 - 2026-06-13
+## [2.2.0](https://github.com/strvmarv/total-recall/compare/v2.1.1...v2.2.0) (2026-06-13)
 
 ### Added
 
@@ -812,13 +1045,13 @@ existing data is migrated automatically on first `session_start`.
 | Copilot CLI | Pending upstream fix | `UserPromptSubmit` → `additionalContext` (upstream currently ignores the returned `additionalContext`) |
 | Cursor | Layered fallback | session-start injection + skill-guided `session_refresh` (`beforeSubmitPrompt` is block-only and cannot inject context) |
 
-## 2.1.1 - 2026-06-10
+## [2.1.1](https://github.com/strvmarv/total-recall/compare/v2.1.0...v2.1.1) (2026-06-10)
 
 ### Fixed
 
 - **Sync-queue poison pill that crashed `session_end` and wedged the entire Cortex backlog.** A memory whose content held a raw C0 control character (e.g. a captured code snippet containing a literal U+0001) was written to the sync queue as invalid JSON: the hand-rolled, AOT-safe `SyncPayload` escaper only handled `\ " \n \r \t` and emitted every other control byte unescaped, violating RFC 8259. On drain, `SyncService.FlushAsync` parsed payloads inside a `try` that caught only `CortexUnreachableException`, so the resulting `JsonException` propagated uncaught and aborted the whole flush before any item could be marked completed or failed. Because the corrupt row sat at the head of the memory drain batch, every periodic sync re-threw on it and the backlog grew without bound (all rows stuck at `attempts = 0`); `session_end`, which flushes first, surfaced the raw `JsonReaderException`. Two-part fix: (1) `SyncPayload.Escape` now emits the `\b \f \n \r \t` short forms plus `\uXXXX` for every other C0 control character (RFC 8259-compliant), with a no-allocation fast path when nothing needs escaping; (2) `FlushAsync` parses each drained item defensively and quarantines a permanently-unparseable payload — marking it failed with a backoff window and a diagnostic log line — instead of aborting the batch, so one corrupt row can no longer crash `session_end` or block the rest of the queue. Telemetry payloads that deserialize to `null` are quarantined rather than silently dropped, and a latent `JsonDocument` leak in the memory-upsert parse path is closed.
 
-## 2.1.0 - 2026-06-10
+## [2.1.0](https://github.com/strvmarv/total-recall/compare/v2.0.0...v2.1.0) (2026-06-10)
 
 ### Added
 
@@ -828,7 +1061,7 @@ existing data is migrated automatically on first `session_start`.
 
 - **Pinned is local-only for the Cortex backend**: the remote Cortex service has no pinned-tier support yet, so pinned entries are never pushed, pulled, reconciled, or migrated (`migrate_to_remote` skips them). Pinning an entry that already exists remotely leaves the remote copy untouched; a later re-pull of that remote copy can reintroduce it as a separate non-pinned entry. Requires a companion Cortex server change to lift.
 
-## 2.0.0 - 2026-06-04
+## [2.0.0](https://github.com/strvmarv/total-recall/compare/v1.4.0...v2.0.0) (2026-06-04)
 
 Active token optimization, phases 1-3. total-recall moves from passive responder toward active co-pilot: accurate token accounting, mid-session context refresh, usage-driven memory selection, tool-result caching, and host-LLM fact extraction.
 
@@ -860,7 +1093,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - Handler surface grew to 47 handler files (39 in the core registry + mode-dependent cache/usage/skill registrations); handler docs reconciled.
 - A pre-existing `memory_store` defect (caller `entryType` ignored for the `entry_type` column) is documented in `docs/TODO.md` — `memory_extract` writes the mapped type correctly; the siblings will be reconciled in a follow-up.
 
-## 1.4.0 - 2026-06-03
+## [1.4.0](https://github.com/strvmarv/total-recall/compare/v1.3.0...v1.4.0) (2026-06-03)
 
 ### Added
 
@@ -880,13 +1113,13 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - **package.json** — `hermes-plugin/` directory added to npm `files` array for inclusion in published tarball.
 - **postinstall** — now calls `installHermesPlugin()` to auto-deploy the Hermes plugin when Hermes is detected on the system.
 
-## 1.3.0 - 2026-05-31
+## [1.3.0](https://github.com/strvmarv/total-recall/compare/v1.2.2...v1.3.0) (2026-05-31)
 
 ### Added
 
 - **`recent` — browse memories newest-first by timestamp.** New `memory_recent` MCP tool, `total-recall memory recent` CLI command, and `/total-recall:commands recent` skill subcommand. Lists memories merged across hot/warm/cold ordered by a selectable timestamp (`--order created|updated|accessed`, default `created`), with optional `--tier`, `--type` (entry type), `--project`, and `--limit` (default 20, max 200) filters. Compact-preview output; full text via `inspect`. Backed by a new `entry_type` filter on the storage `List` seam and a shared `RecentQuery` helper.
 
-## 1.2.2 - 2026-05-13
+## [1.2.2](https://github.com/strvmarv/total-recall/compare/v1.2.1...v1.2.2) (2026-05-13)
 
 ### Fixed
 
@@ -902,13 +1135,13 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - **Integration test defaults match the standard `total-recall-cortex` docker-compose stack.** Previously defaulted to `http://localhost:5000` with the nonsense PAT `tr_test`. New defaults: `http://localhost:5188` + the auto-seeded dev PAT from `TotalRecall.Cortex.Api/Program.cs:78`. `CORTEX_URL` / `CORTEX_PAT` env vars still override. CI is unaffected — `Category=Integration` is already excluded.
 
-## 1.2.1 - 2026-05-13
+## [1.2.1](https://github.com/strvmarv/total-recall/compare/v1.2.0...v1.2.1) (2026-05-13)
 
 ### Fixed
 
 - **Sync queue no longer starves telemetry under heavy memory churn.** `SyncQueue.Drain` returned the next 50 unsynced items in a single ordering pass with memory entries prioritized, so during a memory-heavy session all 50 slots filled with memory upserts and usage/retrieval/compaction events sat in the queue indefinitely. `SyncService.FlushAsync` now drains each entity type independently with explicit per-tick quotas (memory 25, usage 10, retrieval 10, compaction 5), so every type makes guaranteed progress on every flush. New `SyncQueue.Drain(string entityType, int limit)` overload backs this; the existing `Drain(int)` overload is preserved for inspection callers. Regression test: `FlushAsync_HeavyMemoryBacklog_StillPushesTelemetry`.
 
-## 1.2.0 - 2026-05-12
+## [1.2.0](https://github.com/strvmarv/total-recall/compare/v1.1.5...v1.2.0) (2026-05-12)
 
 ### Added
 
@@ -922,13 +1155,13 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - **MCP `skill_*` tools are now registered in sqlite mode.** They had previously been wired only in cortex mode. Combined with the new local cache this means agents always have a working `skill_search`/`skill_get` regardless of cortex availability.
 
-## 1.1.5 - 2026-04-29
+## [1.1.5](https://github.com/strvmarv/total-recall/compare/v1.1.4...v1.1.5) (2026-04-29)
 
 ### Changed
 
 - **Sync queue retries forever with exponential backoff instead of dropping items at 10 attempts.** Previously `SyncQueue.Drain` filtered out anything with `attempts >= 10` (a hard "poison pill" cap), so a single extended cortex outage would permanently strand any usage/memory/retrieval/compaction events queued during the window — they sat in `sync_queue` forever, never retried, never delivered. The cap has been replaced with a `next_attempt_at` backoff column (Migration 11). On each failure, the next eligible retry time is set to `now + min(60 * 2^(attempts-1), 3600)` seconds — so a stuck item retries at 60s, 120s, 240s, 480s, 16min, 32min, then every hour thereafter. Items are no longer dropped; they keep retrying until cortex is reachable again. `PendingCount()` now reflects all not-yet-completed items (including those in a backoff window) rather than only "eligible-now" items.
 
-## 1.1.4 - 2026-04-29
+## [1.1.4](https://github.com/strvmarv/total-recall/compare/v1.1.3...v1.1.4) (2026-04-29)
 
 ### Added
 
@@ -938,32 +1171,32 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - **`session_start.lastSessionAge` now reflects real session activity.** Previously this value was sourced from `compaction_log.GetLastTimestampExcludingReason("warm_sweep_decay")`, which only updates when an entry actually moves tiers (hot→warm decay, manual promote/demote). On installs where hot entries stay above the warm threshold and no manual movements occur, the timestamp would freeze and the startup banner would report a stale "X days ago" even when sessions ran daily. `SessionLifecycle` now prefers `MAX(ts)` from `usage_events` (populated on every `session_start` by the usage indexer for Claude Code and Copilot CLI) and falls back to the compaction-log query only when no `UsageQueryService` is wired (pure-Postgres composition path). New `UsageQueryService.GetLastEventTimestampMs()` method backs this. No schema changes.
 
-## 1.1.3 - 2026-04-22
+## [1.1.3](https://github.com/strvmarv/total-recall/compare/v1.1.2...v1.1.3) (2026-04-22)
 
 ### Fixed
 
 - **Skill frontmatter parsing no longer crashes under NativeAOT.** `FrontmatterParser` used YamlDotNet with `Dictionary<string, object?>` deserialization, which relies on reflection that is trimmed away in NativeAOT builds. The suppression attribute silenced the AOT warning at compile time but the code still failed at runtime with "Exception during deserialization" for every skill. Replaced YamlDotNet with a hand-rolled, reflection-free key:value parser. YamlDotNet dependency removed. Handles flat key:value, single-quoted, double-quoted, and YAML block scalar formats used by skill frontmatter.
 
-## 1.1.2 - 2026-04-21
+## [1.1.2](https://github.com/strvmarv/total-recall/compare/v1.1.1...v1.1.2) (2026-04-21)
 
 ### Fixed
 
 - **`[skills]` config section now works as documented.** The README documented the skill scan directory as `[skills]` (plural), but the config parser only recognised `[skill]` (singular), silently ignoring `extra_dirs` for any user who followed the docs. The parser now accepts both forms. Added a regression test to prevent recurrence.
 
-## 1.1.1 - 2026-04-21
+## [1.1.1](https://github.com/strvmarv/total-recall/compare/v1.1.0...v1.1.1) (2026-04-21)
 
 ### Fixed
 
 - **`extra_dirs` skill scan now works without Cortex.** Skills from `extra_dirs` were previously only advertised via the Cortex list response. In SQLite mode (or when Cortex is unavailable), `ScanExtraDirsAsync` now runs locally first and the results are merged into `BuildSkillsBlock` directly — so the `## Available Skills` block appears regardless of Cortex connectivity.
 
-## 1.1.0 - 2026-04-21
+## [1.1.0](https://github.com/strvmarv/total-recall/compare/v1.0.13...v1.1.0) (2026-04-21)
 
 ### Added
 
 - **`extra_dirs` config for skill scanning.** A new `[skill]` section in `~/.total-recall/config.toml` accepts an `extra_dirs` array of directories to scan for skills on every `session_start`. This lets Cursor users (and anyone who keeps skills outside `~/.claude/skills/`) point total-recall at their custom skill directories: `extra_dirs = ["~/my-skills"]`. Paths use `~/` tilde-slash syntax; each directory is scanned with the same bundle-aware logic as the Claude Code scanner. Skills from extra dirs are imported to Cortex with user scope alongside the standard Claude Code skills.
 - **Available skills surfaced in `session_start` context.** After skill import, all skills visible to the current user are fetched and appended to the session context as an `## Available Skills` block (`- name: description` per skill). The agent no longer needs a separate tool call to discover what skills exist at startup.
 
-## 1.0.13 - 2026-04-20
+## [1.0.13](https://github.com/strvmarv/total-recall/compare/v1.0.12...v1.0.13) (2026-04-20)
 
 ### Fixed
 
@@ -971,26 +1204,26 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - **`memory_store` with duplicate content no longer throws a vec constraint error.** Three complementary fixes: (1) `SqliteStore`'s production constructor now calls `MigrationRunner.CleanupOrphanRows` on every startup (previously only ran once during Migration 5), clearing orphan vec rows left by historical eviction bugs before they collide on the next insert. (2) `InsertWithEmbedding` defensively deletes any orphan vec row at the about-to-be-used rowid inside the insert transaction — a no-op when the DB is clean, self-healing otherwise. (3) `MemoryStoreHandler` checks `IStore.FindByContent` before embedding; identical content in the same tier returns the existing id without re-inserting.
 - **AOT crash in `CodeChunkKindToString` (ingestion path).** `FileIngester` called `.ToString()` on an F# discriminated union value (`CodeChunkKind`). Under AOT trimming, F# DU `ToString()` invokes `StructuredPrintfImpl` reflection which is stripped at publish time, causing a `KeyNotFoundException` during code-chunk ingestion. Fixed by replacing the `ToString()` call with an explicit match expression.
 
-## 1.0.12 - 2026-04-21
+## [1.0.12](https://github.com/strvmarv/total-recall/compare/v1.0.11...v1.0.12) (2026-04-21)
 
 ### Fixed
 
 - **Memory sync to cortex now works end-to-end.** `SyncPayload.Upsert` called `entry.EntryType.ToString()` on an F# discriminated union. In the AOT-compiled binary, F# DU `ToString()` invokes `StructuredPrintfImpl` reflection which is trimmed away, causing a `KeyNotFoundException` at runtime. This exception was silently caught by `RoutingStore.EnqueueUpsert`'s best-effort handler, so every `memory_store` call enqueued nothing and cortex never received new memories. Fixed by replacing the `ToString()` call with `EntryTypeMapping.ToDbValue(entry.EntryType)`, which uses explicit `IsXxx` property checks and is safe under AOT trimming.
 
-## 1.0.11 - 2026-04-20
+## [1.0.11](https://github.com/strvmarv/total-recall/compare/v1.0.10...v1.0.11) (2026-04-20)
 
 ### Fixed
 
 - **Newly stored memories are now reliably synced to cortex.** `SqliteStore` previously enforced the hot-tier cap via write-time eviction (`EvictHotIfOverLimit`), which called `SqliteStore.Move` directly and bypassed `RoutingStore`. This caused two silent failures: evicted entries were never enqueued for cortex sync, and when the freshly inserted entry itself had the lowest decay score it was immediately moved out of hot, causing `RoutingStore.EnqueueUpsert` to find it gone and bail without queuing it either. Write-time eviction has been removed; hot-tier cap enforcement is now owned exclusively by the session_start warm sweep, which runs through `RoutingStore.Move` and enqueues each moved entry correctly.
 
-## 1.0.10 - 2026-04-20
+## [1.0.10](https://github.com/strvmarv/total-recall/compare/v1.0.9...v1.0.10) (2026-04-20)
 
 ### Fixed
 
 - **Warm sweep now runs synchronously before hot-entry counting in `session_start`.** Previously `RunBackgroundWarmSweep` was dispatched via `Task.Run` *after* assembling context, so the reported hot count always reflected the pre-sweep state and the sweep raced with `PeriodicSync` on the shared SQLite connection — causing it to silently crash and never demote entries. The sweep now runs inline within the `_initLock` section before hot entries are listed, eliminating the thread-race and ensuring the post-sweep count is what the host sees.
 - **`session_end` now performs real heuristic compaction.** Previously the handler returned zeroed stub counts. It now recalculates a fresh decay score for every hot-memory entry (using the `Decay.fs` formula), persists the updated score via `IStore.Update`, and promotes any entry whose score falls below `tiers.hot.carry_forward_threshold` (default 0.3) to the warm tier via `IStore.Move`. Each movement is recorded in `CompactionLog` with reason `session_end_decay`. When no store is injected (legacy or test construction) the stub behaviour is preserved.
 
-## 1.0.9 - 2026-04-20
+## [1.0.9](https://github.com/strvmarv/total-recall/compare/v1.0.8...v1.0.9) (2026-04-20)
 
 ### Fixed
 
@@ -998,45 +1231,45 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - **`session_start` hot context is now bounded to the documented 4,000-token budget.** `BuildContext` sorts hot entries by `decay_score` descending and stops accumulating once the next entry would exceed `tokenBudget × 4` characters (≈4 chars/token). A `hotContextTruncated` flag in the response indicates when entries were dropped. The `token_budget` value from config (`tiers.hot.token_budget`) is now wired through `ServerComposition` to all storage paths; previously the config field was serialized and advertised but never enforced.
 - **Hot tier is now bounded and self-healing.** Two complementary mechanisms cap the hot tier at `tiers.hot.max_entries` (default 50): a background warm sweep fires after `session_start` assembles context to demote the lowest-`decay_score` entries from hot to warm (drains existing backlogs), and write-time eviction in `SqliteStore`/`PostgresStore` moves the lowest-scoring entry to warm after each hot insert that would exceed the limit. The `max_entries` config value is now wired to all construction sites; previously it was serialized but never enforced.
 
-## 1.0.8 - 2026-04-20
+## [1.0.8](https://github.com/strvmarv/total-recall/compare/v1.0.7...v1.0.8) (2026-04-20)
 
 ### Fixed
 
 - **Skill sync no longer fails with "JWT missing payload segment".** Removed client-side JWT parsing (`JwtCurrentUserId`) that tried to extract the user `sub` claim from the PAT token. Cortex now stamps the authenticated user's identity at ingestion via the Bearer token, so `suggestedScopeId` is left empty by the scanner and filled server-side. This fixes skill import failures when the PAT is not a well-formed JWT.
 
-## 1.0.7 - 2026-04-20
+## [1.0.7](https://github.com/strvmarv/total-recall/compare/v1.0.6...v1.0.7) (2026-04-20)
 
 ### Fixed
 
 - **`opencode plugin @strvmarv/total-recall` no longer fails with "No plugin targets found".** Added `"main": "bin/start.js"` to `package.json` so OpenCode's plugin installer can detect the MCP server entrypoint. All other integrations (Claude Code, Copilot CLI, Cursor) are unaffected.
 
-## 1.0.6 - 2026-04-20
+## [1.0.6](https://github.com/strvmarv/total-recall/compare/v1.0.5...v1.0.6) (2026-04-20)
 
 ### Fixed
 
 - **`skill_get` no longer rejected by OpenCode and strict MCP clients.** The input schema used a top-level `oneOf` to express the id-vs-natural-key mutual exclusivity, which violates the MCP schema constraint that disallows `oneOf`/`anyOf`/`allOf`/`enum`/`not` at the root level. The handler already validates the combination at runtime, so the schema was simplified to plain optional properties with descriptive text.
 
-## 1.0.5 - 2026-04-20
+## [1.0.5](https://github.com/strvmarv/total-recall/compare/v1.0.4...v1.0.5) (2026-04-20)
 
 ### Fixed
 
 - **Pulled memories now land in the correct local tier.** `SyncService.PullAsync` previously always inserted new memories from Cortex into the local hot tier. It now reads the `tier` field from the pull response and inserts into hot/warm/cold accordingly, so a warm entry on Cortex arrives as warm locally rather than inflating hot. Falls back to hot when the server omits tier (old server compatibility).
 
-## 1.0.4 - 2026-04-20
+## [1.0.4](https://github.com/strvmarv/total-recall/compare/v1.0.3...v1.0.4) (2026-04-20)
 
 ### Fixed
 
 - **Warm-tier memories no longer silently land in hot on Cortex.** `SyncPayload.Upsert` now includes a `tier` field in the push payload, `SyncEntry` carries it across the wire, and `PluginSyncIngestJob` (cortex-side) routes new entries to the correct tier table and migrates existing entries when their tier has changed. Previously every synced memory—whether created directly in warm or moved there by the local compactor—was ingested into the hot tier on Cortex, defeating compaction and inflating hot counts.
 - **Memory upserts no longer starve behind a telemetry backlog.** `SyncQueue.Drain` now orders `memory` items before `usage`, `retrieval`, and `compaction` rows. With a large pre-existing telemetry backlog (e.g. 331 rows observed in the wild), memory writes would wait up to ~35 minutes for the backlog to drain under the old FIFO ordering.
 
-## 1.0.3 - 2026-04-20
+## [1.0.3](https://github.com/strvmarv/total-recall/compare/v1.0.2...v1.0.3) (2026-04-20)
 
 ### Fixed
 
 - **`memory_store` no longer fails with `KeyNotFoundException` on every call in cortex mode.** The 1.0.2 "best-effort" catch block in `RoutingStore.EnqueueUpsert` logged its own diagnostic via `$"...tier={tier} type={type}..."`, which triggers F# reflection-based DU formatting (`StructuredPrintfImpl`) that isn't AOT-safe and throws its own `KeyNotFoundException` on top of whatever it was trying to log. Swapped the interpolation for the AOT-safe `TierNames.TierName` / `ContentTypeName` helpers. Memory writes now succeed cleanly; any underlying sync-enqueue failure is logged to stderr without re-throwing.
 - **AOT-unsafe JSON in remote embedders.** `BedrockEmbedder` and `OpenAiEmbedder` used `JsonSerializer.Serialize`/`Deserialize` with reflection-based options, which emit IL2026/IL3050 warnings and fail at runtime under AOT trimming in the exact same way the sync enqueue did. Routed both through a new `EmbeddingJsonContext` source-gen partial with explicit DTOs (`BedrockEmbedRequest`/`Response`, `OpenAiEmbedRequest`). Build warnings drop from 6 to 0.
 
-## 1.0.2 - 2026-04-20
+## [1.0.2](https://github.com/strvmarv/total-recall/compare/v1.0.0...v1.0.2) (2026-04-20)
 
 ### Added
 
@@ -1047,13 +1280,13 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - **`memory_store` no longer reports a write error when the local commit succeeded.** `RoutingStore.EnqueueUpsert` now catches any exception after the local write has committed, logs it to stderr, and returns the committed id to the caller. Previously, a failure in the post-commit sync-queue path (re-reading the row, building the payload, or queuing it) would surface as an MCP error even though the memory was safely persisted locally. The enqueue failure only means the memory won't be pushed to cortex until the next successful write touches the queue.
 
-## 1.0.0 - 2026-04-16
+## [1.0.0](https://github.com/strvmarv/total-recall/compare/v0.9.7...v1.0.0) (2026-04-16)
 
 ### Added
 
 - **Multi-scope memory and knowledge entries.** New `[scope]` config section with a configurable `default` (defaults to `user:local`). All content tables gained a `scope` column (migration 8) indexed for fast lookup. `memory_store` and `kb_ingest_*` accept an optional `scope` parameter; `memory_search` and `kb_search` accept a `scopes` array to broaden the query (e.g. `["user:paul","global:jira"]`). Scope flows end-to-end through MCP handlers, the SQLite/Postgres stores, the `EntryDto` wire format, sync push/pull, and the CortexClient so plugin-mode and cortex-mode both honor it. The remote `kb_search` path forwards scopes to Cortex as a comma-separated query param.
 
-## 0.9.7 - 2026-04-13
+## [0.9.7](https://github.com/strvmarv/total-recall/compare/v0.9.6...v0.9.7) (2026-04-13)
 
 ### Added
 
@@ -1069,7 +1302,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - Skill prompts (`using-total-recall`, `commands`) updated to display storage mode in the session status line.
 
-## 0.9.6 - 2026-04-13
+## [0.9.6](https://github.com/strvmarv/total-recall/compare/v0.9.4...v0.9.6) (2026-04-13)
 
 ### Fixed
 
@@ -1079,7 +1312,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - Extracted shared `ArgumentParsing.ReadTags` helper, replacing duplicate private methods in `MemoryStoreHandler` and `MemoryUpdateHandler`.
 
-## 0.9.4 - 2026-04-12
+## [0.9.4](https://github.com/strvmarv/total-recall/compare/v0.9.3...v0.9.4) (2026-04-12)
 
 ### Fixed
 
@@ -1092,7 +1325,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - **Knowledge search and status endpoints** added to the Cortex plugin sync controller.
 - **Cortex ingest job retries failed items** with a 24-hour stale threshold; tags returned as array in KB search results.
 
-## 0.9.3 - 2026-04-12
+## [0.9.3](https://github.com/strvmarv/total-recall/compare/v0.9.2...v0.9.3) (2026-04-12)
 
 ### Fixed
 
@@ -1102,13 +1335,13 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - **Version synced across all 5 manifest files** (`package.json`, `package-lock.json`, `.claude-plugin/plugin.json`, `.copilot-plugin/plugin.json`, `.cursor-plugin/plugin.json`).
 
-## 0.9.2 - 2026-04-12
+## [0.9.2](https://github.com/strvmarv/total-recall/compare/v0.9.1...v0.9.2) (2026-04-12)
 
 ### Fixed
 
 - **`.mcp.json` MCP server registration.** Restored the server entry that was emptied in `b933ed1`, which broke plugin MCP server discovery for all users.
 
-## 0.9.1 - 2026-04-12
+## [0.9.1](https://github.com/strvmarv/total-recall/compare/v0.9.0...v0.9.1) (2026-04-12)
 
 **Cortex Connection.** Hybrid local+remote storage mode connecting the plugin to Total Recall Cortex. Three storage modes (`local`, `postgres`, `cortex`) selected via `[storage] mode` config.
 
@@ -1132,7 +1365,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - **Migration #7 — `sync_queue` table.** New SQLite table `sync_queue` with columns for operation type, payload, status, retry count, and timestamps. Supports the persistent outbound queue for crash-resilient sync.
 
-## 0.9.0 - 2026-04-12
+## [0.9.0](https://github.com/strvmarv/total-recall/compare/v0.8.1...v0.9.0) (2026-04-12)
 
 **Token usage tracking (Phases 1 + 2).** Host-neutral telemetry pipeline that ingests coding-assistant transcripts, records per-turn token usage, aggregates old data into a daily rollup, and exposes the result via a `usage` CLI verb and a `usage_status` MCP tool. Supports Claude Code and Copilot CLI. Additive-only: usage ingestion is best-effort and never blocks `session_start`. Token columns are nullable end-to-end to preserve fidelity differences between hosts (Claude Code full vs. Copilot CLI output-only).
 
@@ -1181,7 +1414,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - Historical (pre-installation) transcripts are picked up on the first `session_start` after upgrade, bounded by `initial_backfill_days`.
 - Phase 3 of the spec (quota nudging — plan registry, evaluator, and `session_start` two-line nudge composer) is designed but not yet implemented.
 
-## 0.8.1 - 2026-04-10
+## [0.8.1](https://github.com/strvmarv/total-recall/compare/v0.8.0...v0.8.1) (2026-04-10)
 
 **Enterprise backend support.** The same binary now supports either local SQLite + bundled ONNX (default, unchanged) or remote Postgres/pgvector + remote HTTP embedder, selected by configuration. Adds multi-user ownership and visibility primitives, a one-time migration tool, and three embedding provider options.
 
@@ -1225,7 +1458,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 | `PostgresImportLog.cs` | Import log backed by Postgres (with `IImportLog` interface) |
 | `MigrateToRemoteHandler.cs` | MCP tool for SQLite → Postgres migration |
 
-## 0.8.0 - 2026-04-09
+## [0.8.0](https://github.com/strvmarv/total-recall/compare/v0.8.0-beta.7...v0.8.0) (2026-04-09)
 
 **General availability of the .NET-native rewrite.** 0.8.0 is the cutover from the TypeScript/bun runtime (0.7.x and earlier) to a single .NET 8 AOT binary per platform, distributed via the existing `@strvmarv/total-recall` npm package and the `strvmarv/total-recall-marketplace` plugin marketplace. The end-user install command is unchanged; the plugin manifest, MCP tool surface, skill, and hook contracts are preserved so upgrading is a drop-in replacement. The 9 beta cuts (`0.8.0-beta.1` through `0.8.0-beta.7`) document the full shape of the cutover — this GA entry summarizes the highlights and folds in one GA-blocking fix that was found during pre-release dogfood.
 
@@ -1247,7 +1480,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - Full per-beta detail in the `0.8.0-beta.1` through `0.8.0-beta.7` entries below — known-issue triage, state-machine transition table, `release.yml` matrix evolution, `sqlite-vec` per-RID lockfile fix, archive format unification (`.tar.gz` across all RIDs), and per-commit credit notes.
 
-## 0.8.0-beta.7 - 2026-04-09
+## [0.8.0-beta.7](https://github.com/strvmarv/total-recall/compare/v0.8.0-beta.6...v0.8.0-beta.7) (2026-04-09)
 
 ### Fixed
 
@@ -1273,7 +1506,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - `total-recall-win-x64.zip` archive bug discovered by the build agent during post-tag verification of v0.8.0-beta.6 (downloading and inspecting the live release asset via `file`). Mac agent's commit `b5564a3` introduced the bug; tested locally on macOS where bsdtar is the default `tar` and didn't surface the GNU tar / bsdtar divergence. Fixed in this commit by unifying on `.tar.gz` for all RIDs.
 - Build agent verified on linux-x64 before bumping: `dotnet build` 0/0, `dotnet test` 944 passing (up from 938 with the new guard tests), happy-path AOT publish produces `runtimes/vec0.so`, tar round-trip on the new win-x64 path produces real `gzip compressed data` (verified via `file`) that extracts cleanly with `runtimes/vec0.so` in place.
 
-## 0.8.0-beta.6 - 2026-04-09
+## [0.8.0-beta.6](https://github.com/strvmarv/total-recall/compare/v0.8.0-beta.5...v0.8.0-beta.6) (2026-04-09)
 
 ### Fixed
 
@@ -1292,7 +1525,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - Diagnosis and fixes delivered by the Mac dogfood agent (commit `0386443`). Build agent verified on linux-x64: `dotnet build` 0/0, `dotnet test` 938 passing, `dotnet publish -r linux-x64` happy-path produces `runtimes/vec0.so`, negative-path test (with `sqlite-vec-linux-x64` hidden from node_modules) correctly fails with exit code 1 and the new diagnostic message naming the missing RID. Lockfile structure verified: 5 sqlite-vec entries with correct os/cpu metadata, `npm ci` installs only the host-matching variant.
 
-## 0.8.0-beta.5 - 2026-04-09
+## [0.8.0-beta.5](https://github.com/strvmarv/total-recall/compare/v0.8.0-beta.4...v0.8.0-beta.5) (2026-04-09)
 
 ### Fixed
 
@@ -1310,7 +1543,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - Diagnosis and fixes A/B/C delivered by the Mac dogfood agent. Build agent verified `dotnet build` (0/0), `dotnet test` (938 passing), `dotnet publish -r linux-x64 --aot` with the new `-p:Version` flag (binary reports correct version, sibling natives load), and the tar round-trip shape before tagging.
 
-## 0.8.0-beta.4 - 2026-04-09
+## [0.8.0-beta.4](https://github.com/strvmarv/total-recall/compare/v0.8.0-beta.3...v0.8.0-beta.4) (2026-04-09)
 
 ### Fixed
 
@@ -1332,7 +1565,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - **`AGENTS.md` "Release flow" section rewritten** to enumerate all four version files as a standing rule and to remove references to the deleted `dist/`, `publish.yml`, and the bun launcher. The rest of `AGENTS.md` remains stale post-cutover; comprehensive rewrite tracked in `docs/TODO.md`.
 - **`docs/TODO.md`** backfilled with 13 post-cutover follow-ups: checksum verification, signed releases, shared binary cache location, Intel Mac support, `--provenance` on npm publish, `release.yml` dry-run step, multi-platform `dotnet-ci.yml`, Node 24 migration, plugin version single-source-of-truth automation, stale `src-ts/` comment scrub, top-level doc scrub, `SqliteConnection.cs` bun:sqlite comment scrub, and a comprehensive `AGENTS.md` rewrite.
 
-## 0.8.0-beta.3 - 2026-04-09
+## [0.8.0-beta.3](https://github.com/strvmarv/total-recall/compare/v0.8.0-beta.2...v0.8.0-beta.3) (2026-04-09)
 
 ### Fixed
 
@@ -1342,7 +1575,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - **`scripts/postinstall.js` was downloading a ~150MB bun runtime** on every user `npm install` and doing nothing else useful. The .NET AOT binary doesn't execute through bun; `bin/start.js` uses `child_process.spawn` to run the native binary directly. Deleted entirely. (The file name was resurrected in beta.4 with entirely new content — a binary downloader.)
 - **`.npmignore` was stale and redundant.** Listed `src-ts/`, `tests-ts/`, `tsconfig.json`, `tsup.config.ts`, `vitest.config.ts` — all already deleted. Also superseded by the explicit `files` allow-list in `package.json`. Removed.
 
-## 0.8.0-beta.2 - 2026-04-09
+## [0.8.0-beta.2](https://github.com/strvmarv/total-recall/compare/v0.8.0-beta.1...v0.8.0-beta.2) (2026-04-09)
 
 ### Fixed
 
@@ -1364,7 +1597,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 - `release.yml` only grants `contents: write` at the workflow level, not `id-token: write`, so `--provenance` cannot be passed to `npm publish` without a follow-up commit. Tracked in `docs/TODO.md`.
 
-## 0.8.0-beta.1 - 2026-04-08
+## [0.8.0-beta.1](https://github.com/strvmarv/total-recall/compare/v0.7.2...v0.8.0-beta.1) (2026-04-08)
 
 ### Removed
 
@@ -1391,7 +1624,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - The install-path gap for git-clone-sourced plugin installs was not recognized until beta.3 dogfood (fixed in beta.4 via the `scripts/fetch-binary.js` download bootstrap).
 - The `darwin-x64` RID was dropped in beta.2, so Intel Mac is not shipped in the 0.8.x line.
 
-## 0.7.2 - 2026-04-08
+## [0.7.2](https://github.com/strvmarv/total-recall/compare/v0.7.1...v0.7.2) (2026-04-08)
 
 ### Fixed
 - **`SessionStart` hook missed `resume` source.** `hooks/hooks.json` and `hooks/hooks-cursor.json` matched only `startup|clear|compact`, so resuming a prior session never fired `session-start/run.sh` — hot context wasn't injected and the announce flow was skipped on resume. Added `resume` to both matchers.
@@ -1400,7 +1633,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - **`async: false` removed from hook entries.** Not part of the Claude Code hook schema (only `type`, `command`, `timeout` are recognized). Was silently ignored, but it's noise that could mask a real config error later. Cleared from both `hooks/hooks.json` and `hooks/hooks-cursor.json`.
 - **`package-lock.json` was stale at `0.6.8-beta.7`** even though `package.json` had moved through 0.7.0 and 0.7.1. Resynced as part of the 0.7.2 bump via `npm version`.
 
-## 0.7.1 - 2026-04-08
+## [0.7.1](https://github.com/strvmarv/total-recall/compare/v0.7.0...v0.7.1) (2026-04-08)
 
 ### Fixed
 - **CI was red on the 0.7.0 tag.** `src/e2e-phase3.test.ts` hardcoded `skills = ["total-recall"]` and asserted `skills/total-recall/SKILL.md` exists, which broke the moment the skill was renamed to `commands` in 0.7.0. Updated the test to cover both `commands` and `using-total-recall`. The `Publish to npm` workflow tied to `v0.7.0` never ran to completion because of this; 0.7.1 is cut from the fixed commit so the tarball actually lands on npm.
@@ -1411,7 +1644,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
   - `tests/manual/model-bootstrap.md` Scenario 3 manual-test script.
   - `hooks/session-end/run.sh` header comment that still pointed at the old `skills/total-recall/session-end.md` path.
 
-## 0.7.0 - 2026-04-08
+## [0.7.0](https://github.com/strvmarv/total-recall/compare/v0.6.8-beta.7...v0.7.0) (2026-04-08)
 
 ### Breaking
 - **Skill rename: `total-recall` → `commands`.** The skill previously invoked as `/total-recall <subcommand>` is now `/total-recall:commands <subcommand>`. Rationale: the skill was named identically to the plugin, so the plugin:skill qualified form rendered as the awkward `total-recall:total-recall`. Renaming yields the cleaner `total-recall:commands` namespace and frees up the plain `total-recall` name for other meanings. The old shorthand `/total-recall` no longer resolves — update any scripts, aliases, or muscle memory accordingly. All README and INSTALL examples have been updated.
@@ -1428,7 +1661,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - **Documented Cursor's lack of a SessionEnd hook** in the README Supported Platforms table. Cursor 1.7 only exposes a `stop` event that fires after every agent turn, not at actual session close, so auto-compaction is unavailable on Cursor — users must run `/total-recall:commands compact` manually.
 - **README now clarifies** that `/total-recall:commands` is implemented as a Claude Code skill (`skills/commands/SKILL.md`), not as a slash-command file under a `commands/` directory. The repo intentionally has no `commands/` dir.
 
-## 0.6.8-beta.7 - 2026-04-08
+## 0.6.8-beta.7 (2026-04-08)
 
 ### Added
 - **`TOTAL_RECALL_DB_PATH` env var for relocating only the SQLite database file.** Set to an absolute path (e.g. `/Users/you/Dropbox/memories.db`) or a `~/`-prefixed path to move `total-recall.db` out from under `<TOTAL_RECALL_HOME>`. `config.toml`, the embedding model cache, and export directories stay anchored to `TOTAL_RECALL_HOME`. Enables cloud-synced memories (Dropbox, iCloud) and shared-database workflows across multiple Claude Code workspaces — the existing `project` field on memories filters per-workspace views on top of a shared store. Validation runs once at MCP server startup: invalid values (relative paths, trailing separators, bare `~`) cause `src/index.ts` to print a single stderr line via `SqliteDbPathError` and `process.exit(1)` BEFORE loadConfig, bootstrapSqlite, the embedding model, or the MCP transport bind — no partial DB is ever created. `src/db/connection.ts` now calls `mkdirSync(dirname(dbPath), { recursive: true })` so deep custom paths whose parent directories don't exist yet get created on first run. `status` tool reports the resolved path (not the default literal) so "which DB am I actually talking to?" is always answerable. See INSTALL.md's new "Relocating the database" section for cloud-sync caveats (sqlite.org/howtocorrupt link, Dropbox WAL/SHM warnings), concurrent-writer semantics on shared workspaces, and a manual migration recipe.
@@ -1437,7 +1670,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 ### Changed
 - **Startup log line format.** `src/index.ts` now reports the resolved DB path via `getDbPath()` — previously it used `getDataDir()/total-recall.db`, which lied when `TOTAL_RECALL_DB_PATH` was set. The log line is otherwise unchanged: `total-recall: MCP server starting (db: <path>)`. If you have a log-scraping tool parsing the old literal format, it will still match the prefix but the tail will differ when a custom path is in use.
 
-## 0.6.8-beta.6 - 2026-04-08
+## 0.6.8-beta.6 (2026-04-08)
 
 ### Fixed
 - **MCP server failed at first query on macOS** with `This build of sqlite3 does not support dynamic extension loading`. `bun:sqlite` on darwin dlopens `/usr/lib/libsqlite3.dylib`, which Apple ships without `SQLITE_ENABLE_LOAD_EXTENSION`, so `sqlite-vec.load()` at `src/db/connection.ts:18` aborted every request. Root cause is a long-standing bun quirk (oven-sh/bun#5756). Added `src/db/sqlite-bootstrap.ts` which calls `Database.setCustomSQLite()` before any Database construction, pointing at Homebrew's keg-only libsqlite3 at `/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib` (Apple Silicon) or `/usr/local/opt/sqlite/lib/libsqlite3.dylib` (Intel). If neither is present, throws a `SqliteExtensionError` with a clear `brew install sqlite` remediation instead of surfacing the cryptic bun error later. Idempotent; no-op on linux and windows (their system libsqlite3 supports extension loading natively). Wired into both `getDb()` and the vitest test helper.
@@ -1449,14 +1682,14 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 ### Added
 - **`scripts/mcp-smoke-test.mjs` + `npm run smoke`**: end-to-end MCP smoke test that launches the built `dist/index.js` under real bun (via `bin/start.cjs`) and drives it over stdio using the `@modelcontextprotocol/sdk` client. Runs `tools/list`, `status`, `memory_store`, `memory_search` (critical vector-query path), and `memory_delete`, asserting every step. Uses `TOTAL_RECALL_HOME=<mkdtemp>` so runs never touch the user's real database. Wired into the `test-bun` CI job on all three matrix legs (ubuntu, macos, windows) right after `bun run build`. This is the gap that let the darwin extension-loading bug ship undetected: vitest aliases `bun:sqlite` to a `better-sqlite3` shim, so the 304 unit tests exercise better-sqlite3 — not the real runtime. Any future regression in the bun:sqlite → sqlite-vec → embeddings → vector-search pipeline will now fail CI before reaching users.
 
-## 0.6.8-beta.5 - 2026-04-06
+## [0.6.8-beta.5](https://github.com/strvmarv/total-recall/compare/v0.6.8-beta.4...v0.6.8-beta.5) (2026-04-06)
 
 ### Fixed
 - **Cursor importer on Windows**: `CursorImporter.importKnowledge` silently skipped every workspace-discovered project on Windows. Root cause: `src/importers/cursor.ts` parsed the `folder` field from Cursor's `workspace.json` with `new URL(folder).pathname`, which returns `/C:/Users/...` on Windows — not a valid filesystem path, so the subsequent `existsSync(join(projectPath, ".cursorrules"))` always failed. Replaced with `fileURLToPath` from `node:url` (via a `safeFileURLToPath` helper that swallows malformed URLs), which produces the correct `C:\Users\...` on Windows and `/Users/...` on POSIX. Affects all Windows users who had Cursor rules to import since 0.6.0-ish.
 - **`detectProject` on Windows**: `src/utils/project-detect.ts` used `process.env.HOME` to recognize the home directory and hardcoded `"/"` as the filesystem root. Both are POSIX-only — `HOME` is undefined on Windows (Node uses `USERPROFILE`), and the root is `C:\` (or whatever drive). Switched to `os.homedir()` for the home check and `path.parse(cwd).root` for the root check. Previously, `detectProject(someWindowsHomeDir)` would return the home folder's basename instead of null.
 - **CI was failing on `test-bun (windows-latest)`** since 0.6.8-beta.1 because of the two bugs above plus one test bug (`cursor.test.ts` constructed `folder: \`file://\${projectDir}\`` which is malformed on Windows — two slashes, backslashes in the path; fixed to use `pathToFileURL(projectDir).href`). The NPM publish workflow is separate from the CI workflow, so beta.1 through beta.4 all published despite red CI. This beta is the first one where the full matrix (ubuntu/macos/windows × bun) is green.
 
-## 0.6.8-beta.4 - 2026-04-06
+## 0.6.8-beta.4 (2026-04-06)
 
 ### Fixed
 - MCP server failed to start on Claude Code (and any host launching via `.mcp.json`) after the 0.6.8 migration to `bun:sqlite`. `bin/start.cjs` still re-exec'd `dist/index.js` under `node`, which cannot resolve the `bun:` URL scheme and crashed immediately with `ERR_UNSUPPORTED_ESM_URL_SCHEME`. The launcher now locates the bundled bun binary at `~/.total-recall/bun/<version>/bun` (installed by `scripts/postinstall.js`), falls back to system `bun` on PATH, and fails fast with a clear remediation message if neither is present.
@@ -1464,7 +1697,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - `serverInfo.version` in the MCP `initialize` response is no longer hardcoded to `0.5.9` — it's read from `package.json` at startup via the existing `pkgPath` helper, so the value stays in sync with the actual release.
 - `bin/total-recall.sh` and `bin/total-recall.cmd` no longer fall back to `node` when bun is missing. That branch was dead code after the `bun:sqlite` migration — `dist/index.js` cannot be parsed by node's ESM loader (`ERR_UNSUPPORTED_ESM_URL_SCHEME`), so the "warning: falling back to node" path only produced a louder crash. Both launchers now fail fast with a clear remediation message pointing at `npm install`.
 
-## 0.6.8 - 2026-04-07
+## 0.6.8 (2026-04-07)
 
 ### Changed
 
@@ -1474,7 +1707,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - CI matrix expanded to test on ubuntu, macos, and windows with Bun.
 - `better-sqlite3` moved to devDependency only (used by vitest shim for Node-based testing).
 
-## 0.6.7 - 2026-04-06
+## [0.6.7](https://github.com/strvmarv/total-recall/compare/v0.6.6...v0.6.7) (2026-04-06)
 
 ### Fixed
 - `session_start` no longer fails with `ENOENT ... models/registry.json` on marketplace installs. Root cause: `src/embedding/registry.ts` computed the registry path with `../../models/registry.json` relative to `import.meta.url`, which was correct for the source tree but wrong after `tsup` bundles the server to a single `dist/index.js` — the resolver walked one level too many and escaped the version-scoped plugin directory. Replaced with a `pkgPath()` helper that walks up to `package.json` and works identically in source, bundled, and sub-bundled layouts.
@@ -1482,12 +1715,12 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 ### Added
 - New `tests/dist-smoke.test.ts` regression test: spawns the built `dist/index.js` as a real MCP subprocess and calls `session_start` against it, so bundler-layout regressions of this kind fail loudly before publish. Wired into `prepublishOnly` via a new `test:dist` npm script. Unit tests previously exercised only the source tree, which is why 0.6.6 shipped broken.
 
-## 0.6.6 - 2026-04-06
+## [0.6.6](https://github.com/strvmarv/total-recall/compare/v0.6.5...v0.6.6) (2026-04-06)
 
 ### Fixed
 - `/total-recall update` now detects the plugin install mode. For marketplace tarball installs (the common case), it routes users through Claude Code's `/plugin` updater instead of attempting a `git pull` against a `.git`-less cache directory. Git-checkout installs still use `git pull origin main`.
 
-## 0.6.5 - 2026-04-06
+## [0.6.5](https://github.com/strvmarv/total-recall/compare/v0.6.4...v0.6.5) (2026-04-06)
 
 ### Security
 - Bump `vite` dev dependency from 8.0.3 to 8.0.5 to address three advisories: `server.fs.deny` bypass via queries (GHSA-v2wj-q39q-566r, high), arbitrary file read via dev-server WebSocket (GHSA-p9ff-h696-f583, high), and path traversal in optimized deps `.map` handling (GHSA-4w7w-66w2-5vf9, moderate). Vite is dev-only and not shipped to end users; advisories were not reachable from the published package.
@@ -1495,7 +1728,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 ### Fixed
 - Sync `.claude-plugin/plugin.json` version (was stuck at 0.6.3 — missed during the 0.6.4 release).
 
-## 0.6.4 - 2026-04-06
+## [0.6.4](https://github.com/strvmarv/total-recall/compare/v0.6.3...v0.6.4) (2026-04-06)
 
 ### Fixed
 - **Model bundle resilience**: `session_start` no longer crashes with "Protobuf parsing failed" when the bundled `model.onnx` is a Git LFS pointer file. The embedding model loader now performs structural validation (file size match) and SHA-256 checksum verification, falling back to download from HuggingFace when the bundled file is corrupt or missing.
@@ -1510,12 +1743,12 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - The `using-total-recall` skill now contains a recovery table for the four `model_not_ready` reasons.
 - Manual smoke-test checklist at `tests/manual/model-bootstrap.md`.
 
-## 0.6.3 - 2026-04-06
+## [0.6.3](https://github.com/strvmarv/total-recall/compare/v0.6.2...v0.6.3) (2026-04-06)
 
 ### Fixed
 - Sync `.claude-plugin/plugin.json` version with `package.json` so the Claude Code marketplace reports the correct installed version. Previously v0.6.2 left `plugin.json` at `0.6.1`, causing `/plugin` to report stale version info.
 
-## 0.6.2 - 2026-04-06
+## [0.6.2](https://github.com/strvmarv/total-recall/compare/v0.6.1...v0.6.2) (2026-04-06)
 
 ### Added
 - `bin/start.cjs`: CJS bootstrap wrapper that detects missing `node_modules` and runs `npm install` before launching the MCP server, resolving version-gated startup failures after fresh plugin installs or `git pull`.
@@ -1525,7 +1758,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 - Replaced `@iarna/toml` with `smol-toml` (pure ESM, no CJS stream dependency) to fix bundling failures under `noExternal` tsup config.
 - Added `platform: node` to tsup config to fix CJS interop in the ESM bundle.
 
-## 0.6.1 - 2026-04-06
+## [0.6.1](https://github.com/strvmarv/total-recall/compare/v0.5.9...v0.6.1) (2026-04-06)
 
 ### Added
 - `help` subcommand added to the `total-recall` skill.
@@ -1536,24 +1769,24 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.5.9](https://github.com/strvmarv/total-recall/compare/v0.5.8...v0.5.9) (2026-04-05)
 
-### Bug Fixes
+### Fixed
 
 * coerce JSON-stringified arrays in MCP tool parameters — fixes `tags must be an array` error when MCP clients serialize array params as strings instead of native arrays
 * apply coercion to all array-typed tool parameters: `tags`, `tiers`, `contentTypes`, `content_types`, `accept`, `reject`
 
 ## [0.5.8](https://github.com/strvmarv/total-recall/compare/v0.5.7...v0.5.8) (2026-04-05)
 
-### Bug Fixes
+### Fixed
 
 * use absolute path via CLAUDE_PLUGIN_ROOT in .mcp.json to fix MCP server launch failure when cwd is not the plugin directory
 
 ## [0.5.7](https://github.com/strvmarv/total-recall/compare/v0.5.6...v0.5.7) (2026-04-05)
 
-### Features
+### Added
 
 * add CI smoke benchmark script ([595e8f7](https://github.com/strvmarv/total-recall/commit/595e8f7))
 
-### Bug Fixes
+### Fixed
 
 * resolve CodeQL security alerts ([7b2905e](https://github.com/strvmarv/total-recall/commit/7b2905e))
 * handle empty changelog in publish pipeline ([dc80828](https://github.com/strvmarv/total-recall/commit/dc80828))
@@ -1575,13 +1808,13 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.5.5](https://github.com/strvmarv/total-recall/compare/v0.5.4...v0.5.5) (2026-04-05)
 
-### Bug Fixes
+### Fixed
 
 * recalibrate negative assertion benchmarks for contrastive corpus entries ([ab0ff71](https://github.com/strvmarv/total-recall/commit/ab0ff717a63e3a36a0b121689ecde3cffd84486e))
 
 ## [0.5.4](https://github.com/strvmarv/total-recall/compare/v0.5.2...v0.5.4) (2026-04-05)
 
-### Features
+### Added
 
 * add FTS5 schema migration with sync triggers and backfill ([2478457](https://github.com/strvmarv/total-recall/commit/2478457ecf72e5ade6a3cfc6a4e985d687b8ddc0))
 * add FTS5 score fusion to searchMemory for hybrid search ([11905fc](https://github.com/strvmarv/total-recall/commit/11905fc8af58c1a61a8e453e005aee8bd74d23d5))
@@ -1590,13 +1823,13 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 * add WordPiece tokenizer with BertNormalizer and BertPreTokenizer ([172aa7b](https://github.com/strvmarv/total-recall/commit/172aa7b9ab4a22776704a8347282006920085d82))
 * wire WordPiece tokenizer into Embedder, replacing whitespace-only tokenize() ([adfeed7](https://github.com/strvmarv/total-recall/commit/adfeed76bf54110139bfed7ca60857ef1ac25d27))
 
-### Bug Fixes
+### Fixed
 
 * tokenizer prototype pollution causing BigInt crash on session_start ([6e0f5e8](https://github.com/strvmarv/total-recall/commit/6e0f5e8d91a7fd6c7deae31d86967247f88320eb))
 
 ## [0.5.2](https://github.com/strvmarv/total-recall/compare/0.5.1...v0.5.2) (2026-04-05)
 
-### Features
+### Added
 
 * add benchmark candidate capture and resolution ([1d212e1](https://github.com/strvmarv/total-recall/commit/1d212e12951657d2fe283ffa343418f368694f2b))
 * add eval_grow tool for evolving benchmarks ([b0b9705](https://github.com/strvmarv/total-recall/commit/b0b970560f21dc4ed6982dd1a715605f976d495a))
@@ -1608,25 +1841,25 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 * wire regression detection into session_start ([7f5499a](https://github.com/strvmarv/total-recall/commit/7f5499a3c6fbfff51a726b3ef87f8cb549fb14fc))
 * wire smoke test into session_start ([b1251ab](https://github.com/strvmarv/total-recall/commit/b1251ab5fd57c23580b828695080ce299e9769b8))
 
-### Bug Fixes
+### Fixed
 
 * rebuild dist for v0.5.1 ([c5a4f00](https://github.com/strvmarv/total-recall/commit/c5a4f007e14c79bd790b9a292b67be4bf482d138))
 
 ## [0.5.1](https://github.com/strvmarv/total-recall/compare/v0.5.0...0.5.1) (2026-04-05)
 
-### Features
+### Added
 
 * add Cursor, Cline, OpenCode, and Hermes host importers ([c4d2686](https://github.com/strvmarv/total-recall/commit/c4d2686b38d67902d22eb986ed04af2893aec7e6))
 
 ## [0.5.0](https://github.com/strvmarv/total-recall/compare/v0.4.0...v0.5.0) (2026-04-05)
 
-### Features
+### Added
 
 * add generateHints and getLastSessionAge helpers ([0377646](https://github.com/strvmarv/total-recall/commit/0377646d1b64f9071927c32ad3a309f3ae5646a5))
 * add listEntriesByMetadata query helper for metadata-based filtering ([9ca8f59](https://github.com/strvmarv/total-recall/commit/9ca8f5975d0769c55287698ed7846687a2360ba7))
 * wire tierSummary, hints, and lastSessionAge into session_start response ([b92ba93](https://github.com/strvmarv/total-recall/commit/b92ba93cb3c6699940329fec88d89018d754d4d4))
 
-### Bug Fixes
+### Fixed
 
 * handle singular and zero cases in getLastSessionAge ([60accf3](https://github.com/strvmarv/total-recall/commit/60accf31a502860f6c94ab0963e3c853c99ae7a3))
 * pre-release fixes for v0.5.0 ([9b58cad](https://github.com/strvmarv/total-recall/commit/9b58cad979084befcab6720a73ba555fe07933c1))
@@ -1634,7 +1867,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.4.0](https://github.com/strvmarv/total-recall/compare/v0.3.3...v0.4.0) (2026-04-05)
 
-### Features
+### Added
 
 * add computeComparisonMetrics for A/B config comparison ([b7dcf5f](https://github.com/strvmarv/total-recall/commit/b7dcf5fce76dca75d9b262e0647d46250aa89178))
 * add configSnapshotId to ToolContext ([72f2fc7](https://github.com/strvmarv/total-recall/commit/72f2fc7c0f6f4aef31d76fe6831066080ab86d15))
@@ -1648,7 +1881,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 * snapshot config before config_set writes ([8197ec2](https://github.com/strvmarv/total-recall/commit/8197ec2d0344353cacbf8570ac2b7f08083aa79b))
 * thread config snapshot ID into compaction calls ([1ef6f10](https://github.com/strvmarv/total-recall/commit/1ef6f10ee91657cac44e20cd5c6777a0d1aef24e))
 
-### Bug Fixes
+### Fixed
 
 * correct QuerySource type and non-null assertions in comparison test ([b631b25](https://github.com/strvmarv/total-recall/commit/b631b255d0487793aaf0eeaf5dee169de9a1c0f4))
 
@@ -1656,7 +1889,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.3.2](https://github.com/strvmarv/total-recall/compare/v0.3.1...v0.3.2) (2026-04-05)
 
-### Bug Fixes
+### Fixed
 
 * resolve eval corpus path correctly when running from dist/ bundle ([62dedb0](https://github.com/strvmarv/total-recall/commit/62dedb03580b1db818a150ac57f9b93442ef98da))
 
@@ -1664,7 +1897,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.3.0](https://github.com/strvmarv/total-recall/compare/v0.2.6...v0.3.0) (2026-04-05)
 
-### Bug Fixes
+### Fixed
 
 * revert skill name to total-recall so /total-recall works as shorthand ([d1299a3](https://github.com/strvmarv/total-recall/commit/d1299a3654c180d3e0849ef3ebc6ed7ebd64dfe6))
 
@@ -1672,7 +1905,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.2.5](https://github.com/strvmarv/total-recall/compare/v0.2.4...v0.2.5) (2026-04-05)
 
-### Features
+### Added
 
 * add /total-recall update subcommand ([67ea185](https://github.com/strvmarv/total-recall/commit/67ea185576270e62c23a6c079785f9ed0a007490))
 
@@ -1684,11 +1917,11 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.2.1](https://github.com/strvmarv/total-recall/compare/v0.2.0...v0.2.1) (2026-04-05)
 
-### Features
+### Added
 
 * bundle ONNX model via Git LFS for offline plugin installs ([ffb5566](https://github.com/strvmarv/total-recall/commit/ffb55660beb6575a4f0d78dd75887ee81d40f8da))
 
-### Bug Fixes
+### Fixed
 
 * launcher falls back to npx when dist/ not present (git clone installs) ([edfad6e](https://github.com/strvmarv/total-recall/commit/edfad6e2c64bd4fe55e9750605069b8b1a2dfb2a))
 * track dist/ in git so plugin installs work without npx ([ba47f4e](https://github.com/strvmarv/total-recall/commit/ba47f4e4abe6a845507e9be2f895da8d0505be2d))
@@ -1696,11 +1929,11 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.2.0](https://github.com/strvmarv/total-recall/compare/v0.1.5...v0.2.0) (2026-04-05)
 
-### Features
+### Added
 
 * bundle ONNX model for offline use, check bundled path before downloading ([ab42055](https://github.com/strvmarv/total-recall/commit/ab42055d92c4b4ac90d8b1c0dcb766af37b7da39))
 
-### Bug Fixes
+### Fixed
 
 * add node-finding launcher script for MCP server, works with nvm/fnm/volta/brew ([9115a9b](https://github.com/strvmarv/total-recall/commit/9115a9b2f03b2caa1e2b2823dd1b3e111f812cfa))
 * correct HuggingFace model download paths and auto-copy defaults.toml to dist ([69a4a3c](https://github.com/strvmarv/total-recall/commit/69a4a3c4054473bc670067b9ddb60a284d2aa377))
@@ -1717,7 +1950,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 
 ## [0.1.1](https://github.com/strvmarv/total-recall/compare/dc4460315bc36d553d5bee8dd5230396005b5370...v0.1.1) (2026-04-05)
 
-### Features
+### Added
 
 * add Claude Code importer with frontmatter parsing and dedup ([8f1263e](https://github.com/strvmarv/total-recall/commit/8f1263ef974930dd67fd26067f9198d4f0cf78da))
 * add code-aware chunking parser with multi-language support ([f6a0d58](https://github.com/strvmarv/total-recall/commit/f6a0d5830a9bcdb0a081529e14331a27211121cb))
@@ -1750,7 +1983,7 @@ Active token optimization, phases 1-3. total-recall moves from passive responder
 * add warm->cold decay sweep and cold->warm promotion ([4fbf610](https://github.com/strvmarv/total-recall/commit/4fbf610f496c5d9d81988def399b0911be1e9c92))
 * register KB, eval, import, and session MCP tools ([837efa5](https://github.com/strvmarv/total-recall/commit/837efa59c69d5e9979f2f371a8cc51cb5f1293f1))
 
-### Bug Fixes
+### Fixed
 
 * add integrity verification for downloaded model files ([52f97fe](https://github.com/strvmarv/total-recall/commit/52f97fed7a64f0cbbcf14ec148689c9107a6efe9))
 * add MCP input validation and path traversal protection ([1773708](https://github.com/strvmarv/total-recall/commit/1773708dfb7e125c3c67261be4e5a815906ae6ce))

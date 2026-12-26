@@ -14,14 +14,17 @@ internal sealed class RecordingSync : ITranscriptSync
 {
     public List<SyncEmbedPlan?> Plans { get; } = new();
 
+    public List<bool> WorkingDirectoryDefaults { get; } = new();
+
     /// <summary>Runs before the answer (to record the order of calls, or to throw).</summary>
     public Action<CancellationToken>? OnCall { get; set; }
 
     public SyncResult Answer { get; set; } = new(CurrentSession.None, true, null, null);
 
-    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct)
+    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct, bool workingDirectoryDefault = true)
     {
         Plans.Add(embed);
+        WorkingDirectoryDefaults.Add(workingDirectoryDefault);
         OnCall?.Invoke(ct);
         return Answer;
     }
@@ -31,7 +34,7 @@ internal sealed class UntouchableSync : ITranscriptSync
 {
     public int Calls;
 
-    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct)
+    public SyncResult SyncCurrent(SyncEmbedPlan? embed, CancellationToken ct, bool workingDirectoryDefault = true)
     {
         Interlocked.Increment(ref Calls);
         throw new InvalidOperationException("the sync must not be called here");

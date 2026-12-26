@@ -191,11 +191,11 @@ public sealed class MemoryImportHandler : IToolHandler
                 CollectionId: ReadOptionalString(entryElem, "collection_id"),
                 MetadataJson: ReadMetadataJson(entryElem),
                 Id: importId,
-                EntryType: EntryType.Imported);
+                EntryType: EntryType.Imported,
+                // Legacy pinned exports become sticky-hot (tier merged in v2).
+                Sticky: makeSticky);
 
             var newId = _store.Insert(tier, ctype, opts);
-            // Legacy pinned exports become sticky-hot (tier merged in v2).
-            if (makeSticky) _store.SetSticky(ctype, newId, true);
             // TODO: atomicity gap (carry-forward #9) — a crash
             // between store.Insert and the vector insert leaves the row
             // without an embedding. Same gap MoveHelpers.MoveAndReEmbed

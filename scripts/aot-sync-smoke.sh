@@ -226,6 +226,8 @@ run 0 a panel status --json
 says '"storage":"git"'
 says '"pins":{"count":1,'
 says '"sync":{'
+run 0 a panel sync --json
+says '"state":"joined"'
 run 0 b sync join "$REMOTE"
 run 0 b sync now
 says "pulled: "

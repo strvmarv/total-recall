@@ -131,6 +131,11 @@ public sealed class SyncCommandTests : IDisposable
     [InlineData("unblock", "a", "b")]
     [InlineData("unblock", "--branch", "x")]
     [InlineData("unblock", "--nope")]
+    [InlineData("unblock", "a", "--shown")]
+    [InlineData("unblock", "--shown", "0000000000000000000000000000000000000000000000000000000000000000")]
+    [InlineData("unblock", "a", "--shown", "zzzzzzzz")]
+    [InlineData("unblock", "a", "--shown", "abcdef12")]
+    [InlineData("unblock", "a", "--shown", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")]
     [InlineData("review")]
     [InlineData("review", "nope")]
     [InlineData("review", "list", "x")]
@@ -172,6 +177,9 @@ public sealed class SyncCommandTests : IDisposable
     [InlineData("leave", "https://tokenSECRET@host/o/r")]
     [InlineData("unblock", "a", "https://tokenSECRET@host/o/r")]
     [InlineData("unblock", "--id=tokenSECRET")]
+    [InlineData("unblock", "a", "--shown", "tokenSECRET")]
+    [InlineData("unblock", "a", "--shown=tokenSECRET")]
+    [InlineData("unblock", "a", "--shown", "0000000000000000000000000000000000000000000000000000000000000000", "--shown", "tokenSECRET")]
     public async Task AUsageError_NeverEchoesAnAddress(params string[] args)
     {
         var code = await Run(args);
@@ -289,6 +297,29 @@ public sealed class SyncCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Unblock_ADashedArgumentAfterTheId_IsAnExtraArgument_AndIsNotEchoed()
+    {
+        Assert.Equal(2, await Run("unblock", "a", "--tokenSECRET"));
+        Assert.Contains("unexpected extra argument", Err);
+        Assert.DoesNotContain("tokenSECRET", Err);
+    }
+
+    [Fact]
+    public async Task Unblock_WithTheShownHash_InUpperCaseBeforeTheId_Releases()
+    {
+        BlockedMemory("3f9c2a7e");
+        string hash;
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false))
+            hash = GitSyncRows.Read(conn, "3f9c2a7e")!.BlockedHash!;
+
+        Assert.Equal(1, await Run("unblock", "3f9c2a7e", "--shown", new string('0', 64)));
+        Assert.StartsWith("refused: stale-item: ", Err);
+
+        Assert.Equal(0, await Run("unblock", "--shown", hash.ToUpperInvariant(), "3f9c2a7e"));
+        Assert.Contains("unblocked 3f9c2a7e", Out);
+    }
+
+    [Fact]
     public async Task Unblock_InAFreshDataDirectory_IsUnknownEntry_AndCreatesNothing()
     {
         var code = await Run("unblock", "3f9c2a7e");
@@ -338,7 +369,7 @@ public sealed class SyncCommandTests : IDisposable
             var store = new SqliteStore(conn);
             store.SetMeta("git_sync_machine", "4f2a9c1e");
             foreach (var hold in holds.Where(h => h.Direction == "remote"))
-                store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: hold.Text, Id: hold.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
+                SeedUnscoped(store, Tier.Warm, new InsertEntryOpts(Content: hold.Text, Id: hold.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
             Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
             foreach (var hold in holds)
             {
@@ -411,8 +442,8 @@ public sealed class SyncCommandTests : IDisposable
             foreach (var pin in pins)
             {
                 var edit = pin.Kind == "pin-edit";
-                store.Insert(
-                    edit ? Tier.Hot : Tier.Warm, ContentType.Memory,
+                SeedUnscoped(
+                    store, edit ? Tier.Hot : Tier.Warm,
                     new InsertEntryOpts(
                         Content: pin.Text, Id: pin.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L,
                         Project: edit ? null : pin.Project, Scope: edit ? null : pin.Scope));
@@ -430,6 +461,14 @@ public sealed class SyncCommandTests : IDisposable
         }
         MsSqliteConnection.ClearAllPools();
         GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
+    }
+
+    /// <summary>Inserts a memory through a transaction, which stores no scope as '' (the store would fill it in).</summary>
+    private static void SeedUnscoped(SqliteStore store, Tier tier, InsertEntryOpts opts)
+    {
+        using var tx = store.BeginTransaction();
+        tx.Insert(tier, ContentType.Memory, opts);
+        tx.Commit();
     }
 
     private static void AddReviewRow(
@@ -1140,7 +1179,7 @@ public sealed class SyncCommandTests : IDisposable
             var store = new SqliteStore(conn);
             store.SetMeta("git_sync_machine", "4f2a9c1e");
             foreach (var c in conflicts)
-                store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: c.Applied, Id: c.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
+                SeedUnscoped(store, Tier.Warm, new InsertEntryOpts(Content: c.Applied, Id: c.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
             Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
             foreach (var c in conflicts)
             {

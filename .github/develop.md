@@ -34,14 +34,21 @@ With it, the command writes only inside the worktree, plus npm's own cache.
 
 The tests load the bge-small model, which is git-ignored and fetched, as CI does with the same script. The script downloads 133 MB
 and checks its sha256, so every fresh worktree downloads it once. It writes into `models/bge-small-en-v1.5/` inside the worktree. A
-worktree that is reused, as a resumed run does, already has both files, and the guard then skips the download. If a download ever
-fails its checksum, delete `models/bge-small-en-v1.5/` so that the next run fetches it again.
+worktree that is reused, as a resumed run does, already has both files, and the guard then skips the download. A failed download never lands in
+the directory, because the script verifies it before moving it in. The guard above skips the script whenever both files
+exist, so a file left wrong by an older interrupted fetch is not rechecked: run `sh scripts/fetch-bge-small.sh` yourself and
+it fetches that file again. The script stops on any other entry in the directory (an extra file, a subdirectory or a
+symlink), which you remove.
 
 ```sh verify
-TR_GITSYNC_TESTS=1 dotnet test src/TotalRecall.sln --filter "Category!=Integration"
+if git diff --name-only origin/main...HEAD | grep -qE 'Sync|Storage/(Sqlite|SqlRows|Schema|MigrationRunner|ScopeDefault)|SensitiveContentScanner'; then export TR_GITSYNC_TESTS=1; fi
+dotnet test src/TotalRecall.sln --filter "Category!=Integration"
 ```
 
-`TR_GITSYNC_TESTS=1` switches on the git sync tests that start git: on a local run they are skipped unless it is set (they always run when `CI` is set).
+`TR_GITSYNC_TESTS=1` switches on the git sync tests that start git: on a local run they are skipped unless it is set (they always run when `CI` is set,
+so every pull request runs them). They are slow (a full run with them took about 45 minutes on one Mac, about 5 without), so the block sets it only
+when the branch touches git sync code or the SQLite write path. The second matters because those tests create their data through `SqliteStore`: a change
+to how it writes rows can break them without touching any sync file.
 
 ```sh verify
 npm run test:shim

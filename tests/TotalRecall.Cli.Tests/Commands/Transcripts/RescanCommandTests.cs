@@ -95,6 +95,36 @@ public sealed class RescanCommandTests : IDisposable
     }
 
     [Fact]
+    public void BlockedCheckpoint_PrintsEveryLineAndNamesTheText_ThenARepeatTruncates()
+    {
+        Seed(withUnparsable: true);
+        using var reader = _h.Connect();
+        using (var tx = reader.BeginTransaction(deferred: true))
+        {
+            using (var cmd = reader.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT count(*) FROM tx_chunk";
+                cmd.ExecuteScalar();
+            }
+
+            Assert.Equal(1, Rescan());
+
+            var output = _h.Out.ToString();
+            Assert.Contains("rescanned 4 chunks (2 changed), 1 titles changed", output);
+            Assert.Contains("2 chunks will be embedded again in the background", output);
+            Assert.Contains("1 chunks could not be read and were left as they are", output);
+            Assert.Contains("may still hold the text that was replaced", _h.Err.ToString());
+            tx.Rollback();
+        }
+
+        // The repeat finds nothing to redact; only its checkpoint clears the old text from the log.
+        Assert.Equal(0, Rescan());
+        var wal = new FileInfo(_h.DbPath + "-wal");
+        Assert.True(!wal.Exists || wal.Length == 0);
+    }
+
+    [Fact]
     public void UnexpectedArgument_Exit2()
     {
         Seed();

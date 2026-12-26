@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using TotalRecall.Cli.Commands.Memory;
 using TotalRecall.Cli.Tests.TestSupport;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Embedding;
+using TotalRecall.Infrastructure.Storage;
 using Xunit;
 
 namespace TotalRecall.Cli.Tests.Commands.Memory;
@@ -49,6 +51,22 @@ public sealed class ImportCommandTests : IDisposable
         var p = Path.Combine(Path.GetTempPath(), $"tr-import-{Guid.NewGuid():N}.json");
         File.WriteAllText(p, content);
         return p;
+    }
+
+    [Fact]
+    public async Task CliImport_NonDefaultScope()
+    {
+        using var conn = SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var store = new SqliteStore(conn, "team:x");
+        var cmd = new ImportCommand(store, new FakeVectorSearch(), new RecordingEmbedder(), new StringWriter());
+        var p = WriteTempFile("{\"entries\":[{\"content\":\"scoped\"}]}");
+        try
+        {
+            Assert.Equal(0, await cmd.RunAsync(new[] { p }));
+            Assert.Equal("team:x", Assert.Single(store.List(Tier.Warm, ContentType.Memory)).Scope);
+        }
+        finally { File.Delete(p); }
     }
 
     [Fact]
@@ -297,6 +315,129 @@ public sealed class ImportCommandTests : IDisposable
             Assert.Equal(ContentType.Memory, store.InsertCalls[0].Type);
         }
         finally { File.Delete(p); }
+    }
+
+    private const string TwoGoodEntries = "{\"entries\":[{\"content\":\"alpha\"},{\"content\":\"beta\"}";
+
+    private async Task AssertRejectedWithoutWrites(string body, string message)
+    {
+        var (cmd, store, vec, emb, _) = MakeCmd();
+        var p = WriteTempFile(body);
+        try
+        {
+            Assert.Equal(1, await cmd.RunAsync(new[] { p }));
+            Assert.Contains(message, _errWriter.ToString());
+            Assert.Empty(store.InsertCalls);
+            Assert.Empty(vec.Inserts);
+            Assert.Empty(emb.Calls);
+        }
+        finally { File.Delete(p); }
+    }
+
+    [Fact]
+    public Task LateInvalidJson_ImportsNothing()
+        => AssertRejectedWithoutWrites(TwoGoodEntries + ",{\"content\":\"gam", "Invalid JSON in export file");
+
+    [Theory]
+    [InlineData("{\"content\":\"\\ud800\"}")]
+    [InlineData("{\"content\":\"gamma\",\"summary\":\"\\ud800\"}")]
+    [InlineData("{\"content\":\"gamma\",\"tags\":[\"\\ud800\"]}")]
+    public Task LateLoneSurrogate_ImportsNothing(string lastEntry)
+        => AssertRejectedWithoutWrites(TwoGoodEntries + "," + lastEntry + "]}", "Invalid JSON in export file");
+
+    [Fact]
+    public Task EmptyFile_ReturnsExit1()
+        => AssertRejectedWithoutWrites("", "Invalid JSON in export file");
+
+    [Fact]
+    public async Task NeverCallsList()
+    {
+        using var conn = SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var sqlite = new SqliteStore(conn);
+        sqlite.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts("one", Id: "a"));
+        var sw = new StringWriter();
+        var cmd = new ImportCommand(new HookStore(sqlite), new FakeVectorSearch(), new RecordingEmbedder(), sw);
+        var p = WriteTempFile("{\"entries\":[{\"id\":\"a\",\"content\":\"new\"},{\"content\":\"one\"}]}");
+        try
+        {
+            // HookStore throws from List and Insert; both entries are duplicates.
+            Assert.Equal(0, await cmd.RunAsync(new[] { p }));
+            Assert.Contains("imported 0, skipped 2", sw.ToString());
+        }
+        finally { File.Delete(p); }
+    }
+
+    // A running server moves rows between tiers. A row moved into a table already scanned, out of one
+    // not yet scanned, must still be seen as a duplicate.
+    [Fact]
+    public async Task RowMovedDuringDuplicateScan_IsStillSkipped()
+    {
+        var dir = Directory.CreateTempSubdirectory("tr-import-").FullName;
+        try
+        {
+            var db = Path.Combine(dir, "db.sqlite");
+            using var conn = SqliteConnection.Open(db);
+            MigrationRunner.RunMigrations(conn);
+            var store = new SqliteStore(conn);
+            store.Insert(Tier.Cold, ContentType.Memory, new InsertEntryOpts("one", Id: "a"));
+
+            using var serverConn = SqliteConnection.Open(db);
+            var server = new SqliteStore(serverConn);
+            var tables = 0;
+            var hook = new HookStore(store)
+            {
+                OnTable = (_, _) =>
+                {
+                    if (++tables == 2)
+                        server.Move(Tier.Cold, ContentType.Memory, Tier.Hot, ContentType.Memory, "a");
+                },
+            };
+            var sw = new StringWriter();
+            var cmd = new ImportCommand(hook, new FakeVectorSearch(), new RecordingEmbedder(), sw);
+            var p = Path.Combine(dir, "in.json");
+            File.WriteAllText(p, "{\"entries\":[{\"id\":\"a\",\"content\":\"one\"}]}");
+
+            // HookStore throws from Insert, so a missed row fails the run.
+            Assert.Equal(0, await cmd.RunAsync(new[] { p }));
+            Assert.Contains("imported 0, skipped 1", sw.ToString());
+            Assert.NotNull(server.Get(Tier.Hot, ContentType.Memory, "a"));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public async Task EmbedsBeforeInsert()
+    {
+        var store = new FakeStore();
+        var cmd = new ImportCommand(store, new FakeVectorSearch(), new ThrowingEmbedder(), new StringWriter());
+        var p = WriteTempFile("{\"entries\":[{\"content\":\"alpha\"}]}");
+        try
+        {
+            Assert.Equal(1, await cmd.RunAsync(new[] { p }));
+            Assert.Empty(store.InsertCalls);
+        }
+        finally { File.Delete(p); }
+    }
+
+    [Fact]
+    public async Task Utf16File_Imports()
+    {
+        var (cmd, store, _, _, _) = MakeCmd();
+        var p = WriteTempFile("");
+        try
+        {
+            File.WriteAllText(p, "{\"entries\":[{\"content\":\"h\u00e9llo\"}]}", System.Text.Encoding.Unicode);
+            Assert.Equal(0, await cmd.RunAsync(new[] { p }));
+            Assert.Equal("h\u00e9llo", Assert.Single(store.InsertCalls).Opts.Content);
+        }
+        finally { File.Delete(p); }
+    }
+
+    private sealed class ThrowingEmbedder : IEmbedder
+    {
+        public EmbedderDescriptor Descriptor { get; } = new("test", "fake", "", 384);
+        public float[] Embed(string text) => throw new InvalidOperationException("embed failed");
     }
 
     [Fact]

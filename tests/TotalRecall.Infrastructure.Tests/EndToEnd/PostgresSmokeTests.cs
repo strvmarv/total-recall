@@ -215,4 +215,56 @@ public sealed class PostgresSmokeTests
             }
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Test 3 — schema version 6 repairs stored entry types (#256)
+    // -------------------------------------------------------------------------
+
+    [PgFact]
+    public async System.Threading.Tasks.Task EntryTypeRepair_RestoresGivenTypeFromMetadata()
+    {
+        var connStr = ConnStr!; // non-null: [PgFact] skips when env var is absent
+
+        var (schema, dataSource) = CreateSchema(connStr);
+        await using (dataSource)
+        {
+            try
+            {
+                // 1. Migrate, then rewind to version 5 and insert rows as the pre-fix memory_store wrote them.
+                PostgresMigrationRunner.RunMigrations(dataSource, 384);
+                await using (var setup = await dataSource.OpenConnectionAsync())
+                {
+                    await using var cmd = setup.CreateCommand();
+                    cmd.CommandText = """
+                        DELETE FROM _schema_version WHERE version >= 6;
+                        INSERT INTO memories (id, tier, content, created_at, updated_at, last_accessed_at, entry_type, metadata)
+                        VALUES
+                          ('repair-decision',   'warm', 'a decision', 1, 1000, 1, 'Preference', '{"entry_type":"decision"}'),
+                          ('repair-preference', 'warm', 'a preference', 1, 1000, 1, 'Preference', '{"entry_type":"preference"}');
+                        """;
+                    await cmd.ExecuteNonQueryAsync();
+                }
+
+                // 2. Migrate again: version 6 runs and repairs only the row whose metadata names a type.
+                PostgresMigrationRunner.RunMigrations(dataSource, 384);
+
+                await using var check = await dataSource.OpenConnectionAsync();
+                await using var read = check.CreateCommand();
+                read.CommandText = "SELECT id, entry_type, updated_at FROM memories WHERE id IN ('repair-decision', 'repair-preference')";
+                await using var reader = await read.ExecuteReaderAsync();
+                var seen = new System.Collections.Generic.Dictionary<string, (string Type, long UpdatedAt)>();
+                while (await reader.ReadAsync())
+                    seen[reader.GetString(0)] = (reader.GetString(1), reader.GetInt64(2));
+
+                Assert.Equal("Decision", seen["repair-decision"].Type);
+                Assert.Equal("Preference", seen["repair-preference"].Type);
+                Assert.Equal(1000L, seen["repair-decision"].UpdatedAt);
+                Assert.Equal(1000L, seen["repair-preference"].UpdatedAt);
+            }
+            finally
+            {
+                DropSchema(connStr, schema);
+            }
+        }
+    }
 }

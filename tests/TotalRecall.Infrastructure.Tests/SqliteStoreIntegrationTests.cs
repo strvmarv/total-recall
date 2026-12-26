@@ -546,7 +546,7 @@ public sealed class SqliteStoreIntegrationTests
     }
 
     [Fact]
-    public void Insert_WithoutScope_DefaultsToEmptyString()
+    public void Insert_WithoutScope_StoresDefaultScope()
     {
         var (conn, store) = NewStore();
         using (conn)
@@ -557,7 +557,7 @@ public sealed class SqliteStoreIntegrationTests
 
             var entries = store.List(Tier.Hot, ContentType.Memory);
             var entry = entries.Single(e => e.Id == id);
-            Assert.Equal("", entry.Scope);
+            Assert.Equal("user:local", entry.Scope);
         }
     }
 

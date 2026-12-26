@@ -42,10 +42,16 @@ internal sealed class ScanRig : IDisposable
         string? scope = null,
         EntryType? entryType = null,
         SourceTool? sourceTool = null,
-        long? createdAt = 1_700_000_000_000L) =>
-        Store.Insert(tier, ContentType.Memory, new InsertEntryOpts(
+        long? createdAt = 1_700_000_000_000L)
+    {
+        // Through a transaction: it stores no scope as '', the shape of a legacy row.
+        using var tx = Store.BeginTransaction();
+        var added = tx.Insert(tier, ContentType.Memory, new InsertEntryOpts(
             Content: content, SourceTool: sourceTool, Project: project, Tags: tags, Id: id, Scope: scope,
             EntryType: entryType, CreatedAt: createdAt));
+        tx.Commit();
+        return added;
+    }
 
     public string AddKnowledge(Tier tier, string id, string content = "A knowledge chunk.") =>
         Store.Insert(tier, ContentType.Knowledge, new InsertEntryOpts(Content: content, Id: id));
