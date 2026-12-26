@@ -39,18 +39,22 @@ commands.
 - `transcripts backfill` and `transcripts embed` accept `--progress json`. With it, stdout carries one JSON object per
   line and nothing else: progress (`sessions` done and total per host; `embed` embedded, total, remaining) and one final
   `end` object with the counts the text output reports (backfill: failed files; embed: embedded, remaining, could not
-  embed) and a `state`: `done`, `interrupted`, `busy` (another process holds the embed lease), or `failed` with a
-  one-line `reason` taken from the text the command prints today. For backfill, `busy` means the import finished and
-  only the embed step was held elsewhere. Without the flag, output and exit codes are unchanged; with it, exit codes are
-  the same.
+  embed; backfill also: embedded and remaining) and a `state`: `done`, `interrupted`, `busy` (another process holds the
+  embed lease) or `failed`, with an optional one-line `reason` taken from the text the command prints today. Without the
+  flag, output and exit codes are unchanged; with it, exit codes are the same.
+- For backfill, `failed` means the import could not run. A backfill whose import ran is `done` (or `interrupted`): it
+  counts failed files, and when the embed step did not run (model not ready, remote provider not allowed, another
+  embedder's vectors, an error) it carries `remaining` and the `reason`, or is `busy` when the lease was the reason (a
+  call of the builder check).
 - `panel sync` adds `archive.running`: true while the embed lease is held and not stale, and, for a holder on this
   machine, its process is alive (the rules `TryAcquireEmbedLease` uses). False when not; null when it cannot be read.
   Read-only: no lease is taken, released or repaired.
 
 ### Panel
 
-- Buttons while the archive is on: `Backfill`, `Embed`, `Turn off`. None with `postgres` storage, or when the archive
-  state is unknown. With no archive tables yet (`absent`), only `Turn off`.
+- Buttons while the archive is on: `Backfill`, `Embed`, `Turn off`, also when the archive needs an upgrade (both
+  commands migrate it). With no archive tables yet (`absent`) or counts that cannot be read (`unreadable`), only
+  `Turn off`. None with `postgres` storage, or when there is no archive section at all.
 - `Backfill` runs `transcripts backfill --progress json` (it embeds afterwards, as the command does); `Embed` runs
   `transcripts embed --progress json`. Both are spawned from a timer, as `Sync now` is, so they outlive the press.
 - While a job of this panel runs, `Backfill` and `Embed` are not offered and the section reads `backfilling…` or
@@ -68,7 +72,9 @@ commands.
   survive a reload, the builder keeps the marker somewhere that does.
 - `Turn off` needs a second press (the same rule as the other second presses, 500 ms or more after the first) and says
   what is stored is kept. It runs `transcripts disable`. It stays available while a job runs, and then says the running
-  job will finish. A failure leaves the section as it was and says so.
+  job will finish. After it, whatever the exit code, the tab reads `panel sync` again; a failure also says
+  `did not fully turn off; press Turn off again` (the command can fail with the setting or the sentinel already
+  changed, so the old section could be wrong).
 - Under the buttons, with the archive on, the section lists commands to run in a terminal, with the existing `HINT` line:
   `total-recall transcripts prune --older-than 90d`, `total-recall transcripts forget --session <host>:<id>` (or
   `--project <key>`, or `--all`), `total-recall transcripts embed --rebuild`.
