@@ -14,6 +14,13 @@ public enum GitSyncRunKind
     Timer,
 }
 
+/// <summary>What a run does: <see cref="Full"/> pulls and pushes, <see cref="PullOnly"/> pushes nothing (#183).</summary>
+public enum GitSyncRunMode
+{
+    Full,
+    PullOnly,
+}
+
 /// <summary>
 /// <see cref="OneShot"/>: every run does the whole preflight and disposes what it opened (<c>sync now</c>).
 /// <see cref="LongLived"/>: the server's runner (git sync milestone 2 part 1, D2).
@@ -81,6 +88,36 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// </summary>
     internal Func<CancellationToken, Task<CycleOutcome>>? RunCycle { get; set; }
 
+    /// <summary>Test seam: like <see cref="RunCycle"/>, also given the run's options; it takes precedence when set.</summary>
+    internal Func<CancellationToken, CycleRunOptions, Task<CycleOutcome>>? RunCycleWith { get; set; }
+
+    private volatile ApplyPacing? _pacing;
+
+    /// <summary>
+    /// The wait every run of this runner makes before each entry it applies (#183); null (the default) never waits. It
+    /// is read at each entry, so setting it also holds a run already under way; clearing it releases no wait that has
+    /// begun. It may be set and read from any thread.
+    /// </summary>
+    public ApplyPacing? Pacing
+    {
+        get => _pacing;
+        set => _pacing = value;
+    }
+
+    /// <summary>The progress of the run under way, idle between runs (#183). It may be read from any thread.</summary>
+    public SyncProgress Progress { get; } = NewProgress(env, options);
+
+    // the lines carry no prefix: the server's report action has its own, the one of sync now prints bare
+    private static SyncProgress NewProgress(ReviewEnvironment env, GitSyncRunnerOptions options) =>
+        new(
+            env.Setup.Clock,
+            options.Lifetime == GitSyncRunnerLifetime.OneShot
+                ? line => env.Setup.Report("[total-recall] sync: " + line)
+                : env.Setup.Report);
+
+    // the one delegate every run is given: it looks the property up at each call
+    private Task PaceAsync(CancellationToken ct) => _pacing?.Invoke(ct) ?? Task.CompletedTask;
+
     private volatile bool _connectionOpen;
 
     /// <summary>Test seam: true while the runner holds an open read-write connection (during a run, and for a cached long-lived setup).</summary>
@@ -125,7 +162,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     public async Task<GitSyncRunResult> RunAsync(
         GitSyncRunKind kind,
         CancellationToken ct,
-        Action<MsSqliteConnection, SyncStatusSource>? afterCycle = null)
+        Action<MsSqliteConnection, SyncStatusSource>? afterCycle = null,
+        GitSyncRunMode mode = GitSyncRunMode.Full)
     {
         if (_disposed)
             return Stop(SyncSetup.Refusal.Cancelled, CancelText);
@@ -145,17 +183,21 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             return Stop(SyncSetup.Refusal.Cancelled, CancelText);
         }
 
-        return await RunHoldingGateAsync(kind, ct, afterCycle).ConfigureAwait(false);
+        return await RunHoldingGateAsync(kind, ct, afterCycle, mode).ConfigureAwait(false);
     }
 
     /// <summary>Null when a run holds the gate (the caller skips, nothing is queued); else the same run as <see cref="RunAsync"/>.</summary>
-    public async Task<GitSyncRunResult?> TryRunAsync(GitSyncRunKind kind, CancellationToken ct)
+    public Task<GitSyncRunResult?> TryRunAsync(GitSyncRunKind kind, CancellationToken ct) =>
+        TryRunAsync(kind, GitSyncRunMode.Full, ct);
+
+    /// <summary><see cref="TryRunAsync(GitSyncRunKind, CancellationToken)"/> with the run's mode.</summary>
+    public async Task<GitSyncRunResult?> TryRunAsync(GitSyncRunKind kind, GitSyncRunMode mode, CancellationToken ct)
     {
         if (_disposed)
             return Stop(SyncSetup.Refusal.Cancelled, CancelText);
         if (!_gate.Wait(0))
             return null;
-        return await RunHoldingGateAsync(kind, ct, null).ConfigureAwait(false);
+        return await RunHoldingGateAsync(kind, ct, null, mode).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -267,7 +309,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
     // the caller took the gate; it is released here on every path
     private async Task<GitSyncRunResult> RunHoldingGateAsync(
-        GitSyncRunKind kind, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
+        GitSyncRunKind kind, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle, GitSyncRunMode mode)
     {
         try
         {
@@ -276,7 +318,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             _phase = "starting";
             try
             {
-                return await RunCoreAsync(kind, ct, afterCycle).ConfigureAwait(false);
+                return await RunCoreAsync(kind, ct, afterCycle, mode).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -295,7 +337,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     }
 
     private async Task<GitSyncRunResult> RunCoreAsync(
-        GitSyncRunKind kind, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
+        GitSyncRunKind kind, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle, GitSyncRunMode mode)
     {
         if (!LongLived)
         {
@@ -307,7 +349,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             {
                 if (_disposed)
                     return Stop(SyncSetup.Refusal.Cancelled, CancelText);
-                return await CycleAsync(setup, ct, afterCycle).ConfigureAwait(false);
+                return await CycleAsync(setup, ct, afterCycle, mode).ConfigureAwait(false);
             }
             finally
             {
@@ -331,7 +373,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
             }
             _cached = setup;
         }
-        return Keep(WithRetry(kind, await CycleAsync(_cached, ct, afterCycle).ConfigureAwait(false), _cached));
+        return Keep(WithRetry(kind, await CycleAsync(_cached, ct, afterCycle, mode).ConfigureAwait(false), _cached));
     }
 
     // ---- the ten-minute pause after a network failure (D6), read from the stored last error ----
@@ -584,7 +626,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                     options.CycleLockWait,
                     setup.Settings.DeleteGuardPercent),
                 setup.Clock,
-                () => setup.Clock().ToUnixTimeMilliseconds());
+                () => setup.Clock().ToUnixTimeMilliseconds(),
+                Progress);
             kept = true;
             return (null, new CachedSetup(paths, client, connection, store, guard, embedder, cycle, remote, branch));
         }
@@ -611,12 +654,17 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// connection, then the ending. The cycle catches everything itself.
     /// </summary>
     private async Task<GitSyncRunResult> CycleAsync(
-        CachedSetup setup, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle)
+        CachedSetup setup, CancellationToken ct, Action<MsSqliteConnection, SyncStatusSource>? afterCycle, GitSyncRunMode mode)
     {
         _phase = "running the sync";
         CycleOutcome outcome;
+        var run = new CycleRunOptions(mode == GitSyncRunMode.Full, PaceAsync);
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token))
-            outcome = await (RunCycle?.Invoke(linked.Token) ?? setup.Cycle.RunAsync(linked.Token)).ConfigureAwait(false);
+        {
+            outcome = await (RunCycleWith?.Invoke(linked.Token, run)
+                ?? RunCycle?.Invoke(linked.Token)
+                ?? setup.Cycle.RunAsync(linked.Token, run)).ConfigureAwait(false);
+        }
 
         // 10. the caller's hook, on the same connection, then the ending
         _phase = "reading the sync state";
