@@ -17,7 +17,8 @@ public sealed partial class GitSyncApplier
     /// Applies the fetched repository (decisions 4 to 6, 10 and 14 to 16): reads the tree at <c>R</c>, builds the visit
     /// set (the rows with a <c>repush_groups</c> marker included, milestone 1b-ii D16, every id with a held-delete item,
     /// open or approved, milestone 1b-iii D4, and every id with a pin item, pin review D4), previews the deletions for the
-    /// delete guard (D1 to D4), decides each entry in ordinal id order (one transaction each), records the rejections,
+    /// delete guard (D1 to D4), decides each entry (one transaction each; pins first, then hot, warm, cold and the rest,
+    /// ordinal inside each group, after a bounded read of the records ahead, #183 D6), records the rejections,
     /// sweeps the cleared ones, and advances <c>L</c> only for a complete pull (a tripped guard does not hold it back, nor
     /// does a repush marker, D19). In an unproven pull every deletion candidate is held before <c>L</c> moves (D5 and the
     /// umbrella's "a missing file is never proof"): one whose entry ended failed, skipped or scan-skipped, so that its own
@@ -109,8 +110,42 @@ public sealed partial class GitSyncApplier
         foreach (var (id, item) in approved)
             held[id] = item;
 
-        // The delete guard (D1 to D4). The blobs the preview read are taken by the loop, so no blob is read twice.
+        // #183, D6: read the records ahead, so the loop can visit pins first, then hot, warm and cold memories. The loop,
+        // the alias pass and the preview take the blobs from here, so no blob is read twice.
+        var everyIdProcessed = true; // false on a stop or a cancellation
+        var gitCancelled = false; // a git call that reported the git client's Cancelled kind
         var blobs = new Dictionary<string, GitOutcome<byte[]>>(StringComparer.Ordinal);
+        var groups = new Dictionary<string, VisitGroup>(StringComparer.Ordinal);
+        var toRead = ids.Where(id => view.Accepted.ContainsKey(id) && !skippedByScan.ContainsKey(id)).ToList();
+        Progress?.Enter(SyncPhase.Apply, "reading records");
+        long heldBytes = 0;
+        for (var i = 0; i < toRead.Count && heldBytes < PreReadBoundBytes; i++)
+        {
+            var id = toRead[i];
+            var record = view.Accepted[id];
+            var blob = await _client.CatBlobAsync(record.Sha, SyncValidation.maxFileBytes, cancellationToken).ConfigureAwait(false);
+            if (!blob.IsOk && (blob.Failure.Failure == SyncGit.FailureKind.Cancelled || cancellationToken.IsCancellationRequested))
+            {
+                everyIdProcessed = false;
+                gitCancelled = true;
+                break;
+            }
+            blobs[id] = blob; // a failed read too: the loop records the failure it would have met
+            if (blob.IsOk)
+            {
+                heldBytes += blob.Value.Length;
+                if (RecordReader.Parse(blob.Value, record.Path).Parsed is { } ahead)
+                    groups[id] = GroupOf(ahead.Record.Placement);
+            }
+            Progress?.Counted(i + 1, toRead.Count);
+        }
+        foreach (var id in pinIds)
+            groups[id] = VisitGroup.Pin;
+        // Stable, so ordinal inside each group. Only the entry loop uses this order (alias detection depends on the ids').
+        var visit = ids.OrderBy(id => groups.GetValueOrDefault(id, VisitGroup.Rest)).ToList();
+        Progress?.Enter(SyncPhase.Apply, "applying entries");
+
+        // The delete guard (D1 to D4).
         AliasPass aliases;
         try
         {
@@ -133,17 +168,18 @@ public sealed partial class GitSyncApplier
         var heldNow = new List<HeldEntry>();
         var closedHeld = new List<string>();
         var notes = new List<NoteEntry>();
-        var pushDeletions = new List<string>(); // in ordinal id order, each id once, as the ids are visited
+        var pushDeletions = new List<string>(); // each id once, as the ids are visited; sorted by id below
         var repushMarked = new List<RepushEntry>(); // likewise
         var stopped = false;
-        var everyIdProcessed = true; // false on a stop or a cancellation
         var blobReadFailed = false;
-        var gitCancelled = false; // a git call that reported the git client's Cancelled kind
         var recordedEveryIssue = true;
         var holdFailureLogged = false;
 
-        for (var i = 0; i < ids.Count; i++)
+        // A cancelled read ahead skips the loop, as a cancelled read in it ends it.
+        var visited = 0;
+        for (var i = 0; i < visit.Count && !gitCancelled; i++, Progress?.Counted(visited, visit.Count))
         {
+            visited = i + 1;
             if (stopped)
             {
                 notAttempted++; // a busy database: every later entry would wait the timeout in turn
@@ -181,7 +217,7 @@ public sealed partial class GitSyncApplier
                 }
             }
 
-            var id = ids[i];
+            var id = visit[i];
             if (skippedByScan.TryGetValue(id, out var scanReason))
             {
                 // Decision 10: not applied for any group, no deferral; a path of the id that was rejected keeps its row.
@@ -351,6 +387,19 @@ public sealed partial class GitSyncApplier
         if (stopped)
             everyIdProcessed = false;
 
+        // The lists were filled in visit order; the summary stays ordered by id (stable, so ties keep their order). The
+        // scan's skipped items stay first.
+        deferred = ById(deferred, d => d.Id);
+        failed = ById(failed, f => f.Id);
+        skipped = [.. skipped.Take(scan.Skipped.Count), .. ById(skipped.Skip(scan.Skipped.Count), s => s.Id)];
+        colder = ById(colder, c => c);
+        deleted = ById(deleted, d => d);
+        heldNow = ById(heldNow, h => h.Id);
+        closedHeld = ById(closedHeld, c => c);
+        notes = ById(notes, n => n.Id);
+        pushDeletions = ById(pushDeletions, p => p);
+        repushMarked = ById(repushMarked, r => r.Id);
+
         // Rejections are recorded whatever happened to the entries; an identical row is not rewritten.
         var cancelled = cancellationToken.IsCancellationRequested || gitCancelled;
         var rejectionsWritten = cancelled || WriteRejections(rejectedNow, rejections); // a cancelled pull writes no issue
@@ -387,6 +436,24 @@ public sealed partial class GitSyncApplier
             rejectedNow.Select(p => new RejectedItem(p.Key, p.Value.Reason)).OrderBy(r => r.Key, StringComparer.Ordinal).ToList(),
             skipped, colder, deleted, heldNow, preview.Trips, pushDeletions, closedHeld, notes, repushMarked));
     }
+
+    /// <summary>The order the entry loop visits the ids in (#183, D6).</summary>
+    private enum VisitGroup
+    {
+        Pin,
+        Hot,
+        Warm,
+        Cold,
+        Rest,
+    }
+
+    private static VisitGroup GroupOf(SyncRecord.Placement placement) =>
+        placement.Sticky ? VisitGroup.Pin
+        : placement.Tier.IsHot ? VisitGroup.Hot
+        : placement.Tier.IsWarm ? VisitGroup.Warm
+        : VisitGroup.Cold;
+
+    private static List<T> ById<T>(IEnumerable<T> items, Func<T, string> id) => items.OrderBy(id, StringComparer.Ordinal).ToList();
 
     /// <summary>
     /// The direction and the record's blob id of an id that is a deletion candidate of an unproven pull (D1 and D5), read
