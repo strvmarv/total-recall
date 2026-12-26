@@ -24,20 +24,21 @@ npm install -g --ignore-scripts @strvmarv/total-recall
 
 Then each step below is its own choice for the user; the agent takes the ones the user accepts. The installed package is located with `npm root -g` (the package is `<npm root -g>/@strvmarv/total-recall`; not run).
 
-1. **Ask first**: add the MCP entry to `mcpServers` in `~/.kiro/settings/mcp.json`, creating the file if it is missing. The `cwd` is part of the shape the install script writes:
+1. **Ask first**: add the MCP entry to `mcpServers` in `~/.kiro/settings/mcp.json`, creating the file if it is missing. The `cwd` and `env` are part of the shape the install script writes (`TOTAL_RECALL_HOST` tells total-recall the host is Kiro, which has no session-end event, so `session_end` does not wait for git sync):
 ```json
 {
   "mcpServers": {
     "total-recall": {
       "command": "total-recall",
-      "cwd": "${workspaceFolder}"
+      "cwd": "${workspaceFolder}",
+      "env": { "TOTAL_RECALL_HOST": "kiro" }
     }
   }
 }
 ```
 2. **Ask first**: copy `<npm root -g>/@strvmarv/total-recall/.kiro/steering/total-recall.md` whole (with its front matter, which marks it always-included) to `~/.kiro/steering/total-recall.md`, creating the directory if needed.
 
-Add only the items above and keep the rest of the file. On Path 1, and for a fallback step after it, an `npx` entry in the script's own form (`npx --yes @strvmarv/total-recall`, with or without `@<version>`) is accepted. Any other `total-recall` entry that is already there, and any existing entry on Path 2 proper (the script did not run), means stop and ask the user.
+Add only the items above and keep the rest of the file. On Path 1, and for a fallback step after it, an `npx` entry in the script's own form (`npx --yes @strvmarv/total-recall`, with or without `@<version>`) is accepted; the script adds `env.TOTAL_RECALL_HOST` to such an entry when it is missing and keeps a value already there. Any other `total-recall` entry that is already there, and any existing entry on Path 2 proper (the script did not run), means stop and ask the user.
 
 ## User steps
 
