@@ -48,12 +48,13 @@ is running, nothing happens. Otherwise:
 | `local`, or `cortex` or `postgres` | stops the timer; storage is `sqlite` (another backend needs a restart) |
 
 A new timer behaves as one started at startup: first run one `interval_seconds` later, none when the interval is 0.
-A stopped timer's run in progress is cancelled, which records nothing. Exit waits for a stopped timer's run as it
+A timer can stop itself for the rest of the process (a public repository, or no `git`). When the file is written again,
+even with the same settings (as a repeated `sync join` does), such a timer is replaced by a new one. A stopped timer's run in progress is cancelled, which records nothing. Exit waits for a stopped timer's run as it
 does for the current one. The check writes nothing to stdout, runs no `git` command and makes no network request.
 
 **What follows.** Every later answer that carries the storage name (`status`, `session_start`, `session_refresh`
 and any other) gives the current one, and the `status` tool's `sync` block is present exactly when the storage is
-`git`, for the current repository and branch.
+`git`, for the current repository and branch. `config_get` is unchanged.
 
 ## Panel
 
@@ -87,8 +88,11 @@ refusal text are never logged.
 confirms), says that memories and the repository are kept, and runs `sync leave`. A refusal (for example while a
 sync runs) is shown as above.
 
-After any of the three, the tab, the `Overview` status line and its warnings are read again, and a storage name the
-panel holds from an earlier `session_start` no longer overrides the newer one.
+After any of the three, the tab, the `Overview` status line and its warnings are read again.
+
+**The status line follows changes made elsewhere too** (a terminal, a hand edit, another session): within about a
+minute the panel shows the storage name the server now has, including `(git failed)` and its warning, and a name it
+holds from an earlier `session_start` no longer overrides a newer one.
 
 None of this reaches the assistant.
 
