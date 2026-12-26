@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`sync now` and the background sync report progress and apply the important memories first.** A large fetch or apply prints `[total-recall]` progress lines on standard error, and a pull applies removals first, then pinned, hot, warm and cold memories.
 
+## [4.27.1](https://github.com/strvmarv/total-recall/compare/v4.27.0...v4.27.1) (2026-12-26)
+
+
+### Fixed
+
+* keep every setting when two processes write config.toml at once ([#376](https://github.com/strvmarv/total-recall/issues/376)) ([30eea02](https://github.com/strvmarv/total-recall/commit/30eea0245a393705411c6415f66b3f2d838d5f15))
+
 ## [4.27.0](https://github.com/strvmarv/total-recall/compare/v4.26.0...v4.27.0) (2026-12-26)
 
 
