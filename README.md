@@ -37,7 +37,7 @@ Your AI assistant forgets everything when the session ends. total-recall keeps y
 
 <p align="center"><img src="docs/images/panel-loop.gif" alt="An animated illustration of the total-recall panel in Claude Code: session and memory counts, issues and pull requests, the Memory, Search and Stats views" width="800"></p>
 
-<p align="center"><sub>The <a href="docs/panel.md">panel</a> the plugin adds to Claude Code and Claude desktop. An illustration with demo data.</sub></p>
+<p align="center"><sub>The <a href="docs/panel.md">panel</a> the plugin adds to Claude Code and Claude desktop. An illustration with demo data. <a href="https://youtu.be/DYKY1v9yEk0">Watch the 80-second video</a>.</sub></p>
 
 ## Install
 
