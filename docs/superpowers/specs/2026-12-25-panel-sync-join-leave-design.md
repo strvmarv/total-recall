@@ -39,7 +39,7 @@ half-written file is never applied; a change is therefore followed within about 
 or parsed changes nothing and writes one line to stderr per distinct failing content. A missing file is the default
 configuration. The configuration is loaded as at startup.
 
-**What it applies.** Only the effective storage mode and the `[git_sync]` settings. When neither differs from what is running, nothing happens, with one exception below. Otherwise:
+**What it applies.** Only the effective storage mode and the `[git_sync]` settings. When neither differs from what is running, nothing happens, with the exceptions below. Otherwise:
 
 | The configuration now says | The server |
 |---|---|
