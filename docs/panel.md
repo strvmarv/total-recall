@@ -295,13 +295,14 @@ The second press is on another button, such as `Confirm delete`, under a line sa
 
 `Decline` of a pinned edit and `Use loser <n>` replace the other change in the repository and on your other machines where the memory is not pinned; where it is pinned, it is held there as an edit. After `Unblock` the memory is published, and the release holds [on this machine only](configuration.md). A deletion you accepted that is still to be sent stays listed as `accepted, removed at the next sync`, is not counted and has no button.
 
-Each answer runs the same `total-recall sync review` or `sync unblock` command you could type. What it leaves to be sent goes with the next sync; no answer starts one. While it is out the row says `working…`. When it works the row closes; when it is refused, for example because the item changed since it was shown, the reason appears under the row and you answer again; when it does not finish the row says `the answer may not have happened`. In every case the list is read again.
+Each answer runs the same `total-recall sync review` or `sync unblock` command you could type. What it leaves to be sent goes with the next sync; no answer starts one. While it is out the row says `working…`, and any other row you open says `another answer is running` and has no button. When it works the row closes; when it is refused, for example because the item changed since it was shown, the reason appears under the row and you answer again; when it does not finish, or fails without saying why, the row says `the answer may not have happened`. A failed answer's reason stays under its row until you press an answer button there again or the row leaves the list; if the row is not open when the answer fails, a toast says so. In every case the list is read again.
 
 Some rows cannot be answered here, and say why:
 
 - a held-back memory since deleted here (`deleted here`), or anything that `cannot be read here`;
 - a suspected secret whose text the panel cannot show as it is (hidden characters, or too long): the command `sync unblock <id>` is shown instead;
 - a review item too long to show: the command `sync review show <id>`;
+- a conflict whose memory was deleted here (`deleted here: answer the held deletion first`);
 - an id that starts with `-`.
 
 Merging a conflict by hand, and answering every item at once, stay on the [command line](configuration.md).
