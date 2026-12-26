@@ -43,6 +43,8 @@ For enterprise deployments, swap in a remote embedder (OpenAI, Amazon Bedrock) f
 
 Every `session_start` call runs the same sequence:
 
+In git storage mode a [git sync](configuration.md) pull starts first, before the import, and is waited for within limits.
+
 1. **Import sync** — scans all installed host tools (Claude Code, Copilot CLI, Cursor, Cline, OpenCode, Hermes), deduplicates via content hash, and imports new entries. What is imported from each: Claude Code, the per-project memory files and the top-level `CLAUDE.md`; Copilot CLI, session plans (`plan.md`); Cursor, the personal context rules, `.cursorrules` and `.cursor/rules/*.mdc`; Cline, the task history and global rules files; OpenCode, the global and project `AGENTS.md` and each project's agent and command files; Hermes, `MEMORY.md` and `USER.md` entries, `SOUL.md` and skills.
 2. **Sticky + hot tier assembly** — sticky (pinned) entries are injected first, verbatim and untruncated, then current hot entries fill the remaining token budget. When `tiers.pinned.project_scoping` is on (default), only global pins and pins tagged to the detected repo are included; if no repo is detected, only global pins inject (fail-closed).
 3. **Hint generation** — surfaces up to 5 high-value warm memories as actionable one-liners: `Correction` and `Preference` entries first, frequently accessed entries (3+ accesses) second, warm→hot promotion candidates third. No LLM calls — pure DB queries.
