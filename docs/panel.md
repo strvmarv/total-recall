@@ -75,14 +75,16 @@ The first time the sidebar opens it shows a short card instead, until you press 
 
 ## Running (desktop)
 
-In the Claude desktop app's Code tab, `Overview` has a `RUNNING` section directly above TASKS. It lists the session's subagents and teammates, and after them its background tasks. It needs Claude Code 2.1.355 or later. The terminal sidebar, the line bar and the `Memory`, `Search`, `Stats` and `Sync` views have no such section. With nothing to list it is absent. No row can be pressed, and nothing from it is added to the conversation.
+In the Claude desktop app's Code tab, `Overview` has a `RUNNING` section directly above TASKS. It lists the session's subagents, teammates and background tasks together. It needs Claude Code 2.1.355 or later. The terminal sidebar, the line bar and the `Memory`, `Search`, `Stats` and `Sync` views have no such section. With nothing to list it is absent. No row can be pressed, and nothing from it is added to the conversation.
 
 ```
+running* shell Watch the tests
 running general-purpose Review the parser
   done Explore Find the callers
-running* shell Watch the tests
 * as of the last turn's end
 ```
+
+Busy rows (`pending`, `running`, `waiting`) come first, then the rest, each group newest first. An agent's children are sorted the same way under it, and an agent with a busy agent under it counts as busy. An agent's age is its start time in Claude Code's list (without one, the one the panel saw later is the newer). Claude Code gives no start time for a background task, so its age counts from when the panel first saw it, which is at a turn's end: it can sort above an agent started during that turn.
 
 An agent's row is its status, type and description. An agent started by another agent is drawn under it, two spaces further in for each level; when the parent is not listed, it is drawn at the left. A background task's row is its status with `*`, type and description. Each row is one line, cut to the pane's width.
 
@@ -107,7 +109,7 @@ What stays and what drops:
 - A finished, stopped or failed agent stays until your next prompt, even after Claude Code has dropped it from its own list. A prompt is one you type or send; a task notification, a scheduled trigger, a message from another agent or a plugin's prompt drops nothing.
 - A dropped agent that starts working again is listed again.
 - `/clear`, `/resume` and a reload of the panel empty the section. Agents that had already ended are not listed at the next read, nor are those that ended while the sidebar was not shown (off, the line bar, or no desktop app). An agent that started and ended between two reads is missed only if Claude Code has already dropped it by the next read.
-- At most 8 rows. Running and idle agents are kept first, then background tasks, then ended agents (the newest of them); the rest are counted in `+<n> more`.
+- At most 8 rows. Busy rows, and the agents above them, are kept first; the rest fill what is left from the top of the list. What does not fit is counted in `+<n> more`.
 
 ## Tasks
 

@@ -6231,7 +6231,7 @@ test('a list that never answers is given up after ten seconds, and its late answ
   await the.clock.advance(1000)
   expect(the.agentReads.count).toBeGreaterThan(out)
   await held.release()
-  expect(await runningRows(pane)).toEqual(['running Explore job a', 'running Explore job b'])
+  expect(await runningRows(pane)).toEqual(['running Explore job b', 'running Explore job a'])
 })
 
 test('a timed-out list leaves the rows as they were', async ($, on) => {
