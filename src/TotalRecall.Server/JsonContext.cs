@@ -340,7 +340,12 @@ public sealed record SessionEndResultDto(
     [property: JsonPropertyName("sessionId")] string SessionId,
     [property: JsonPropertyName("carryForward")] int CarryForward,
     [property: JsonPropertyName("promoted")] int Promoted,
-    [property: JsonPropertyName("discarded")] int Discarded);
+    [property: JsonPropertyName("discarded")] int Discarded)
+{
+    /// <summary>Git sync at session end (#184); null outside exact git mode.</summary>
+    [JsonPropertyName("sync")]
+    public GitSessionSyncDto? Sync { get; init; }
+}
 
 // session_context wire shape. Mirrors TS session-tools.ts:390-393:
 // `{entryCount: int, context: string}`. The context string is the

@@ -8,6 +8,9 @@
 // Claude calls the tool — no dependency on the SessionEnd hook giving
 // Claude a response turn.
 //
+// In exact git mode a full sync cycle follows the compaction (#184); a failed
+// sync never fails the call.
+//
 // When _store is null (unit-test construction or legacy callers) the
 // handler falls back to the Plan 4 stub shape (zeroed counts) so existing
 // tests continue to pass without modification.
@@ -17,9 +20,12 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Diagnostics;
+using TotalRecall.Infrastructure.GitSync;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
+using TotalRecall.Infrastructure.Transcripts;
 
 namespace TotalRecall.Server.Handlers;
 
@@ -38,6 +44,8 @@ public sealed class SessionEndHandler : IToolHandler
     // 0 means "unlimited" (matches SessionLifecycle's hotMaxContentChars convention).
     private readonly int _hotMaxContentChars;
     private readonly TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? _configSnapshot;
+    private readonly Func<IGitSessionSync?>? _gitSession;
+    private readonly CurrentHost? _currentHost;
 
     public SessionEndHandler(
         ISessionLifecycle sessionLifecycle,
@@ -47,7 +55,9 @@ public sealed class SessionEndHandler : IToolHandler
         double decayConstantHours = 168,
         TotalRecall.Infrastructure.Sync.SyncService? syncService = null,
         int hotMaxContentChars = 0,
-        TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? configSnapshot = null)
+        TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? configSnapshot = null,
+        Func<IGitSessionSync?>? gitSession = null,
+        CurrentHost? currentHost = null)
     {
         _sessionLifecycle = sessionLifecycle
             ?? throw new ArgumentNullException(nameof(sessionLifecycle));
@@ -58,6 +68,8 @@ public sealed class SessionEndHandler : IToolHandler
         _syncService = syncService;
         _hotMaxContentChars = hotMaxContentChars > 0 ? hotMaxContentChars : 0;
         _configSnapshot = configSnapshot;
+        _gitSession = gitSession;
+        _currentHost = currentHost;
     }
 
     public string Name => "session_end";
@@ -83,7 +95,11 @@ public sealed class SessionEndHandler : IToolHandler
             SessionId: _sessionLifecycle.SessionId,
             CarryForward: carryForward,
             Promoted: promoted,
-            Discarded: discarded);
+            Discarded: discarded)
+        {
+            // after the compaction, so what it changed is carried
+            Sync = await SyncAsync(ct).ConfigureAwait(false),
+        };
 
         var jsonText = JsonSerializer.Serialize(dto, JsonContext.Default.SessionEndResultDto);
         return new ToolCallResult
@@ -91,6 +107,45 @@ public sealed class SessionEndHandler : IToolHandler
             Content = new[] { new ToolContent { Type = "text", Text = jsonText } },
             IsError = false,
         };
+    }
+
+    // Null outside exact git mode. No exception leaves here but a cancel of this call.
+    private async Task<GitSessionSyncDto?> SyncAsync(CancellationToken ct)
+    {
+        IGitSessionSync? session = null;
+        SessionSyncOutcome outcome;
+        try
+        {
+            session = _gitSession?.Invoke();
+            if (session is null)
+                return null;
+            // Kiro calls session_end after every turn, so it is never waited on there
+            outcome = await session.EndAsync(waitAllowed: _currentHost?.Get() != "kiro", ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (GitSyncGuard.IsFailure(ex, ct))
+        {
+            LogSync("git sync", ex);
+            outcome = GitSyncGuard.Failed(null, ex);
+        }
+
+        // a report that cannot be read costs the counts, not the outcome of the run
+        var block = GitSyncGuard.NoReport();
+        try
+        {
+            if (session is not null)
+                block = session.ReadReport().Block;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogSync("reading the git sync report", ex);
+        }
+
+        return GitSessionSyncDto.From(outcome, block);
+    }
+
+    private static void LogSync(string label, Exception ex)
+    {
+        try { ExceptionLogger.LogChain("[total-recall] session_end: " + label, ex); } catch { /* logging must not throw */ }
     }
 
     // Delegate hot→warm compaction to the shared HotTierCompactor, which routes

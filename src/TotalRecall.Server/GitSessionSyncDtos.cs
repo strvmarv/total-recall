@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
+using System.Threading;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
@@ -38,6 +39,27 @@ public sealed record GitSessionSyncDto(
         block.HeldDeletions,
         FSharpOption<DateTimeOffset>.get_IsSome(block.LastSuccess) ? SyncCycle.okValue(block.LastSuccess.Value) : null,
         outcome.PriorError);
+}
+
+/// <summary>What the two session handlers share when git sync goes wrong: a failed sync never fails the call.</summary>
+internal static class GitSyncGuard
+{
+    /// <summary>The block when the report cannot be read: counts 0, no last success.</summary>
+    public static SyncReport.Block NoReport() => SyncReport.unreadable(null, null, "the report could not be read");
+
+    /// <summary>State <c>failed</c> with the exception's line; what <paramref name="run"/> had already told is kept.</summary>
+    public static SessionSyncOutcome Failed(SessionSyncOutcome? run, Exception ex)
+    {
+        var line = GitSyncStatusReader.Sanitise(ex.Message);
+        var reason = line.Length == 0 ? null : line;
+        return run is null
+            ? new SessionSyncOutcome("failed", reason, 0, null, null, null)
+            : run with { State = "failed", Reason = reason, Remaining = null };
+    }
+
+    /// <summary>False for a cancel of this call, which is not a failed sync.</summary>
+    public static bool IsFailure(Exception ex, CancellationToken ct) =>
+        ex is not OutOfMemoryException && !(ex is OperationCanceledException && ct.IsCancellationRequested);
 }
 
 /// <summary>The <c>syncArrivals</c> block of <c>session_start</c>.</summary>

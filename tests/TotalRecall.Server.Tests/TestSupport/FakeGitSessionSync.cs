@@ -24,6 +24,8 @@ public sealed class FakeGitSessionSync : IGitSessionSync
     public Action? OnRead { get; set; }
     public Action? OnClear { get; set; }
     public Action? OnDispose { get; set; }
+    public Action? OnEnd { get; set; }
+    public List<bool> EndWaitAllowed { get; } = new();
 
     public Task<ISessionSyncStart> StartAsync(CancellationToken ct)
     {
@@ -32,7 +34,13 @@ public sealed class FakeGitSessionSync : IGitSessionSync
         return Task.FromResult<ISessionSyncStart>(new Start(this));
     }
 
-    public Task<SessionSyncOutcome> EndAsync(bool waitAllowed, CancellationToken ct) => Task.FromResult(Outcome);
+    public Task<SessionSyncOutcome> EndAsync(bool waitAllowed, CancellationToken ct)
+    {
+        Events.Add("end");
+        EndWaitAllowed.Add(waitAllowed);
+        OnEnd?.Invoke();
+        return Task.FromResult(Outcome);
+    }
 
     public SessionSyncReport ReadReport()
     {

@@ -92,10 +92,10 @@ public sealed class SessionStartHandler : IToolHandler
                 outcome = sync.Outcome;
             }
         }
-        catch (Exception ex) when (IsSyncFailure(ex, ct))
+        catch (Exception ex) when (GitSyncGuard.IsFailure(ex, ct))
         {
             LogSync("git sync", ex);
-            outcome = Failed(null, ex);
+            outcome = GitSyncGuard.Failed(null, ex);
         }
 
         // disposing the sync says the response is built, however this call ends
@@ -155,7 +155,7 @@ public sealed class SessionStartHandler : IToolHandler
         if (session is not null && outcome is not null)
             (result, report) = WithSync(result, session, outcome);
         else if (outcome is not null) // the session could not be fetched
-            result = result with { Sync = GitSessionSyncDto.From(outcome, NoReport()) };
+            result = result with { Sync = GitSessionSyncDto.From(outcome, GitSyncGuard.NoReport()) };
 
         var jsonText = JsonSerializer.Serialize(result, JsonContext.Default.SessionInitResult);
         if (report?.ArrivalsRaw is { } shownArrivals)
@@ -205,32 +205,15 @@ public sealed class SessionStartHandler : IToolHandler
         {
             LogSync("reading the git sync report", ex);
             // the hints that need no report (an error stored before the pull) survive
-            var failed = Failed(outcome, ex);
-            var hints = SyncHints.Build(failed, NoReport(), _time.GetUtcNow());
+            var failed = GitSyncGuard.Failed(outcome, ex);
+            var hints = SyncHints.Build(failed, GitSyncGuard.NoReport(), _time.GetUtcNow());
             return (result with
             {
-                Sync = GitSessionSyncDto.From(failed, NoReport()),
+                Sync = GitSessionSyncDto.From(failed, GitSyncGuard.NoReport()),
                 Hints = hints.Count == 0 ? result.Hints : hints.Concat(result.Hints).ToList(),
             }, null);
         }
     }
-
-    // counts 0, no last success
-    private static SyncReport.Block NoReport() => SyncReport.unreadable(null, null, "the report could not be read");
-
-    // state "failed" with the exception's line; what the run had already told is kept
-    private static SessionSyncOutcome Failed(SessionSyncOutcome? run, Exception ex)
-    {
-        var line = GitSyncStatusReader.Sanitise(ex.Message);
-        var reason = line.Length == 0 ? null : line;
-        return run is null
-            ? new SessionSyncOutcome("failed", reason, 0, null, null, null)
-            : run with { State = "failed", Reason = reason, Remaining = null };
-    }
-
-    // a cancel of this call is not a failed sync
-    private static bool IsSyncFailure(Exception ex, CancellationToken ct) =>
-        ex is not OutOfMemoryException && !(ex is OperationCanceledException && ct.IsCancellationRequested);
 
     private static void LogSync(string label, Exception ex)
     {
