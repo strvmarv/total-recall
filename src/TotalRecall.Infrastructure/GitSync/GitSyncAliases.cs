@@ -195,7 +195,8 @@ internal static class GitSyncAliases
             if (row.OriginHash is not { } hash)
                 continue;
             foreach (var sibling in ReadOpenByHash(conn, hash, tx).Where(r => r.CanonicalId == canonical))
-                if (present.Contains(sibling.OtherId) && !MemoryExists(conn, sibling.OtherId, tx))
+                if (present.Contains(sibling.OtherId) && !MemoryExists(conn, sibling.OtherId, tx)
+                    && GitSyncRows.Read(conn, sibling.OtherId, tx) is null) // a synced one could never be converged onto
                     InsertOpen(conn, sibling.OtherId, otherId, hash, tx);
         }
     }

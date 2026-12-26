@@ -13,10 +13,12 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 /// </summary>
 public sealed class GitSyncApplierAliasRevisitTests
 {
-    // Ordinal: Kept < Twin < Twin2.
+    // Ordinal: Kept < Twin < Twin2 < Twin3.
     private const string Kept = "3f9c2a7e-0000-4000-8000-0000000000a1";
     private const string Twin = "3f9c2a7e-0000-4000-8000-0000000000b2";
     private const string Twin2 = "3f9c2a7e-0000-4000-8000-0000000000c3";
+
+    private const string Twin3 = "3f9c2a7e-0000-4000-8000-0000000000d4";
 
     private const long Now = 1_800_000_000_000L;
 
@@ -260,6 +262,10 @@ public sealed class GitSyncApplierAliasRevisitTests
         Assert.Empty(summary.Deleted);
         Assert.False(Has(rig, Twin));
         Assert.True(Has(rig, Twin2));
+
+        Remove(rig, Twin2); // the last copy
+        await Pull(rig, applier);
+        Assert.False(Has(rig, Twin2));
     }
 
     [GitFact]
@@ -301,5 +307,30 @@ public sealed class GitSyncApplierAliasRevisitTests
         await Pull(rig, applier);
 
         Assert.True(Has(rig, Twin));
+    }
+
+    [GitFact]
+    public async Task FourCopiesRemovedOneAtATime_LeaveTheLastOne_ThenNone()
+    {
+        var (rig, applier) = NewPull();
+        using var pullRig = rig;
+        await Synced(rig, applier, Kept);
+        await Skipped(rig, applier, Twin, Twin2, Twin3);
+        Remove(rig, Kept);
+        await Pull(rig, applier);
+        await Pull(rig, applier);
+        Remove(rig, Twin);
+        await Pull(rig, applier);
+        Assert.True(Has(rig, Twin2));
+
+        Remove(rig, Twin2);
+        await Pull(rig, applier);
+        await Pull(rig, applier);
+        Assert.False(Has(rig, Twin2));
+        Assert.True(Has(rig, Twin3));
+
+        Remove(rig, Twin3);
+        await Pull(rig, applier);
+        Assert.False(Has(rig, Twin3));
     }
 }

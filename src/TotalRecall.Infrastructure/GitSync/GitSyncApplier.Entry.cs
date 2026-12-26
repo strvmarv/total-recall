@@ -659,6 +659,7 @@ public sealed partial class GitSyncApplier
             GitSyncAliases.RetargetImports(conn, x, id, dbTx);
             ApplyPlanning.LogImport(tx, id, theirs!.Record, stored ?? throw new InvalidOperationException("the converged entry cannot be read back"));
             GitSyncAliases.MarkResolved(conn, id, x, convergence.Hash, dbTx);
+            GitSyncAliases.AbandonOrphaned(conn, id, _present, dbTx); // #381: id may replace a gone canonical id
             foreach (var (other, hash) in convergence.OtherRows)
                 if (GitSyncAliases.MemoryExists(conn, other, dbTx))
                     GitSyncAliases.InsertOpen(conn, id, other, hash, dbTx);
