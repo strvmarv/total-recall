@@ -75,7 +75,11 @@ function world(
     usageGate = undefined as Promise<void> | undefined,
   } = {},
 ) {
-  const clock = mock.clock(on, { now })
+  // A test can make the clock refuse, which fails a draw of the panel's.
+  const fault = { isClockRefused: false }
+  const clock = mock.clock(((name: string, hook: any) => on(name, name !== 'clock.now'
+    ? hook
+    : (...args: any[]) => (fault.isClockRefused ? { deny: 'private detail' } : hook(...args)))) as any, { now })
   const store = new Map<string, unknown>(Object.entries(isNew ? stored : { cardSeen: true, ...stored }))
   const submits: string[] = []
   const runs: { argv: string[]; init?: any }[] = []
@@ -284,7 +288,7 @@ function world(
     return { value: undefined }
   })
 
-  return { agentReads, usageReads, submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, spawns, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
+  return { fault, agentReads, usageReads, submits, mcp, pinReads, panes, surface, opens, closes, toasts, clock, store, storeCalls, spawns, breakStore, breakRoot, moveTo, shellCd, projectDirs, runs, engineRuns, issueRuns, env, fetches, answerFetch, logs, commands }
 }
 
 // Every `$.state` write; the kit takes one `state.set` hook from a test.
@@ -7816,6 +7820,66 @@ test('a Turn off that fails says so by what the next read shows, until one succe
   engine.tab = withArchive({ enabled: false })
   await turnOff()
   expect(await texts()).toContain(LATER_OFF)
+})
+
+for (const [how, first, then] of [
+  ['still on, then turned off in a terminal', true, false],
+  ['off, then enabled in a terminal', false, true],
+] as const) {
+  test(`a failed Turn off is no longer said once the archive changes: ${how}`, async ($, on) => {
+    const { the, engine, press, texts } = await upkeep($, on)
+    engine.disable = () => ran('', 1)
+    engine.tab = withArchive({ enabled: first })
+    await press('archive-off')
+    await pause(the)
+    await press('archive-off')
+    expect(await texts()).toContain(first ? NOT_OFF : LATER_OFF)
+
+    engine.tab = withArchive({ enabled: then })
+    await later(the)
+    expect(await texts()).not.toContain(NOT_OFF)
+    expect(await texts()).not.toContain(LATER_OFF)
+  })
+}
+
+test('a job that gave its end and then a signal is not cut off', async ($, on) => {
+  const { the, press, line, exit, texts } = await upkeep($, on)
+  await press('archive-backfill')
+  await line(BACKFILL_END)
+  await exit(null, 'SIGTERM')
+  expect(await texts()).toContain('backfill finished: 40 embedded')
+
+  await start($)
+  await the.clock.settle()
+  await press('view-sync')
+  expect(await texts()).not.toContain(CUT_OFF)
+})
+
+test('a draw error closes the child before the job is given up', async ($, on) => {
+  const { the, press, texts, buttons } = await upkeep($, on)
+  let isClosed = false
+  let give = () => {}
+  the.surface.child = async function* () {
+    try {
+      await new Promise<void>(resolve => {
+        give = resolve
+      })
+      yield { stream: 'stdout', text: `${JSON.stringify({ type: 'sessions', done: 1, total: 2 })}\n` }
+      await new Promise(() => {})
+    } finally {
+      isClosed = true
+    }
+  }
+  await press('archive-backfill')
+  the.fault.isClockRefused = true
+  give()
+  await the.clock.settle()
+  the.fault.isClockRefused = false
+
+  expect(isClosed).toBe(true)
+  await later(the)
+  expect(await texts()).toContain(NOT_FINISHED)
+  expect(await buttons()).toEqual(UPKEEP)
 })
 
 test('an embed run of another process is said, and Embed is not offered', async ($, on) => {

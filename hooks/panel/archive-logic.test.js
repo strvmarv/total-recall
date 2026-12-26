@@ -84,6 +84,10 @@ test('the counts above zero and the reason follow the head', () => {
   assert.equal(endingText('embed', end({ state: 'failed', reason: '' }), 1), 'embed failed');
 });
 
+test('one failed file is said in the singular', () => {
+  assert.equal(endingText('backfill', end({ failedFiles: 1 }), 0), 'backfill finished: 1 file failed');
+});
+
 test('a reason is one clean line of at most 200 characters', () => {
   const line = endingText('embed', end({ state: 'failed', reason: `a\u202eb\nc${'x'.repeat(300)}` }), 1);
   assert.equal(line, `embed failed (ab c${'x'.repeat(196)})`);

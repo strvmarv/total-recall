@@ -83,6 +83,10 @@ public sealed class EmbedCommand : TranscriptsCommandBase
                 return UsageError("unexpected argument");
         }
 
+        // The confirm prompt would write non-JSON to stdout.
+        if (rebuild && json)
+            return UsageError("--rebuild cannot be used with --progress json");
+
         var end = new ProgressEnd();
         return RunWithProgress(json, end, () => Run(retryFailed, rebuild, end));
     }

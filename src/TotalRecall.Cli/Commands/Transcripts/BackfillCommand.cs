@@ -78,10 +78,10 @@ public sealed class BackfillCommand : TranscriptsCommandBase
             return usage;
 
         var end = new ProgressEnd { FailedFiles = 0 };
-        return RunWithProgress(json, end, () => Backfill(hosts, noEmbed, end));
+        return RunWithProgress(json, end, () => Backfill(hosts, noEmbed, json, end));
     }
 
-    private int Backfill(IReadOnlyList<string> hosts, bool noEmbed, ProgressEnd end)
+    private int Backfill(IReadOnlyList<string> hosts, bool noEmbed, bool json, ProgressEnd end)
     {
         if (!ConfigReadable())
             return 1;
@@ -115,12 +115,12 @@ public sealed class BackfillCommand : TranscriptsCommandBase
         }
 
         using var store = opened.Store;
-        return WithCancelKey(_cancellation, ct => IngestThenEmbed(store, hosts, settings, noEmbed, end, ct));
+        return WithCancelKey(_cancellation, ct => IngestThenEmbed(store, hosts, settings, noEmbed, json, end, ct));
     }
 
     private int IngestThenEmbed(
-        ITranscriptStore store, IReadOnlyList<string> hosts, TranscriptsSettings settings, bool noEmbed, ProgressEnd end,
-        CancellationToken ct)
+        ITranscriptStore store, IReadOnlyList<string> hosts, TranscriptsSettings settings, bool noEmbed, bool json,
+        ProgressEnd end, CancellationToken ct)
     {
         var failed = false;
         // The retention floor (sub-spec section 3): a file last modified before it is not ingested (counted as excluded).
@@ -145,7 +145,9 @@ public sealed class BackfillCommand : TranscriptsCommandBase
             if (summary.Cancelled) // the person asked to stop: no further host, no embed step
             {
                 end.State = "interrupted";
-                end.Remaining = CountWaiting(store, out _);
+                // Only the end object says it, so it is counted for that alone.
+                if (json)
+                    end.Remaining = CountWaiting(store, out _);
                 return failed ? 1 : 0;
             }
         }

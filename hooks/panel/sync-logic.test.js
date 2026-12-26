@@ -44,7 +44,7 @@ const transcripts = (lines, note = null, buttons = []) => ({
 });
 const onSection = (lines, buttons) => transcripts([...lines, ...TERMINAL], 'on', buttons);
 const run = (over = {}) => ({
-  job: null, ending: null, isConfirmingOff: false, isOffFailed: false, canSpawn: true, ...over,
+  job: null, ending: null, isConfirmingOff: false, isOffFailed: false, ...over,
 });
 // The lines of an archive that is on, without the terminal commands it ends with.
 const onLinesOf = (section) => {
@@ -151,7 +151,8 @@ test('an archive that is off says what it stores and how to enable it', () => {
 
 test('an archive that is on shows counts, embedder and last run', () => {
   assert.deepEqual(archiveOf(archive()),
-    onSection(['3 sessions, 40 chunks', 'embedder ready', 'last embed 2h ago: 7 embedded, finished']));
+    onSection(['3 sessions, 40 chunks', 'embedder ready', 'last embed 2h ago: 7 embedded, finished'],
+      [BACKFILL, EMBED, TURN_OFF]));
 });
 
 test('waiting and failed chunks, words only and no run yet are said', () => {
@@ -162,16 +163,16 @@ test('waiting and failed chunks, words only and no run yet are said', () => {
   assert.deepEqual(archiveOf(value), onSection([
     '0 sessions, 0 chunks', '4 waiting for embedding', '2 could not be embedded',
     'words only: the embedding model is not ready', 'no embed run yet',
-  ]));
+  ], [BACKFILL, EMBED, TURN_OFF]));
 });
 
 test('an archive that is on and not counted says why', () => {
-  for (const [why, line] of [
-    ['absent', 'nothing stored yet'],
-    ['upgrade', 'not counted: needs an upgrade'],
-    ['unreadable', 'not counted: could not be read'],
+  for (const [why, line, buttons] of [
+    ['absent', 'nothing stored yet', [TURN_OFF]],
+    ['upgrade', 'not counted: needs an upgrade', [BACKFILL, EMBED, TURN_OFF]],
+    ['unreadable', 'not counted: could not be read', [TURN_OFF]],
   ]) {
-    assert.deepEqual(archiveOf(archive(uncounted(why))), onSection([line]));
+    assert.deepEqual(archiveOf(archive(uncounted(why))), onSection([line], buttons));
   }
 });
 
@@ -235,9 +236,7 @@ test('with nothing to count only Turn off is offered', () => {
   }
 });
 
-test('no transcripts button without a spawn, a supported archive or one that is on', () => {
-  assert.deepEqual(withRun(archive(), { canSpawn: false }).buttons, []);
-  assert.deepEqual(archiveOf(archive()).buttons, []);
+test('no transcripts button without a supported archive or one that is on', () => {
   assert.deepEqual(withRun(null).buttons, []);
   assert.deepEqual(withRun(archive(uncounted(null, { supported: false }))).buttons, []);
   assert.deepEqual(withRun(off()).buttons, []);

@@ -335,6 +335,8 @@ With nothing stored yet (`nothing stored yet`), or when the archive could not be
 | `did not fully turn off; press Turn off again` | `Turn off` failed and the archive is still on |
 | `off; the next engine start finishes turning it off` | `Turn off` failed after the setting was changed |
 
+Either `Turn off` line goes once the archive is later turned on or off some other way, such as with `disable` in a terminal.
+
 A job goes on over `/clear` and `/resume`, and ends with the session or a reload of the panel. Running it again goes on where it stopped: sessions that have not changed are skipped.
 
 Under the buttons are the commands that stay in a terminal: [`transcripts prune`, `transcripts forget` and `transcripts embed --rebuild`](transcripts.md). So does turning the archive on.

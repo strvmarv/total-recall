@@ -311,6 +311,17 @@ public sealed class EmbedCommandTests : IDisposable
         Assert.Contains("[--progress json]", _h.Err.ToString());
     }
 
+    [Fact]
+    public void Json_WithRebuild_Exit2_NoPrompt_StdoutEmpty()
+    {
+        EnableArchive();
+
+        Assert.Equal(2, Embed("--rebuild", "--progress", "json"));
+        Assert.Equal("", _h.Out.ToString());
+        Assert.Empty(_h.Prompts);
+        Assert.Contains("--rebuild cannot be used with --progress json", _h.Err.ToString());
+    }
+
     // ---- gate refusals ---------------------------------------------------------------------------------------------
 
     [Fact]

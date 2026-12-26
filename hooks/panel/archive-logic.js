@@ -62,7 +62,7 @@ const reasonOf = (reason) => plain(reason ?? '').slice(0, REASON_MAX).replace(/[
 export function endingText(kind, end, exitCode) {
   if (end === null) return `${kind} did not finish; run it again`;
   const parts = [
-    [end.failedFiles, 'files failed'],
+    [end.failedFiles, end.failedFiles === 1 ? 'file failed' : 'files failed'],
     [end.embedded, 'embedded'],
     [end.remaining, 'wait for embedding'],
     [end.couldNotEmbed, 'could not be embedded'],

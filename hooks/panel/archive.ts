@@ -8,13 +8,13 @@ import type { EngineInterface, Timer } from 'claude-code'
 
 import { findEngine } from './engine'
 import { logError } from './pane'
-import { refreshSyncTab } from './sync'
+import { refreshSyncTab, setOffFailed } from './sync'
 
 // @ts-ignore: plain JavaScript without declarations, tested by archive-logic.test.js
 import { cutOffText, endingText, readProgressLine, splitLines } from './archive-logic.js'
 import type { PanelArchiveDrawn, PanelArchiveJob, PanelArchiveKind, PanelArchiveMarker, PanelArchiveRun } from '../../types'
 
-const EMPTY: PanelArchiveDrawn = { ending: null, isConfirmingOff: false, isOffFailed: false }
+const EMPTY: PanelArchiveDrawn = { ending: null, isConfirmingOff: false }
 const drawn = atom({ plugin: 'total-recall', key: 'archiveRun' } as const, EMPTY)
 // Says that a job is out. A reload keeps it and ends the job, which is how a cut-off one is known, so the
 // panel's resets leave it alone.
@@ -50,7 +50,8 @@ async function setDrawn($: EngineInterface, change: Partial<PanelArchiveDrawn>) 
 /** Writes the marker of a job that is out where it is missing: /clear and /resume empty the state. It never rejects. */
 export async function keepArchiveMarker($: EngineInterface): Promise<void> {
   try {
-    if (job === null || (await read($, marker))?.kind === job.kind) return
+    const live = job
+    if (live === null || (await read($, marker))?.kind === live.kind) return
     // Looked at again as it is written: the job may have ended, and its marker gone, meanwhile.
     await update($, marker, kept => (job === null ? kept : { kind: job.kind }))
   } catch (error) {
@@ -89,6 +90,7 @@ async function runJob($: EngineInterface, mine: PanelArchiveJob) {
   let end: unknown = null
   let code: number | null = null
   let isStarted = false
+  let child: ReturnType<EngineInterface['process']['spawn']> | null = null
 
   const take = (lines: string[]) => {
     for (const line of lines) {
@@ -103,7 +105,7 @@ async function runJob($: EngineInterface, mine: PanelArchiveJob) {
     if (engine.state !== 'ready') return { end, code, isCut: false }
     await keepArchiveMarker($)
 
-    const child = $.process.spawn({ argv: [engine.path, 'transcripts', mine.kind, '--progress', 'json'] })
+    child = $.process.spawn({ argv: [engine.path, 'transcripts', mine.kind, '--progress', 'json'] })
     let waiting = ''
     for (;;) {
       const piece = await child.next()
@@ -113,7 +115,7 @@ async function runJob($: EngineInterface, mine: PanelArchiveJob) {
         take([waiting])
         code = piece.value.code
 
-        return { end, code, isCut: code === null || piece.value.signal !== null }
+        return { end, code, isCut: end === null && (code === null || piece.value.signal !== null) }
       }
       if (piece.value.stream !== 'stdout') continue
       const { lines, rest } = splitLines(waiting, piece.value.text)
@@ -126,8 +128,14 @@ async function runJob($: EngineInterface, mine: PanelArchiveJob) {
     }
   } catch (error) {
     logError($, error)
+    // No child keeps running once the job is given up.
+    try {
+      await child?.return(undefined as never)
+    } catch (closing) {
+      logError($, closing)
+    }
 
-    return { end, code, isCut: isStarted }
+    return { end, code, isCut: isStarted && end === null }
   }
 }
 
@@ -193,8 +201,9 @@ export async function pressTurnOff($: EngineInterface, at: number): Promise<void
       return
     }
 
-    await setDrawn($, { isConfirmingOff: false, isOffFailed: false })
-    if (!(await runDisable($))) await setDrawn($, { isOffFailed: true })
+    await setDrawn($, { isConfirmingOff: false })
+    await setOffFailed($, false)
+    if (!(await runDisable($))) await setOffFailed($, true)
     // Also after a failure, which may have changed the setting: the section says what is so.
     void refreshSyncTab($)
   } catch (error) {
@@ -209,7 +218,7 @@ export async function dropArchiveConfirm($: EngineInterface): Promise<void> {
   await setDrawn($, { isConfirmingOff: false })
 }
 
-/** Forgets how the last job and Turn off ended, and a first press. A job that is out stays. It never rejects. */
+/** Forgets how the last job ended, and a first press. A job that is out stays. It never rejects. */
 export async function resetArchive($: EngineInterface): Promise<void> {
   await setDrawn($, EMPTY)
 }
@@ -227,10 +236,7 @@ export async function recoverArchive($: EngineInterface): Promise<void> {
   }
 }
 
-/**
- * What the Sync view draws of the upkeep. Every build that has the view has `$.process.spawn`; the mod
- * loader refuses to load a file that looks at it without calling it.
- */
+/** What the Sync view draws of the upkeep; whether Turn off failed is sync.ts's to say. */
 export async function archiveRunState($: EngineInterface): Promise<PanelArchiveRun> {
-  return { ...(await read($, drawn)), job, canSpawn: true }
+  return { ...(await read($, drawn)), job }
 }

@@ -164,7 +164,7 @@ const TERMINAL_LINES = [
   HINT,
 ];
 
-const NO_RUN = { job: null, ending: null, isConfirmingOff: false, isOffFailed: false, canSpawn: false };
+const NO_RUN = { job: null, ending: null, isConfirmingOff: false, isOffFailed: false };
 
 // The buttons of an archive that is on. A job takes its own two away; Turn off does not stop it.
 const archiveButtons = ({ counts, uncounted, running }, { job, isConfirmingOff }) => {
@@ -178,7 +178,7 @@ const archiveButtons = ({ counts, uncounted, running }, { job, isConfirmingOff }
 };
 
 const transcriptsSection = (archive, run, now) => {
-  const { job, ending, isConfirmingOff, isOffFailed, canSpawn } = run;
+  const { job, ending, isConfirmingOff, isOffFailed } = run;
   const isSupported = archive !== null && archive.supported;
   const isOn = isSupported && archive.enabled;
   let note = null;
@@ -196,7 +196,7 @@ const transcriptsSection = (archive, run, now) => {
   // Chosen here, so it follows whichever read lands after the failure.
   if (isOffFailed) lines.push(turnOffFailedText(archive?.enabled));
   if (isOn) lines.push(...TERMINAL_LINES);
-  const buttons = isOn && canSpawn ? archiveButtons(archive, run) : [];
+  const buttons = isOn ? archiveButtons(archive, run) : [];
   return { key: 'transcripts', title: 'TRANSCRIPTS', note, lines: present(lines), buttons };
 };
 
@@ -205,8 +205,7 @@ const NOTICES = { unavailable: 'not available here', failed: 'could not read the
 /**
  * What the Sync view draws at `now`. `read` is null before the first read ends; `ending` is how the panel's
  * last sync ended, or null; `isSyncing` while one of its runs is out. `archiveRun` is the panel's archive upkeep:
- * `job` ({ kind, progress }) while one runs, how the last `ending` reads, the Turn off flags and
- * `canSpawn`, without which no archive button is offered.
+ * `job` ({ kind, progress }) while one runs, how the last `ending` reads and the Turn off flags.
  */
 export function syncViewModel({ read, ending, isSyncing, archiveRun = NO_RUN, now }) {
   const notice = read === null ? 'reading…' : NOTICES[read.state] ?? null;

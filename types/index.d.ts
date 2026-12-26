@@ -249,7 +249,12 @@ export type PanelSyncRead =
   | { state: 'failed' | 'unavailable' }
 
 /** The Sync view's last read, and how the panel's last sync ended. */
-export type PanelSyncTab = { read: PanelSyncRead | null; ending: string | null }
+export type PanelSyncTab = {
+  read: PanelSyncRead | null
+  ending: string | null
+  /** A failed Turn off; `enabled` is the archive's in the first read after it. */
+  offFailed: { enabled?: boolean } | null
+}
 
 export type PanelArchiveKind = 'backfill' | 'embed'
 
@@ -265,10 +270,10 @@ export type PanelArchiveJob = { kind: PanelArchiveKind; progress: PanelArchivePr
 export type PanelArchiveMarker = { kind: PanelArchiveKind }
 
 /** How the panel's last archive job ended, and what Turn off waits for or came to. */
-export type PanelArchiveDrawn = { ending: string | null; isConfirmingOff: boolean; isOffFailed: boolean }
+export type PanelArchiveDrawn = { ending: string | null; isConfirmingOff: boolean }
 
 /** What the Sync view draws of the archive's upkeep. */
-export type PanelArchiveRun = PanelArchiveDrawn & { job: PanelArchiveJob | null; canSpawn: boolean }
+export type PanelArchiveRun = PanelArchiveDrawn & { job: PanelArchiveJob | null }
 
 /** A row of `panel review --json`: a review item, or a memory held back (`kind` `held-back`). */
 export type PanelReviewRow = {

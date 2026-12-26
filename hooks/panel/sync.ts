@@ -16,7 +16,7 @@ import type { SyncModel } from './sync-draw'
 import { readPanelSync, syncViewModel } from './sync-logic.js'
 import type { PanelArchiveRun, PanelSyncRead, PanelSyncTab } from '../../types'
 
-const EMPTY: PanelSyncTab = { read: null, ending: null }
+const EMPTY: PanelSyncTab = { read: null, ending: null, offFailed: null }
 const syncTab = atom({ plugin: 'total-recall', key: 'syncTab' } as const, EMPTY)
 
 // The command's own limits on its git calls come to about 11 seconds.
@@ -80,6 +80,16 @@ async function askSync($: EngineInterface): Promise<PanelSyncRead | null> {
   }
 }
 
+// A failure of Turn off is said until the archive's `enabled` differs from what the first read after
+// it showed: what changed it since, such as `disable` in a terminal, was no failure.
+function offFailedAfter(known: PanelSyncTab['offFailed'], isAfter: boolean, found: PanelSyncRead) {
+  const enabled = found.state === 'ready' ? found.archive?.enabled : undefined
+  if (known === null || !isAfter || enabled === undefined) return known
+  if (known.enabled === undefined) return { enabled }
+
+  return known.enabled === enabled ? known : null
+}
+
 /**
  * Reads the sync and archive state while Sync is on show: one read at a time, and one more after it
  * when asked meanwhile. It never rejects.
@@ -98,13 +108,17 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
     do {
       isAgain = false
       if ((await viewOf($)) !== 'sync' || !(await isDocked($)) || out !== mine) continue
+      // Only a read begun after a failure of Turn off says what that failure left.
+      const failed = (await read($, syncTab)).offFailed
       const found = await askSync($)
       if (found === null || out !== mine) continue
       await update($, syncTab, (known) => {
         // A read that failed leaves what an earlier one gave.
         const isKept = found.state === 'failed' && known.read?.state === 'ready'
 
-        return out !== mine || isKept ? known : { ...known, read: found }
+        if (out !== mine || isKept) return known
+
+        return { ...known, read: found, offFailed: offFailedAfter(known.offFailed, failed !== null, found) }
       })
       $.ui.invalidate('ui.render')
       if (out === mine) await readDueList($)
@@ -137,6 +151,17 @@ export async function setSyncEnding($: EngineInterface, run: number, ending: str
   }
 }
 
+/** Says that the last Turn off failed, or takes that back. It never rejects. */
+export async function setOffFailed($: EngineInterface, isFailed: boolean): Promise<void> {
+  try {
+    if (!isFailed && (await read($, syncTab)).offFailed === null) return
+    await update($, syncTab, (kept) => ({ ...kept, offFailed: isFailed ? {} : null }))
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    logError($, error)
+  }
+}
+
 /** Forgets what was read and how the last run ended, dropping answers still out. It never rejects. */
 export async function resetSyncTab($: EngineInterface): Promise<void> {
   resets += 1
@@ -147,7 +172,7 @@ export async function resetSyncTab($: EngineInterface): Promise<void> {
   try {
     // An empty one is not written again: a write draws the pane again.
     const known = await read($, syncTab)
-    if (known.read === null && known.ending === null) return
+    if (known.read === null && known.ending === null && known.offFailed === null) return
     await update($, syncTab, () => EMPTY)
   } catch (error) {
     logError($, error)
@@ -156,7 +181,8 @@ export async function resetSyncTab($: EngineInterface): Promise<void> {
 
 /** What the Sync view draws; `isSyncing` while a `sync now` of the panel's is out, `archiveRun` from archive.ts. */
 export async function syncDrawing($: EngineInterface, isSyncing: boolean, archiveRun: PanelArchiveRun): Promise<SyncModel> {
-  const { read: found, ending } = await read($, syncTab)
+  const { read: found, ending, offFailed } = await read($, syncTab)
+  const run = { ...archiveRun, isOffFailed: offFailed !== null }
 
-  return syncViewModel({ read: found, ending, isSyncing, archiveRun, now: await $.clock.now() }) as SyncModel
+  return syncViewModel({ read: found, ending, isSyncing, archiveRun: run, now: await $.clock.now() }) as SyncModel
 }

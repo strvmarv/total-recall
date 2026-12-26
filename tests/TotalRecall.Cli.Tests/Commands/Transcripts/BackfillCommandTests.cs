@@ -788,6 +788,21 @@ public sealed class BackfillCommandTests : IDisposable
     }
 
     [Fact]
+    public void Json_CancelledDuringTheEmbedStep_Interrupted()
+    {
+        EnableArchive();
+        _h.SeedChunks(40);
+        using var cts = new CancellationTokenSource();
+        _h.Embedder.OnEmbed = _ => cts.Cancel();
+
+        Assert.Equal(0, BackfillJson(cts.Token));
+
+        var end = _h.JsonEnd();
+        Assert.Equal("interrupted", State(end));
+        Assert.True(end.GetProperty("remaining").GetInt64() > 0);
+    }
+
+    [Fact]
     public void Json_AThrowingAdapter_StillWritesOneEnd()
     {
         EnableArchive();
