@@ -49,9 +49,9 @@ configuration. The configuration is loaded as at startup.
 
 A new timer behaves as one started at startup: first run one `interval_seconds` later, none when the interval is 0.
 
-**The exception.** A timer can stop itself for the rest of the process (a public repository, or no `git`). When the
-file is written again, even with the same settings (as a repeated `sync join` does), such a timer is replaced by a new
-one.
+**The exceptions.** Two states can recover while the settings stay the same, so for them any new write of the file (as a
+repeated `sync join` makes) counts: a timer that stopped itself for the rest of the process (a public repository, or no
+`git`) is replaced, and a `sqlite (git failed)` server runs the startup check again.
 
 **Retiring a timer.** Its run in progress is cancelled, which records nothing, and its database connection is closed
 once that run has ended. At exit the check is stopped first; then every timer, retired ones included, is cancelled and
@@ -70,7 +70,7 @@ in the desktop app only, as `Search` is: a text field does not work right in a t
 | Git state | Added to what the section shows today |
 |---|---|
 | `notSetUp` | desktop: an address field, `Join`, `Start new (empty repository)`. Terminal: unchanged (the commands) |
-| `notJoined` | the same, the field filled with the known repository unless the shown text contains `***` or is 500 characters or longer (the engine cuts it there); `Leave` in both |
+| `notJoined` | on desktop the description line `notSetUp` shows, the same controls, the field filled with the known repository unless the shown text contains `***` or is 500 characters or longer (the engine cuts it there); `Leave` in both |
 | `joined` | `Leave` |
 | `broken` | `Leave` |
 | `unavailable`, unknown | nothing |
@@ -95,7 +95,8 @@ refusal text are never logged.
 confirms), says that memories and the repository are kept, and runs `sync leave`. A refusal (for example while a
 sync runs) is shown as above.
 
-After any of the three, the tab, the `Overview` status line and its warnings are read again.
+After any of the three, the tab, the `Overview` status line and its warnings are read again, and once more 15 seconds
+later, when the server has followed.
 
 **The storage name follows changes made elsewhere** (a terminal, a hand edit, another session). Whenever the panel
 reads its status (a press, the end of a turn, every 5 minutes with the sidebar placed) and the session's server runs
