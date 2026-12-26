@@ -200,6 +200,42 @@ public sealed class ServerCompositionGitTests : IDisposable
     }
 
     [Fact]
+    public async Task GitMode_SessionEndDoesNotWait_OnTheKiroHostSessionStartRecorded()
+    {
+        // session_start imports from the host tools' directories: keep them out of the real home.
+        var names = new[]
+        {
+            "HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
+            "XDG_CONFIG_HOME", "XDG_DATA_HOME", "HERMES_HOME", "TOTAL_RECALL_HOST",
+        };
+        var saved = names.ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        try
+        {
+            var userHome = Path.Combine(_root, "user");
+            Directory.CreateDirectory(userHome);
+            foreach (var name in names)
+                Environment.SetEnvironmentVariable(name, name == "TOTAL_RECALL_HOST" ? null : userHome);
+
+            using var handles = Open(Remote);
+            Assert.True(handles.Registry.TryGet("session_start", out var start));
+            Assert.True(handles.Registry.TryGet("session_end", out var end));
+            using var arguments = JsonDocument.Parse("""{"host":"kiro"}""");
+            await start!.ExecuteAsync(arguments.RootElement, CancellationToken.None);
+
+            var result = await end!.ExecuteAsync(null, CancellationToken.None);
+
+            // a waited call on this never-joined machine reports not-joined
+            var sync = JsonDocument.Parse(result.Content[0].Text).RootElement.GetProperty("sync");
+            Assert.Equal("continuing", sync.GetProperty("state").GetString());
+        }
+        finally
+        {
+            foreach (var (name, value) in saved)
+                Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+
+    [Fact]
     public void LocalModeAndTheGitFallback_HaveNoSessionSync()
     {
         using (var local = Open("[storage]\nmode = \"local\"\n"))
