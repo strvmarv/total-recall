@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`sync now` and the background sync report progress and apply the important memories first.** A large fetch or apply prints `[total-recall]` progress lines on standard error, and a pull applies removals first, then pinned, hot, warm and cold memories.
 
+## [4.29.1](https://github.com/strvmarv/total-recall/compare/v4.29.0...v4.29.1) (2026-12-26)
+
+
+### Fixed
+
+* Git sync: keep an imported memory when the one it duplicates is removed ([#384](https://github.com/strvmarv/total-recall/issues/384)) ([a60f826](https://github.com/strvmarv/total-recall/commit/a60f8263cfe263438de25954b7403217c8ca8510))
+
 ## [4.29.0](https://github.com/strvmarv/total-recall/compare/v4.28.0...v4.29.0) (2026-12-26)
 
 
