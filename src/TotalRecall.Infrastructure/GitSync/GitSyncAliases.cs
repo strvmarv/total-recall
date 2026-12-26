@@ -172,6 +172,10 @@ internal static class GitSyncAliases
     /// here, and either it was (a <c>git_sync_entry</c> row) or its record is not in the pulled tree
     /// (<paramref name="present"/>). <paramref name="otherId"/> took its place, so a later removal of it is a removal. A
     /// canonical record that is still waiting to be inserted keeps its row, so <paramref name="otherId"/> still converges onto it.
+    /// The other records that waited on the gone canonical id (its remaining <c>open</c> rows, with a record in the tree and
+    /// no memory here) now wait on <paramref name="otherId"/>: an <c>open</c> row <c>(waiting, otherId)</c> is written for
+    /// each, so removing <paramref name="otherId"/> converges onto one of them instead of deleting the memory. Such a row
+    /// may name the higher id as canonical.
     /// </summary>
     public static void AbandonOrphaned(
         MsSqliteConnection conn, string otherId, IReadOnlySet<string> present, SqliteTransaction? tx = null)
@@ -187,6 +191,12 @@ internal static class GitSyncAliases
             cmd.Parameters.AddWithValue("$c", canonical);
             cmd.Parameters.AddWithValue("$o", otherId);
             cmd.ExecuteNonQuery();
+
+            if (row.OriginHash is not { } hash)
+                continue;
+            foreach (var sibling in ReadOpenByHash(conn, hash, tx).Where(r => r.CanonicalId == canonical))
+                if (present.Contains(sibling.OtherId) && !MemoryExists(conn, sibling.OtherId, tx))
+                    InsertOpen(conn, sibling.OtherId, otherId, hash, tx);
         }
     }
 

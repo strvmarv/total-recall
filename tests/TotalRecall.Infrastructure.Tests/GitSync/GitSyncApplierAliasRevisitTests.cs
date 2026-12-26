@@ -241,4 +241,65 @@ public sealed class GitSyncApplierAliasRevisitTests
         Assert.True(Has(rig, canonical));
         Assert.False(Has(rig, waiting));
     }
+
+    [GitFact]
+    public async Task TheLowerTwinThatWasAdded_ThenRemoved_IsKeptAsTheOtherTwin()
+    {
+        var (rig, applier) = NewPull();
+        using var pullRig = rig;
+        await Synced(rig, applier, Kept);
+        await Skipped(rig, applier, Twin, Twin2);
+        Remove(rig, Kept);
+        await Pull(rig, applier);
+        await Pull(rig, applier);
+        Assert.True(Has(rig, Twin));
+
+        Remove(rig, Twin);
+        var summary = await Pull(rig, applier);
+
+        Assert.Empty(summary.Deleted);
+        Assert.False(Has(rig, Twin));
+        Assert.True(Has(rig, Twin2));
+    }
+
+    [GitFact]
+    public async Task ARecordThatReturnedAfterConverging_IsAdded_WhenTheCanonicalMemoryIsRemoved()
+    {
+        var (rig, applier) = NewPull();
+        using var pullRig = rig;
+        await Synced(rig, applier, Twin);
+        await Skipped(rig, applier, Kept);
+        Remove(rig, Twin);
+        await Pull(rig, applier);
+        Assert.True(Has(rig, Kept)); // converged
+        await Skipped(rig, applier, Twin); // the old record returns
+
+        Remove(rig, Kept);
+        await Pull(rig, applier);
+        await Pull(rig, applier);
+
+        Assert.False(Has(rig, Kept));
+        Assert.True(Has(rig, Twin));
+    }
+
+    [GitFact]
+    public async Task ANewTwinArrivingWhileADeletionWaits_IsAddedOnlyOnceItHasSynced()
+    {
+        var (rig, applier) = NewPull();
+        using var pullRig = rig;
+        await Synced(rig, applier, Kept);
+        rig.Store.Delete(Tier.Warm, ContentType.Memory, Kept);
+        Unprove(rig);
+        rig.PutRecord(Rec(Twin));
+        rig.Commit("add twin");
+        Assert.Equal("local", Assert.Single((await Pull(rig, applier)).Held).Direction);
+        await Pull(rig, applier);
+        Assert.False(Has(rig, Twin));
+
+        Remove(rig, Kept); // what the push of the answered deletion leaves
+        await Pull(rig, applier);
+        await Pull(rig, applier);
+
+        Assert.True(Has(rig, Twin));
+    }
 }

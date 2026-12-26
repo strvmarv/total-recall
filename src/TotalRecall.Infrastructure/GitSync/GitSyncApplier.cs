@@ -124,6 +124,9 @@ public sealed partial class GitSyncApplier
     /// </summary>
     internal long PreReadBoundBytes { get; set; } = 64L * 1024 * 1024;
 
+    /// <summary>The origins with a deletion waiting, and a deleted id of each (see <c>SkippedRecords</c>); empty outside a pass.</summary>
+    private Dictionary<string, string> _waiting = new(StringComparer.Ordinal);
+
     /// <summary>The ids with a path in the pulled tree of the running pass; empty outside a pass.</summary>
     private IReadOnlySet<string> _present = new HashSet<string>(StringComparer.Ordinal);
 

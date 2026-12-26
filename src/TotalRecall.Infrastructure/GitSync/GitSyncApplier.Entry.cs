@@ -199,6 +199,21 @@ public sealed partial class GitSyncApplier
             }
             if (aliasPlan is not null)
                 decision = SyncAlias.skipInstead(decision); // D1: the plain Ignore, so no row and no new-pin item
+            else if (_waiting.TryGetValue(origin.Value.Hash, out var deletedId))
+            {
+                // #381: a first arrival of an origin whose deletion still waits is skipped too, and noted so that it is
+                // visited once the deletion has synced. One statement, so it needs no transaction of its own.
+                var (canonical, other) = string.CompareOrdinal(deletedId, id) < 0 ? (deletedId, id) : (id, deletedId);
+                try
+                {
+                    GitSyncAliases.InsertOpen(conn, canonical, other, origin.Value.Hash);
+                }
+                catch (SqliteException ex)
+                {
+                    return new EntryResult.Deferred("the alias could not be noted: " + OneLine(ex.Message), IsBusy(ex));
+                }
+                decision = SyncAlias.skipInstead(decision);
+            }
         }
         // Milestone 1b-iii, D4: a deletion an approved item answers is never converted by the guard.
         var converted = approved?.IsAsApproved != true && guard.Converts(decision);

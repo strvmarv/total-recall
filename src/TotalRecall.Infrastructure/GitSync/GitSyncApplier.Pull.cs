@@ -40,6 +40,10 @@ public sealed partial class GitSyncApplier
         }
         finally
         {
+            // #381: the pass's sets apply to it alone.
+            _waiting.Clear();
+            _parked.Clear();
+            _present = new HashSet<string>(StringComparer.Ordinal);
             // #183, D7: once per pass, also for one cancelled or failed part-way, so what it applied is recorded.
             RecordArrivals(arrived.Value);
         }
@@ -162,7 +166,7 @@ public sealed partial class GitSyncApplier
             var deleting = new Dictionary<string, HeldItem>(openHeld, StringComparer.Ordinal);
             foreach (var (id, item) in approved)
                 deleting[id] = item;
-            (_parked, skippedBefore) = SkippedRecords(view, rows, deleting, localDeletions);
+            (_waiting, _parked, skippedBefore) = SkippedRecords(view, rows, deleting, localDeletions);
         }
         catch (Exception ex) when (ex is SqliteException or InvalidOperationException or InvalidCastException)
         {
