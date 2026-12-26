@@ -27,6 +27,7 @@ const UNKNOWN_COMMAND = 2
 const DOUBLE_CLICK_MS = 500
 const UNSURE = 'the answer may not have happened'
 const NOT_APPLIED = 'total-recall: an answer in the Sync tab was not applied; open the row to see why'
+const MAY_NOT_HAVE = 'total-recall: an answer in the Sync tab may not have happened; open the row to check'
 
 type Section = keyof PanelReviewState['pages']
 // `row` is the list row as it was last seen, by which a change to it is told; `readAt` numbers the read
@@ -256,7 +257,7 @@ async function settle($: EngineInterface, key: string, id: string, ran: Awaited<
   } else {
     // Before the read below, which drops it where the row has left the list.
     notices.set(key, notice)
-    if (open?.key !== key) $.ui.toast(NOT_APPLIED)
+    if (open?.key !== key) $.ui.toast(notice === UNSURE ? MAY_NOT_HAVE : NOT_APPLIED)
   }
   await refreshReview($, true)
   const shown = open

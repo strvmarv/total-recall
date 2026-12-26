@@ -7862,6 +7862,7 @@ test('with an engine without panel sync, Review asks the assistant once the tab 
 
 const REFUSED = { value: { ...ran('', 1).value, stderr: 'refused: busy: a sync is running' } }
 const NOT_APPLIED = 'total-recall: an answer in the Sync tab was not applied; open the row to see why'
+const MAY_NOT_HAVE = 'total-recall: an answer in the Sync tab may not have happened; open the row to check'
 // Each takes the answered row off show while its answer is out.
 const LEAVINGS = [
   ['opens another row', async (press: any) => press(BACK), async (press: any) => press(PIN)],
@@ -7891,6 +7892,22 @@ for (const [how, leave, comeBack] of LEAVINGS) {
     expect(await texts()).toContain('a sync is running')
   })
 }
+
+test('an answer cut off while its row is not open is not toasted as refused', async ($, on) => {
+  const { the, engine, press, texts } = await reviewing($, on)
+  await press(PIN)
+  engine.isAnswerHeld = true
+  engine.answer = { deny: 'private detail' }
+  await press('answer-approve')
+
+  await press(PIN)
+  engine.releaseAnswer()
+  await the.clock.settle()
+
+  expect(the.toasts).toEqual([MAY_NOT_HAVE])
+  await press(PIN)
+  expect(await texts()).toContain('the answer may not have happened')
+})
 
 test('a refusal on the open row is not toasted, and a new press on the row clears it', async ($, on) => {
   const { the, engine, press, texts } = await reviewing($, on)
