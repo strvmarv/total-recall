@@ -83,8 +83,15 @@ public sealed partial class GitSyncApplier
         Opt(ReviewService.ShownField(Unopt(record?.WrittenBy)));
 
     /// <summary>
-    /// The entry under <paramref name="id"/> as a convergence compares it (#183, D7); null when the database cannot be
-    /// read, which counts the convergence as a change.
+    /// Whether the carried <paramref name="result"/> left the memory under <paramref name="id"/> different from
+    /// <paramref name="before"/>: its text, tags, project, scope, type, source, tier or pin.
+    /// </summary>
+    private bool Changed(EntryResult result, LocalRead? before, string id) =>
+        result is EntryResult.Carried && (before is null || !before.Equals(ReadForArrival(id)));
+
+    /// <summary>
+    /// The entry under <paramref name="id"/> as <see cref="Changed"/> compares it; null when the database cannot be
+    /// read, which counts a carried result as a change.
     /// </summary>
     private LocalRead? ReadForArrival(string id)
     {
@@ -379,21 +386,21 @@ public sealed partial class GitSyncApplier
             // and its row as they are, and HoldIfUnprovenCandidate holds neither.
             if (aliases.Converging.TryGetValue(id, out var target))
             {
-                // #183, D7: a convergence is an update only when the entry under the canonical id differs from the one
-                // re-keyed (most often only its id and row change).
+                // #183, D7: the entry under the canonical id is compared with the one re-keyed (most often only its id and
+                // row change).
                 var before = ReadForArrival(id);
                 var converged = ApplyConvergence(id, target, fetch.Proven);
-                var changed = converged is EntryResult.Carried
-                    && (before is null || !before.Equals(ReadForArrival(target.CanonicalId)));
-                Tally(converged, target.Record.Record, changed);
+                Tally(converged, target.Record.Record, Changed(converged, before, target.CanonicalId));
                 continue;
             }
-            Tally(
-                ApplyOne(id, theirs, fetch.Proven, held.GetValueOrDefault(id), sha, preview.Verdict, aliasIgnored: aliases.Ignored.Contains(id)),
-                theirs?.Record);
+            // #183, D7: an update arrives only when the memory changed; a carried write of the row, a held deletion or a
+            // review item leaves it as it was.
+            var had = ReadForArrival(id);
+            var result = ApplyOne(id, theirs, fetch.Proven, held.GetValueOrDefault(id), sha, preview.Verdict, aliasIgnored: aliases.Ignored.Contains(id));
+            Tally(result, theirs?.Record, Changed(result, had, id));
 
             // "from" is the record the entry was decided with; "changed" is false for a
-            // carried result that left the memory as it was.
+            // result that left the memory as it was.
             void Tally(EntryResult result, SyncRecord.SyncRecord? from = null, bool changed = true)
             {
                 switch (result)

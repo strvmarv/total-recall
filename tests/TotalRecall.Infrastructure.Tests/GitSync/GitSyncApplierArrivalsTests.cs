@@ -150,6 +150,41 @@ public sealed class GitSyncApplierArrivalsTests : IDisposable
         Assert.Empty(Stored.Previews);
     }
 
+    [GitFact]
+    public async Task HeldRemoteDeletion_CountsNothing()
+    {
+        Push(From(A, tier: Tier.Hot));
+        await Pull();
+        _rig.Store.SetSticky(ContentType.Memory, A, true);
+        _rig.Store.DeleteMeta(SyncIdentity.MetaKeys.Arrivals);
+
+        Remove(A);
+        var summary = await Pull();
+
+        Assert.Equal([new HeldEntry(A, "remote", "sticky")], summary.Held);
+        Assert.Equal(1, summary.Updated); // the hold is a write, not a change of the memory
+        Assert.Null(Raw);
+    }
+
+    [GitFact]
+    public async Task LocalEditOfAConflictedMemory_RepositoryUnchanged_CountsNothing()
+    {
+        void Edit(string text) => _rig.Store.Update(Tier.Warm, ContentType.Memory, A, new UpdateEntryOpts { Content = text });
+        Push(From(A));
+        await Pull();
+        Edit("Local A.");
+        Push(From(A, "Remote A.", minute: 20));
+        await Pull();
+        Assert.NotNull(GitSyncReviews.ReadConflictItem(_rig.Connection, A));
+        _rig.Store.DeleteMeta(SyncIdentity.MetaKeys.Arrivals);
+
+        Edit("Local again.");
+        var summary = await Pull();
+
+        Assert.Equal(1, summary.Updated); // the conflict item and the row follow the edit
+        Assert.Null(Raw);
+    }
+
     /// <summary>Syncs X, skips its alias C, then removes X: the next pull converges X onto C.</summary>
     private async Task<ApplySummary> Converge(string localText, string canonicalText)
     {
