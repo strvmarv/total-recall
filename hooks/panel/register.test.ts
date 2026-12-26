@@ -2624,8 +2624,34 @@ const joinedEngine = (over: object = {}, extra: object = {}) => {
     tab: () => ran(JSON.stringify(SYNC_TAB)) as any,
     isTabHeld: false,
     releaseTab: () => {},
+    // What `panel review`, `panel review show` and an answer give.
+    items: [] as object[],
+    list: () => ran(JSON.stringify({ items: engine.items })) as any,
+    isListHeld: false,
+    releaseList: () => {},
+    shown: (_id: string) => ran(JSON.stringify({ reviews: [], heldBack: null })) as any,
+    answer: ran() as any,
+    isAnswerHeld: false,
+    releaseAnswer: () => {},
     run(argv: readonly string[]) {
       if (argv[0] === 'node') return engine.lookup()
+      if (argv[1] === 'panel' && argv[2] === 'review') {
+        if (argv[3] === 'show') return engine.shown(argv[4]!)
+        const answer = engine.list()
+        if (!engine.isListHeld) return answer
+
+        return new Promise(resolve => {
+          engine.releaseList = () => resolve(answer)
+        })
+      }
+      if (argv[1] === 'sync' && argv[2] !== 'now') {
+        const answer = engine.answer
+        if (!engine.isAnswerHeld) return answer
+
+        return new Promise(resolve => {
+          engine.releaseAnswer = () => resolve(answer)
+        })
+      }
       if (argv[1] === 'panel' && argv[2] === 'sync') {
         const answer = engine.tab()
         if (!engine.isTabHeld) return answer
@@ -2796,10 +2822,19 @@ test('a status read in flight when the sync ends is followed by another', async 
   expect(await textsOf(pane)).toContain('● ready · sqlite · synced 0m')
 })
 
-test('Review submits the fixed prompt, and the status is read when its turn ends', async ($, on) => {
-  const { the, engine, pane, press, statusRuns } = await synced($, on, { review: 2 })
+test('with an engine without panel review, Review submits the fixed prompt, and the status is read when its turn ends', async ($, on) => {
+  const engine = joinedEngine({ review: 2 })
+  engine.list = () => ran('', 2)
+  const the = await docked($, on, { run: engine.run, version: '2.1.355' })
+  const pane = await $.ui.mount(PANE)
+  const press = presser(the, pane)
+  const statusRuns = () => the.engineRuns().filter(one => one.argv[1] === 'panel' && one.argv[2] === 'status')
+  // The list read finds that the engine lacks the command.
+  await press('view-sync')
+  await press('view-overview')
   expect(await textsOf(pane)).toContain('! 2 sync items to review')
-  expect(await buttonsOf(pane)).toEqual(sidebarButtons(['Review', 'Sync']))
+  // This build has the Sync tab among the views.
+  expect(await buttonsOf(pane)).toEqual([...TAB_VIEWS, 'Sync now', 'Review sync items', 'Show as bar', 'Hide panel'])
   expect(the.submits).toEqual([])
 
   await press('review')
@@ -7418,4 +7453,314 @@ test('the Sync tab submits nothing', async ($, on) => {
   expect(the.submits).toEqual([])
   expect(the.mcp).toEqual([])
   expect(the.pinReads).toEqual([])
+})
+
+// ---- Review rows in the Sync view ----
+
+const ROWS = [
+  { kind: 'new-pin', id: 'a1', state: 'open', direction: null, arrivedAt: 5, reason: null, preview: 'pin me' },
+  { kind: 'held-back', id: 'h1', state: null, direction: null, arrivedAt: null, reason: 'secret-detected', preview: 'token' },
+]
+const NEW_PIN = {
+  kind: 'new-pin', state: 'open', direction: null, cause: null, hash: 'abc', machine: null, project: null, scope: null,
+  unreadable: false, tooLong: false,
+  texts: [{ source: 'local entry', loser: null, side: null, machine: null, stamp: null, text: 'the whole text' }],
+}
+const SECRET_BACK = {
+  reason: 'secret-detected', state: 'shown', text: 'the token', tags: [], project: null, scope: null, hash: 'h9',
+}
+const showing = (id: string) => ran(JSON.stringify(
+  id === 'h1' ? { reviews: [], heldBack: SECRET_BACK } : { reviews: [NEW_PIN], heldBack: null },
+))
+
+// The sidebar docked on the Sync tab of a machine with a new pin and a suspected secret waiting.
+const reviewing = async ($: any, on: any, rows: object[] = ROWS) => {
+  const engine = joinedEngine()
+  engine.items = rows
+  engine.shown = showing
+  const the = await docked($, on, { run: engine.run, version: '2.1.355' })
+  const pane = await $.ui.mount(PANE)
+  const press = presser(the, pane)
+  const runs = (...words: string[]) => the.engineRuns()
+    .filter(one => words.every((word, index) => one.argv[index + 1] === word))
+  const listRuns = () => runs('panel', 'review').filter(one => one.argv[3] !== 'show')
+  const showRuns = () => runs('panel', 'review', 'show')
+  const answers = () => runs('sync').filter(one => one.argv[2] !== 'now')
+  await press('view-sync')
+  const texts = () => textsOf(pane)
+  const buttons = () => buttonsOf(pane)
+
+  return { the, engine, pane, press, listRuns, showRuns, answers, texts, buttons }
+}
+const PIN = 'review:new-pin:a1'
+const BACK = 'review:held-back:h1'
+
+test('the list is drawn under GIT SYNC, read once on selecting the tab', async ($, on) => {
+  const { listRuns, texts, buttons } = await reviewing($, on)
+
+  expect(listRuns()).toEqual([{ argv: [ENGINE, 'panel', 'review', '--json'], init: { timeoutMs: 15000 } }])
+  const all = await texts()
+  expect(all.indexOf('WAITING FOR YOU (1)')).toBeGreaterThan(all.indexOf('GIT SYNC'))
+  expect(all.indexOf('HELD BACK (1)')).toBeGreaterThan(all.indexOf('WAITING FOR YOU (1)'))
+  expect(all.indexOf('TRANSCRIPTS')).toBeGreaterThan(all.indexOf('HELD BACK (1)'))
+  expect(await buttons()).toEqual(
+    [...TAB_VIEWS, 'Sync now', '› New pin · pin me', '› Looks like a secret · token'])
+})
+
+test('a machine that is not joined has no list read or drawn', async ($, on) => {
+  const engine = joinedEngine()
+  engine.items = ROWS
+  engine.tab = () => ran(JSON.stringify({ git: { state: 'notSetUp' }, archive: null }))
+  const the = await docked($, on, { run: engine.run, version: '2.1.355' })
+  const pane = await $.ui.mount(PANE)
+
+  await presser(the, pane)('view-sync')
+
+  expect(the.engineRuns().filter(one => one.argv[2] === 'review')).toEqual([])
+  expect((await textsOf(pane)).join('\n')).not.toMatch(/WAITING FOR YOU|HELD BACK/)
+})
+
+test('a tick or a turn end with unchanged counts reads no list; a changed count does', async ($, on) => {
+  const { the, engine, listRuns } = await reviewing($, on)
+
+  await later(the)
+  await complete($)
+  await the.clock.settle()
+  expect(listRuns()).toHaveLength(1)
+
+  engine.tab = withGit({ blocked: 1 })
+  await later(the)
+  expect(listRuns()).toHaveLength(2)
+})
+
+test('the list is read again on selecting the tab, as the sidebar opens with it and after a sync', async ($, on) => {
+  const { the, press, listRuns } = await reviewing($, on)
+
+  await press('view-overview')
+  await press('view-sync')
+  expect(listRuns()).toHaveLength(2)
+
+  await press('sync-now')
+  expect(listRuns()).toHaveLength(3)
+
+  await command($, 'line', WIDE)
+  await the.clock.settle()
+  await command($, 'sidebar', WIDE)
+  await the.clock.settle()
+  expect(listRuns()).toHaveLength(4)
+})
+
+test('opening a row reads its item, and pressing it again closes it', async ($, on) => {
+  const { press, showRuns, texts, buttons } = await reviewing($, on)
+
+  await press(PIN)
+  expect(showRuns()).toEqual(
+    [{ argv: [ENGINE, 'panel', 'review', 'show', 'a1', '--json'], init: { timeoutMs: 15000 } }])
+  expect(await texts()).toContain('the whole text')
+  expect(await buttons()).toContain('Approve')
+
+  await press(PIN)
+  expect(await texts()).not.toContain('the whole text')
+  expect(showRuns()).toHaveLength(1)
+})
+
+test('one id with two rows: opening one shows and answers that one only', async ($, on) => {
+  const rows = [
+    { ...ROWS[0], kind: 'conflict' },
+    { ...ROWS[1], id: 'a1' },
+  ]
+  const { engine, press, buttons, answers } = await reviewing($, on, rows)
+  // Everything the engine holds for a1: a conflict and a held-back memory.
+  engine.shown = () => ran(JSON.stringify({ reviews: [{ ...NEW_PIN, kind: 'conflict' }], heldBack: SECRET_BACK }))
+  const offered = async () => (await buttons()).filter((one: string) => /Keep|Unblock/.test(one))
+
+  await press('review:held-back:a1')
+  expect(await offered()).toEqual(['Unblock'])
+  await press('review:conflict:a1')
+  expect(await offered()).toEqual(['Keep current'])
+
+  await press('answer-keep')
+  expect(answers().map(one => one.argv.slice(1))).toEqual([['sync', 'review', 'keep', 'a1', '--shown', 'abc']])
+})
+
+test('a row whose id starts with - has no answer button and says why', async ($, on) => {
+  const { press, texts, buttons } = await reviewing($, on, [{ ...ROWS[0], id: '-x' }])
+
+  await press('review:new-pin:-x')
+
+  expect(await texts()).toContain('cannot be answered: its id starts with -')
+  expect(await buttons()).not.toContain('Approve')
+})
+
+test('Approve runs the engine with the shown hash, closes the row and reads the list again', async ($, on) => {
+  const { the, engine, press, answers, listRuns, texts } = await reviewing($, on)
+  await press(PIN)
+  engine.items = [ROWS[1]!]
+
+  await press('answer-approve')
+
+  expect(answers()).toEqual(
+    [{ argv: [ENGINE, 'sync', 'review', 'approve', 'a1', '--shown', 'abc'], init: { timeoutMs: 60000 } }])
+  expect(listRuns().length).toBeGreaterThan(1)
+  expect(await texts()).not.toContain('WAITING FOR YOU (1)')
+  expect(await texts()).not.toContain('the whole text')
+  expect(the.submits).toEqual([])
+  expect(the.mcp).toEqual([])
+  expect(the.logs.map(one => one.text).join(' ')).not.toContain('the whole text')
+})
+
+test('two presses run one answer, and the row says working… with no button meanwhile', async ($, on) => {
+  const { the, engine, pane, press, answers, texts, buttons } = await reviewing($, on)
+  await press(PIN)
+  engine.isAnswerHeld = true
+
+  await Promise.all([pane.press({ key: 'answer-approve' }), pane.press({ key: 'answer-approve' })])
+  await the.clock.settle()
+
+  expect(answers()).toHaveLength(1)
+  expect(await texts()).toContain('working…')
+  expect(await buttons()).not.toContain('Approve')
+  engine.releaseAnswer()
+  await the.clock.settle()
+  expect(await texts()).not.toContain('working…')
+})
+
+test('Unblock needs a second press, and one within 500 ms does nothing', async ($, on) => {
+  const { the, press, answers, texts, buttons } = await reviewing($, on)
+  await press(BACK)
+
+  await press('answer-unblock')
+  expect(answers()).toEqual([])
+  expect(await texts()).toContain('the memory will be published')
+  expect(await buttons()).not.toContain('Unblock')
+
+  await press('answer-confirm-unblock')
+  expect(answers()).toEqual([])
+
+  await later(the, 600)
+  await press('answer-confirm-unblock')
+  expect(answers()).toEqual(
+    [{ argv: [ENGINE, 'sync', 'unblock', 'h1', '--shown', 'h9'], init: { timeoutMs: 60000 } }])
+})
+
+test('the confirm is dropped when the sidebar closes', async ($, on) => {
+  const { the, press, buttons } = await reviewing($, on)
+  await press(BACK)
+  await press('answer-unblock')
+
+  await command($, 'line', WIDE)
+  await the.clock.settle()
+  await command($, 'sidebar', WIDE)
+  await the.clock.settle()
+
+  expect(await buttons()).toContain('Unblock')
+  expect(await buttons()).not.toContain('Confirm unblock')
+})
+
+test('a busy refusal is shown, the list and item read again, and the row stays answerable', async ($, on) => {
+  const { engine, press, listRuns, showRuns, texts, buttons } = await reviewing($, on)
+  await press(PIN)
+  engine.answer = { value: { ...ran('', 1).value, stderr: 'refused: busy: a sync is running\n' } }
+
+  await press('answer-approve')
+
+  expect(await texts()).toContain('a sync is running')
+  expect(await buttons()).toContain('Approve')
+  expect(listRuns()).toHaveLength(2)
+  expect(showRuns()).toHaveLength(2)
+})
+
+for (const [how, answer] of [['is cut off', { deny: 'private detail' }], ['fails with no refusal', ran('', 1)]] as const) {
+  test(`an answer that ${how} says it may not have happened`, async ($, on) => {
+    const { the, engine, press, listRuns, texts } = await reviewing($, on)
+    await press(PIN)
+    engine.answer = answer
+
+    await press('answer-approve')
+
+    expect(await texts()).toContain('the answer may not have happened')
+    expect(listRuns()).toHaveLength(2)
+    expect(the.logs.map(one => one.text).join(' ')).not.toContain('private detail')
+  })
+}
+
+test('the open row gone from a re-read closes, and no confirm survives', async ($, on) => {
+  const { the, engine, press, texts, buttons } = await reviewing($, on)
+  await press(BACK)
+  await press('answer-unblock')
+
+  engine.items = [ROWS[0]!]
+  engine.tab = withGit({ blocked: 9 })
+  await later(the)
+  engine.items = ROWS
+  engine.tab = withGit({ blocked: 1 })
+  await later(the)
+
+  expect(await texts()).not.toContain('the token')
+  expect((await buttons()).filter((one: string) => /Unblock/.test(one))).toEqual([])
+})
+
+test('/clear while an answer is out drops it', async ($, on) => {
+  const { the, engine, press, listRuns, texts } = await reviewing($, on)
+  await press(PIN)
+  engine.isAnswerHeld = true
+  engine.answer = { value: { ...ran('', 1).value, stderr: 'refused: busy: a sync is running' } }
+  await press('answer-approve')
+
+  await end($, 'clear')
+  await the.clock.settle()
+  await press('view-sync')
+  const read = listRuns().length
+  engine.releaseAnswer()
+  await the.clock.settle()
+
+  expect(listRuns()).toHaveLength(read)
+  expect(await texts()).not.toContain('a sync is running')
+  expect(await texts()).not.toContain('working…')
+})
+
+test('a list read that fails keeps what was shown', async ($, on) => {
+  const { engine, press, texts } = await reviewing($, on)
+  engine.list = () => ran('', 1)
+
+  await press('view-sync')
+
+  expect(await texts()).toContain('WAITING FOR YOU (1)')
+  expect(await texts()).not.toContain('could not read what is waiting')
+})
+
+test('an engine without panel review keeps the counts and says nothing more', async ($, on) => {
+  const { engine, press, texts } = await reviewing($, on, [])
+  engine.list = () => ran('', 2)
+
+  await press('view-sync')
+
+  expect(await texts()).toContain('2 waiting for you')
+  expect((await texts()).join('\n')).not.toMatch(/WAITING FOR YOU|HELD BACK|could not read/)
+})
+
+test('More and Back page a long list, and leaving a page closes its open row', async ($, on) => {
+  const rows = Array.from({ length: 51 }, (_, index) => ({ ...ROWS[0]!, id: `a${index + 1}` }))
+  const { press, texts, buttons } = await reviewing($, on, rows)
+  expect(await texts()).toContain('1-50 of 51')
+  await press(PIN)
+
+  await press('review-more-waiting')
+  expect(await texts()).toContain('51-51 of 51')
+  await press('review-back-waiting')
+
+  expect(await texts()).not.toContain('the whole text')
+  expect(await buttons()).not.toContain('Approve')
+})
+
+test('Review selects the Sync tab and submits no prompt', async ($, on) => {
+  const engine = joinedEngine({ review: 2 })
+  engine.items = ROWS
+  const the = await docked($, on, { run: engine.run, version: '2.1.355' })
+  const pane = await $.ui.mount(PANE)
+
+  await presser(the, pane)('review')
+
+  expect(await textsOf(pane)).toContain('WAITING FOR YOU (1)')
+  expect(the.submits).toEqual([])
 })

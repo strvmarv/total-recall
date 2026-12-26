@@ -317,6 +317,9 @@ export type PanelReviewOpen = {
   notice: string | null
 }
 
+/** What `$.state` keeps of the review rows: the page of each section and the open row's key. */
+export type PanelReviewState = { pages: PanelReviewPages; openKey: string | null }
+
 /** What the usage bars are drawn from; `context` is null between a /clear and the next measurement. */
 export type PanelUsage = {
   context: { window: number; tokens?: number; percent?: number } | null
@@ -337,6 +340,7 @@ declare module 'claude-code' {
       dups: PanelDups | null
       search: PanelSearch
       syncTab: PanelSyncTab
+      review: PanelReviewState
       usage: PanelUsage | null
       running: PanelRunning | null
     }

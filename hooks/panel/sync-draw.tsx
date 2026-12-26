@@ -1,6 +1,6 @@
 // hooks/panel/sync-draw.tsx — draws the Sync view from what sync-logic.js says. As now-draw.tsx, it
 // takes the surface's elements and what the press does, and touches no mod API.
-import type { Elements } from 'claude-code'
+import type { Elements, RenderNode } from 'claude-code'
 import { drawRule, insetOf } from './draw'
 
 type Table = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
@@ -17,6 +17,8 @@ export function drawSync(
   { notice, sections }: SyncModel,
   press: { sync(): unknown },
   { isScrolling, isLined, width }: { isScrolling: boolean; isLined: boolean; width: number },
+  // The review rows, which follow GIT SYNC.
+  review: RenderNode | null = null,
 ) {
   return (
     <Box flexDirection="column" {...(isScrolling ? { overflowY: 'scroll' as const } : {})}>
@@ -25,7 +27,7 @@ export function drawSync(
           <Text dimColor wrap="wrap">{notice}</Text>
         </Box>
       )}
-      {sections.map(({ key, title, note, lines, button }, index) => (
+      {sections.map(({ key, title, note, lines, button }, index) => [
         <Box key={key} flexDirection="column" marginTop={1}>
           {index > 0 && drawRule({ Box, Text }, isLined, width)}
           <Box flexDirection="column" {...insetOf(isLined)}>
@@ -41,8 +43,9 @@ export function drawSync(
               </Box>
             )}
           </Box>
-        </Box>
-      ))}
+        </Box>,
+        key === 'git' ? review : null,
+      ])}
     </Box>
   )
 }
