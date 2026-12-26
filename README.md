@@ -35,6 +35,10 @@
 
 Your AI assistant forgets everything when the session ends. total-recall keeps your corrections, preferences, decisions and project knowledge in one local store and gives them back to every supported tool, session after session. Everything is local by default: SQLite, a bundled embedding model, no external services and no API keys. Teams can point the same binary at Postgres or Cortex.
 
+<p align="center"><img src="docs/images/panel-loop.gif" alt="An animated illustration of the total-recall panel in Claude Code: session and memory counts, issues and pull requests, the Memory, Search and Stats views" width="800"></p>
+
+<p align="center"><sub>The <a href="docs/panel.md">panel</a> the plugin adds to Claude Code and Claude desktop. An illustration with demo data. <a href="https://youtu.be/DYKY1v9yEk0">Watch the 80-second video</a>.</sub></p>
+
 ## Install
 
 Requires Node.js 20 or later, on Linux (x64 or arm64), macOS (Apple Silicon) or Windows (x64). Intel Macs are not supported.
