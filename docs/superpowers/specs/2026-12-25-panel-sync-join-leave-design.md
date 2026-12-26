@@ -33,13 +33,13 @@ How the running server notices a change:
 `sqlite`, `git` and `sqlite (git failed)`. A server configured for `cortex` or `postgres`, its `(… failed)`
 fallback included, does not check the file.
 
-**The check.** Every 5 seconds it reads `config.toml`. It acts when the content differs from what it last applied
-and was the same on the check before, so a half-written file is never applied; a change is therefore followed
-within about 10 seconds. A file that cannot be read or parsed changes nothing and writes one line to stderr per
-distinct failing content. A missing file is the default configuration. The configuration is loaded as at startup.
+**The check.** Only the MCP server (`serve`) runs it. Every 5 seconds it looks at `config.toml`. It acts when the
+file's content or last-write time differs from what it last applied and both were the same on the check before, so a
+half-written file is never applied; a change is therefore followed within about 10 seconds. A file that cannot be read
+or parsed changes nothing and writes one line to stderr per distinct failing content. A missing file is the default
+configuration. The configuration is loaded as at startup.
 
-**What it applies.** Only the effective storage mode and the `[git_sync]` settings. When neither differs from what
-is running, nothing happens. Otherwise:
+**What it applies.** Only the effective storage mode and the `[git_sync]` settings. When neither differs from what is running, nothing happens, with one exception below. Otherwise:
 
 | The configuration now says | The server |
 |---|---|
@@ -48,9 +48,15 @@ is running, nothing happens. Otherwise:
 | `local`, or `cortex` or `postgres` | stops the timer; storage is `sqlite` (another backend needs a restart) |
 
 A new timer behaves as one started at startup: first run one `interval_seconds` later, none when the interval is 0.
-A timer can stop itself for the rest of the process (a public repository, or no `git`). When the file is written again,
-even with the same settings (as a repeated `sync join` does), such a timer is replaced by a new one. A stopped timer's run in progress is cancelled, which records nothing. Exit waits for a stopped timer's run as it
-does for the current one. The check writes nothing to stdout, runs no `git` command and makes no network request.
+
+**The exception.** A timer can stop itself for the rest of the process (a public repository, or no `git`). When the
+file is written again, even with the same settings (as a repeated `sync join` does), such a timer is replaced by a new
+one.
+
+**Retiring a timer.** Its run in progress is cancelled, which records nothing, and its database connection is closed
+once that run has ended. At exit the check is stopped first; then every timer, retired ones included, is cancelled and
+waited for as the single timer is today. The check writes nothing to stdout, runs no `git` command and makes no
+network request.
 
 **What follows.** Every later answer that carries the storage name (`status`, `session_start`, `session_refresh`
 and any other) gives the current one, and the `status` tool's `sync` block is present exactly when the storage is
@@ -64,7 +70,7 @@ in the desktop app only, as `Search` is: a text field does not work right in a t
 | Git state | Added to what the section shows today |
 |---|---|
 | `notSetUp` | desktop: an address field, `Join`, `Start new (empty repository)`. Terminal: unchanged (the commands) |
-| `notJoined` | the same, the field filled with the known repository when it is shown unmasked; `Leave` in both |
+| `notJoined` | the same, the field filled with the known repository unless the shown text contains `***` or is 500 characters or longer (the engine cuts it there); `Leave` in both |
 | `joined` | `Leave` |
 | `broken` | `Leave` |
 | `unavailable`, unknown | nothing |
@@ -76,8 +82,9 @@ empty or blank field does nothing. While one runs the section says `joining…` 
 One setup command or sync of the panel's runs at a time. A run is given up after 10 minutes and said not to have
 finished.
 
-**After success** the panel says so and at once runs the same sync as `Sync now`, which shows how it ended. The
-engine's `note:` lines are shown.
+**After success** the panel says so, adds a fixed line that the repository must be private because it holds the
+memories in plain text (the engine's own notices about an unchecked repository are not shown), and at once runs the
+same sync as `Sync now`, which shows how it ended. The engine's `note:` lines are shown, from either output.
 
 **A refusal** is shown in the section as the engine gave it (its name, its text and its `note:` lines), as plain
 text with control and bidirectional characters removed. It stays until the next run, `/clear`, `/resume` or a
@@ -90,9 +97,11 @@ sync runs) is shown as above.
 
 After any of the three, the tab, the `Overview` status line and its warnings are read again.
 
-**The status line follows changes made elsewhere too** (a terminal, a hand edit, another session): within about a
-minute the panel shows the storage name the server now has, including `(git failed)` and its warning, and a name it
-holds from an earlier `session_start` no longer overrides a newer one.
+**The storage name follows changes made elsewhere** (a terminal, a hand edit, another session). Whenever the panel
+reads its status (a press, the end of a turn, every 5 minutes with the sidebar placed) and the session's server runs
+on local storage, it also asks that server's `status` tool for the storage name and uses it, `(git failed)` and its
+warning included, in the sidebar, the line bar and `Memory`. A name held from an earlier `session_start` no longer
+overrides it. If the call fails, what was held stays.
 
 None of this reaches the assistant.
 
