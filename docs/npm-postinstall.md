@@ -18,7 +18,7 @@ Every step is skipped when its tool is not found. Every step is wrapped so that 
 
 How an entry is merged, for every JSON file above:
 
-- If the file already has a `total-recall` entry: an entry in exactly the form the script writes (`npx` with the arguments `--yes` and `@strvmarv/total-recall`, with or without `@<version>`) is moved to the version being installed (see [The npx entries](#the-npx-entries)); an `npx` entry that holds `@strvmarv/total-recall` among other arguments is silently kept; any other entry is kept and a line says so on stderr. For Kiro, an entry in the script's own form that lacks `env.TOTAL_RECALL_HOST` also gets it; other `env` keys and a value already set are kept.
+- If the file already has a `total-recall` entry: an entry in exactly the form the script writes (`npx` with the arguments `--yes` and `@strvmarv/total-recall`, with or without `@<version>`) is moved to the version being installed (see [The npx entries](#the-npx-entries)); an `npx` entry that holds `@strvmarv/total-recall` among other arguments is silently kept; any other entry is kept and a line says so on stderr. For Kiro, an entry in the script's own form that lacks `env.TOTAL_RECALL_HOST` also gets it; other `env` keys and a value already set are kept (an `env` that is not an object is left alone).
 - If the file exists but does not parse as strict JSON (for example a `settings.json` with comments), it is left untouched and a line says so.
 - Otherwise the entry is added, and when an entry is added, refreshed or given a missing `env` key the script rewrites the whole file as JSON with two-space indentation, so formatting that differs from that is lost.
 - A directory that is missing is created.

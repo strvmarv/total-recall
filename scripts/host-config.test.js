@@ -763,6 +763,14 @@ test('Kiro: an env that is not an object is left as it is', () => {
   }
 });
 
+test('Kiro: a refreshed older entry keeps the env it had: a set TOTAL_RECALL_HOST and a value that is not an object', () => {
+  for (const env of [{ TOTAL_RECALL_HOST: 'other', X: '1' }, 'x']) {
+    const k = runKiro({ ...ENTRY_BARE, cwd: '${workspaceFolder}', env });
+    assert.deepEqual(k.entry, { ...ENTRY, cwd: '${workspaceFolder}', env }, JSON.stringify(env));
+    assert.ok(k.rewrote, k.r.stderr);
+  }
+});
+
 test('the repository\'s own Kiro MCP entry names the host', () => {
   assert.equal(entryIn(path.join(REPO, '.kiro', 'settings', 'mcp.json')).env?.TOTAL_RECALL_HOST, 'kiro');
 });
