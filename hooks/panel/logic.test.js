@@ -7,7 +7,7 @@ import {
   isStale, syncAgeText, isOverdue, stallWaitMinutes, trackStall, syncEndText, reviewPrompt,
   repoOf, issuesPath, issuesOf, issuesMoreOf, cutToWidth, ISSUE_WIDTH, isIssuesOn, isPullsOn,
   ISSUES_EVERY, isIssuesDue, countsAsOn, isTrafficOff, needsGh,
-  pullMark, issueMark, statusArgv, statusListOf, versionFrom,
+  pullMark, issueMark, statusArgv, statusListOf, versionFrom, headerRows,
 } from './logic.js';
 
 const PLUGIN = 'mcp__plugin_total-recall_total-recall__';
@@ -20,6 +20,19 @@ test('versionFrom takes a short well-formed version from the manifest', () => {
     '{"version":"4.27.0\\n"}', `{"version":"1.0.0-${'a'.repeat(80)}"}`]) {
     assert.equal(versionFrom(text), null);
   }
+});
+
+test('headerRows counts the tabs, the blank row and the status as they wrap', () => {
+  const tabs = ['Overview', 'Memory', 'Stats', 'Sync'];
+  const line = (text) => ({ text, checked: 'checked 0m ago' });
+  // 42 columns of tabs take two rows of 34; a short status and its age share one.
+  assert.equal(headerRows(34, tabs, line('● ready · sqlite')), 4);
+  assert.equal(headerRows(80, tabs, line('● ready · sqlite')), 3);
+  // The age drops to a row of its own.
+  assert.equal(headerRows(34, tabs, line('● ready · git · synced 5m')), 5);
+  // Words wrap whole, and the age follows.
+  assert.equal(headerRows(34, tabs, { text: 'waiting for the engine download · restart Claude if this stays', checked: null }), 5);
+  assert.equal(headerRows(24, tabs, line('● ready · sqlite (cortex failed)')), 6);
 });
 
 test('parseStatus reads one JSON object and nothing else', () => {

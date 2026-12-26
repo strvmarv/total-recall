@@ -787,6 +787,18 @@ test('the version footer asks for the rows left in the pane', async ($, on) => {
   expect(JSON.stringify(await (await $.ui.mount(PANE)).drawn())).toContain('"minHeight":26')
 })
 
+test('a status line that wraps leaves the version fewer rows', async ($, on) => {
+  const joined = '{"storage":"git","sync":{"joined":true,"lastSuccess":1000000,"lastError":false,"intervalSeconds":300,"review":0,"blocked":0}}'
+  const the = await docked($, on, {
+    manifest: MANIFEST,
+    run: argv => (argv.includes('status') ? ran(joined) : answers(argv)),
+  })
+  await the.clock.settle()
+  const drawn = JSON.stringify(await (await $.ui.mount(PANE)).drawn())
+  expect(drawn).toContain('synced')
+  expect(drawn).toContain('"minHeight":25')
+})
+
 test('a build whose sections do not scroll asks for no rows', async ($, on) => {
   await docked($, on, { manifest: MANIFEST, version: '2.1.326' })
   const ui = await $.ui.mount(PANE)

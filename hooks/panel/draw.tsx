@@ -2,6 +2,7 @@
 // elements and what each button does from register.tsx, and touches no mod API.
 import type { Elements, RenderNode } from 'claude-code'
 import type { PanelNow } from '../../types'
+import { headerRows } from './logic.js'
 
 type CardTable = Pick<Elements['terminal'], 'Box' | 'Button' | 'Text'>
 type Table = CardTable & Pick<Elements['terminal'], 'Link' | 'Progress'>
@@ -65,21 +66,18 @@ const VIEW_COMMANDS = [
   ['hide', 'Hide panel'],
 ] as const
 
-// The rows of the pane above the sections: the tabs, the status line and the blank lines between.
-const HEADER_ROWS = 4
-
 // The header and the status line stay put; the sections scroll beneath them, where `isScrolling`
 // says the build takes a box that scrolls. `views` is null where there is only this one view, and the
 // commands are then in the header. With views the header is their tabs, and the commands follow the
 // last section of the Overview. `footer` is the plugin's version, drawn last or null, and the pane's
-// rows: where the sections scroll, the version is pushed to the bottom of a pane they do not fill.
+// rows and columns: where the sections scroll, the version is pushed to the bottom of a pane they do not fill.
 export function drawSidebar(
   { Box, Button, Link, Progress, Text }: Table,
   { statusLine, buttons, sections }: SidebarModel,
   press: { bar: Press; hide: Press; compact: Press; clear: Press; sync: Press; review: Press },
   isScrolling: boolean,
   views: SidebarViews | null = null,
-  footer: { version: string | null; rows: number } = { version: null, rows: 0 },
+  footer: { version: string | null; rows: number; columns: number } = { version: null, rows: 0, columns: 0 },
 ) {
   // A box of its own keeps a button to its label's width.
   const buttonRow = (key: 'clear') => (
@@ -102,10 +100,12 @@ export function drawSidebar(
       ))}
     </Box>
   )
+  const isTab = (key: PanelNow['view']) =>
+    (key !== 'search' || views?.hasSearch === true) && (key !== 'sync' || views?.hasSync === true)
   const viewButtons = views !== null && (
     <Box flexDirection="row" flexWrap="wrap" columnGap={views.isLined ? 3 : 1}>
       {/* Search needs a field and a choice, taken to be there from the same build as the bars. */}
-      {VIEWS.filter(([key]) => (key !== 'search' || views.hasSearch) && (key !== 'sync' || views.hasSync)).map(([key, label]) => (
+      {VIEWS.filter(([key]) => isTab(key)).map(([key, label]) => (
         <Box key={`view-${key}`} flexShrink={0}>
           {views.isLined ? (
             // The button is the label and the line under it: `plain` takes the app's own frame off.
@@ -142,7 +142,13 @@ export function drawSidebar(
 
   const isLined = views?.isLined === true
   const inset = insetOf(isLined)
-  const minRows = isScrolling && footer.version !== null ? Math.max(footer.rows - HEADER_ROWS, 0) : 0
+  // What is above the sections wraps with the pane's width and the status line's length.
+  const headerLabels = views === null
+    ? buttons.map(key => LABELS[key])
+    : VIEWS.filter(([key]) => isTab(key)).map(([, label]) => label)
+  const minRows = isScrolling && footer.version !== null
+    ? Math.max(footer.rows - headerRows(footer.columns, headerLabels, statusLine), 0)
+    : 0
 
   return (
     <Box flexDirection="column">
