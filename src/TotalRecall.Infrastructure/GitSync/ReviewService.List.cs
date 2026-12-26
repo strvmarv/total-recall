@@ -85,6 +85,9 @@ public sealed partial class ReviewService
     /// </summary>
     public ReviewListing List() => Read(null, env.PinnedMaxContentChars);
 
+    /// <summary><see cref="List"/> with every text uncut, for a caller that cuts it itself (the panel's previews).</summary>
+    internal ReviewListing ListUncut() => Read(null, int.MaxValue);
+
     /// <summary>
     /// The items <see cref="List"/> gives, restricted to <paramref name="entryId"/> (ordinal), with every text uncut (D10):
     /// <see cref="ShownText"/> at <see cref="int.MaxValue"/>, every other rule unchanged, so the shown hashes are the same live
