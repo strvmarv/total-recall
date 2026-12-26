@@ -4,7 +4,7 @@
 import { isObject, jsonObject, syncAgeText } from './logic.js';
 import { drawable } from './now-logic.js';
 
-const HINT = 'not on your PATH on a plugin install: ask Claude for the command';
+export const HINT = 'not on your PATH on a plugin install: ask Claude for the command';
 const UNKNOWN = 'unknown';
 const UNCOUNTED = {
   absent: 'nothing stored yet',
@@ -13,9 +13,9 @@ const UNCOUNTED = {
 };
 
 // Bidirectional controls and line separators, which `drawable` lets through.
-const BIDI = /[\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+export const BIDI = /[\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
-const plain = (text) => drawable(text).replace(BIDI, '').replace(/[\n\t]/g, ' ');
+export const plain = (text) => drawable(text).replace(BIDI, '').replace(/[\n\t]/g, ' ');
 
 const isText = (value) => typeof value === 'string';
 const isCount = (value) => Number.isInteger(value) && value >= 0;

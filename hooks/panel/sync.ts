@@ -9,6 +9,7 @@ import type { EngineInterface } from 'claude-code'
 import { findEngine } from './engine'
 import { viewOf } from './now'
 import { isDocked, logError } from './pane'
+import { refreshReview } from './review'
 import type { SyncModel } from './sync-draw'
 
 // @ts-ignore: plain JavaScript without declarations, tested by sync-logic.test.js
@@ -28,6 +29,39 @@ let resets = 0
 // The read that is out, and whether one was asked for meanwhile.
 let out: object | null = null
 let isAgain = false
+// The list of what waits is read after a ready read of a joined machine: when asked for, and when its
+// counts differ from those it was last read for.
+let isListDue = false
+let listed: string | null = null
+
+/** Asks for the list of what waits to be read after the next read here. */
+export function oweReviewRead() {
+  isListDue = true
+}
+
+/** Whether the last read found this machine joined to git sync. */
+export async function isJoinedRead($: EngineInterface) {
+  const { read: found } = await read($, syncTab)
+
+  return found?.state === 'ready' && found.git?.state === 'joined'
+}
+
+/** Whether the last read found an engine without `panel sync`. */
+export async function isSyncUnavailable($: EngineInterface) {
+  return (await read($, syncTab)).read?.state === 'unavailable'
+}
+
+// By what is kept: a read that failed leaves an earlier one, and the list is still due.
+async function readDueList($: EngineInterface) {
+  const { read: found } = await read($, syncTab)
+  if (found?.state !== 'ready' || found.git?.state !== 'joined') return
+  const counts = JSON.stringify([found.git.waiting, found.git.blocked])
+  if (!isListDue && counts === listed) return
+  isListDue = false
+  listed = counts
+  // Not waited for: a slow list must not hold the next read here.
+  void refreshReview($, true)
+}
 
 // Null where there is no engine yet, of which nothing is said.
 async function askSync($: EngineInterface): Promise<PanelSyncRead | null> {
@@ -73,6 +107,7 @@ export async function refreshSyncTab($: EngineInterface): Promise<void> {
         return out !== mine || isKept ? known : { ...known, read: found }
       })
       $.ui.invalidate('ui.render')
+      if (out === mine) await readDueList($)
     } while (isAgain && out === mine)
   } catch (error) {
     logError($, error)
@@ -107,6 +142,8 @@ export async function resetSyncTab($: EngineInterface): Promise<void> {
   resets += 1
   out = null
   isAgain = false
+  isListDue = false
+  listed = null
   try {
     // An empty one is not written again: a write draws the pane again.
     const known = await read($, syncTab)

@@ -249,6 +249,79 @@ export type PanelSyncRead =
 /** The Sync view's last read, and how the panel's last sync ended. */
 export type PanelSyncTab = { read: PanelSyncRead | null; ending: string | null }
 
+/** A row of `panel review --json`: a review item, or a memory held back (`kind` `held-back`). */
+export type PanelReviewRow = {
+  kind: string
+  id: string
+  state: string | null
+  direction: string | null
+  arrivedAt: number | null
+  reason: string | null
+  /** Null for a memory that is gone or cannot be read; empty for a text with no line. */
+  preview: string | null
+}
+
+export type PanelReviewList = { state: 'ready'; items: PanelReviewRow[] } | { state: 'failed' }
+
+/** One text of a review item; `loser` is set only for a loser. */
+export type PanelReviewText = {
+  source: string
+  loser: number | null
+  side: string | null
+  machine: string | null
+  stamp: string | null
+  text: string | null
+}
+
+export type PanelReview = {
+  kind: string
+  state: string
+  direction: string | null
+  cause: string | null
+  /** The shown hash an answer carries; null for a deletion held from another machine. */
+  hash: string | null
+  machine: string | null
+  project: string | null
+  scope: string | null
+  unreadable: boolean
+  tooLong: boolean
+  texts: PanelReviewText[]
+}
+
+export type PanelHeldBack = {
+  reason: string
+  state: 'shown' | 'not-shown' | 'gone' | 'unreadable'
+  text: string | null
+  tags: string[]
+  project: string | null
+  scope: string | null
+  hash: string | null
+}
+
+/** `panel review show <id> --json`. */
+export type PanelReviewItem =
+  | { state: 'ready'; reviews: PanelReview[]; heldBack: PanelHeldBack | null }
+  | { state: 'failed' }
+
+/** The page of each section shown, from 0. */
+export type PanelReviewPages = { waiting: number; held: number }
+
+/** The open row. `item` is null until it is read. */
+export type PanelReviewOpen = {
+  key: string
+  item: PanelReviewItem | null
+  /** The action pressed once that waits for its second press. */
+  confirming: string | null
+  isWorking: boolean
+  /** Another row's answer is out. */
+  isOtherOut?: boolean
+  /** A refusal's text, or `the answer may not have happened`. */
+  notice: string | null
+}
+
+/** What `$.state` keeps of the review rows: the page of each section and the open row's key. */
+export type PanelReviewState = { pages: PanelReviewPages; openKey: string | null }
+
 /** What the usage bars are drawn from; `context` is null between a /clear and the next measurement. */
 export type PanelUsage = {
   context: { window: number; tokens?: number; percent?: number } | null
@@ -269,6 +342,7 @@ declare module 'claude-code' {
       dups: PanelDups | null
       search: PanelSearch
       syncTab: PanelSyncTab
+      review: PanelReviewState
       usage: PanelUsage | null
       running: PanelRunning | null
     }

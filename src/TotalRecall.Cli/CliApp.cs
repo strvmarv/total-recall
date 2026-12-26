@@ -230,6 +230,7 @@ public static class CliApp
             new Commands.Panel.PanelStatusCommand(),
             new Commands.Panel.PanelStatsCommand(),
             new Commands.Panel.PanelSyncCommand(),
+            new Commands.Panel.PanelReviewCommand(),
             new Commands.WhatsNewCommand(),
             new Commands.UsageCommand(),
             new Commands.MigrateCommand(),

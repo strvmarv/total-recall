@@ -3,10 +3,10 @@
 // Code tab dock the sidebar; another surface is drawn the bar.
 //
 // hooks/hooks.json names it in `modules`. This file, now.ts (the Memory, Search and Stats views' state and
-// calls), sync.ts (the Sync view's), agents.ts (the RUNNING section's record and reads) and pane.ts touch
-// the mod API; the rules are in logic.js, now-logic.js, search-logic.js, stats-logic.js, sync-logic.js and
-// agents-logic.js, and the sidebar is drawn by draw.tsx, now-draw.tsx, search-draw.tsx, stats-draw.tsx and
-// sync-draw.tsx. A Claude Code build without mod support ignores it.
+// calls), sync.ts and review.ts (the Sync view's), agents.ts (the RUNNING section's record and reads) and
+// pane.ts touch the mod API; the rules are in logic.js, now-logic.js, search-logic.js, stats-logic.js,
+// sync-logic.js, review-logic.js and agents-logic.js, and the sidebar is drawn by draw.tsx, now-draw.tsx,
+// search-draw.tsx, stats-draw.tsx, sync-draw.tsx and review-draw.tsx. A Claude Code build without mod support ignores it.
 //
 // Nothing here blocks or rewrites anything, adds to the model's context, or waits on the engine
 // before letting a prompt through. A failure logs its name to the debug log and nothing else. The
@@ -23,7 +23,9 @@ import { drawNow } from './now-draw'
 import type { NowPress, RowButton } from './now-draw'
 import { drawSearch } from './search-draw'
 import { drawStats } from './stats-draw'
-import { refreshSyncTab, resetSyncTab, setSyncEnding, startSyncRun, syncDrawing } from './sync'
+import { dropReviewConfirm, isReviewUnavailable, pressAnswer, pressPage, pressRow as pressReviewRow, resetReview, reviewDrawing } from './review'
+import { drawReview } from './review-draw'
+import { isJoinedRead, isSyncUnavailable, oweReviewRead, refreshSyncTab, resetSyncTab, setSyncEnding, startSyncRun, syncDrawing } from './sync'
 import { drawSync } from './sync-draw'
 import { PANE, isDocked, logError, ourPane } from './pane'
 
@@ -32,7 +34,7 @@ import { ENGINE_WAIT_LONG, barText, canDock, canDrawBars, canScroll, cardText, c
 // @ts-ignore: plain JavaScript without declarations, tested by agents-logic.test.js
 import { isPersonPrompt } from './agents-logic.js'
 // @ts-ignore: plain JavaScript without declarations, tested by now-logic.test.js
-import { changesPins } from './now-logic.js'
+import { changesPins, labelWidthOf } from './now-logic.js'
 import type { PanelChoice, PanelEngine, PanelIssue, PanelIssues, PanelMore, PanelNow, PanelServer, PanelTask, PanelUsage, SearchKind } from '../../types'
 
 const counts = atom({ plugin: 'total-recall', key: 'counts' } as const, { searches: 0, used: 0, stored: 0 })
@@ -349,7 +351,12 @@ async function readRecalled($: EngineInterface) {
 async function pressView($: EngineInterface, view: PanelNow['view']) {
   await showView($, view)
   if (view === 'overview') return
-  if (view === 'sync') return void refreshSyncTab($)
+  dropReviewConfirm()
+  if (view === 'sync') {
+    oweReviewRead()
+
+    return void refreshSyncTab($)
+  }
   if (view === 'stats') {
     forceRead($)
     void readRecalled($)
@@ -398,6 +405,19 @@ async function pressAction($: EngineInterface, name: RowButton, id: string) {
       const at = await $.clock.now()
       if (await act($, name, id, await storageName($), at)) forceRead($)
     }
+  } catch (error) {
+    logError($, error)
+  }
+}
+
+// A press on a button under a review row. The counts may have moved with it. It never rejects.
+async function pressReviewAnswer($: EngineInterface, key: string, action: string) {
+  try {
+    // Read first: what else the press waits for must not count as time between two clicks.
+    const at = await $.clock.now()
+    if (!(await pressAnswer($, key, action, at))) return
+    void refreshSyncTab($)
+    forceRead($)
   } catch (error) {
     logError($, error)
   }
@@ -734,6 +754,7 @@ async function submitSync($: EngineInterface) {
 
   try {
     $.ui.toast(syncEndText(result))
+    oweReviewRead()
     void refreshSyncTab($)
     forceRead($)
     $.ui.invalidate('ui.render')
@@ -768,6 +789,7 @@ async function openPane($: EngineInterface, surface: Docking) {
   refreshLists($)
   owePins()
   void readPinned($)
+  oweReviewRead()
   void refreshSyncTab($)
   void readAgents($, agentsShown($))
 }
@@ -881,6 +903,7 @@ export const register: Register = (on, options) => {
     await dropWarnings($)
     await resetNow($)
     await resetSyncTab($)
+    await resetReview($)
     await resetRunning($)
     // Kept, not assigned: an app may have attached while this waited.
     const surfaces = await attached($)
@@ -1023,6 +1046,7 @@ export const register: Register = (on, options) => {
       }
       await resetNow($)
       await resetSyncTab($)
+      await resetReview($)
       await resetRunning($)
 
       void refresh($, true)
@@ -1333,14 +1357,28 @@ export const register: Register = (on, options) => {
             style,
           )
         } else if (view === 'sync') {
+          const review = drawReview(
+            { Box, Button, Text },
+            await reviewDrawing($, await isJoinedRead($), isSyncing),
+            {
+              row: key => { $.clock.after(0, () => void pressReviewRow($, key)) },
+              page: (section, step) => { $.clock.after(0, () => void pressPage($, section, step)) },
+              answer: (key, action) => { $.clock.after(0, () => void pressReviewAnswer($, key, action)) },
+            },
+            { ...style, labelWidth: labelWidthOf(width, isTerminal) },
+          )
           views.body = drawSync(
             { Box, Button, Text },
             await syncDrawing($, isSyncing),
             { sync: () => { $.clock.after(0, () => void submitSync($)) } },
             style,
+            review,
           )
         }
       }
+
+      // Whether `Review` has a tab to lead to: drawn, and not found to be without `panel sync`.
+      const hasReviewTab = views?.hasSync === true && !(await isSyncUnavailable($))
 
       return drawSidebar({ Box, Button, Link, Progress, Text }, model, {
         bar: toLine,
@@ -1348,7 +1386,11 @@ export const register: Register = (on, options) => {
         compact: () => submitCompact($),
         clear: () => update($, tasks, () => []).catch(error => logError($, error)),
         sync: () => $.clock.after(0, () => void submitSync($)),
-        review: () => submitReview($),
+        // The Sync tab where it is drawn and the engine has the list; else the assistant is asked.
+        review: () => {
+          if (!hasReviewTab || isReviewUnavailable()) return submitReview($)
+          $.clock.after(0, () => void pressView($, 'sync'))
+        },
       }, isScrolling, views)
     } catch (error) {
       logError($, error)
@@ -1364,6 +1406,7 @@ export const register: Register = (on, options) => {
     // A pane opened again later has not been drawn by the terminal yet.
     isDockedAtTerminal = false
     dropConfirm()
+    dropReviewConfirm()
 
     try {
       const word = choiceOnClose(e.origin.kind) as 'line' | null
