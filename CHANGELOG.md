@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.26.0](https://github.com/strvmarv/total-recall/compare/v4.25.0...v4.26.0) (2026-12-26)
+
+
+### Added
+
+* Backfill, embed and turn off the transcript archive from the Sync tab ([#372](https://github.com/strvmarv/total-recall/issues/372)) ([5d56bab](https://github.com/strvmarv/total-recall/commit/5d56bab037b76306c3ae64eb7d9cfe0d00b01598))
+
 ## [4.25.0](https://github.com/strvmarv/total-recall/compare/v4.24.0...v4.25.0) (2026-12-26)
 
 
