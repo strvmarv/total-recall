@@ -91,17 +91,40 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// <summary>Test seam: like <see cref="RunCycle"/>, also given the run's options; it takes precedence when set.</summary>
     internal Func<CancellationToken, CycleRunOptions, Task<CycleOutcome>>? RunCycleWith { get; set; }
 
-    private volatile ApplyPacing? _pacing;
+    private readonly Lock _pacingGate = new();
+    private ApplyPacing? _pacing;
+
+    // completed, and replaced, each time Pacing changes: it releases the wait under way
+    private TaskCompletionSource _pacingChanged = NewSignal();
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
     /// The wait every run of this runner makes before each entry it applies (#183); null (the default) never waits. It
-    /// is read at each entry, so setting it also holds a run already under way; clearing it releases no wait that has
-    /// begun. It may be set and read from any thread.
+    /// is read at each entry, so setting it also holds a run already under way. Clearing or replacing it releases a wait
+    /// that has begun; a replacement is asked from the next entry on. It may be set and read from any thread.
     /// </summary>
     public ApplyPacing? Pacing
     {
-        get => _pacing;
-        set => _pacing = value;
+        get
+        {
+            lock (_pacingGate)
+                return _pacing;
+        }
+        set
+        {
+            TaskCompletionSource changed;
+            lock (_pacingGate)
+            {
+                if (Equals(_pacing, value))
+                    return;
+                _pacing = value;
+                changed = _pacingChanged;
+                _pacingChanged = NewSignal();
+            }
+
+            changed.TrySetResult();
+        }
     }
 
     /// <summary>The progress of the run under way, idle between runs (#183). It may be read from any thread.</summary>
@@ -116,7 +139,31 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                 : env.Setup.Report);
 
     // the one delegate every run is given: it looks the property up at each call
-    private Task PaceAsync(CancellationToken ct) => _pacing?.Invoke(ct) ?? Task.CompletedTask;
+    private Task PaceAsync(CancellationToken ct)
+    {
+        ApplyPacing? pacing;
+        Task changed;
+        lock (_pacingGate)
+        {
+            pacing = _pacing;
+            changed = _pacingChanged.Task;
+        }
+
+        return pacing is null ? Task.CompletedTask : WaitOrChangedAsync(pacing(ct), changed);
+    }
+
+    // the delegate's wait, given up when the property changes; a failure of a wait that was given up is nobody's
+    private static async Task WaitOrChangedAsync(Task held, Task changed)
+    {
+        if (await Task.WhenAny(held, changed).ConfigureAwait(false) == held)
+            await held.ConfigureAwait(false);
+        else
+            _ = held.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,
+                TaskScheduler.Default);
+    }
 
     private volatile bool _connectionOpen;
 

@@ -91,7 +91,10 @@ public sealed class GitSyncRunnerModeTests
         // the one delegate reads the property at each call: set, then cleared
         var held = Signal();
         runner.Pacing = _ => held.Task;
-        Assert.Same(held.Task, pacing(default));
+        var waiting = pacing(default);
+        Assert.False(waiting.IsCompleted);
+        held.SetResult();
+        await waiting.WaitAsync(Wait);
         runner.Pacing = null;
         Assert.True(pacing(default).IsCompletedSuccessfully);
     }
@@ -138,6 +141,129 @@ public sealed class GitSyncRunnerModeTests
         AssertDone(await run.WaitAsync(Wait));
         Assert.True(now.Has("a1b2c3d4"));
         Assert.Equal(SyncPhase.Idle, runner.Progress.Snapshot().Phase);
+    }
+
+    [GitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pacing_ClearedOrReplaced_ReleasesAWaitAlreadyBegun(bool replaced)
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        var seen = new List<CycleRunOptions>();
+        using var runner = Capturing(now, seen, GitSyncRunnerLifetime.LongLived);
+        AssertDone(await runner.RunAsync(GitSyncRunKind.Manual, default));
+        var pacing = Assert.Single(seen).Pacing!;
+        var never = Signal();
+        ApplyPacing hold = _ => never.Task;
+        runner.Pacing = hold;
+        var waiting = pacing(default);
+
+        // setting what is already there changes nothing
+        runner.Pacing = hold;
+        Assert.False(waiting.IsCompleted);
+        runner.Pacing = replaced ? _ => Signal().Task : null;
+
+        await waiting.WaitAsync(Wait);
+        // the next call is the new property's
+        Assert.Equal(!replaced, pacing(default).IsCompletedSuccessfully);
+    }
+
+    [GitFact]
+    public async Task Pacing_ADelegateThatFails_FailsTheWait()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        var seen = new List<CycleRunOptions>();
+        using var runner = Capturing(now, seen, GitSyncRunnerLifetime.LongLived);
+        AssertDone(await runner.RunAsync(GitSyncRunKind.Manual, default));
+        var pacing = Assert.Single(seen).Pacing!;
+
+        runner.Pacing = async _ =>
+        {
+            await Task.Yield();
+            throw new InvalidOperationException("broken hold");
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pacing(default).WaitAsync(Wait));
+    }
+
+    [GitFact]
+    public async Task PacingCleared_ReleasesAHeldRun()
+    {
+        using var rigs = await HeldRig.CreateAsync();
+        var run = rigs.Runner.TryRunAsync(GitSyncRunKind.Timer, default);
+        await rigs.HeldAsync(run);
+
+        rigs.Runner.Pacing = null;
+
+        AssertDone(await run.WaitAsync(Wait));
+        Assert.True(rigs.Now.Has("a1b2c3d4"));
+    }
+
+    [GitFact]
+    public async Task Dispose_EndsARunHeldByADelegateThatIgnoresItsToken()
+    {
+        using var rigs = await HeldRig.CreateAsync();
+        var run = rigs.Runner.TryRunAsync(GitSyncRunKind.Timer, default);
+        await rigs.HeldAsync(run);
+
+        rigs.Runner.Dispose();
+
+        var result = await run.WaitAsync(Wait);
+        Assert.True(result!.Ending.IsCancelled, SyncRunner.stateName(result.Ending));
+        Assert.False(rigs.Now.Has("a1b2c3d4"));
+    }
+
+    /// <summary>
+    /// A joined machine with one memory to pull, and a runner whose <see cref="GitSyncRunner.Pacing"/> never completes
+    /// and ignores its token.
+    /// </summary>
+    private sealed class HeldRig : IDisposable
+    {
+        private readonly NowRig _source;
+        private readonly TaskCompletionSource _held = Signal();
+
+        private HeldRig(NowRig source, NowRig now)
+        {
+            _source = source;
+            Now = now;
+            Runner = now.Runner();
+            Runner.Pacing = _ =>
+            {
+                _held.TrySetResult();
+                return Signal().Task;
+            };
+        }
+
+        public NowRig Now { get; }
+
+        public GitSyncRunner Runner { get; }
+
+        public static async Task<HeldRig> CreateAsync()
+        {
+            var source = new NowRig();
+            await source.InitAsync();
+            source.Insert("a1b2c3d4", "Use bun.");
+            Assert.Equal(0, (await source.Now()).ExitCode);
+            var now = new NowRig(source.Remote) { Seed = 2 };
+            await now.JoinAsync();
+            return new HeldRig(source, now);
+        }
+
+        public async Task HeldAsync(Task run)
+        {
+            await Task.WhenAny(_held.Task, run).WaitAsync(Wait);
+            Assert.True(_held.Task.IsCompleted, "the run ended without being held");
+            Assert.False(run.IsCompleted);
+        }
+
+        public void Dispose()
+        {
+            Runner.Dispose();
+            Now.Dispose();
+            _source.Dispose();
+        }
     }
 
     [GitFact]
