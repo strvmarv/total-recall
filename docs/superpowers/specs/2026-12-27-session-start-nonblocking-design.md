@@ -69,8 +69,10 @@ injected context, which is pinned and hot entries, loses little. If the usage sc
 usage rows there are.
 
 `session_start` also stops flushing to Cortex itself. The periodic sync, started by the same call, already pulls and
-flushes at once. When the loader ends it flushes too, repeating until the queue is empty, Cortex does not answer, or the
-server closes. It does so over its own connection. The periodic, `session_end` and loader flushes share one in-process
+flushes at once. When the loader ends it flushes too, repeating while rows are due. Rows that failed and wait for their
+retry time are not due, so one that can never be sent does not keep it going. It also stops after a flush that sent
+nothing or could not reach Cortex, which a flush must therefore report, and when the server closes. It does so over its
+own connection. The periodic, `session_end` and loader flushes share one in-process
 gate, so the same queue is never sent twice at a time; `session_end` does not wait for a flush under way.
 
 ## What is reported
@@ -93,10 +95,12 @@ gate, so the same queue is never sent twice at a time; `session_end` does not wa
 
 **The self-test result.** It is no longer known when `session_start` answers, and the version is recorded once a run
 completes, so a failure would otherwise never be seen. The loader therefore keeps a failing result in `_meta`, beside the
-version record and with the same per-machine key in `postgres`. The next session initialization in a later process
-returns it as `smokeTest` and removes it, so it is reported once, as today. A run that could not complete is tried again
+version record and with the same per-machine key in `postgres`. The next `session_start` that finds one
+returns it as `smokeTest` and removes it, in this process or a later one and also when the rest of the answer is the
+cached result, so it is reported once. It is kept with the version it is about and dropped unread when another version
+runs. A run that could not complete is tried again
 at each start and so reported again while it keeps failing. A pass is not reported. The panel reads `smokeTest` as
-before, so its self-test line appears one start later.
+before, so its self-test line appears one `session_start` later.
 
 ## The docs lock
 
@@ -105,14 +109,18 @@ a `total-recall-project-docs` collection and shared the files between them.
 
 - The lock is a row in `_meta`, taken in one atomic statement or transaction. The re-index lock's read-then-write is not
   enough: two servers starting together is the usual case.
-- It names the machine, the process and the time it was last renewed. It is renewed while held, also during one long
+- It names the machine, the process, the time it was last renewed and a random token of its holder. Ownership is decided
+  by the token, so `import_host` in the same process is not taken for the loader. It is renewed while held, also during one long
   file, and may be taken over when its process is dead on this machine or it was not renewed for 10 minutes. A server
   that finds it has lost the lock stores nothing more and goes back to waiting; the check inside each file's transaction
   makes this safe when a machine wakes from sleep with a stale lock.
 - A server that finds it held reports `waiting` and tries again every 30 seconds while it lives. When it gets the lock
   it imports what `import_log` does not have yet, so a second repository's docs are not skipped.
 - The existing collection is looked up while the lock is held.
-- `kb_remove` and `kb_refresh` can now run while docs are being imported. When the collection is gone at a file's
+- `kb_remove`, `kb_refresh` and the CLI's forms of them can now run while docs are being imported. They list a
+  collection's members once and delete the collection row last, so a file stored in between would be left without a
+  collection. They therefore end with one transaction, begun with the write lock, that lists the members again, deletes
+  what is left and deletes the collection row. When the collection is gone at a file's
   transaction, this process stops importing project docs and does not create the collection again; the next session
   does what it does today after such a removal. That is an end, not a failure, and is logged.
 - `import_host` and `total-recall import-host` take the same lock for knowledge. When it is held they import memories,
@@ -131,11 +139,11 @@ what is stored must be right at any moment.
 
 - Everything is embedded first. Then one transaction, begun with the write lock, stores the file: its rows, their
   vectors, its `import_log` row and, in `cortex` mode, its sync queue rows, which are in the same database. This holds
-  for each docs file and for each file of step 1. The project-docs collection is created with its vector in one
-  transaction.
-- The same transaction first checks, for a docs file, that this server still holds the docs lock, that `import_log` does
-  not have the content yet, and that the collection still exists. If one fails, nothing is stored; a file already
-  imported is skipped, and the other two are under The docs lock.
+  for every file or entry the loader imports, by whichever importer.
+- In step 3 the same transaction first checks that this server still holds the docs lock and that `import_log` does not
+  have the content yet and, for a project-docs file, that the collection still exists. If one fails, nothing is stored;
+  content already imported is skipped, and the other two are under The docs lock.
+- The project-docs collection is created with its vector in one transaction, which checks the lock too.
 - The ingest check, which embeds again, runs after the commit and cannot undo it.
 
 A file that was cut off leaves nothing and is imported from the start next time; files already done are not repeated. In
@@ -150,14 +158,16 @@ With fake importers and embedders, and no real waiting:
 - order of steps, a failing step, `loading` in each state, live on a cached `session_start`;
 - two loaders on one database started together: one collection, every file once; takeover from a dead holder and from a
   stale one, also while the old holder is in the middle of a file; the waiting one then imports its own repository's files;
-- the collection removed between two files: no orphan is stored and it is not created again;
+- the collection removed between two files, and a file stored while the removal is under way: no entry is left without a
+  collection, and it is not created again;
+- a kill or a lost lock during a knowledge file of another importer than project docs: stored once in the end;
 - cancel in the middle of a file: nothing of it stored, no error counted, `Dispose` returns after the loader stopped;
 - a failure between any two writes of a file, the queue rows included, standing in for a kill: nothing of it stored, and the next run stores
   it once; a cancel during the ingest check: the file stays and is not imported again;
 - two servers importing the same `reference` file at once: one entry;
-- a failing self-test is reported by the next start, once;
-- a Cortex server that does not answer does not delay `session_start`; the loader's flush empties a queue longer than
-  one batch.
+- a failing self-test is reported by the next `session_start`, once, in the same process too, and not after an update;
+- a Cortex server that does not answer does not delay `session_start`; the loader's flush sends a queue longer than
+  one batch, and ends when a row cannot be sent.
 
 Existing tests that expect imports to be complete when `session_start` returns wait for the loader instead.
 
