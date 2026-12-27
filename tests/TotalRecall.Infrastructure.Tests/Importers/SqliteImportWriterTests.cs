@@ -186,11 +186,12 @@ public sealed class SqliteImportWriterTests : IDisposable
     [Fact]
     public void CompleteExisting_LeavesAnEditedEntryWithoutAVector()
     {
-        _store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts("edited", Id: "a"));
+        _store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts("edited", Id: "a"));
 
         _writer.Write(new ImportBatch(new[] { Row("a", "one", complete: true) }, Log()));
 
         Assert.Equal((1, 0, 0, 1), Counts());
+        Assert.Equal("hot", LogTier());
     }
 
     [Fact]

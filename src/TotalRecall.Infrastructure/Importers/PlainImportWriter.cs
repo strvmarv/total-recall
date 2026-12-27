@@ -27,8 +27,9 @@ public sealed class PlainImportWriter(IStore store, IVectorSearch vectors, IImpo
 
         foreach (var row in batch.Rows)
         {
-            var (id, tier) = Store(row);
-            _vectors.InsertEmbedding(tier, row.Type, id, row.Embedding);
+            var (id, tier, sameContent) = Store(row);
+            // An entry edited since has another text than the vector was made from.
+            if (sameContent) _vectors.InsertEmbedding(tier, row.Type, id, row.Embedding);
             if (log is not null) log = ImportRows.InTier(log, id, tier);
         }
 
@@ -40,14 +41,14 @@ public sealed class PlainImportWriter(IStore store, IVectorSearch vectors, IImpo
         return ImportWriteResult.Stored;
     }
 
-    private (string Id, Tier Tier) Store(ImportRow row)
+    private (string Id, Tier Tier, bool SameContent) Store(ImportRow row)
     {
         if (!row.CompleteExisting)
-            return (_store.Insert(row.Tier, row.Type, row.Opts), row.Tier);
+            return (_store.Insert(row.Tier, row.Type, row.Opts), row.Tier, true);
 
         var id = row.Opts.Id
             ?? throw new ArgumentException("A row to complete must carry an id");
-        if (Find(row, id) is { } existing) return (id, existing.Tier);
+        if (Find(row, id) is { } existing) return Found(row, id, existing);
 
         try
         {
@@ -61,10 +62,14 @@ public sealed class PlainImportWriter(IStore store, IVectorSearch vectors, IImpo
             try { found = Find(row, id); }
             catch (Exception) { /* keep the original failure */ }
             if (found is null) throw;
-            return (id, found.Value.Tier);
+            return Found(row, id, found.Value);
         }
-        return (id, row.Tier);
+        return (id, row.Tier, true);
     }
+
+    private static (string Id, Tier Tier, bool SameContent) Found(
+        ImportRow row, string id, (Tier Tier, Entry Entry) found) =>
+        (id, found.Tier, found.Entry.Content == row.Opts.Content);
 
     private (Tier Tier, Entry Entry)? Find(ImportRow row, string id) =>
         ImportRows.Find(tier => _store.Get(tier, row.Type, id), row.Tier);

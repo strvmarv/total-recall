@@ -95,6 +95,33 @@ public sealed class PlainImportWriterTests : IDisposable
         Assert.Equal(1, Scalar("SELECT COUNT(*) FROM import_log"));
     }
 
+    // The vector was made from the imported text, not from what the entry says now.
+    [Fact]
+    public void CompleteExisting_LeavesTheVectorOfARacedEntryWithOtherContent()
+    {
+        var store = Substitute.For<IStore>();
+        Entry? raced = null;
+        store.Get(Arg.Any<Tier>(), Arg.Any<ContentType>(), "a")
+            .Returns(c => c.ArgAt<Tier>(0).Equals(Tier.Warm) ? raced : null);
+        var kept = new float[384];
+        kept[0] = 1f;
+        store.Insert(Tier.Warm, ContentType.Memory, Arg.Any<InsertEntryOpts>())
+            .Returns<string>(_ =>
+            {
+                _store.InsertWithEmbedding(
+                    Tier.Warm, ContentType.Memory, new InsertEntryOpts("edited", Id: "a"), kept);
+                raced = _store.Get(Tier.Warm, ContentType.Memory, "a");
+                throw new IOException("unique");
+            });
+        var vectors = Substitute.For<IVectorSearch>();
+        var writer = new PlainImportWriter(store, vectors, _log);
+
+        writer.Write(new ImportBatch(new[] { Row("a", complete: true) }, Log()));
+
+        vectors.DidNotReceiveWithAnyArgs().InsertEmbedding(default!, default!, default!, default);
+        Assert.Equal(1, Scalar("SELECT COUNT(*) FROM import_log"));
+    }
+
     [Fact]
     public void AFailedInsert_IsRethrownWhenNoOneElseStoredTheEntry()
     {
