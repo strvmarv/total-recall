@@ -5,15 +5,15 @@
 `session_start` answers within seconds however much there is to import, on a first run above all. The slow work runs
 behind it, the other tools stay usable meanwhile, and the person can see what is still loading.
 
-Why now: on 2026-12-27 a first `session_start` in this repository had run for more than eight minutes with about 60 of
-172 files of `docs/` imported, and every other tool call, `status` included, waited behind it. `docs/TODO.md` records
+Why now: on 2026-12-27 a first `session_start` in this repository took about 21 minutes to
+import 172 docs files, and every other tool call, `status` included, waited behind it. `docs/TODO.md` records
 about 87 s on a fresh store with a large history from other tools, past Cursor's fixed 60 s request limit.
 
 ## Non-goals
 
 - Handling MCP requests in parallel. The handlers share one SQLite connection.
 - Making an import itself faster, or skipping docs by size.
-- Merging project-docs collections that are already split in two.
+- Removing project-docs collections that are already there twice.
 - Work on the path that is already bounded: the vector repair (5 s), the sweeps, and the skill listing (its HTTP
   time limit). The one-time tier v2 move also stays where it is.
 - An explicit import (`import_host`, `kb_ingest_*`, `kb_refresh`, the CLI) staying synchronous is intended.
@@ -105,7 +105,8 @@ before, so its self-test line appears one `session_start` later.
 ## The docs lock
 
 Only one server imports knowledge into a database at a time. This prevents today's result, where two servers each made
-a `total-recall-project-docs` collection and shared the files between them.
+a `total-recall-project-docs` collection and imported the same files into both. `import_log` did not stop it: it is
+checked before the slow embedding, so both servers find the file missing.
 
 - The lock is a row in `_meta`, taken in one atomic statement or transaction. The re-index lock's read-then-write is not
   enough: two servers starting together is the usual case.
