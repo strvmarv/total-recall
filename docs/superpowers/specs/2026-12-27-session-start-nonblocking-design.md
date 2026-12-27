@@ -42,6 +42,9 @@ One per server process. `session_start` starts it, once; nothing starts it at bo
 the next:
 
 1. **Memories:** the usage scan, then `ImportMemories` of every importer that detects its tool.
+   Some of these write knowledge (Claude Code's `reference` files). They run outside the docs lock, so they get an id
+   derived from the content and are completed on retry, as imported memories already are: two servers cannot store one
+   twice.
 2. **Knowledge:** `ImportKnowledge` of every such importer, project docs last, under the docs lock.
 3. **Self-test:** the version-gated smoke test, with today's skip rules and 20 s cap.
 
@@ -65,7 +68,9 @@ If step 1 was not done in time, the memories appear in searches as they are stor
 injected context, which is pinned and hot entries, loses little. `lastSessionAge` then uses the usage rows there are.
 
 `session_start` also stops waiting for the Cortex flush. The periodic sync, started by the same call, already pulls and
-flushes at once; with periodic sync turned off, one flush runs without being awaited, and its failure is logged.
+flushes at once. Two more flushes run in the background, after step 1 and when the loader ends, so what it queued does
+not wait for the next interval or, with periodic sync turned off, for the next session. Flushes never overlap in one
+process, and a failure is logged.
 
 ## What is reported
 
@@ -114,8 +119,14 @@ a `total-recall-project-docs` collection and shared the files between them.
 Closing the server cancels the loader. It notices between two embeddings, and the shutdown waits for it with the other
 background work before the native libraries are torn down (the rule in `AGENTS.md`, Shutdown and background work).
 
-A docs file is embedded before anything is stored, so a file that was cut off leaves nothing and is imported from the
-start next time. Files already done are not repeated. A cancelled import is not an error and is not counted as one.
+A cancelled import is not an error and is not counted as one.
+
+Being killed is as normal as being closed: the npm shim ends the engine with a plain kill, which runs no cleanup. So
+what is stored must be right at any moment. A docs file is embedded first; then its document, its chunks, their vectors
+and its `import_log` row are stored in one transaction. A file that was cut off leaves nothing and is imported from the
+start next time; files already done are not repeated. The ingest check, which embeds again, runs after that commit and
+cannot undo it. This holds for the local database, in `cortex` mode too. In `postgres` mode a kill between two writes
+can still leave part of a file, as today.
 
 ## Tests
 
@@ -127,6 +138,9 @@ With fake importers and embedders, and no real waiting:
 - two loaders on one database started together: one collection, every file once; takeover from a dead holder and from a
   stale one; the waiting one then imports its own repository's files;
 - cancel in the middle of a file: nothing of it stored, no error counted, `Dispose` returns after the loader stopped;
+- a failure between any two writes of a docs file, standing in for a kill: nothing of it stored, and the next run stores
+  it once; a cancel during the ingest check: the file stays and is not imported again;
+- two servers importing the same `reference` file at once: one entry;
 - a failing self-test is reported by the next `session_start` and cleared by a pass;
 - a Cortex server that does not answer does not delay `session_start`.
 
