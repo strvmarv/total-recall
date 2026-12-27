@@ -164,13 +164,14 @@ public void AFaultBeforeAnyWrite_StoresNothing_AndTheNextRunStoresItOnce(string 
 
 **Files:**
 - Modify: `Infrastructure/Importers/ImportUtils.cs`, `ClaudeCodeImporter.cs`, `CopilotCliImporter.cs`, `CursorImporter.cs`, `ClineImporter.cs`, `OpenCodeImporter.cs`, `HermesImporter.cs`
+- Modify: `Infrastructure/Importers/ImportIds.cs` (its comment says only memories use derived ids)
 - Test: `Infrastructure.Tests/ImportRepairTests.cs`, `ImportUtilsTests.cs`, `Ingestion/ImporterFailureTests.cs`, new `Importers/ReferenceImportTests.cs`
 
 **Interfaces:**
 - Consumes: Task 2's types.
 - Produces: each importer's constructor gains a last parameter `IImportWriter? writer = null`; null means `new PlainImportWriter(store, vectorSearch, importLog)`. `ImportUtils.ImportMarkdownFile` takes `IImportWriter writer` in place of `IVectorSearch`. `ImportUtils.ImportEntry(IStore store, IEmbedder embedder, IImportWriter writer, string sourceToolName, string sourcePath, string contentHash, Tier tier, ContentType type, InsertEntryOpts opts) : ImportWriteResult` replaces `InsertOrRepairMemory` and is also what Cursor's global rules, Cline's task summaries and Hermes's pieces call.
 
-`ImportEntry` gives **every** entry, knowledge included, the id `ImportIds.FromHash(contentHash)` and `CompleteExisting: true`; it looks the entry up first and embeds the stored content when there is one, else `opts.Content`; it embeds before anything is written. An `AlreadyImported` answer is tallied as skipped.
+`ImportEntry` gives **every** entry, knowledge included, the id `ImportIds.FromHash(contentHash)` and `CompleteExisting: true`; it looks the entry up first and embeds the stored content when there is one, else `opts.Content`; it embeds before anything is written, and passes the writer `opts with { Content = <the text it embedded> }`, so the vector of an entry edited since is kept. An `AlreadyImported` answer is tallied as skipped.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -184,7 +185,7 @@ public void AFaultBeforeAnyWrite_StoresNothing_AndTheNextRunStoresItOnce(string 
 [Fact] public void AFailedEmbed_LeavesNoRow_ForAMemoryToo();                 // was: the row stayed until the retry
 ```
 
-Update the existing repair tests that expect a memory's row to exist after a failed embed: it now does not, and the retry stores it once.
+Existing tests to change in `ImportRepairTests.cs`: those that expect a memory's row to exist after a failed embed (it now does not, and the retry stores it once), and those that pin random ids for knowledge (`ImportMarkdownFile_Knowledge_KeepsRandomId`, `ClaudeCode_MemoryFile_DerivedId_ReferenceFile_RandomId`, `OtherKnowledgeImporters_KeepRandomIds_*`), which are renamed and expect `ImportIds.FromHash`. `Repair_EmbedsTheStoredContent_NotTheImportedText` runs over both writers.
 
 - [ ] **Step 2: Run `FullyQualifiedName~Import`; expect** the new tests to fail.
 - [ ] **Step 3: Implement.**
@@ -194,7 +195,9 @@ Update the existing repair tests that expect a memory's row to exist after a fai
 ### Task 4: Project docs store through the writer
 
 **Files:**
-- Modify: `Infrastructure/Ingestion/HierarchicalIndex.cs`, `FileIngester.cs`, `Infrastructure/Importers/ProjectDocsImporter.cs`, the two fakes `Cli.Tests/TestSupport/FakeFileIngester.cs` and `Server.Tests/TestSupport/RecordingFakeFileIngester.cs`
+- Modify: `Infrastructure/Ingestion/HierarchicalIndex.cs`, `FileIngester.cs`, `Infrastructure/Importers/ProjectDocsImporter.cs`
+- Modify, so project docs keep importing after this commit: the five places that build the index of a `ProjectDocsImporter` pass it `new PlainImportWriter(store, vec, importLog)`: `Server/ServerComposition.cs` (sqlite, postgres, cortex with the routing store), `Server/Handlers/ImportHostHandler.cs`, `Cli/Commands/ImportHostCommand.cs`
+- Modify the fixtures: `Cli.Tests/TestSupport/FakeFileIngester.cs`, `Server.Tests/TestSupport/RecordingFakeFileIngester.cs`, `Infrastructure.Tests/Ingestion/IngestFailureTestBase.cs`, `Infrastructure.Tests/Storage/PostgresLookupTests.cs`
 - Test: `Infrastructure.Tests/ProjectDocsImporterTests.cs`, `HierarchicalIndexTests.cs`, new `Ingestion/ProjectDocsAtomicTests.cs`
 
 **Interfaces:**
@@ -221,7 +224,7 @@ public void AFaultInsideAFile_StoresNothingOfIt_AndTheNextRunStoresItOnce(string
 
 - [ ] **Step 2: Run them; expect** compile errors, then failures.
 - [ ] **Step 3: Implement.** Document and chunk ids are assigned in `HierarchicalIndex` before the write.
-- [ ] **Step 4: Run `FullyQualifiedName~Ingest|FullyQualifiedName~ProjectDocs|FullyQualifiedName~HierarchicalIndex`, then build the solution; expect PASS.**
+- [ ] **Step 4: Run `FullyQualifiedName~Ingest|FullyQualifiedName~ProjectDocs|FullyQualifiedName~HierarchicalIndex`, then `Server.Tests` and `Cli.Tests`; expect PASS.** Add one composition test: over a temporary repository with one doc, `session_start` still stores it and its `import_log` row.
 - [ ] **Step 5: Commit** `feat: store a project docs file in one transaction`
 
 ### Task 5: The docs lock
@@ -336,7 +339,7 @@ public sealed class DocsLock : IDisposable
 
 **Files:**
 - Create: `Server/BackgroundLoader.cs`, `Server/LoaderWork.cs`, `Server/SmokeTestFailureStore.cs`, `Infrastructure/Usage/UsageScanGate.cs`
-- Modify: `Server/SmokeTestGate.cs`, `Server/JsonContext.cs`
+- Modify: `Server/SmokeTestGate.cs`, `Server/JsonContext.cs`, `Server/ServerComposition.cs` (`BuildSmokeTest` returns `() => gate.RunIfNeeded()`, because a method group with an optional parameter does not convert to `Func<SmokeTestResult?>`)
 - Test: `Server.Tests/BackgroundLoaderTests.cs`, `SmokeTestGateTests.cs`, `SmokeTestFailureStoreTests.cs`
 
 **Interfaces:**
@@ -392,7 +395,7 @@ Rules the tests pin:
 - `Detect()` runs once per importer. A thrown `Detect`, importer or step is logged, counts one error and stops only itself; an importer's `Errors` count one each and are logged.
 - Knowledge: no detected importer means the lock is not taken. A null lock sets `Waiting`, waits `LockRetry`, tries again. `LockLost` drops the lock, forgets this step's error count and goes back to waiting; the importers then run again from the first. `CollectionGone` ends the project docs, is logged and is no error. The lock is released before the self-test.
 - The state becomes `Completed`, or `Failed` when `Errors > 0`, **before** the flush; a failed flush is logged only. A cancel gives `Cancelled` with no error counted.
-- `SmokeTestGate`: a failing result is kept before the version is recorded; a pass clears a kept one; a cancel through `ct` returns null, keeps nothing and records nothing. `Take` deletes the row, and returns null for another version or an unreadable value. The row is JSON through `JsonContext`.
+- `SmokeTestGate`: a failing result is kept before the version is recorded; a pass clears a kept one; when `ct` is cancelled it returns null, keeps nothing and records nothing, whatever was thrown (the loader's embedder throws `ImportStoppedException`, not `OperationCanceledException`). `Take` deletes the row, and returns null for another version or an unreadable value. The row is JSON through `JsonContext`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -412,6 +415,7 @@ Rules the tests pin:
 [Fact] public async Task ProgressIsKnownOnlyInTheKnowledgeStep(); // Done and Total null before and after
 [Fact] public void AFailingSelfTest_IsTakenOnce_AndNotByAnotherVersion();
 [Fact] public void AKillBetweenTheResultAndTheVersion_KeepsTheResult(); // SetMeta of the version throws: the failure is there
+[Fact] public void ACancelInsideAnEmbed_IsNoSelfTestResult();  // run throws ImportStoppedException(Cancelled): null, nothing kept, no version recorded
 [Fact] public async Task TheTimersScan_IsSkippedWhileAnotherRuns();
 ```
 
