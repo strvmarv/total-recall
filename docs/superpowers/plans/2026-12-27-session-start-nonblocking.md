@@ -185,7 +185,7 @@ public void AFaultBeforeAnyWrite_StoresNothing_AndTheNextRunStoresItOnce(string 
 [Fact] public void AFailedEmbed_LeavesNoRow_ForAMemoryToo();                 // was: the row stayed until the retry
 ```
 
-Existing tests to change in `ImportRepairTests.cs`: those that expect a memory's row to exist after a failed embed (it now does not, and the retry stores it once), and those that pin random ids for knowledge (`ImportMarkdownFile_Knowledge_KeepsRandomId`, `ClaudeCode_MemoryFile_DerivedId_ReferenceFile_RandomId`, `OtherKnowledgeImporters_KeepRandomIds_*`), which are renamed and expect `ImportIds.FromHash`. `Repair_EmbedsTheStoredContent_NotTheImportedText` runs over both writers.
+Existing tests to change in `ImportRepairTests.cs`: those that expect a memory's row to exist after a failed embed (it now does not, and the retry stores it once), and those that pin random ids for knowledge (`ImportMarkdownFile_Knowledge_KeepsRandomId`, `ClaudeCode_MemoryFile_DerivedId_ReferenceFile_RandomId`, `OtherKnowledgeImporters_KeepRandomIds_*`), which are renamed and expect `ImportIds.FromHash`. Tests that read `EntryId`, `Tier` or `Repaired` from `MemoryImportResult` assert the id and tier from the database instead. The `Race_*` tests are re-scripted so the entry appears only once the insert has thrown. `Repair_EmbedsTheStoredContent_NotTheImportedText` runs over both writers.
 
 - [ ] **Step 2: Run `FullyQualifiedName~Import`; expect** the new tests to fail.
 - [ ] **Step 3: Implement.**
@@ -224,7 +224,7 @@ public void AFaultInsideAFile_StoresNothingOfIt_AndTheNextRunStoresItOnce(string
 
 - [ ] **Step 2: Run them; expect** compile errors, then failures.
 - [ ] **Step 3: Implement.** Document and chunk ids are assigned in `HierarchicalIndex` before the write.
-- [ ] **Step 4: Run `FullyQualifiedName~Ingest|FullyQualifiedName~ProjectDocs|FullyQualifiedName~HierarchicalIndex`, then `Server.Tests` and `Cli.Tests`; expect PASS.** Add one composition test: over a temporary repository with one doc, `session_start` still stores it and its `import_log` row.
+- [ ] **Step 4: Run `FullyQualifiedName~Ingest|FullyQualifiedName~ProjectDocs|FullyQualifiedName~HierarchicalIndex`, then `Server.Tests` and `Cli.Tests`; expect PASS.** Add one composition test: over a temporary repository with one doc, `session_start` still stores it and its `import_log` row. It joins the `process-environment-console` collection and points the working directory, `HOME`, `USERPROFILE` and the other host variables at temporary folders, restoring them, as `TranscriptReadAcceptanceTests` does; so does every later test that runs the real importers.
 - [ ] **Step 5: Commit** `feat: store a project docs file in one transaction`
 
 ### Task 5: The docs lock
