@@ -120,7 +120,9 @@ a `total-recall-project-docs` collection and shared the files between them.
 - `kb_remove`, `kb_refresh` and the CLI's forms of them can now run while docs are being imported. They list a
   collection's members once and delete the collection row last, so a file stored in between would be left without a
   collection. They therefore end with one transaction, begun with the write lock, that lists the members again, deletes
-  what is left and deletes the collection row. When the collection is gone at a file's
+  what is left and deletes the collection row; in `cortex` mode it also writes the sync queue's delete rows. Members are
+  deleted only where the command deletes them today, so the CLI's `kb remove` without its cascade option still removes
+  one row. When the collection is gone at a file's
   transaction, this process stops importing project docs and does not create the collection again; the next session
   does what it does today after such a removal. That is an end, not a failure, and is logged.
 - `import_host` and `total-recall import-host` take the same lock for knowledge. When it is held they import memories,
