@@ -67,7 +67,18 @@ public sealed class ImportLog : IImportLog
     public bool IsAlreadyImported(string contentHash)
     {
         ArgumentNullException.ThrowIfNull(contentHash);
-        using var cmd = _conn.CreateCommand();
+        return HasHash(_conn, null, contentHash);
+    }
+
+    /// <summary>
+    /// The one hash lookup, shared by <see cref="IsAlreadyImported"/> and the
+    /// store transaction (which passes its own <paramref name="tx"/>).
+    /// </summary>
+    internal static bool HasHash(
+        MsSqliteConnection conn, Microsoft.Data.Sqlite.SqliteTransaction? tx, string contentHash)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = "SELECT id FROM import_log WHERE content_hash = $hash LIMIT 1";
         cmd.Parameters.AddWithValue("$hash", contentHash);
         var result = cmd.ExecuteScalar();

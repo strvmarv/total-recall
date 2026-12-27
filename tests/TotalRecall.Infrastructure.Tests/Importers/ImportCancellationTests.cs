@@ -196,9 +196,11 @@ public sealed class ImportCancellationTests : IDisposable
     {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        var embedder = new CancellableEmbedder(new QueryEmbedder(), cts.Token);
+        var inner = new QueryEmbedder();
+        var embedder = new CancellableEmbedder(inner, cts.Token);
 
         Assert.Throws<ImportStoppedException>(() => embedder.EmbedQuery("q"));
+        Assert.Equal(0, inner.Queries);
     }
 
     private sealed class QueryEmbedder : IEmbedder, IDisposable
@@ -206,7 +208,12 @@ public sealed class ImportCancellationTests : IDisposable
         public bool Disposed { get; private set; }
         public EmbedderDescriptor Descriptor { get; } = new("test", "query", "", 1);
         public float[] Embed(string text) => new[] { 1f };
-        public float[] EmbedQuery(string text) => new[] { 2f };
+        public int Queries { get; private set; }
+        public float[] EmbedQuery(string text)
+        {
+            Queries++;
+            return new[] { 2f };
+        }
         public void Dispose() => Disposed = true;
     }
 

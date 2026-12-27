@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Microsoft.Data.Sqlite;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
 namespace TotalRecall.Infrastructure.Sync;
@@ -47,9 +48,19 @@ public sealed class SyncQueue
     }
 
     /// <summary>Enqueue a new item for sync.</summary>
-    public void Enqueue(string entityType, string operation, string? entityId, string payload)
+    public void Enqueue(string entityType, string operation, string? entityId, string payload) =>
+        EnqueueRow(_conn, null, entityType, operation, entityId, payload);
+
+    /// <summary>
+    /// The one insert into <c>sync_queue</c>, shared by <see cref="Enqueue"/> and
+    /// the store transaction (which passes its own <paramref name="tx"/>).
+    /// </summary>
+    internal static void EnqueueRow(
+        MsSqliteConnection conn, SqliteTransaction? tx,
+        string entityType, string operation, string? entityId, string payload)
     {
-        using var cmd = _conn.CreateCommand();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = """
             INSERT INTO sync_queue (entity_type, operation, entity_id, payload, created_at)
             VALUES ($entityType, $operation, $entityId, $payload, $createdAt)

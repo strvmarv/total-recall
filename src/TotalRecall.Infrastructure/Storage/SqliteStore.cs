@@ -67,7 +67,7 @@ public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposa
     private static string ResolveDefaultScope(string? defaultScope) =>
         defaultScope is null ? ScopeDefault.Current : ScopeDefault.Resolve(defaultScope);
 
-    private InsertEntryOpts WithScope(InsertEntryOpts opts) =>
+    internal InsertEntryOpts WithScope(InsertEntryOpts opts) =>
         string.IsNullOrWhiteSpace(opts.Scope) ? opts with { Scope = DefaultScope } : opts;
 
     /// <summary>
