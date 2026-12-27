@@ -1,0 +1,146 @@
+# session_start answers quickly and loads the rest in the background
+
+## Goal
+
+`session_start` answers within seconds however much there is to import, on a first run above all. The slow work runs
+behind it, the other tools stay usable meanwhile, and the person can see what is still loading.
+
+Why now: on 2026-12-27 a first `session_start` in this repository had run for more than eight minutes with about 60 of
+172 files of `docs/` imported, and every other tool call, `status` included, waited behind it. `docs/TODO.md` records
+about 87 s on a fresh store with a large history from other tools, past Cursor's fixed 60 s request limit.
+
+## Non-goals
+
+- Handling MCP requests in parallel. The handlers share one SQLite connection.
+- Making an import itself faster, or skipping docs by size.
+- Merging project-docs collections that are already split in two.
+- Work on the path that is already bounded: the vector repair (5 s), the sweeps, and the skill listing (its HTTP
+  time limit). The one-time tier v2 move also stays where it is.
+- An explicit import (`import_host`, `kb_ingest_*`, `kb_refresh`, the CLI) staying synchronous is intended.
+- A lock between servers in `postgres` mode (see The docs lock).
+
+## Anti-goals
+
+- A background job that makes the machine or the other tools noticeably slow.
+- Silence: an answer that looks complete while an import is still running or has failed.
+
+## Approaches
+
+1. **One background loader inside the server (chosen).** The re-index already works this way: its own connection, live
+   progress, a clean stop. It needs care at shutdown and a thread limit.
+2. A time limit on the current code, continuing at the next `session_start`. The smallest change, but this repository
+   would need hundreds of starts, and one large file overruns the limit because a file cannot be interrupted.
+3. A detached import process. It finishes after the session closes, but holds a second model in memory after the person
+   quit and needs process handling on every platform.
+
+The person also chose what may be waited for: memories, briefly. Docs never.
+
+## The loader
+
+One per server process. `session_start` starts it, once; nothing starts it at boot, so `initialize`, `tools/list` and
+`dump-catalog` stay as they are. It runs three steps in this order, and a step that fails is logged and does not stop
+the next:
+
+1. **Memories:** the usage scan, then `ImportMemories` of every importer that detects its tool.
+2. **Knowledge:** `ImportKnowledge` of every such importer, project docs last, under the docs lock.
+3. **Self-test:** the version-gated smoke test, with today's skip rules and 20 s cap.
+
+It has its own database connection and its own stores, importers and logs over it, because the server's connection is
+not safe to share between threads. In `cortex` mode its store queues for Cortex exactly as the importers do today. In
+`postgres` mode it uses the shared data source, which is a thread-safe pool.
+
+It has its own embedder, limited to 2 threads when it is the local model (the archive pass's limit), created only when
+there is something to embed and disposed when the loader ends. While it runs, a second copy of the model is in memory.
+The import takes longer in total than it would with every core; that is the accepted price of a usable machine.
+
+The usage refresh timer does not run a pass while the loader's usage scan runs.
+
+## What session_start waits for
+
+`session_start` starts the loader and waits until step 1 is done, or 3 seconds have passed, whichever is first. The
+time counts from the loader's start and includes loading the model. Then it goes on as today: sweeps, context, tier
+counts, hints. A later call in the same process does not wait again.
+
+If step 1 was not done in time, the memories appear in searches as they are stored. They go to the warm tier, so the
+injected context, which is pinned and hot entries, loses little. `lastSessionAge` then uses the usage rows there are.
+
+`session_start` also stops waiting for the Cortex flush. The periodic sync, started by the same call, already pulls and
+flushes at once; with periodic sync turned off, one flush runs without being awaited, and its failure is logged.
+
+## What is reported
+
+`backgroundTasks` gains `loading`, left out when there is nothing to say:
+
+| Field | Meaning |
+|---|---|
+| `state` | `running`, `waiting` (another server holds the docs lock), `failed`, or, in `status` only, `completed` |
+| `step` | `memories`, `knowledge` or `selfTest` |
+| `done`, `total` | project-docs files looked at and found, once known; else null |
+| `errors` | how many files or steps failed |
+
+- `failed` means the loader ended and a step threw or a file could not be imported. Texts go to stderr, not here.
+- `session_start` and `status` both read it live, also when `session_start` answers from its cached result.
+- While the state is `running` or `waiting`, `session_start` adds a hint, exempt from the five-hint cap as the re-index
+  hint is: what is loading, that searches may miss it for now, and that the server is usable.
+- `importSummary` holds a row for each importer whose part of step 1 finished before the answer. Its knowledge count and
+  the `projectDocs` field cover only what finished by then, so on most calls `projectDocs` is null. No field is removed.
+
+**The self-test result.** It is no longer known when `session_start` answers, and the version is recorded once a run
+completes, so a failure would otherwise never be seen. The loader therefore keeps the last failing result in `_meta`,
+beside the version record and with the same per-machine key in `postgres`. The next `session_start`, in this process or
+a later one, returns it as `smokeTest`; it is cleared by a pass or once a different version runs. A pass is not
+reported. The panel reads `smokeTest` as before, so its self-test line appears one start later.
+
+## The docs lock
+
+Only one server imports knowledge into a database at a time. This prevents today's result, where two servers each made
+a `total-recall-project-docs` collection and shared the files between them.
+
+- The lock is a row in `_meta`, taken in one atomic statement or transaction. The re-index lock's read-then-write is not
+  enough: two servers starting together is the usual case.
+- It names the machine, the process and the time it was last renewed. It is renewed while held, also during one long
+  file, and may be taken over when its process is dead on this machine or it was not renewed for 10 minutes. A server
+  that finds it has lost the lock stops importing after the file in progress.
+- A server that finds it held reports `waiting` and tries again every 30 seconds while it lives. When it gets the lock
+  it imports what `import_log` does not have yet, so a second repository's docs are not skipped.
+- The existing collection is looked up while the lock is held.
+- `import_host` and `total-recall import-host` take the same lock for knowledge. When it is held they import memories,
+  skip knowledge and say so.
+- An older version running beside this one does not know the lock. `postgres` has none: its database is shared by
+  machines, and the race there stays as it is today.
+
+## Stopping
+
+Closing the server cancels the loader. It notices between two embeddings, and the shutdown waits for it with the other
+background work before the native libraries are torn down (the rule in `AGENTS.md`, Shutdown and background work).
+
+A docs file is embedded before anything is stored, so a file that was cut off leaves nothing and is imported from the
+start next time. Files already done are not repeated. A cancelled import is not an error and is not counted as one.
+
+## Tests
+
+With fake importers and embedders, and no real waiting:
+
+- an importer that never returns: `session_start` answers after the wait, `status` and `memory_search` answer after it;
+- step 1 finishing inside the wait: its memories are in the counts of that answer;
+- order of steps, a failing step, `loading` in each state, live on a cached `session_start`;
+- two loaders on one database started together: one collection, every file once; takeover from a dead holder and from a
+  stale one; the waiting one then imports its own repository's files;
+- cancel in the middle of a file: nothing of it stored, no error counted, `Dispose` returns after the loader stopped;
+- a failing self-test is reported by the next `session_start` and cleared by a pass;
+- a Cortex server that does not answer does not delay `session_start`.
+
+Existing tests that expect imports to be complete when `session_start` returns wait for the loader instead.
+
+By hand: a first run in this repository with a published binary and an empty data directory; the time of
+`session_start` and of a `status` right after it goes in the pull request.
+
+## Documentation
+
+`AGENTS.md` (Session Lifecycle, Shutdown and background work, WHERE TO LOOK), the two skill files that describe the
+startup announcement and the Kiro steering file (say what `loading` means), and the Cursor item in `docs/TODO.md`.
+
+## Left to the builder
+
+Class names and files, how cancellation reaches the importers, whether the lock shares code with the transcript
+archive's lease, and how tests replace the clock and the wait.
