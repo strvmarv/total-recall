@@ -115,7 +115,7 @@ public sealed class FileIngester : IFileIngester
         {
             validation = _validator.ValidateChunks(chunkContents, resolvedCollectionId);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not Importers.ImportStoppedException)
         {
             // The rows are stored. Throwing here would make an import store the file again on its retry.
             Console.Error.WriteLine($"total-recall: could not check the ingest of {filePath}: {ex.Message}");
@@ -166,7 +166,7 @@ public sealed class FileIngester : IFileIngester
                 if (!result.ValidationPassed)
                     validationFailures.Add(Path.GetFileName(filePath));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not Importers.ImportStoppedException)
             {
                 errors.Add($"{filePath}: {ex.Message}");
             }

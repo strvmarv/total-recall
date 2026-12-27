@@ -232,7 +232,7 @@ public sealed class ClineImporter : IImporter
                     Name, $"task:{item.Id}", hash, entryId, Tier.Cold, ContentType.Knowledge);
                 imported++;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not ImportStoppedException)
             {
                 errors.Add($"cline task {item.Id}: {ex.Message}");
             }

@@ -166,7 +166,7 @@ public sealed class CursorImporter : IImporter
                 Name, dbPath, hash, entryId, Tier.Warm, ContentType.Knowledge);
             imported++;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ImportStoppedException)
         {
             errors.Add($"cursor global rules: {ex.Message}");
         }

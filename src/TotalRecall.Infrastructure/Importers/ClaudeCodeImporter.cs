@@ -139,7 +139,7 @@ public sealed class ClaudeCodeImporter : IImporter
                         type = ContentType.Knowledge;
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not ImportStoppedException)
                 {
                     errors.Add($"{filePath}: {ex.Message}");
                     continue;

@@ -216,7 +216,7 @@ public sealed class HermesImporter : IImporter
                 imported++;
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ImportStoppedException)
         {
             errors.Add($"{filePath}: {ex.Message}");
         }

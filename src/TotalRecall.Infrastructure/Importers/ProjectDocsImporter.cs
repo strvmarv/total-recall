@@ -152,7 +152,7 @@ public sealed class ProjectDocsImporter : IImporter
                 imported++;
                 chunks += ingest.ChunkCount;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not ImportStoppedException)
             {
                 errors.Add($"{filePath}: {ex.Message}");
             }

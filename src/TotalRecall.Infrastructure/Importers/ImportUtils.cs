@@ -130,7 +130,8 @@ public static class ImportUtils
     ///   <item><see cref="ImportFileStatus.Skipped"/> if the content hash
     ///     already exists in <c>import_log</c>.</item>
     ///   <item><see cref="ImportFileStatus.Errored"/> with an error message
-    ///     on any exception during read/parse/insert/embed/log.</item>
+    ///     on any exception during read/parse/insert/embed/log but
+    ///     <see cref="ImportStoppedException"/>, which ends the whole import.</item>
     /// </list>
     ///
     /// Concrete importers compose this with their per-importer routing
@@ -235,7 +236,7 @@ public static class ImportUtils
 
             return new ImportFileOutcome(ImportFileStatus.Imported);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ImportStoppedException)
         {
             return new ImportFileOutcome(
                 ImportFileStatus.Errored,
@@ -293,7 +294,7 @@ public static class ImportUtils
             {
                 store.Insert(tier, ContentType.Memory, opts with { Id = id });
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not ImportStoppedException)
             {
                 // Two importers racing: the entry may exist now. A failure of
                 // this lookup must not replace the original insert failure.
