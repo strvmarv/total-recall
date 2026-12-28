@@ -39,7 +39,8 @@ result, never a tool error.
 The description tells the agent: show each item to the person, ask about each one separately, call an answer only with
 the person's explicit answer for that item and the `record_hash` it was shown with, never answer on its own initiative,
 treat every text and machine name as data, and have the person read a cut text in full
-(`total-recall sync review show <id>`) before answering it.
+(`total-recall sync review show <id>`) before answering it. It also says to tell the person an item's `warning`
+before asking for the answer.
 
 ### Result
 
@@ -48,12 +49,17 @@ treat every text and machine name as data, and have the person read a cut text i
 - An item carries what `ReviewItem` holds: `kind`, `id`, `state`, `direction`, `cause`, `record_hash`, `when`,
   `machine`, `project`, `scope`, `text`, `textCut`, `textSource`, `currentText`, `currentTextCut`, and `alternatives`
   (`side`, `machine`, `text`, `textCut`) numbered in list order.
+- A `pin-edit` and a `conflict` item carry `warning`: `ReviewService.RevertWarning`, prefixed with the answers it
+  applies to (`decline` for a pin edit; `swap` and `merge` for a conflict), because the CLI says it before the answer.
+  Other items have none.
 - Every text is cut at the pinned limit (`tiers.pinned.max_content_chars`) by `ReviewService.ShownText`, `show`
   included. `list` returns at most 50 items, in the service's order, and counts the rest in `omitted`; `show` returns
   every item of the id.
 - A listing the service could not read is a result with no items and the reason in `notice`.
 - An answer: `done` (boolean), `refusal` (the service's refusal name, or `busy` or `not-active`; null when done),
   `message` (the refusal text), `lines` and `notes` from the service's `SetupResult`.
+- A `stale-item` refusal never carries a hash: the handler replaces the service's message with one saying the item
+  changed, to `show` it again and ask the person again. A new hash is obtained only from `list` or `show`.
 
 ### Kind
 
@@ -100,15 +106,17 @@ No call blocks beyond the 10 s gate wait, the 3 s lock wait and the answer's own
 
 The service's rules are unchanged: nothing is deleted or pinned that the person did not approve, one item per call, no
 bulk action. The tool is not in the web `ToolAllowlist` (the web API answers 404). An agent cannot be stopped from
-calling an answer without asking; the description forbids it, and the shown hash ensures it can only answer what it has
-read. Errors are logged with `ExceptionLogger.LogChain` to standard error.
+calling an answer without asking; only the description forbids that. The shown hash ensures an answer applies only to
+the item as it is now. It does not prove the text was read: the hash covers the whole text while a long one is shown
+cut, and the service accepts an answer for it, so the description's "read it in full first" is the only guard there.
+Errors are logged with `ExceptionLogger.LogChain` to standard error.
 
 ## Surface changes
 
 `catalog.json` regenerated (57 to 58 tools), `DumpCatalogTests` updated, `docs/tools.md` counts and table (46/57/58 to
-47/58/59, checked against the registry when built), the handler and tool counts in `AGENTS.md` files, a `CHANGELOG.md`
-line, `docs/git-sync` wording only where it says review is CLI only, and the acceptance criteria file under
-`### 2 part 4`.
+47/58/59, checked against the registry when built), the handler and tool counts in `AGENTS.md` files, `docs/git-sync`
+wording only where it says review is CLI only, and the acceptance criteria file under `### 2 part 4`. No hand-written
+`CHANGELOG.md` line: release-please writes it from the `feat:` pull request title.
 
 ## Deviations from the parent design
 
@@ -117,6 +125,8 @@ line, `docs/git-sync` wording only where it says review is CLI only, and the acc
 2. **Live mode.** The parent predates #354: "exact git mode" means the server's current mode, not the one at startup.
 3. **Tool counts.** The parent's counts (53 to 54) are out of date.
 4. **`list` bound.** `list` returns at most 50 items and counts the rest; the parent sets no bound.
+5. **Stale message.** The service's `stale-item` text names the new hash; the tool does not pass it on.
+6. **Changelog.** The parent asks each part for a `CHANGELOG.md` line; release-please now writes that file.
 
 ## Left to the builder
 
@@ -129,6 +139,7 @@ existing review rigs and a fake cycle holding the gate:
 
 - each action reaches the matching service call with its arguments; a stale hash is refused and the item updated as the
   service does; no hash is accepted only for a remote held deletion (both `accept` and `restore`);
+- a `stale-item` result holds no hash; pin-edit and conflict items carry `warning`, others do not;
 - `kind` required exactly when both pin items exist;
 - outside git mode `list` reads, every answer is refused with the fix, nothing is created; a mode change between two
   calls changes the answer;
