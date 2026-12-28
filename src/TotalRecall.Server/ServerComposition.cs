@@ -1506,7 +1506,7 @@ public static class ServerComposition
     /// both are closed when the run ends, or here when building the work fails. With <paramref name="cortex"/> what is
     /// stored is also queued, and sent when the run ends.
     /// </summary>
-    private static LoaderWork OpenLocalLoaderWork(
+    internal static LoaderWork OpenLocalLoaderWork(
         Core.Config.TotalRecallConfig cfg, string resolvedDbPath, Infrastructure.Usage.UsageScanGate usageScans,
         ReindexProgress? reindexProgress, (IRemoteBackend Remote, System.Threading.SemaphoreSlim FlushGate)? cortex,
         System.Threading.CancellationToken ct)
