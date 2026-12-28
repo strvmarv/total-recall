@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Storage;
@@ -26,6 +27,17 @@ public sealed class RoutingStore : IStore
 
     /// <summary>Exposed so tool handlers can query the remote backend directly.</summary>
     public IRemoteBackend Remote => _remote;
+
+    /// <summary>
+    /// The local store and the queue, for a caller that must delete and queue in one transaction. False when the
+    /// local store is not SQLite.
+    /// </summary>
+    internal bool TryGetLocal([NotNullWhen(true)] out SqliteStore? local, out SyncQueue queue)
+    {
+        local = _local as SqliteStore;
+        queue = _syncQueue;
+        return local is not null;
+    }
 
     public string Insert(Tier tier, ContentType type, InsertEntryOpts opts)
     {

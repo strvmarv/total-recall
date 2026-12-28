@@ -1,6 +1,7 @@
 // Plan 6 Task 6.0b — KbRemoveHandler contract tests.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -8,6 +9,9 @@ using System.Threading.Tasks;
 using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Importers;
+using TotalRecall.Infrastructure.Search;
+using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Server.Handlers;
 using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
@@ -72,6 +76,53 @@ public class KbRemoveHandlerTests
         // Three vec deletes (root + 2 children); synthetic rowid ordering
         // depends on Seed/SeedList interleaving so don't pin specific values.
         Assert.Equal(3, vec.DeleteCalls.Count);
+    }
+
+    [Fact]
+    public async Task AFileStoredDuringTheRemoval_IsRemovedAndCounted()
+    {
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var store = new SqliteStore(conn);
+        store.Insert(Tier.Cold, ContentType.Knowledge, new InsertEntryOpts("collection", Id: "coll"));
+        store.Insert(Tier.Cold, ContentType.Knowledge,
+            new InsertEntryOpts("first", Id: "first", CollectionId: "coll"));
+        var late = new ImportRow(
+            Tier.Cold, ContentType.Knowledge,
+            new InsertEntryOpts("late", Id: "late", CollectionId: "coll"), new float[384]);
+        var vectors = new MeanwhileVectorSearch(
+            new VectorSearch(conn),
+            () => new SqliteImportWriter(store).Write(new ImportBatch(new[] { late }, RequiredCollectionId: "coll")));
+
+        var result = await new KbRemoveHandler(store, vectors).ExecuteAsync(
+            Args("""{"id":"coll"}"""), CancellationToken.None);
+
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        Assert.Equal(2, doc.RootElement.GetProperty("cascaded_count").GetInt32());
+        Assert.Empty(store.List(Tier.Cold, ContentType.Knowledge, null));
+    }
+
+    /// <summary>Runs <paramref name="meanwhile"/> at the first vector delete: after the members were listed.</summary>
+    private sealed class MeanwhileVectorSearch(IVectorSearch inner, Action meanwhile) : IVectorSearch
+    {
+        private Action? _meanwhile = meanwhile;
+
+        public void DeleteEmbedding(Tier tier, ContentType type, long rowid)
+        {
+            Interlocked.Exchange(ref _meanwhile, null)?.Invoke();
+            inner.DeleteEmbedding(tier, type, rowid);
+        }
+
+        public void InsertEmbedding(Tier tier, ContentType type, string entryId, ReadOnlyMemory<float> embedding) =>
+            inner.InsertEmbedding(tier, type, entryId, embedding);
+
+        public IReadOnlyList<VectorSearchResult> SearchByVector(
+            Tier tier, ContentType type, ReadOnlyMemory<float> queryVec, VectorSearchOpts opts) =>
+            inner.SearchByVector(tier, type, queryVec, opts);
+
+        public IReadOnlyList<VectorSearchResult> SearchMultipleTiers(
+            IReadOnlyList<(Tier Tier, ContentType Type)> targets, ReadOnlyMemory<float> queryVec, VectorSearchOpts opts) =>
+            inner.SearchMultipleTiers(targets, queryVec, opts);
     }
 
     [Fact]

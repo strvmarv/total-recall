@@ -6,7 +6,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
@@ -77,19 +76,18 @@ public static class CollectionRefresher
     // The rows under a collection: those whose parent or collection it is, not the collection's own row.
     private static List<Entry> Members(IStore store, string collectionId) =>
         store.List(Tier.Cold, ContentType.Knowledge, null)
-            .Where(e => e.Id != collectionId
-                && ((FSharpOption<string>.get_IsSome(e.ParentId) && e.ParentId.Value == collectionId)
-                    || (FSharpOption<string>.get_IsSome(e.CollectionId) && e.CollectionId.Value == collectionId)))
+            .Where(e => CollectionRemoval.IsMember(e, collectionId))
             .ToList();
 
     private static void Delete(IStore store, IVectorSearch vectorSearch, string collectionId)
     {
-        foreach (var id in Members(store, collectionId).Select(e => e.Id).Append(collectionId))
+        foreach (var id in Members(store, collectionId).Select(e => e.Id))
         {
             var rowid = store.GetInternalKey(Tier.Cold, ContentType.Knowledge, id);
             if (rowid is not null)
                 vectorSearch.DeleteEmbedding(Tier.Cold, ContentType.Knowledge, rowid.Value);
             store.Delete(Tier.Cold, ContentType.Knowledge, id);
         }
+        CollectionRemoval.Finish(store, vectorSearch, collectionId, withMembers: true);
     }
 }

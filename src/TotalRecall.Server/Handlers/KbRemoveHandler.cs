@@ -5,7 +5,8 @@
 //
 // Always cascades: enumerates all cold_knowledge rows, deletes any whose
 // ParentId == id OR CollectionId == id (excluding the target itself), then
-// deletes the target. Returns cascaded_count = number of children removed.
+// deletes the target and any child stored meanwhile (CollectionRemoval).
+// Returns cascaded_count = number of children removed.
 // Unlike the CLI version, the MCP handler does not gate behind a --yes
 // confirmation: MCP callers are non-interactive by definition and the
 // agent layer is responsible for any user-facing confirm prompts.
@@ -15,8 +16,8 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.FSharp.Core;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Ingestion;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
 
@@ -65,12 +66,12 @@ public sealed class KbRemoveHandler : IToolHandler
         if (entry is null)
             throw new ArgumentException($"Entry not found: {id}");
 
-        // Cascade: identical to RemoveCommand.cs:163-178.
+        // Cascade: identical to RemoveCommand.cs.
         var all = _store.List(Tier.Cold, ContentType.Knowledge, null);
         var children = new List<Entry>();
         foreach (var e in all)
         {
-            if (IsChildOf(e, id)) children.Add(e);
+            if (CollectionRemoval.IsMember(e, id)) children.Add(e);
         }
         var cascadeCount = 0;
         foreach (var child in children)
@@ -82,10 +83,8 @@ public sealed class KbRemoveHandler : IToolHandler
             cascadeCount++;
         }
 
-        var rootRowid = _store.GetInternalKey(Tier.Cold, ContentType.Knowledge, id);
-        if (rootRowid is not null)
-            _vec.DeleteEmbedding(Tier.Cold, ContentType.Knowledge, rootRowid.Value);
-        _store.Delete(Tier.Cold, ContentType.Knowledge, id);
+        // The target itself, and whatever was stored under it since the list above.
+        cascadeCount += CollectionRemoval.Finish(_store, _vec, id, withMembers: true);
 
         var dto = new KbRemoveResultDto(Id: id, Removed: true, CascadedCount: cascadeCount);
         var jsonText = JsonSerializer.Serialize(dto, JsonContext.Default.KbRemoveResultDto);
@@ -95,13 +94,5 @@ public sealed class KbRemoveHandler : IToolHandler
             Content = new[] { new ToolContent { Type = "text", Text = jsonText } },
             IsError = false,
         });
-    }
-
-    private static bool IsChildOf(Entry e, string id)
-    {
-        if (e.Id == id) return false;
-        if (FSharpOption<string>.get_IsSome(e.ParentId) && e.ParentId.Value == id) return true;
-        if (FSharpOption<string>.get_IsSome(e.CollectionId) && e.CollectionId.Value == id) return true;
-        return false;
     }
 }

@@ -1,9 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Cli.Commands.Kb;
 using TotalRecall.Cli.Tests.TestSupport;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Importers;
+using TotalRecall.Infrastructure.Search;
+using TotalRecall.Infrastructure.Storage;
 using Xunit;
 
 namespace TotalRecall.Cli.Tests.Commands.Kb;
@@ -98,6 +103,53 @@ public sealed class RemoveCommandTests : IDisposable
         Assert.Equal(4, vec.Deletes.Count);
         Assert.Equal(4, store.DeleteCalls.Count);
         Assert.Contains("removed coll-a + 3 children", injected.ToString());
+    }
+
+    [Fact]
+    public async Task Cascade_AlsoRemovesAFileStoredDuringTheRemoval()
+    {
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var store = new SqliteStore(conn);
+        store.Insert(Tier.Cold, ContentType.Knowledge, new InsertEntryOpts("collection", Id: "coll"));
+        store.Insert(Tier.Cold, ContentType.Knowledge,
+            new InsertEntryOpts("first", Id: "first", CollectionId: "coll"));
+        var late = new ImportRow(
+            Tier.Cold, ContentType.Knowledge,
+            new InsertEntryOpts("late", Id: "late", CollectionId: "coll"), new float[384]);
+        var vectors = new MeanwhileVectorSearch(
+            new VectorSearch(conn),
+            () => new SqliteImportWriter(store).Write(new ImportBatch(new[] { late }, RequiredCollectionId: "coll")));
+        var output = new StringWriter();
+
+        var code = await new RemoveCommand(store, vectors, output).RunAsync(new[] { "coll", "--cascade", "--yes" });
+
+        Assert.Equal(0, code);
+        Assert.Contains("removed coll + 2 children", output.ToString());
+        Assert.Empty(store.List(Tier.Cold, ContentType.Knowledge, null));
+    }
+
+    /// <summary>Runs <paramref name="meanwhile"/> at the first vector delete: after the members were listed.</summary>
+    private sealed class MeanwhileVectorSearch(IVectorSearch inner, Action meanwhile) : IVectorSearch
+    {
+        private Action? _meanwhile = meanwhile;
+
+        public void DeleteEmbedding(Tier tier, ContentType type, long rowid)
+        {
+            Interlocked.Exchange(ref _meanwhile, null)?.Invoke();
+            inner.DeleteEmbedding(tier, type, rowid);
+        }
+
+        public void InsertEmbedding(Tier tier, ContentType type, string entryId, ReadOnlyMemory<float> embedding) =>
+            inner.InsertEmbedding(tier, type, entryId, embedding);
+
+        public IReadOnlyList<VectorSearchResult> SearchByVector(
+            Tier tier, ContentType type, ReadOnlyMemory<float> queryVec, VectorSearchOpts opts) =>
+            inner.SearchByVector(tier, type, queryVec, opts);
+
+        public IReadOnlyList<VectorSearchResult> SearchMultipleTiers(
+            IReadOnlyList<(Tier Tier, ContentType Type)> targets, ReadOnlyMemory<float> queryVec, VectorSearchOpts opts) =>
+            inner.SearchMultipleTiers(targets, queryVec, opts);
     }
 
     [Fact]

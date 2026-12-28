@@ -102,8 +102,12 @@ public sealed class InMemoryTestStore : IStore
     public Entry? Get(Tier tier, ContentType type, string id) =>
         Slot(tier, type).FirstOrDefault(e => e.Id == id);
 
-    public long? GetInternalKey(Tier tier, ContentType type, string id) =>
-        throw new NotSupportedException();
+    // The position in the slot stands in for a rowid.
+    public long? GetInternalKey(Tier tier, ContentType type, string id)
+    {
+        var idx = Slot(tier, type).FindIndex(e => e.Id == id);
+        return idx < 0 ? null : idx + 1;
+    }
 
     public void Delete(Tier tier, ContentType type, string id) =>
         Slot(tier, type).RemoveAll(e => e.Id == id);
