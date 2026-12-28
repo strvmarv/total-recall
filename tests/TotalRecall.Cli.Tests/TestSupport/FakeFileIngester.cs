@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Ingestion;
 
 namespace TotalRecall.Cli.Tests.TestSupport;
@@ -27,6 +28,10 @@ internal sealed class FakeFileIngester : IFileIngester
         FileCalls.Add((filePath, collectionId, scope));
         return FileResult;
     }
+
+    // Only the project docs importer calls this, and no test gives it this fake.
+    public IngestFileResult? ImportFile(string filePath, string collectionId, ImportLogRow log) =>
+        throw new NotSupportedException();
 
     public IngestDirectoryResult IngestDirectory(string dirPath, string? glob = null, string? scope = null)
     {

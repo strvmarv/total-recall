@@ -6,7 +6,9 @@
 // owns a HierarchicalIndex + IngestValidator (which in turn hold a live
 // SQLite connection, vector search, and embedder), so unit-testing the
 // handlers against the real class would require a full infra stack. The
-// interface exposes only the two entry points the handlers call.
+// interface exposes only the file and directory entry points.
+
+using TotalRecall.Infrastructure.Importers;
 
 namespace TotalRecall.Infrastructure.Ingestion;
 
@@ -19,6 +21,9 @@ public interface IFileIngester
 {
     /// <summary>Ingest a single file. See <see cref="FileIngester.IngestFile"/>.</summary>
     IngestFileResult IngestFile(string filePath, string? collectionId = null, string? scope = null);
+
+    /// <summary>Ingest a single file as one import. See <see cref="FileIngester.ImportFile"/>.</summary>
+    IngestFileResult? ImportFile(string filePath, string collectionId, ImportLogRow log);
 
     /// <summary>Ingest an entire directory. See <see cref="FileIngester.IngestDirectory"/>.</summary>
     IngestDirectoryResult IngestDirectory(string dirPath, string? glob = null, string? scope = null);

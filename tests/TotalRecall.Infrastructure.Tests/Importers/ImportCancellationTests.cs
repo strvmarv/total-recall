@@ -112,7 +112,8 @@ public sealed class ImportCancellationTests : IDisposable
             // The collection already exists, so the first embed is the file's own.
             new HierarchicalIndex(t._store, new FakeEmbedder(), t._vec)
                 .CreateCollection(new CreateCollectionOpts("repo-project-docs", cwd));
-            var index = new HierarchicalIndex(t._store, e, t._vec);
+            var index = new HierarchicalIndex(
+                t._store, e, t._vec, new PlainImportWriter(t._store, t._vec, t._log));
             var ingester = new FileIngester(index, new IngestValidator(e, t._vec, t._store));
             return new ProjectDocsImporter(ingester, index, t._log, cwd).ImportKnowledge();
         }),

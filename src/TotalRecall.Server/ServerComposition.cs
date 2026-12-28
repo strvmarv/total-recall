@@ -664,7 +664,8 @@ public static class ServerComposition
             var compactionLog = new CompactionLog(conn);
             var importLog = new ImportLog(conn);
 
-            var index = new HierarchicalIndex(store, embedder, vec);
+            var index = new HierarchicalIndex(
+                store, embedder, vec, new PlainImportWriter(store, vec, importLog));
             var validator = new IngestValidator(embedder, vec, store);
             var fileIngester = new FileIngester(index, validator);
 
@@ -1142,7 +1143,8 @@ public static class ServerComposition
             var compactionLog = new PostgresCompactionLog(dataSource);
             var importLog = new PostgresImportLog(dataSource);
 
-            var index = new HierarchicalIndex(store, embedder, vec);
+            var index = new HierarchicalIndex(
+                store, embedder, vec, new PlainImportWriter(store, vec, importLog));
             var validator = new IngestValidator(embedder, vec, store);
             var fileIngester = new FileIngester(index, validator);
 
@@ -1296,7 +1298,8 @@ public static class ServerComposition
             var compactionLog = new CompactionLog(conn);
             var importLog = new ImportLog(conn);
 
-            var index = new HierarchicalIndex(routingStore, embedder, vec);
+            var index = new HierarchicalIndex(
+                routingStore, embedder, vec, new PlainImportWriter(routingStore, vec, importLog));
             var validator = new IngestValidator(embedder, vec, routingStore);
             var fileIngester = new FileIngester(index, validator);
 

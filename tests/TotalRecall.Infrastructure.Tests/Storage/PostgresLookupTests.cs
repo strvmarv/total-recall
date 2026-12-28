@@ -66,10 +66,12 @@ public sealed class PostgresLookupTests : IDisposable
         try
         {
             File.WriteAllText(Path.Combine(project.FullName, "README.md"), "# Title\n\nSome project notes.\n");
-            var index = new HierarchicalIndex(store, embedder, vectors);
+            var importLog = new PostgresImportLog(DataSource());
+            var index = new HierarchicalIndex(
+                store, embedder, vectors, new PlainImportWriter(store, vectors, importLog));
             var importer = new ProjectDocsImporter(
                 new FileIngester(index, new IngestValidator(embedder, vectors, store)),
-                index, new PostgresImportLog(DataSource()), project.FullName);
+                index, importLog, project.FullName);
             var lifecycle = new SessionLifecycle(new IImporter[] { importer }, store,
                 new PostgresCompactionLog(DataSource()), storageMode: "postgres", embedder: embedder, vec: vectors);
 

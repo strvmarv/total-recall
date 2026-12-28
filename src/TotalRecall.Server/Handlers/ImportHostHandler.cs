@@ -156,7 +156,8 @@ public sealed class ImportHostHandler : IToolHandler
         var vec = new VectorSearch(conn);
         var embedder = EmbedderFactory.CreateProduction();
         var importLog = new ImportLog(conn);
-        var index = new HierarchicalIndex(store, embedder, vec);
+        var index = new HierarchicalIndex(
+            store, embedder, vec, new PlainImportWriter(store, vec, importLog));
         var validator = new IngestValidator(embedder, vec, store);
         var fileIngester = new FileIngester(index, validator);
 

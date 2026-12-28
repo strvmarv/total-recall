@@ -36,10 +36,11 @@ public sealed class ProjectDocsImporterTests : IDisposable
         _store = new SqliteStore(_conn);
         _vec = new VectorSearch(_conn);
         _embedder = new FakeEmbedder();
-        _index = new HierarchicalIndex(_store, _embedder, _vec);
+        _importLog = new ImportLog(_conn);
+        _index = new HierarchicalIndex(
+            _store, _embedder, _vec, new PlainImportWriter(_store, _vec, _importLog));
         _validator = new IngestValidator(_embedder, _vec, _store);
         _ingester = new FileIngester(_index, _validator);
-        _importLog = new ImportLog(_conn);
     }
 
     public void Dispose()

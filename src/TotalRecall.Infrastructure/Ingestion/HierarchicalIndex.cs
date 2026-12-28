@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
+using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
@@ -57,25 +58,28 @@ public sealed record CollectionEntry(Entry Entry, string Name);
 /// <c>type</c> discriminator (<c>collection</c> | <c>document</c> | <c>chunk</c>).
 ///
 /// All operations write to <c>cold_knowledge</c> exclusively. Every write embeds first and inserts
-/// after, so a failing embedder leaves no partial collection or document behind (#306).
+/// after, so a failing embedder leaves no partial collection or document behind (#306). A collection
+/// or a document is handed to the <see cref="IImportWriter"/> as one batch, so a writer with
+/// transactions also leaves none behind when the process is killed.
 /// </summary>
 public sealed class HierarchicalIndex
 {
     private readonly IStore _store;
     private readonly IEmbedder _embedder;
-    private readonly IVectorSearch _vectorSearch;
+    private readonly IImportWriter _writer;
 
     public HierarchicalIndex(
         IStore store,
         IEmbedder embedder,
-        IVectorSearch vectorSearch)
+        IVectorSearch vectorSearch,
+        IImportWriter? writer = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(embedder);
         ArgumentNullException.ThrowIfNull(vectorSearch);
         _store = store;
         _embedder = embedder;
-        _vectorSearch = vectorSearch;
+        _writer = writer ?? new PlainImportWriter(store, vectorSearch);
     }
 
     // --- writes -----------------------------------------------------------
@@ -92,23 +96,18 @@ public sealed class HierarchicalIndex
         var metadataJson = EncodeCollectionMetadata(opts.Name, opts.SourcePath);
         var embedding = _embedder.Embed(content);
 
-        var id = _store.Insert(
-            Tier.Cold,
-            ContentType.Knowledge,
+        var row = Row(
             new InsertEntryOpts(
                 Content: content,
                 Source: opts.SourcePath,
                 MetadataJson: metadataJson,
                 EntryType: EntryType.Ingested,
-                Scope: opts.Scope));
-
-        _vectorSearch.InsertEmbedding(
-            Tier.Cold,
-            ContentType.Knowledge,
-            id,
+                Scope: opts.Scope),
             embedding);
 
-        return id;
+        _writer.Write(new ImportBatch(new[] { row }));
+
+        return row.Opts.Id!;
     }
 
     /// <summary>
@@ -150,50 +149,60 @@ public sealed class HierarchicalIndex
         ArgumentNullException.ThrowIfNull(opts);
         ArgumentNullException.ThrowIfNull(prepared);
 
-        var docMetadata = EncodeDocumentMetadata(opts.SourcePath, opts.Chunks.Count);
+        var rows = DocumentRows(opts, prepared);
+        _writer.Write(new ImportBatch(rows));
+        return rows[0].Opts.Id!;
+    }
 
-        var docId = _store.Insert(
-            Tier.Cold,
-            ContentType.Knowledge,
+    /// <summary>
+    /// The same as one import: the document, its chunks and <paramref name="log"/> are stored
+    /// together, and only while the collection still exists. Returns null when the content is
+    /// already logged; <see cref="ImportStoppedException"/> ends the whole import.
+    /// </summary>
+    public string? ImportDocument(AddDocumentOpts opts, PreparedDocument prepared, ImportLogRow log)
+    {
+        ArgumentNullException.ThrowIfNull(opts);
+        ArgumentNullException.ThrowIfNull(prepared);
+        ArgumentNullException.ThrowIfNull(log);
+
+        var rows = DocumentRows(opts, prepared);
+        var result = _writer.Write(new ImportBatch(rows, log, RequiredCollectionId: opts.CollectionId));
+        return result == ImportWriteResult.AlreadyImported ? null : rows[0].Opts.Id;
+    }
+
+    /// <summary>The document's row first, then one per chunk, each with the id it will have.</summary>
+    private static List<ImportRow> DocumentRows(AddDocumentOpts opts, PreparedDocument prepared)
+    {
+        var document = Row(
             new InsertEntryOpts(
                 Content: prepared.Content,
                 Source: opts.SourcePath,
                 CollectionId: opts.CollectionId,
-                MetadataJson: docMetadata,
+                MetadataJson: EncodeDocumentMetadata(opts.SourcePath, opts.Chunks.Count),
                 EntryType: EntryType.Ingested,
-                Scope: opts.Scope));
-
-        _vectorSearch.InsertEmbedding(
-            Tier.Cold,
-            ContentType.Knowledge,
-            docId,
+                Scope: opts.Scope),
             prepared.Embedding);
 
+        var rows = new List<ImportRow> { document };
         for (var i = 0; i < opts.Chunks.Count; i++)
         {
             var chunk = opts.Chunks[i];
-            var chunkMetadata = EncodeChunkMetadata(chunk.HeadingPath, chunk.Name, chunk.Kind);
-            var chunkId = _store.Insert(
-                Tier.Cold,
-                ContentType.Knowledge,
+            rows.Add(Row(
                 new InsertEntryOpts(
                     Content: chunk.Content,
                     Source: opts.SourcePath,
-                    ParentId: docId,
+                    ParentId: document.Opts.Id,
                     CollectionId: opts.CollectionId,
-                    MetadataJson: chunkMetadata,
+                    MetadataJson: EncodeChunkMetadata(chunk.HeadingPath, chunk.Name, chunk.Kind),
                     EntryType: EntryType.Ingested,
-                    Scope: opts.Scope));
-
-            _vectorSearch.InsertEmbedding(
-                Tier.Cold,
-                ContentType.Knowledge,
-                chunkId,
-                prepared.ChunkEmbeddings[i]);
+                    Scope: opts.Scope),
+                prepared.ChunkEmbeddings[i]));
         }
-
-        return docId;
+        return rows;
     }
+
+    private static ImportRow Row(InsertEntryOpts opts, float[] embedding) =>
+        new(Tier.Cold, ContentType.Knowledge, opts with { Id = Guid.NewGuid().ToString() }, embedding);
 
     private static IEnumerable<string> AsContents(IReadOnlyList<ChunkInput> chunks)
     {

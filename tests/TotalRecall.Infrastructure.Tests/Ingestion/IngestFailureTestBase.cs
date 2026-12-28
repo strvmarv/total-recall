@@ -2,9 +2,11 @@ using System;
 using System.IO;
 using System.Linq;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Ingestion;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Infrastructure.Tests.TestSupport;
 using SqliteOpener = TotalRecall.Infrastructure.Storage.SqliteConnection;
 
@@ -27,7 +29,8 @@ public abstract class IngestFailureTestBase : IDisposable
         MigrationRunner.RunMigrations(Conn);
         Store = new SqliteStore(Conn);
         Vec = new VectorSearch(Conn);
-        Index = new HierarchicalIndex(Store, Embedder, Vec);
+        Index = new HierarchicalIndex(
+            Store, Embedder, Vec, new PlainImportWriter(Store, Vec, new ImportLog(Conn)));
         Ingester = new FileIngester(Index, new IngestValidator(Embedder, Vec, Store));
     }
 
