@@ -119,6 +119,20 @@ public sealed class SessionStartHandler : IToolHandler
         var result = await _sessionLifecycle
             .EnsureInitializedAsync(sync?.WaitedPastSoft ?? false, ct).ConfigureAwait(false);
 
+        // Per call, outside the cached init result: the self-test runs behind an earlier answer, perhaps this process's.
+        // Before the periodic sync starts, whose first tick uses the same connection on another thread.
+        if (_takeSmokeTestFailure is not null)
+        {
+            try
+            {
+                if (_takeSmokeTestFailure() is { } failure) result = result with { SmokeTest = failure };
+            }
+            catch (Exception ex)
+            {
+                try { ExceptionLogger.LogChain("[total-recall] session_start: reading the self-test result", ex); } catch { /* logging must not throw */ }
+            }
+        }
+
         _periodicSync?.Start();
 
         // The notice is built per call, outside the cached init result. It is
@@ -139,19 +153,6 @@ public sealed class SessionStartHandler : IToolHandler
         }
         catch (OperationCanceledException) { throw; }
         catch { pending = null; }
-
-        // Per call, outside the cached init result: the self-test runs behind an earlier answer, perhaps this process's.
-        if (_takeSmokeTestFailure is not null)
-        {
-            try
-            {
-                if (_takeSmokeTestFailure() is { } failure) result = result with { SmokeTest = failure };
-            }
-            catch (Exception ex)
-            {
-                try { ExceptionLogger.LogChain("[total-recall] session_start: reading the self-test result", ex); } catch { /* logging must not throw */ }
-            }
-        }
 
         // The sync fields and hints are built per call too, on the request connection.
         SessionSyncReport? report = null;

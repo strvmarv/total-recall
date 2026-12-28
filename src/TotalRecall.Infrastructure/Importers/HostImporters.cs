@@ -105,7 +105,7 @@ public sealed class HostImportSession(
     /// Takes the docs lock, which the session keeps until it is disposed. Null when another importer has it; a database
     /// that stays busy counts as that, as it does for the background import.
     /// </summary>
-    public DocsLock? TryLockKnowledge()
+    private DocsLock? TryLockKnowledge()
     {
         if (_lock is not null || acquireDocsLock is null) return _lock;
         try

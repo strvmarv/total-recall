@@ -275,8 +275,8 @@ public sealed class SessionLifecycleLoadingTests
 
         Assert.Equal(new LoadingStatusDto("waiting", "knowledge", null, null, 0), answer.BackgroundTasks!.Loading);
         Assert.Equal(
-            "Project docs and other knowledge are waiting: another total-recall server is importing. Searches may miss "
-            + "them until then; the server is usable meanwhile.",
+            "Project docs and other knowledge are waiting: another total-recall process is using the database. "
+            + "Searches may miss them until they are loaded; the server is usable meanwhile.",
             answer.Hints[0].Summary);
         Assert.Equal(JsonValueKind.Null, (await Status(now)).GetProperty("loading").GetProperty("done").ValueKind);
     }

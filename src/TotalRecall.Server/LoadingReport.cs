@@ -34,8 +34,8 @@ public static class LoadingReport
                 "Still loading " + What(now.Step) + " in the background" + Files(now)
                 + ". Searches may miss it until it is done; the server is usable meanwhile.",
             LoadState.Waiting =>
-                "Project docs and other knowledge are waiting: another total-recall server is importing. "
-                + "Searches may miss them until then; the server is usable meanwhile.",
+                "Project docs and other knowledge are waiting: another total-recall process is using the database. "
+                + "Searches may miss them until they are loaded; the server is usable meanwhile.",
             _ => null,
         };
         return summary is null ? null : new Hint { Priority = 1, Type = "loading_in_progress", Summary = summary };
