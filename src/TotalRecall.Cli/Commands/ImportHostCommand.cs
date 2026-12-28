@@ -55,7 +55,8 @@ public sealed class ImportHostCommand : ICliCommand
     {
         var cfg = new ConfigLoader().LoadEffectiveConfig();
         var storage = FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage) ? cfg.Storage.Value : null;
-        // The server's rule for its mode: in cortex mode what is stored must also be queued.
+        // Queued by the configured mode on purpose, even without usable Cortex credentials: the rows wait for the next
+        // server that opens in cortex mode.
         var mode = Core.SyncSetup.effectiveMode(
             storage?.Mode ?? FSharpOption<string>.None, storage?.ConnectionString ?? FSharpOption<string>.None);
         return HostImportSession.Open(
