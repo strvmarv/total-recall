@@ -49,23 +49,24 @@ before asking for the answer.
 - An item carries what `ReviewItem` holds: `kind`, `id`, `state`, `direction`, `cause`, `record_hash`, `when`,
   `machine`, `project`, `scope`, `text`, `textCut`, `textSource`, `currentText`, `currentTextCut`, and `alternatives`
   (`side`, `machine`, `text`, `textCut`) numbered in list order.
-- A `pin-edit` and a `conflict` item carry `warning`: `ReviewService.RevertWarning`, prefixed with the answers it
-  applies to (`decline` for a pin edit; `swap` and `merge` for a conflict), because the CLI says it before the answer.
-  Other items have none.
-- Every text is cut at the pinned limit (`tiers.pinned.max_content_chars`) by `ReviewService.ShownText`, `show`
-  included. `list` returns at most 50 items, in the service's order, and counts the rest in `omitted`; `show` returns
-  every item of the id.
+- An item whose answer would change the person's other machines carries `warning`, because the CLI says so before the
+  answer. A `pin-edit` (`decline`) and a `conflict` (`swap`, `merge`): `ReviewService.RevertWarning`, prefixed with those
+  answers. A held deletion: of a local one, `accept` removes the memory from the repository and so from other machines;
+  of a remote one, `restore` publishes it again. Other items have none.
 - A listing the service could not read is a result with no items and the reason in `notice`.
 - An answer: `done` (boolean), `refusal` (the service's refusal name, or `busy` or `not-active`; null when done),
   `message` (the refusal text), `lines` and `notes` from the service's `SetupResult`.
-- A `stale-item` refusal never carries a hash: the handler replaces the service's message with one saying the item
-  changed, to `show` it again and ask the person again. A new hash is obtained only from `list` or `show`.
+- No refusal carries a hash. Three of the service's `stale-item` messages end with the item's new hash after
+  `now:` (the checks of a held deletion, a pin and a conflict). The handler cuts that part and says to `show` the item
+  again and ask the person again. Every other message, the other `stale-item` ones included, passes through unchanged,
+  because it says what to do ("restore or accept the held deletion first"). A new hash comes only from `list` or `show`.
 
 ### Kind
 
 `kind` is required only when the id has both a `new-pin` and a `pin-edit` item; without it such a call is refused and
 names both. With one pin item the handler uses that item's kind, and a different `kind` given by the caller is passed
-to the service, which refuses it. With no pin item the call is refused as the service refuses it (`no-pin-item`).
+to the service, which refuses it. With no pin item the call is refused as the service refuses it (`no-pin-item`). When
+the listing read that resolves the kind fails, the refusal is `failed` with its reason, never `no-pin-item`.
 
 ### Shown hash
 
@@ -81,10 +82,16 @@ The tool is active only when the server's **current** storage mode is exactly `g
 review seam. The mode is looked up on every call, so a change of `storage.mode` applies without a restart.
 
 Not active (sqlite, `sqlite (git failed)`, Cortex and its fallbacks): `list` and `show` read the local database
-read-only, so items left by an earlier git setup can still be seen; `notice` says sync is not active, gives the startup
-problem when there is one, and says how to fix git mode (set `storage.mode = "git"` and `[git_sync]` in `config.toml`;
-`total-recall sync status`). Every answer is refused with `not-active` and that text. In postgres mode `list` and `show`
-are empty with the same notice. Nothing is created, migrated or locked by a read.
+read-only, so items left by an earlier git setup can still be seen. The composition gives the handler that read (a
+function Server tests can fake) over `ReviewService` with a 3 s read timeout; the active seam's read uses the same
+timeout. `notice` says sync is not active, gives the startup problem when there is one, and says how to fix git mode
+(set `storage.mode = "git"` and `[git_sync]` in `config.toml`; `total-recall sync status`). Every answer is refused with
+`not-active` and that text. In postgres mode `list` and `show` are empty with the same notice. Nothing is created,
+migrated or locked by a read.
+
+A mode change is followed only by a server that started on local storage (`sqlite`, `git`, `sqlite (git failed)`), which
+is the one that has a follower, and within about 10 s. A server started on Cortex or postgres, their fallbacks included,
+needs a restart.
 
 ## Waiting for a running sync
 
@@ -97,7 +104,8 @@ wait. An answer:
    answer under the gate, disposes the service and releases the gate. The service still takes the sync file lock (3 s);
    another process holding it is the service's own refusal;
 3. counts as outstanding work of the runner, so shutdown cancels it and waits for it before the embedder goes away
-   (#226). A runner that was retired (mode changed, or shutting down) refuses with `not-active`.
+   (#226). A runner that was retired refuses: with `not-active` when the current mode is no longer `git`,
+   else (a changed sync setting, or shutdown) with `busy`, "the sync settings changed; retry".
 
 A runner that stopped its timer (public repository, no git) still answers: an answer writes only the local database.
 No call blocks beyond the 10 s gate wait, the 3 s lock wait and the answer's own transaction and embedding.
@@ -109,13 +117,14 @@ bulk action. The tool is not in the web `ToolAllowlist` (the web API answers 404
 calling an answer without asking; only the description forbids that. The shown hash ensures an answer applies only to
 the item as it is now. It does not prove the text was read: the hash covers the whole text while a long one is shown
 cut, and the service accepts an answer for it, so the description's "read it in full first" is the only guard there.
-Errors are logged with `ExceptionLogger.LogChain` to standard error.
+`sync_review` declares `_meta["anthropic/maxResultSizeChars"] = 500000` like the other large results, so a long list is
+not set aside in a file. Errors are logged with `ExceptionLogger.LogChain` to standard error.
 
 ## Surface changes
 
 `catalog.json` regenerated (57 to 58 tools), `DumpCatalogTests` updated, `docs/tools.md` counts and table (46/57/58 to
-47/58/59, checked against the registry when built), the handler and tool counts in `AGENTS.md` files, `docs/git-sync`
-wording only where it says review is CLI only, and the acceptance criteria file under `### 2 part 4`. No hand-written
+47/58/59, checked against the registry when built), the handler and tool counts in `AGENTS.md` files, the
+`maxResultSizeChars` list in `AGENTS.md`, and the acceptance criteria file under `### 2 part 4`. No hand-written
 `CHANGELOG.md` line: release-please writes it from the `feat:` pull request title.
 
 ## Deviations from the parent design
@@ -127,6 +136,8 @@ wording only where it says review is CLI only, and the acceptance criteria file 
 4. **`list` bound.** `list` returns at most 50 items and counts the rest; the parent sets no bound.
 5. **Stale message.** The service's `stale-item` text names the new hash; the tool does not pass it on.
 6. **Changelog.** The parent asks each part for a `CHANGELOG.md` line; release-please now writes that file.
+7. **Both pin items on one id.** The CLI refuses such an answer ("run a sync first"); the tool answers the one named by
+   `kind`, as the parent says.
 
 ## Left to the builder
 
@@ -140,6 +151,8 @@ existing review rigs and a fake cycle holding the gate:
 - each action reaches the matching service call with its arguments; a stale hash is refused and the item updated as the
   service does; no hash is accepted only for a remote held deletion (both `accept` and `restore`);
 - a `stale-item` result holds no hash; pin-edit and conflict items carry `warning`, others do not;
+- `accept` of a remote held deletion after a local edit is refused as `edited-locally`;
+- a conflict on a held deletion keeps its "restore or accept the held deletion first" message;
 - `kind` required exactly when both pin items exist;
 - outside git mode `list` reads, every answer is refused with the fix, nothing is created; a mode change between two
   calls changes the answer;
