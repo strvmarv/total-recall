@@ -17,9 +17,11 @@ public sealed record DocsLockOptions(
 /// The right to import knowledge into one database, held by one importer at a time. <c>import_log</c> cannot keep two
 /// apart: it is asked before the slow embedding, when both still find the file missing.
 ///
-/// The lock is a <c>_meta</c> row that is renewed while held, so it outlives neither its holder's process nor, by more
-/// than ten minutes, a holder that hangs or sleeps. Such a holder can wake up after another took over, so holding this
-/// object proves nothing: whoever stores must ask <see cref="IsHeldIn"/> inside the transaction that stores.
+/// The lock is a <c>_meta</c> row that is renewed while held. A taker on the holder's machine replaces it as soon as
+/// the holder's process is gone. A taker on another machine cannot tell, and no taker can tell that a holder hangs or
+/// sleeps: there the row is replaced after ten minutes without renewal. Such a holder can wake up after another took
+/// over, so holding this object proves nothing: whoever stores must ask <see cref="IsHeldIn"/> inside the transaction
+/// that stores.
 /// </summary>
 public sealed class DocsLock : IDisposable
 {
@@ -140,7 +142,7 @@ public sealed class DocsLock : IDisposable
 
     /// <summary>
     /// Stops renewing and gives the lock back. When the row cannot be removed that is logged, and the row expires by
-    /// itself: at once when this process ends, else after ten minutes.
+    /// itself: for a taker on this machine as soon as this process ends, else after ten minutes.
     /// </summary>
     public void Dispose()
     {
@@ -155,6 +157,8 @@ public sealed class DocsLock : IDisposable
                 if (IsOurs(_conn, tx))
                 {
                     using var cmd = Command(_conn, tx, "DELETE FROM _meta WHERE key = $k");
+                    // Not retried when it fails: the row then blocks importers for at most ten minutes, which is
+                    // accepted.
                     cmd.ExecuteNonQuery();
                 }
                 tx.Commit();

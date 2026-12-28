@@ -206,6 +206,21 @@ public sealed class DocsLockTests : IDisposable
         Assert.True(IsHeld(held));
     }
 
+    [Fact]
+    public void AFailedRelease_DoesNotThrow_AndTheRowIsLeftToExpire()
+    {
+        var clock = new ManualTimeProvider(Start);
+        var held = Take(clock)!;
+        var row = Row;
+
+        Execute("ALTER TABLE _meta RENAME TO _meta_away");
+        held.Dispose();
+        Execute("ALTER TABLE _meta_away RENAME TO _meta");
+        clock.Advance(DocsLock.RenewEvery);
+
+        Assert.Equal(row, Row);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("not a lock")]
