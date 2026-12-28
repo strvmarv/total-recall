@@ -42,6 +42,9 @@ public interface IGitSyncScheduler : IDisposable
     /// <summary>The session start and end sync over this timer's runner, or null.</summary>
     IGitSessionSync? Session => null;
 
+    /// <summary>The review seam over this timer's runner (#185), or null.</summary>
+    IGitReview? Review => null;
+
     /// <summary>Cancels every run of its runner and refuses later ones (before it is retired). Never throws.</summary>
     void Cancel()
     {
@@ -118,8 +121,9 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         Func<DateTimeOffset>? now = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         TextWriter? errors = null,
-        IGitSessionSync? session = null)
-        : this((IGitSyncRunner)runner, intervalSeconds, now, delay, errors, session)
+        IGitSessionSync? session = null,
+        IGitReview? review = null)
+        : this((IGitSyncRunner)runner, intervalSeconds, now, delay, errors, session, review)
     {
     }
 
@@ -129,9 +133,11 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         Func<DateTimeOffset>? now = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         TextWriter? errors = null,
-        IGitSessionSync? session = null)
+        IGitSessionSync? session = null,
+        IGitReview? review = null)
     {
         Session = session;
+        Review = review;
         _runner = runner;
         _intervalSeconds = intervalSeconds;
         _now = now ?? (() => DateTimeOffset.UtcNow);
@@ -141,6 +147,9 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
 
     /// <inheritdoc />
     public IGitSessionSync? Session { get; }
+
+    /// <inheritdoc />
+    public IGitReview? Review { get; }
 
     public Task Completion
     {

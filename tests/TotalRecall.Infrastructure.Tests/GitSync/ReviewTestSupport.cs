@@ -21,6 +21,17 @@ internal static class ReviewServices
         int hotMaxContentChars = 0,
         int pinnedMaxContentChars = 500,
         string? loadError = null,
+        bool syncDirectory = true) =>
+        new(Env(dbPath, nowMs, embedder, hotMaxContentChars, pinnedMaxContentChars, loadError, syncDirectory));
+
+    /// <summary>The environment <see cref="For"/> builds its service over.</summary>
+    public static ReviewEnvironment Env(
+        string dbPath,
+        Func<long> nowMs,
+        IEmbedder? embedder = null,
+        int hotMaxContentChars = 0,
+        int pinnedMaxContentChars = 500,
+        string? loadError = null,
         bool syncDirectory = true)
     {
         if (syncDirectory)
@@ -43,7 +54,7 @@ internal static class ReviewServices
             Fault: null,
             Move: null,
             loadError);
-        return new ReviewService(new ReviewEnvironment(setup, () => embedder ?? new CountingEmbedder(), hotMaxContentChars, pinnedMaxContentChars));
+        return new ReviewEnvironment(setup, () => embedder ?? new CountingEmbedder(), hotMaxContentChars, pinnedMaxContentChars);
     }
 
     /// <summary>The database's sync directory (the one <see cref="GitSyncPaths.ForDatabase"/> names).</summary>

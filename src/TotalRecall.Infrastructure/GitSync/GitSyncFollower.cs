@@ -25,8 +25,8 @@ public sealed class GitSyncFollower : IGitSyncScheduler
 
     private const string FailedName = "sqlite (git failed)";
 
-    /// <summary>The name and the status reader, published together.</summary>
-    private sealed record Published(string Storage, Func<SyncReport.Block>? Sync);
+    /// <summary>The name, the status reader and the plan's problem, published together.</summary>
+    private sealed record Published(string Storage, Func<SyncReport.Block>? Sync, string? Problem);
 
     private readonly ConfigFileWatch _watch;
     private readonly Func<GitSyncPlan> _loadPlan;
@@ -91,6 +91,19 @@ public sealed class GitSyncFollower : IGitSyncScheduler
                 return _scheduler?.Session;
         }
     }
+
+    /// <summary>The review seam of the current plan, or null outside exact git mode. Read it once per call.</summary>
+    public IGitReview? Review
+    {
+        get
+        {
+            lock (_gate)
+                return _scheduler?.Review;
+        }
+    }
+
+    /// <summary>Why the current plan could not sync, or null.</summary>
+    public string? Problem => Volatile.Read(ref _published).Problem;
 
     public string StorageName => Volatile.Read(ref _published).Storage;
 
@@ -291,12 +304,12 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         try
         {
             var scheduler = plan.CreateScheduler?.Invoke();
-            published = new Published(plan.StorageName, plan.Status);
+            published = new Published(plan.StorageName, plan.Status, plan.Problem);
             return scheduler;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            published = new Published(FailedName, null);
+            published = new Published(FailedName, null, plan.Problem);
             // the type only: the message could carry the remote address
             Write("[total-recall] git storage failed, falling back to sqlite: " + ex.GetType().Name);
             return null;
