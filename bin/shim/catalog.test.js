@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const catalog = JSON.parse(fs.readFileSync(new URL('../../catalog.json', import.meta.url), 'utf8'));
-const LARGE_ANSWER_TOOLS = ['session_start', 'session_refresh', 'memory_get', 'insights', 'panel_search'];
+const LARGE_ANSWER_TOOLS = ['session_start', 'session_refresh', 'memory_get', 'insights', 'panel_search', 'sync_review'];
 const SIZE_META = { 'anthropic/maxResultSizeChars': 500000 };
 // panel_search is for the desktop panel, so it also asks hosts to keep it from the model.
 const EXPECTED_META = { panel_search: { ...SIZE_META, ui: { visibility: ['app'] } } };

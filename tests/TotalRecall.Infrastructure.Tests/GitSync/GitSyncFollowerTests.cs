@@ -448,6 +448,44 @@ public sealed class GitSyncFollowerTests : IDisposable
         Assert.Equal(1, Volatile.Read(ref cycles));
     }
 
+    [Fact]
+    public async Task Review_IsTheCurrentSchedulers_AndNullWithoutOne()
+    {
+        var review = new FakeReview();
+        var first = new FakeScheduler { Review = review };
+        using var follower = Follower(Git("a", first));
+        using var run = follower.Start();
+        Assert.Same(review, ((IGitSyncScheduler)follower).Review);
+
+        _next = Local("local");
+        await Change("x");
+
+        Assert.Null(((IGitSyncScheduler)follower).Review);
+    }
+
+    [Fact]
+    public async Task Problem_FollowsThePublishedPlan()
+    {
+        using var follower = Follower(Failed("a", "no remote"));
+        using var run = follower.Start();
+        Assert.Equal("no remote", follower.Problem);
+
+        _next = Git("b", new FakeScheduler());
+        await Change("x");
+        Assert.Null(follower.Problem);
+
+        _next = Failed("c", "bad branch");
+        await Change("y");
+        Assert.Equal("bad branch", follower.Problem);
+    }
+
+    private sealed class FakeReview : IGitReview
+    {
+        public ReviewListing List() => new([], null);
+
+        public Task<ReviewOutcome> AnswerAsync(ReviewAnswer answer, CancellationToken ct) => throw new NotSupportedException();
+    }
+
     /// <summary>A real scheduler, with a signal for its disposal.</summary>
     private sealed class SignallingScheduler(GitSyncScheduler inner) : IGitSyncScheduler
     {
@@ -530,6 +568,8 @@ public sealed class GitSyncFollowerTests : IDisposable
         public int Disposed { get; private set; }
 
         public Task DisposedTask => _disposedSignal.Task;
+
+        public IGitReview? Review { get; init; }
 
         public bool Cancelled => _run?.Token.IsCancellationRequested ?? false;
 

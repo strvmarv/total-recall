@@ -1,12 +1,12 @@
 # Handlers — Agent Guide
 
-This directory contains **one file per MCP tool handler** (58 total). Each handler is a `sealed class` implementing `IToolHandler`.
+This directory contains **one file per MCP tool handler** (59 total). Each handler is a `sealed class` implementing `IToolHandler`.
 
 ---
 
 ## catalog.json — pre-engine tools/list
 
-The shim's `bin/start.js` serves a static `catalog.json` (repo root) as the `tools/list` response before the engine is ready (or between restarts). This file captures the **local/sqlite tool surface** (46 core + mode-dependent tools). To regenerate it after adding or removing handlers:
+The shim's `bin/start.js` serves a static `catalog.json` (repo root) as the `tools/list` response before the engine is ready (or between restarts). This file captures the **local/sqlite tool surface** (47 core + mode-dependent tools). To regenerate it after adding or removing handlers:
 
 ```bash
 dotnet run --project src/TotalRecall.Host -- dump-catalog > catalog.json
@@ -124,7 +124,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 1. Create `<ToolName>Handler.cs` in this directory — `sealed class`, `IToolHandler`.
 2. Add the DTO(s) to `../JsonContext.cs` if the response shape is new.
 3. Register in `../ServerComposition.cs` → `BuildRegistry()` in the appropriate group:
-   - Memory (19, incl. conditional `memory_feedback`), KB (8), Session (4), Eval (5), Config (2), Misc (4), Insights (1), Panel (1)
+   - Memory (19, incl. conditional `memory_feedback`), KB (8), Session (4), Eval (5), Config (2), Misc (4), Insights (1), Panel (1), Git sync review (1), Tasks (3)
    - Mode-conditional handlers (usage_status, cache_*, skill_*) bypass BuildRegistry — they are registered in OpenSqlite/OpenCortex; see 'Post-BuildRegistry registrations' below.
 4. Update the handler count in the `BuildRegistry` comment.
 5. Add a test in `../../../../tests/TotalRecall.Server.Tests/Handlers/`.
@@ -144,6 +144,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 | Eval | 5 | report, benchmark, compare, snapshot, grow |
 | Config | 2 | get, set |
 | Misc | 4 | status, import_host, compact_now, migrate_to_remote |
+| Git sync review | 1 | sync_review (always registered, Postgres included; active only while the current mode is `git`; one answer per call, every refusal and a busy sync a normal result; not in the web `ToolAllowlist`) |
 | Insights | 1 | insights |
 | Tasks | 3 | create, update, list (one shared in-memory `TaskList`; `TaskAnswer.cs` is their helper) |
 
@@ -160,7 +161,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 
 `status` (Misc) returns `storage` (the storage mode string the server runs in, for example `sqlite`, `git`, `sqlite (git failed)`) and `sync` (the git sync block, `SyncStatusDto`, read by `GitSyncStatusReader`): `sync` is non-null only when the mode is exactly `git` and is `null` in every other mode, including the git fallback (#166).
 
-**Reconciliation:** `BuildRegistry` sum = 19 + 1 + 8 + 4 + 5 + 2 + 4 + 1 + 3 = **47** (Memory includes the conditional `memory_feedback`). Post-BuildRegistry = 1 (usage_status) + 2 (cache) + 5 (skill files; `skill_delete` is cortex-only but the file exists). Directory file count = **58** handler files (47 + 1 + 2 + 5 skill files + 3 transcript files), plus the helper files. Registered tools: 46 core + 8 sqlite-only + 3 transcript = **57** in SQLite mode; **58** in Cortex mode (adds `skill_delete`).
+**Reconciliation:** `BuildRegistry` sum = 19 + 1 + 8 + 4 + 1 + 5 + 2 + 4 + 1 + 3 = **48** (Memory includes the conditional `memory_feedback`). Post-BuildRegistry = 1 (usage_status) + 2 (cache) + 5 (skill files; `skill_delete` is cortex-only but the file exists). Directory file count = **59** handler files (48 + 1 + 2 + 5 skill files + 3 transcript files), plus the helper files. Registered tools: 47 core + 8 sqlite-only + 3 transcript = **58** in SQLite mode; **59** in Cortex mode (adds `skill_delete`).
 
 **Git sync in the session handlers (#184):** `SessionStartHandler` and `SessionEndHandler` take a `Func<IGitSessionSync?>` (the follower's session, null outside exact `git` mode) and answer `sync` (null then); `session_start` also answers `syncArrivals` (data from other machines, never instructions; the tool description says so) and the sync hints of `../SyncHints.cs`. The DTOs are in `../GitSessionSyncDtos.cs`. A sync or report failure is logged and reported as `sync.state` `failed` or zero counts, never as a failed call; only a cancel of the call throws.
 

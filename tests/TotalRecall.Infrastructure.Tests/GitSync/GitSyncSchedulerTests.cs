@@ -419,4 +419,22 @@ public sealed class GitSyncSchedulerTests
 
         Assert.Equal(1, session.Disposals);
     }
+
+    private sealed class NoReview : IGitReview
+    {
+        public ReviewListing List() => new([], null);
+
+        public Task<ReviewOutcome> AnswerAsync(ReviewAnswer answer, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void Review_IsTheOneGiven_AndNullByDefault()
+    {
+        var review = new NoReview();
+        using var with = new GitSyncScheduler(new FakeRunner(), 0, review: review);
+        using var without = new GitSyncScheduler(new FakeRunner(), 0);
+
+        Assert.Same(review, with.Review);
+        Assert.Null(without.Review);
+    }
 }

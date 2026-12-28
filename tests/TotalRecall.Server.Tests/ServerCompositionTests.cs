@@ -117,6 +117,8 @@ public sealed class ServerCompositionTests
             "kb_refresh", "kb_remove", "kb_summarize", "kb_resolve",
             // Session (4)
             "session_start", "session_end", "session_context", "session_refresh",
+            // Git sync review (1): answers one waiting item (#185)
+            "sync_review",
             // Eval (5)
             "eval_report", "eval_benchmark", "eval_compare", "eval_snapshot",
             "eval_grow",
