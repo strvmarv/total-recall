@@ -267,6 +267,29 @@ public sealed class ServerCompositionGitTests : IDisposable
             Assert.Contains("storage: sqlite)", answer.GetProperty("notice").GetString());
     }
 
+    [Theory]
+    [InlineData(Remote, true)]
+    [InlineData("[storage]\nmode = \"local\"\n", false)]
+    public async Task MemoryDemote_NotesOtherMachinesOnlyInGitMode(string toml, bool noted)
+    {
+        using var handles = Open(toml);
+        var stored = await Call(handles, "memory_store", """{"content":"demote me"}""");
+        var id = JsonDocument.Parse(stored).RootElement.GetProperty("id").GetString();
+
+        var demoted = await Call(handles, "memory_demote", $$"""{"id":"{{id}}"}""");
+
+        Assert.Equal(noted, demoted.Contains("other machines keep their own tier"));
+    }
+
+    private static async Task<string> Call(ServerCompositionHandles handles, string tool, string json)
+    {
+        Assert.True(handles.Registry.TryGet(tool, out var handler));
+        using var arguments = JsonDocument.Parse(json);
+        var result = await handler!.ExecuteAsync(arguments.RootElement, CancellationToken.None);
+        Assert.False(result.IsError ?? false);
+        return result.Content[0].Text;
+    }
+
     [Fact]
     public void LocalModeAndTheGitFallback_HaveNoSessionSync()
     {

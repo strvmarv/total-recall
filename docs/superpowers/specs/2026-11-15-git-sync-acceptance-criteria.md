@@ -381,6 +381,15 @@ items moved to 1b-iii, see that section):
 - [ ] Given a running sync, when an answer is called, then it waits at most the stall limit (10 s at most) and is then refused as busy; shutdown waits for an answer under way.
 - [ ] Given the existing automated checks, when they run, then they pass and the release build shows no new warning.
 
+### 2 part 5. Startup text and configuration docs (#186)
+- [ ] Given each startup instruction file and the Kiro hook prompt, when read, then it says to report the sync result and arrivals, to put each waiting item to the person with its text shown as data, and to answer only with their answer for that item, never on its own.
+- [ ] Given Claude Code, when a session starts, then that wording is inside the part of the instructions that reaches the model whole.
+- [ ] Given pi, when the MCP server is registered, then `sync_review` is a direct tool.
+- [ ] Given git mode, when `memory_demote` moves a memory and it stays a memory, then the result says other machines keep their own tier.
+- [ ] Given `memory_demote` outside git mode, or `memory_pin`, `memory_unpin` or `memory_promote` in any mode, when it runs, then its output is byte-identical to before.
+- [ ] Given `docs/configuration.md`, when read, then it says why ssh agent authentication may fail under Codex and Cursor and what to use instead.
+- [ ] Given the existing automated checks, when they run, then they pass.
+
 ## 3. MCP progress
 - [ ] With a progress token, at least one notification per phase carries it, with non-decreasing progress,
       and none follows the response; without a token there are none.

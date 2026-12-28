@@ -172,6 +172,7 @@ Never use `JsonSerializer.Serialize(obj)` with the reflection-based overload.
 - `MemoryPinHandler` (`memory_pin`) is the only entrance to the pinned tier; `MemoryUnpinHandler` (`memory_unpin`) is the only exit (→ warm). Pin scope (`scope: "project" | "global"`) is validated BEFORE the move.
 - `MemoryStoreHandler` accepts a `pinned: true` flag (store-and-pin in one call). Pinned content is capped at 500 chars (`PinnedTierLimits.DefaultMaxContentChars`, config `tiers.pinned.max_content_chars`) — oversize is rejected, never truncated.
 - `MemoryPromoteHandler` / `MemoryDemoteHandler` reject pinned as source or target; the error directs callers to `memory_pin` / `memory_unpin`.
+- In exact git mode `memory_demote` adds `note` when a memory stays a memory (other machines keep their own tier); the field is omitted otherwise, so `MemoryMoveResultDto` is unchanged for the other three tools. The storage name is read per call, because it can change without a restart.
 
 ---
 

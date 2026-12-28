@@ -302,7 +302,8 @@ public static class ServerComposition
         registry.Register(new MemoryUpdateHandler(store, embedder, vectors));
         registry.Register(new MemoryDeleteHandler(store, vectors));
         registry.Register(new MemoryPromoteHandler(store, vectors, embedder, compactionLogWriter, syncQueue, configSnapshot));
-        registry.Register(new MemoryDemoteHandler(store, vectors, embedder, compactionLogWriter, syncQueue, configSnapshot));
+        registry.Register(new MemoryDemoteHandler(store, vectors, embedder, compactionLogWriter, syncQueue, configSnapshot,
+            storage is null ? null : () => storage().Storage));
         // Tier model v2 (Task 5): pins now land in hot as sticky rows, so the
         // pin handler enforces the HOT content cap (not the retired pinned cap).
         registry.Register(new MemoryPinHandler(store, vectors, embedder, compactionLogWriter, syncQueue, hotMaxChars, configSnapshot));

@@ -36,7 +36,7 @@ import { BREADCRUMB_TEXT, noteOwed } from './breadcrumb.js';
 export const MCP_SERVER_NAME = 'total-recall';
 export const CONTEXT_MESSAGE_TYPE = 'total-recall-context';
 /** Tools the injected instructions name; every other tool is reached through pi's tool_search. */
-export const DIRECT_TOOLS = ['session_start', 'session_end', 'session_refresh', 'memory_*', 'kb_search'];
+export const DIRECT_TOOLS = ['session_start', 'session_end', 'session_refresh', 'memory_*', 'kb_search', 'sync_review'];
 
 /**
  * Key, on globalThis, of the set of session files that have started and not yet shut down in this

@@ -511,7 +511,8 @@ public sealed record MemoryMoveResultDto(
     [property: JsonPropertyName("from_content_type")] string FromContentType,
     [property: JsonPropertyName("to_tier")] string ToTier,
     [property: JsonPropertyName("to_content_type")] string ToContentType,
-    [property: JsonPropertyName("success")] bool Success);
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("note"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Note = null);
 
 // Full-fat entry detail for memory_inspect. Extends EntryDto with the
 // location (tier / content_type), source_tool / parent_id / collection_id /
