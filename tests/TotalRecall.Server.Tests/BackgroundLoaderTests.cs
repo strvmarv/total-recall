@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
 using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Ingestion;
 using TotalRecall.Infrastructure.Storage;
@@ -160,13 +161,16 @@ public sealed class BackgroundLoaderTests : IDisposable
     [Fact]
     public async Task TheUsageScan_IsWaitedForToo()
     {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var scan = new TaskCompletionSource();
-        using var loader = Loader(_ => Work([Tool("a")], usage: _ => { Record("usage"); return scan.Task; }));
+        using var loader = Loader(_ => Work([Tool("a")], usage: _ => { entered.SetResult(); return scan.Task; }));
 
         loader.Start();
         var wait = loader.WaitForFirstStepsAsync(CancellationToken.None);
+        await Soon(entered.Task);
 
         Assert.False(wait.IsCompleted);
+        Assert.Equal(LoadStep.Usage, loader.Snapshot().Step);
         scan.SetResult();
         await Soon(wait);
         await Soon(loader.Completion);
@@ -504,17 +508,47 @@ public sealed class BackgroundLoaderTests : IDisposable
         Assert.Equal(LoadState.Failed, loader.Snapshot().State);
     }
 
+    [Theory]
+    [InlineData(5)] // SQLITE_BUSY
+    [InlineData(6)] // SQLITE_LOCKED
+    public async Task ABusyDatabase_IsAskedAgain_AndCountsNoError(int code)
+    {
+        var db = Database();
+        var asks = 0;
+        using var loader = Loader(_ => Work([Tool("a")], acquire: () => ++asks switch
+        {
+            1 => null,
+            2 => throw new SqliteException("the database is in use", code),
+            _ => DocsLock.TryAcquire(db),
+        }));
+
+        loader.Start();
+        await Soon(_delays.RetryAsked.WaitAsync());
+        _delays.End(BackgroundLoader.LockRetry);
+        await Soon(Task.WhenAny(_delays.RetryAsked.WaitAsync(), loader.Completion));
+
+        Assert.Equal(new LoadSnapshot(LoadState.Waiting, LoadStep.Knowledge, null, null, 0), loader.Snapshot());
+        Assert.Contains("the database is in use", _errors.ToString());
+
+        _delays.End(BackgroundLoader.LockRetry);
+        await Soon(loader.Completion);
+
+        Assert.Equal(3, asks);
+        Assert.Contains("a knowledge", Events());
+        Assert.Equal(new LoadSnapshot(LoadState.Completed, LoadStep.SelfTest, null, null, 0), loader.Snapshot());
+    }
+
     [Fact]
     public async Task ALockThatCannotBeAskedFor_IsOneError_AndTheSelfTestRuns()
     {
         using var loader = Loader(_ => Work(
-            [Tool("a")], acquire: () => throw new IOException("database is locked")));
+            [Tool("a")], acquire: () => throw new IOException("no such file")));
 
         await RunToEnd(loader);
 
         Assert.Equal(["a memories", "usage", "selftest", "flush"], Events());
         Assert.Equal(1, loader.Snapshot().Errors);
-        Assert.Contains("database is locked", _errors.ToString());
+        Assert.Contains("no such file", _errors.ToString());
     }
 
     [Fact]
@@ -547,6 +581,51 @@ public sealed class BackgroundLoaderTests : IDisposable
         Assert.Equal(LoadState.Completed, loader.Snapshot().State);
         Assert.Empty(loader.Imported());
         Assert.Equal("", _errors.ToString());
+    }
+
+    [Fact]
+    public async Task NothingToDo_IsCompletedAsSoonAsTheWaitEnds()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var absent = Tool("absent");
+            absent.DetectResult = () => false;
+            using var loader = Loader(_ => new LoaderWork { Importers = [absent] });
+
+            loader.Start();
+            await Soon(loader.WaitForFirstStepsAsync(CancellationToken.None));
+
+            Assert.Equal(LoadState.Completed, loader.Snapshot().State);
+            await Soon(loader.Completion);
+        }
+    }
+
+    [Fact]
+    public async Task NothingDetected_ASlowSelfTest_DoesNotHoldTheWait()
+    {
+        using var release = new ManualResetEventSlim();
+        using var loader = Loader(_ => Work([], selfTest: _ => release.Wait()));
+
+        loader.Start();
+        await Soon(loader.WaitForFirstStepsAsync(CancellationToken.None));
+
+        Assert.Equal(new LoadSnapshot(LoadState.Running, LoadStep.SelfTest, null, null, 0), loader.Snapshot());
+        release.Set();
+        await Soon(loader.Completion);
+    }
+
+    [Fact]
+    public async Task NothingToDo_ASlowFlush_DoesNotHoldTheWait()
+    {
+        var sent = new TaskCompletionSource();
+        using var loader = Loader(_ => new LoaderWork { Importers = [], Flush = _ => sent.Task });
+
+        loader.Start();
+        await Soon(loader.WaitForFirstStepsAsync(CancellationToken.None));
+
+        Assert.Equal(LoadState.Completed, loader.Snapshot().State);
+        sent.SetResult();
+        await Soon(loader.Completion);
     }
 
     [Fact]

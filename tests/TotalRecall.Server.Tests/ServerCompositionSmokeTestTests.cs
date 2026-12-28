@@ -20,6 +20,8 @@ public sealed class ServerCompositionSmokeTestTests
         public string? GetMeta(string key) => Values.TryGetValue(key, out var v) ? v : null;
         public void SetMeta(string key, string value) => Values[key] = value;
         public void DeleteMeta(string key) => Values.Remove(key);
+        public bool DeleteMeta(string key, string value) =>
+            ((ICollection<KeyValuePair<string, string>>)Values).Remove(KeyValuePair.Create(key, value));
     }
 
     private static BenchmarkResult Pass()

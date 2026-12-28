@@ -53,6 +53,18 @@ public sealed class PostgresLookupTests : IDisposable
     }
 
     [PgFact]
+    public void DeleteMeta_WithAValue_RemovesOnlyThatValue()
+    {
+        var store = Store();
+        store.SetMeta("k", "new");
+
+        Assert.False(store.DeleteMeta("k", "old"));
+        Assert.Equal("new", store.GetMeta("k"));
+        Assert.True(store.DeleteMeta("k", "new"));
+        Assert.Null(store.GetMeta("k"));
+    }
+
+    [PgFact]
     public async Task SessionStartAndStatus_SucceedWithStoredMemories()
     {
         var store = Store();

@@ -182,6 +182,7 @@ public sealed class ReadOnlyDatabaseTests : IDisposable
         Assert.Null(meta.GetMeta("x"));
         Assert.Throws<NotSupportedException>(() => meta.SetMeta("x", "y"));
         Assert.Throws<NotSupportedException>(() => meta.DeleteMeta("x"));
+        Assert.Throws<NotSupportedException>(() => { meta.DeleteMeta("x", "y"); });
     }
 
     [Fact]

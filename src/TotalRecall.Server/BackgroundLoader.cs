@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
 using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Ingestion;
@@ -46,13 +47,18 @@ public interface IBackgroundLoader
 
     /// <summary>
     /// Ends when the memories and usage steps are done or <see cref="BackgroundLoader.FirstStepsWait"/> has passed
-    /// since the start, so a later call does not wait again. <paramref name="ct"/> ends this wait only.
+    /// since the start, so a later call does not wait again. With no knowledge to import and no self-test to run it
+    /// ends with the run's end already reported. <paramref name="ct"/> ends this wait only.
     /// </summary>
     Task WaitForFirstStepsAsync(CancellationToken ct);
 
     LoadSnapshot Snapshot();
 
-    /// <summary>The tools whose memories step finished, in importer order.</summary>
+    /// <summary>
+    /// The tools whose memories step finished, in importer order. The counts are those of the imports that ran to
+    /// their end: what an importer had stored when it lost the docs lock is not in them, because it could not report
+    /// it and the next attempt skips it as already there.
+    /// </summary>
     IReadOnlyList<ImportedByHost> Imported();
 }
 
@@ -168,20 +174,23 @@ public sealed class BackgroundLoader(Func<CancellationToken, LoaderWork> open, B
             if (work.ScanUsage is { } scan)
                 await StepAsync("the usage scan failed", () => scan(ct), ct).ConfigureAwait(false);
 
-            // Entered first, so that the answer that waited does not still say usage.
+            // The wait is released only where something is still to do, and after that step is entered: an answer
+            // built at once would otherwise report a loader that has nothing left to load.
             Enter(LoadState.Running, LoadStep.Knowledge);
-            _firstSteps.TrySetResult();
+            if (HasTools()) _firstSteps.TrySetResult();
             await StepAsync("the knowledge import failed", () => ImportKnowledgeAsync(work, ct), ct)
                 .ConfigureAwait(false);
 
             Enter(LoadState.Running, LoadStep.SelfTest);
             if (work.RunSelfTest is { } selfTest)
             {
+                _firstSteps.TrySetResult();
                 await StepAsync("the self-test failed", () => { selfTest(ct); return Task.CompletedTask; }, ct)
                     .ConfigureAwait(false);
             }
 
             End();
+            _firstSteps.TrySetResult();
             await FlushAsync(work, ct).ConfigureAwait(false);
         }
         catch when (ct.IsCancellationRequested)
@@ -205,6 +214,11 @@ public sealed class BackgroundLoader(Func<CancellationToken, LoaderWork> open, B
                 Log("could not close its database or embedder", ex);
             }
         }
+    }
+
+    private bool HasTools()
+    {
+        lock (_gate) return _tools.Count > 0;
     }
 
     private async Task StepAsync(string failure, Func<Task> step, CancellationToken ct)
@@ -258,7 +272,7 @@ public sealed class BackgroundLoader(Func<CancellationToken, LoaderWork> open, B
 
         while (true)
         {
-            if (acquire() is { } held)
+            if (Ask(acquire) is { } held)
             {
                 Enter(LoadState.Running, LoadStep.Knowledge);
                 var errorsBefore = Snapshot().Errors;
@@ -283,6 +297,23 @@ public sealed class BackgroundLoader(Func<CancellationToken, LoaderWork> open, B
             Enter(LoadState.Waiting, LoadStep.Knowledge);
             await _delay(LockRetry, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+        }
+    }
+
+    /// <summary>
+    /// A database that stays busy counts as a held lock: one bad moment, perhaps after hours of waiting, must not end
+    /// the import for the life of the process.
+    /// </summary>
+    private DocsLock? Ask(Func<DocsLock?> acquire)
+    {
+        try
+        {
+            return acquire();
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6) // SQLITE_BUSY, SQLITE_LOCKED
+        {
+            Log("the database is busy; asking for the docs lock again later", ex);
+            return null;
         }
     }
 

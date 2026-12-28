@@ -683,6 +683,18 @@ public sealed class SqliteStore : IStore, IMetaStore, ITierMaintenance, IDisposa
         cmd.Parameters.AddWithValue("$k", key);
         cmd.ExecuteNonQuery();
     }
+
+    /// <inheritdoc />
+    public bool DeleteMeta(string key, string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        ArgumentNullException.ThrowIfNull(value);
+        using var cmd = _conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM _meta WHERE key = $k AND value = $v";
+        cmd.Parameters.AddWithValue("$k", key);
+        cmd.Parameters.AddWithValue("$v", value);
+        return cmd.ExecuteNonQuery() > 0;
+    }
 }
 
 /// <summary>

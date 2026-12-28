@@ -58,6 +58,21 @@ public sealed class SmokeTestGate
     }
 
     /// <summary>
+    /// Whether <see cref="RunIfNeeded"/> would run the test, for a caller that wants to know before it prepares one.
+    /// Reads one row and never throws: when that fails the answer is true, so that the run reports the reason.
+    /// </summary>
+    public bool IsDue()
+    {
+        try { return IsOwed(); }
+        catch { return true; }
+    }
+
+    // An unstamped build cannot be gated: skip rather than run every session.
+    private bool IsOwed() =>
+        !string.IsNullOrWhiteSpace(_version) && _version != UnknownVersion
+        && !string.Equals(_meta.GetMeta(_metaKey), _version, StringComparison.Ordinal);
+
+    /// <summary>
     /// Runs the smoke test when none has completed for this version. Returns
     /// null when it is skipped. Never throws: a run that cannot complete (it
     /// throws, a bundled file is missing, or the cap cancels it) is reported as
@@ -71,9 +86,7 @@ public sealed class SmokeTestGate
         var completed = false;
         try
         {
-            // An unstamped build cannot be gated: skip rather than run every session.
-            if (string.IsNullOrWhiteSpace(_version) || _version == UnknownVersion) return null;
-            if (string.Equals(_meta.GetMeta(_metaKey), _version, StringComparison.Ordinal)) return null;
+            if (!IsOwed()) return null;
             (result, completed) = Run(ct);
         }
         catch (Exception ex)

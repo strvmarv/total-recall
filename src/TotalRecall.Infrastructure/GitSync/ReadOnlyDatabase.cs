@@ -112,4 +112,6 @@ public sealed class ReadOnlyMeta(MsSqliteConnection? connection) : IMetaStore
     public void SetMeta(string key, string value) => throw new NotSupportedException("this meta store is read-only");
 
     public void DeleteMeta(string key) => throw new NotSupportedException("this meta store is read-only");
+
+    public bool DeleteMeta(string key, string value) => throw new NotSupportedException("this meta store is read-only");
 }

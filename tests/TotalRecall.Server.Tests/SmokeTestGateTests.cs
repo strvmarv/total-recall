@@ -32,6 +32,8 @@ public sealed class SmokeTestGateTests
             Values[key] = value;
         }
         public void DeleteMeta(string key) => Values.Remove(key);
+        public bool DeleteMeta(string key, string value) =>
+            ((ICollection<KeyValuePair<string, string>>)Values).Remove(KeyValuePair.Create(key, value));
     }
 
     private static BenchmarkResult Result(double exact, int total = 22)
@@ -136,6 +138,34 @@ public sealed class SmokeTestGateTests
         Assert.Null(gate.RunIfNeeded());
         Assert.Equal(0, runner.Calls);
         Assert.Null(meta.GetMeta(SmokeTestGate.MetaKey));
+    }
+
+    [Theory]
+    [InlineData("4.6.0", null, true)]
+    [InlineData("4.6.0", "4.5.0", true)]
+    [InlineData("4.6.0", "4.6.0", false)]
+    [InlineData("unknown", null, false)]
+    [InlineData("", null, false)]
+    public void IsDue_FollowsTheSkipRules_AndChangesNothing(string version, string? recorded, bool due)
+    {
+        var meta = new DictMetaStore();
+        if (recorded is not null) meta.Values[SmokeTestGate.MetaKey] = recorded;
+        var runner = new CountingRunner();
+        var gate = new SmokeTestGate(meta, version, runner.Run(Result(1.0)));
+
+        Assert.Equal(due, gate.IsDue());
+
+        Assert.Equal(0, runner.Calls);
+        Assert.Empty(meta.SetKeys);
+        Assert.Equal(due, gate.RunIfNeeded() is not null);
+    }
+
+    [Fact]
+    public void IsDue_WhenTheVersionCannotBeRead_LeavesTheReportToTheRun()
+    {
+        var gate = new SmokeTestGate(new ThrowingReadMetaStore(), "4.6.0", new CountingRunner().Run(Result(1.0)));
+
+        Assert.True(gate.IsDue());
     }
 
     [Fact]
@@ -254,6 +284,7 @@ public sealed class SmokeTestGateTests
         public string? GetMeta(string key) => throw new InvalidOperationException("database is locked");
         public void SetMeta(string key, string value) { }
         public void DeleteMeta(string key) { }
+        public bool DeleteMeta(string key, string value) => false;
     }
 
     [Fact]

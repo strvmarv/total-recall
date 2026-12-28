@@ -21,7 +21,9 @@ public sealed class LoaderWork : IDisposable
 
     public Func<CancellationToken, Task>? ScanUsage { get; init; }
 
-    /// <summary>Asks for the docs lock once; its answer is null while another importer has it.</summary>
+    /// <summary>
+    /// Asks for the docs lock once; its answer is null while another importer has it. A busy database may throw.
+    /// </summary>
     public Func<DocsLock?>? AcquireDocsLock { get; init; }
 
     /// <summary>
@@ -30,6 +32,7 @@ public sealed class LoaderWork : IDisposable
     /// </summary>
     public Action<DocsLock?>? UseDocsLock { get; init; }
 
+    /// <summary>Null also when no self-test is due, so that a run with nothing to do is over at once.</summary>
     public Action<CancellationToken>? RunSelfTest { get; init; }
 
     /// <summary>Sends to Cortex what the imports queued.</summary>

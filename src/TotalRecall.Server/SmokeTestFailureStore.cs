@@ -27,12 +27,13 @@ public sealed class SmokeTestFailureStore(IMetaStore meta, string version, strin
 
     /// <summary>
     /// Returns the kept failure and removes it, so it is reported once. Null when there is none; one of another
-    /// version, or one that cannot be read, is removed all the same.
+    /// version, or one that cannot be read, is removed all the same. Null also when another session took or replaced
+    /// it since it was read: a newer one stays for the next call.
     /// </summary>
     public SmokeTestResult? Take()
     {
         if (_meta.GetMeta(key) is not { } value) return null;
-        _meta.DeleteMeta(key);
+        if (!_meta.DeleteMeta(key, value)) return null;
         SmokeTestFailureRow? row;
         try
         {

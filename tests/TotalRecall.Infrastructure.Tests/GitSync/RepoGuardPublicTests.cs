@@ -101,6 +101,8 @@ public sealed class RepoGuardPublicTests : IDisposable
         public string? GetMeta(string key) => throw new InvalidOperationException("locked");
         public void SetMeta(string key, string value) => throw new InvalidOperationException("read-only");
         public void DeleteMeta(string key) => throw new InvalidOperationException("read-only");
+
+        public bool DeleteMeta(string key, string value) => throw new InvalidOperationException("read-only");
     }
 
     [Fact]

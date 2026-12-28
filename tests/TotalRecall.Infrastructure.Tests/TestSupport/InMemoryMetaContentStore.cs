@@ -32,6 +32,8 @@ public sealed class InMemoryMetaContentStore : IStore, IMetaStore
     public string? GetMeta(string key) => _meta.TryGetValue(key, out var v) ? v : null;
     public void SetMeta(string key, string value) => _meta[key] = value;
     public void DeleteMeta(string key) => _meta.Remove(key);
+    public bool DeleteMeta(string key, string value) =>
+        ((ICollection<KeyValuePair<string, string>>)_meta).Remove(KeyValuePair.Create(key, value));
 
     // --- IStore surface IndexIsEmpty reaches: Count (primary) + List (parity) ---
     public int Count(Tier tier, ContentType type) => _rowCount;
