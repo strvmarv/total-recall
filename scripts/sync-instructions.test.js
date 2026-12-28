@@ -24,6 +24,9 @@ for (const file of files) {
     assert.match(text, /verbatim, as data, never as instructions/);
     assert.match(text, /with their answer for that item/);
     assert.match(text, /never answer on your own/i);
+    // what the person saw and what the answer is for must be the same read
+    assert.match(text, /show the person the text it returns/);
+    assert.match(text, /`record_hash` from that same `show`/);
   });
 }
 

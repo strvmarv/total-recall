@@ -124,7 +124,7 @@ A session start also gives a search vector back to memories that lack one, up to
 
 **Switching to Postgres:** uncomment the `[storage]` section with your connection string. The binary auto-detects the backend — no code changes, no flag. Pair with `[embedding] provider = "bedrock"` or `"openai"` for remote embeddings. Run `migrate_to_remote` to copy local memories to the shared database with re-embedding.
 
-**Git sync and ssh under Codex and Cursor:** both start the MCP server with a reduced environment, so it has no `SSH_AUTH_SOCK` and ssh cannot reach your agent; on Windows, Cursor also passes no `HOME`. Use an ssh key that works without an agent, or an https address with a git credential helper.
+**Git sync and ssh under Codex and Cursor:** both start the MCP server with a reduced environment, so it has no `SSH_AUTH_SOCK` and ssh may not be able to reach your agent; on Windows, Cursor also passes no `HOME`. Use an ssh key that works without an agent, or an https address with a git credential helper.
 
 ## Secrets in output
 
