@@ -53,6 +53,18 @@ public sealed class PostgresLookupTests : IDisposable
     }
 
     [PgFact]
+    public void DeleteMeta_WithAValue_RemovesOnlyThatValue()
+    {
+        var store = Store();
+        store.SetMeta("k", "new");
+
+        Assert.False(store.DeleteMeta("k", "old"));
+        Assert.Equal("new", store.GetMeta("k"));
+        Assert.True(store.DeleteMeta("k", "new"));
+        Assert.Null(store.GetMeta("k"));
+    }
+
+    [PgFact]
     public async Task SessionStartAndStatus_SucceedWithStoredMemories()
     {
         var store = Store();
@@ -66,11 +78,16 @@ public sealed class PostgresLookupTests : IDisposable
         try
         {
             File.WriteAllText(Path.Combine(project.FullName, "README.md"), "# Title\n\nSome project notes.\n");
-            var index = new HierarchicalIndex(store, embedder, vectors);
+            var importLog = new PostgresImportLog(DataSource());
+            var index = new HierarchicalIndex(
+                store, embedder, vectors, new PlainImportWriter(store, vectors, importLog));
             var importer = new ProjectDocsImporter(
                 new FileIngester(index, new IngestValidator(embedder, vectors, store)),
-                index, new PostgresImportLog(DataSource()), project.FullName);
-            var lifecycle = new SessionLifecycle(new IImporter[] { importer }, store,
+                index, importLog, project.FullName);
+            using var loader = new BackgroundLoader(_ => new LoaderWork { Importers = [importer] });
+            loader.Start();
+            await loader.Completion;
+            var lifecycle = new SessionLifecycle(loader, store,
                 new PostgresCompactionLog(DataSource()), storageMode: "postgres", embedder: embedder, vec: vectors);
 
             var started = await lifecycle.EnsureInitializedAsync();

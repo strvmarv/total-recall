@@ -33,7 +33,7 @@ public sealed class OpenCodeImporter : IImporter
 {
     private readonly IStore _store;
     private readonly IEmbedder _embedder;
-    private readonly IVectorSearch _vectorSearch;
+    private readonly IImportWriter _writer;
     private readonly IImportLog _importLog;
     private readonly string _dataPath;
     private readonly string _configPath;
@@ -46,7 +46,8 @@ public sealed class OpenCodeImporter : IImporter
         IVectorSearch vectorSearch,
         IImportLog importLog,
         string? dataPath = null,
-        string? configPath = null)
+        string? configPath = null,
+        IImportWriter? writer = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(embedder);
@@ -54,7 +55,7 @@ public sealed class OpenCodeImporter : IImporter
         ArgumentNullException.ThrowIfNull(importLog);
         _store = store;
         _embedder = embedder;
-        _vectorSearch = vectorSearch;
+        _writer = writer ?? new PlainImportWriter(store, vectorSearch, importLog);
         _importLog = importLog;
 
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -107,7 +108,7 @@ public sealed class OpenCodeImporter : IImporter
         // Global AGENTS.md uses fixed tags — frontmatter name is NOT prepended
         // (matches TS: the global insert just passes ["agents-md", "global"]).
         var outcome = ImportUtils.ImportMarkdownFile(
-            _store, _embedder, _vectorSearch, _importLog,
+            _store, _embedder, _writer, _importLog,
             Name, SourceTool.Opencode,
             agentsMdPath, Tier.Warm, ContentType.Knowledge,
             baseTags: new[] { "agents-md", "global" },
@@ -200,7 +201,7 @@ public sealed class OpenCodeImporter : IImporter
         List<string> errors)
     {
         var outcome = ImportUtils.ImportMarkdownFile(
-            _store, _embedder, _vectorSearch, _importLog,
+            _store, _embedder, _writer, _importLog,
             Name, SourceTool.Opencode,
             filePath, Tier.Cold, ContentType.Knowledge,
             baseTags: baseTags,

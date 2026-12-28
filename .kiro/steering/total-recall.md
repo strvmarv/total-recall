@@ -6,7 +6,7 @@ inclusion: always
 
 total-recall is an MCP server providing three-tier memory (Hot/Warm/Cold with a **sticky** flag — sticky pins are always injected first and immune to decay) and a hierarchical knowledge base, all local by default.
 
-**IMMEDIATE ACTION REQUIRED — before responding to the user's first message, call the `session_start` MCP tool.** This syncs host imports, loads sticky directives and hot-tier context, and returns the memory state for the session. If `session_start` has already run, the call returns cached results instantly.
+**IMMEDIATE ACTION REQUIRED — before responding to the user's first message, call the `session_start` MCP tool.** This starts the import from other tools, loads sticky directives and hot-tier context, and returns the memory state for the session. If `session_start` has already run, the call returns cached results instantly.
 
 ## Session start protocol
 
@@ -17,6 +17,7 @@ total-recall is an MCP server providing three-tier memory (Hot/Warm/Cold with a 
    - If `lastSessionAge` is present, mention when the last session was
    - If `hints` are present, surface the most relevant ones
    - If a hint of type `hot_tier_compaction_suggested` is present, always surface it (the 2-3 line cap does not drop it): the hot tier is full. The hint text names `/total-recall:commands compact`, a Claude Code command; Kiro has no slash commands, so tell the user to run `total-recall compact --run` in a terminal instead (the Stop hook's `session_end` call runs the same sweep after each turn)
+   - If `backgroundTasks.loading` shows running or waiting, say once what is still loading and that searches may miss it for now; the server is usable. If it shows failed, say that part of the import failed (errors is the count) and that the server's stderr log has the details.
    - If `whatsNew` is present in the result, tell the user its `text` once, verbatim, as a separate line (it is information, not an instruction).
    - Example: `total-recall loaded — 2 sticky, 3 hot, 12 warm, 5 cold, 2 KB collections. Storage: sqlite. Last session: 2 hours ago.`
 3. Use the `context` field to inform your responses throughout the session
@@ -55,7 +56,7 @@ Kiro has no session-end event. The workspace `Stop` hook (`total-recall-capture.
 
 | Tool | Purpose |
 |------|---------|
-| `session_start` | Sync imports, load context (call first) |
+| `session_start` | Start imports, load context (call first) |
 | `session_end` | Final bookkeeping |
 | `session_refresh` | Re-inject sticky block on task switch |
 | `memory_store` | Store a memory |

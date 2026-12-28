@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
-using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 
@@ -28,13 +27,6 @@ public enum ImportFileStatus
 public sealed record ImportFileOutcome(
     ImportFileStatus Status,
     string? Error = null);
-
-/// <summary>
-/// Result of <see cref="ImportUtils.InsertOrRepairMemory"/>: the entry's id,
-/// the tier it ended up in, and whether an existing (half-imported) entry was
-/// repaired instead of a new one being inserted.
-/// </summary>
-internal readonly record struct MemoryImportResult(string EntryId, Tier Tier, bool Repaired);
 
 /// <summary>
 /// Parsed frontmatter block from a markdown file.
@@ -122,15 +114,17 @@ public static class ImportUtils
     /// <summary>
     /// Standard markdown-import pipeline shared across host importers:
     /// read file → hash → dedupe check → (optionally) parse frontmatter →
-    /// embed → insert entry → insert vector → log import row (a memory is repaired on retry instead).
+    /// embed → store entry, vector and log row (<see cref="ImportEntry"/>).
     ///
     /// Returns one of:
     /// <list type="bullet">
     ///   <item><see cref="ImportFileStatus.Imported"/> on success.</item>
     ///   <item><see cref="ImportFileStatus.Skipped"/> if the content hash
-    ///     already exists in <c>import_log</c>.</item>
+    ///     already exists in <c>import_log</c>, also when another process logged
+    ///     it while this one embedded.</item>
     ///   <item><see cref="ImportFileStatus.Errored"/> with an error message
-    ///     on any exception during read/parse/insert/embed/log.</item>
+    ///     on any exception during read/parse/embed/store but
+    ///     <see cref="ImportStoppedException"/>, which ends the whole import.</item>
     /// </list>
     ///
     /// Concrete importers compose this with their per-importer routing
@@ -143,7 +137,7 @@ public static class ImportUtils
     public static ImportFileOutcome ImportMarkdownFile(
         IStore store,
         IEmbedder embedder,
-        IVectorSearch vectorSearch,
+        IImportWriter writer,
         IImportLog importLog,
         string sourceToolName,
         SourceTool sourceToolDu,
@@ -157,7 +151,7 @@ public static class ImportUtils
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(embedder);
-        ArgumentNullException.ThrowIfNull(vectorSearch);
+        ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(importLog);
         ArgumentNullException.ThrowIfNull(filePath);
         ArgumentNullException.ThrowIfNull(baseTags);
@@ -214,28 +208,15 @@ public static class ImportUtils
                 Tags: tags,
                 EntryType: EntryType.Imported);
 
-            if (contentType.IsMemory)
-            {
-                // Memories get a hash-derived id and a repair-on-retry import
-                // (git sync: the same host memory is the same entry on every
-                // machine, and a half-finished import is completed, not
-                // duplicated). Knowledge keeps random ids.
-                InsertOrRepairMemory(
-                    store, embedder, vectorSearch, importLog,
-                    sourceToolName, filePath, hash, tier, opts);
-            }
-            else
-            {
-                // Embed first: a row left by a failed embed would be added again on every retry.
-                var embedding = embedder.Embed(content);
-                var entryId = store.Insert(tier, contentType, opts);
-                vectorSearch.InsertEmbedding(tier, contentType, entryId, embedding);
-                importLog.LogImport(sourceToolName, filePath, hash, entryId, tier, contentType);
-            }
+            var result = ImportEntry(
+                store, embedder, writer,
+                sourceToolName, filePath, hash, tier, contentType, opts);
 
-            return new ImportFileOutcome(ImportFileStatus.Imported);
+            return new ImportFileOutcome(result == ImportWriteResult.AlreadyImported
+                ? ImportFileStatus.Skipped
+                : ImportFileStatus.Imported);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ImportStoppedException)
         {
             return new ImportFileOutcome(
                 ImportFileStatus.Errored,
@@ -244,91 +225,50 @@ public static class ImportUtils
     }
 
     /// <summary>
-    /// Insert a <b>memory</b> import with a hash-derived id, or repair it when
-    /// an earlier run was interrupted. The caller has already checked
-    /// <see cref="IImportLog.IsAlreadyImported"/>. Steps:
-    /// <list type="number">
-    ///   <item>derive the id with <see cref="ImportIds.FromHash"/>;</item>
-    ///   <item>look for an entry with that id in the target tier, then in the
-    ///     other two tiers (Hot, Warm, Cold), and if one exists skip the insert
-    ///     and use the tier it is in;</item>
-    ///   <item>otherwise insert it with the derived id; if that insert throws
-    ///     (two importers racing) and the entry is now there, carry on as if
-    ///     it had been found, else rethrow;</item>
-    ///   <item>embed the <b>stored</b> content when the entry already existed
-    ///     (it may have been edited or arrived by sync), else the imported
-    ///     content, and insert the vector for the entry's current tier (the
-    ///     vector insert replaces an orphan row, so it is safe to repeat);</item>
-    ///   <item>write the <c>import_log</c> row for the entry's current tier
-    ///     (<c>INSERT OR IGNORE</c>).</item>
-    /// </list>
-    /// A repaired import counts as imported (the entry was not complete before).
-    /// It is not a transaction because in cortex mode the importers write
-    /// through <c>RoutingStore</c>, which cannot share one.
+    /// Store one imported entry, memory or knowledge. Whether an interrupted
+    /// store leaves nothing depends on the writer: <see cref="SqliteImportWriter"/>
+    /// writes all of it or none, and what <see cref="PlainImportWriter"/> leaves
+    /// half written the next run completes. The caller has already checked
+    /// <see cref="IImportLog.IsAlreadyImported"/>.
+    ///
+    /// The id is derived from the content hash, so the same source is one entry
+    /// however often and by however many processes it is imported (and, with
+    /// git sync, on every machine), and an entry an interrupted run left behind
+    /// is completed instead of repeated. The vector is made before anything is
+    /// written, so a failing embedder leaves nothing and no writer embeds while
+    /// it holds a lock. It is made from the <b>stored</b> content when there is
+    /// already an entry (it may have been edited or arrived by sync); that text
+    /// is what the writer is given, so it can tell whether the vector still fits.
     /// </summary>
-    internal static MemoryImportResult InsertOrRepairMemory(
+    internal static ImportWriteResult ImportEntry(
         IStore store,
         IEmbedder embedder,
-        IVectorSearch vectorSearch,
-        IImportLog importLog,
+        IImportWriter writer,
         string sourceToolName,
         string sourcePath,
         string contentHash,
         Tier tier,
+        ContentType type,
         InsertEntryOpts opts)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(embedder);
-        ArgumentNullException.ThrowIfNull(vectorSearch);
-        ArgumentNullException.ThrowIfNull(importLog);
+        ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(opts);
 
         var id = ImportIds.FromHash(contentHash);
-        var existing = FindMemory(store, id, tier);
-        var repaired = existing is not null;
-
-        if (existing is null)
-        {
-            try
-            {
-                store.Insert(tier, ContentType.Memory, opts with { Id = id });
-            }
-            catch (Exception)
-            {
-                // Two importers racing: the entry may exist now. A failure of
-                // this lookup must not replace the original insert failure.
-                (Tier Tier, Entry Entry)? found = null;
-                try { found = FindMemory(store, id, tier); }
-                catch (Exception) { /* keep the original failure */ }
-                if (found is null) throw;
-                existing = found;
-                repaired = true;
-            }
-        }
-
-        var entryTier = existing?.Tier ?? tier;
+        var existing = ImportRows.Find(t => store.Get(t, type, id), tier);
         var content = existing?.Entry.Content ?? opts.Content;
-
         var embedding = embedder.Embed(content);
-        vectorSearch.InsertEmbedding(entryTier, ContentType.Memory, id, embedding);
-        importLog.LogImport(
-            sourceToolName, sourcePath, contentHash, id, entryTier, ContentType.Memory);
 
-        return new MemoryImportResult(id, entryTier, repaired);
-    }
-
-    private static (Tier Tier, Entry Entry)? FindMemory(IStore store, string id, Tier targetTier)
-    {
-        var order = new List<Tier> { targetTier };
-        foreach (var t in new[] { Tier.Hot, Tier.Warm, Tier.Cold })
-            if (!t.Equals(targetTier)) order.Add(t);
-
-        foreach (var t in order)
-        {
-            var entry = store.Get(t, ContentType.Memory, id);
-            if (entry is not null) return (t, entry);
-        }
-        return null;
+        return writer.Write(new ImportBatch(
+            new[]
+            {
+                new ImportRow(
+                    tier, type, opts with { Id = id, Content = content }, embedding,
+                    CompleteExisting: true),
+            },
+            new ImportLogRow(sourceToolName, sourcePath, contentHash, id, tier, type)));
     }
 
     /// <summary>

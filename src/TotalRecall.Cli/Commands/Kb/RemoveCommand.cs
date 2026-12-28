@@ -13,11 +13,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.FSharp.Core;
 using Spectre.Console;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Diagnostics;
+using TotalRecall.Infrastructure.Ingestion;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
@@ -164,7 +164,7 @@ public sealed class RemoveCommand : ICliCommand
                 var children = new List<Entry>();
                 foreach (var e in all)
                 {
-                    if (IsChildOf(e, id))
+                    if (CollectionRemoval.IsMember(e, id))
                     {
                         children.Add(e);
                     }
@@ -179,10 +179,8 @@ public sealed class RemoveCommand : ICliCommand
                 }
             }
 
-            var rootRowid = store.GetInternalKey(Tier.Cold, ContentType.Knowledge, id);
-            if (rootRowid is not null)
-                vec.DeleteEmbedding(Tier.Cold, ContentType.Knowledge, rootRowid.Value);
-            store.Delete(Tier.Cold, ContentType.Knowledge, id);
+            // The target itself and, with --cascade, whatever was stored under it since the list above.
+            cascadeCount += CollectionRemoval.Finish(store, vec, id, withMembers: cascade);
 
             if (cascadeCount > 0)
             {
@@ -203,13 +201,6 @@ public sealed class RemoveCommand : ICliCommand
         {
             owned?.Dispose();
         }
-    }
-
-    private static bool IsChildOf(Entry e, string id)
-    {
-        if (FSharpOption<string>.get_IsSome(e.ParentId) && e.ParentId.Value == id) return true;
-        if (FSharpOption<string>.get_IsSome(e.CollectionId) && e.CollectionId.Value == id && e.Id != id) return true;
-        return false;
     }
 
     private static string? ExtractName(string? json)

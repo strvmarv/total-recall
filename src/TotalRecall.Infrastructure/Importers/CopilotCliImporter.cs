@@ -27,7 +27,7 @@ public sealed class CopilotCliImporter : IImporter
 {
     private readonly IStore _store;
     private readonly IEmbedder _embedder;
-    private readonly IVectorSearch _vectorSearch;
+    private readonly IImportWriter _writer;
     private readonly IImportLog _importLog;
     private readonly string _basePath;
 
@@ -38,7 +38,8 @@ public sealed class CopilotCliImporter : IImporter
         IEmbedder embedder,
         IVectorSearch vectorSearch,
         IImportLog importLog,
-        string? basePath = null)
+        string? basePath = null,
+        IImportWriter? writer = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(embedder);
@@ -46,7 +47,7 @@ public sealed class CopilotCliImporter : IImporter
         ArgumentNullException.ThrowIfNull(importLog);
         _store = store;
         _embedder = embedder;
-        _vectorSearch = vectorSearch;
+        _writer = writer ?? new PlainImportWriter(store, vectorSearch, importLog);
         _importLog = importLog;
         _basePath = basePath ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -108,7 +109,7 @@ public sealed class CopilotCliImporter : IImporter
             if (!File.Exists(planPath)) continue;
 
             var outcome = ImportUtils.ImportMarkdownFile(
-                _store, _embedder, _vectorSearch, _importLog,
+                _store, _embedder, _writer, _importLog,
                 Name, SourceTool.CopilotCli,
                 planPath, Tier.Cold, ContentType.Knowledge,
                 baseTags: Array.Empty<string>(),

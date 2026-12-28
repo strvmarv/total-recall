@@ -16,7 +16,6 @@ using System.Threading.Tasks;
 using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
-using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Skills;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
@@ -76,12 +75,11 @@ public sealed class SessionLifecycleSkillFireAndForgetTests
     private static SessionLifecycle BuildLifecycle(ISkillImportService? skillImportService = null)
     {
         return new SessionLifecycle(
-            importers: Array.Empty<IImporter>().ToList(),
+            loader: null,
             store: new MinimalStore(),
             compactionLog: new MinimalCompactionLog(),
             sessionId: "sess-fire-forget-test",
             nowMs: () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            usageIndexer: null,
             storageMode: "sqlite",
             skillImportService: skillImportService,
             skillImportTimeout: null,

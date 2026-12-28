@@ -43,7 +43,7 @@ public static class IsolatedBenchmark
 
     /// <summary>
     /// Same isolated run, but with the embedder the caller already has (the
-    /// session's, for the first-run smoke test) so a second copy of the model is
+    /// background loader's, for the self-test) so a second copy of the model is
     /// not loaded. The embedder is borrowed: it is never disposed here.
     /// </summary>
     public static Task<BenchmarkResult> RunAsync(

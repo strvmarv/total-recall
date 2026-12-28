@@ -18,16 +18,12 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.FSharp.Core;
 using Spectre.Console;
 using TotalRecall.Cli.Internal;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Importers;
-using TotalRecall.Infrastructure.Ingestion;
-using TotalRecall.Infrastructure.Search;
-using TotalRecall.Infrastructure.Storage;
-using TotalRecall.Infrastructure.Telemetry;
-using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
 namespace TotalRecall.Cli.Commands;
 
@@ -47,17 +43,40 @@ public sealed class ImportHostCommand : ICliCommand
         "project-docs",
     };
 
-    private readonly IReadOnlyList<IImporter>? _importers;
+    private readonly Func<HostImportSession> _open;
     private readonly TextWriter? _out;
 
-    public ImportHostCommand() { }
+    public ImportHostCommand()
+    {
+        _open = OpenConfigured;
+    }
 
-    // Test/composition seam.
+    private static HostImportSession OpenConfigured()
+    {
+        var cfg = new ConfigLoader().LoadEffectiveConfig();
+        var storage = FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage) ? cfg.Storage.Value : null;
+        // Queued by the configured mode on purpose, even without usable Cortex credentials: the rows wait for the next
+        // server that opens in cortex mode.
+        var mode = Core.SyncSetup.effectiveMode(
+            storage?.Mode ?? FSharpOption<string>.None, storage?.ConnectionString ?? FSharpOption<string>.None);
+        return HostImportSession.Open(
+            ConfigLoader.GetDbPath(), EmbedderFactory.CreateFromConfig(cfg.Embedding), queueForCortex: mode == "cortex");
+    }
+
+    /// <summary>Test/composition seam: importers of the caller's own, imported without the docs lock.</summary>
     public ImportHostCommand(IEnumerable<IImporter> importers, TextWriter output)
     {
         ArgumentNullException.ThrowIfNull(importers);
-        _importers = new List<IImporter>(importers);
+        var list = new List<IImporter>(importers);
+        _open = () => new HostImportSession(list);
         _out = output ?? throw new ArgumentNullException(nameof(output));
+    }
+
+    /// <summary>Test seam for the docs lock.</summary>
+    internal ImportHostCommand(Func<HostImportSession> open, TextWriter output)
+    {
+        _open = open;
+        _out = output;
     }
 
     public string Name => "import-host";
@@ -101,50 +120,23 @@ public sealed class ImportHostCommand : ICliCommand
             return 2;
         }
 
-        IReadOnlyList<IImporter> importers;
-        MsSqliteConnection? owned = null;
+        HostImportSession session;
         try
         {
-            if (_importers is not null)
-            {
-                importers = _importers;
-            }
-            else
-            {
-                var dbPath = ConfigLoader.GetDbPath();
-                owned = SqliteConnection.Open(dbPath);
-                MigrationRunner.RunMigrations(owned);
-                var store = new SqliteStore(owned);
-                var vec = new VectorSearch(owned);
-                var embedder = EmbedderFactory.CreateProduction();
-                var importLog = new ImportLog(owned);
-                var index = new HierarchicalIndex(store, embedder, vec);
-                var validator = new IngestValidator(embedder, vec, store);
-                var fileIngester = new FileIngester(index, validator);
-
-                importers = new List<IImporter>
-                {
-                    new ClaudeCodeImporter(store, embedder, vec, importLog),
-                    new CopilotCliImporter(store, embedder, vec, importLog),
-                    new CursorImporter(store, embedder, vec, importLog),
-                    new ClineImporter(store, embedder, vec, importLog),
-                    new OpenCodeImporter(store, embedder, vec, importLog),
-                    new HermesImporter(store, embedder, vec, importLog),
-                    new ProjectDocsImporter(fileIngester, index, importLog),
-                };
-            }
+            session = _open();
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"import-host: failed to initialize: {ex.Message}");
-            owned?.Dispose();
             return 1;
         }
 
         try
         {
             var results = new List<PerToolResult>();
-            foreach (var importer in importers)
+            // Every tool's memories before any knowledge: see HostImportSession.
+            var pending = new List<(int Index, IImporter Importer)>();
+            foreach (var importer in session.Importers)
             {
                 if (source is not null &&
                     !string.Equals(importer.Name, source, StringComparison.Ordinal))
@@ -183,13 +175,12 @@ public sealed class ImportHostCommand : ICliCommand
 
                 ImporterScanResult? scan = null;
                 ImportResult? mem = null;
-                ImportResult? know = null;
                 string? toolErr = null;
                 try
                 {
                     scan = importer.Scan();
                     mem = importer.ImportMemories();
-                    know = importer.ImportKnowledge();
+                    pending.Add((results.Count, importer));
                 }
                 catch (Exception ex)
                 {
@@ -201,19 +192,33 @@ public sealed class ImportHostCommand : ICliCommand
                     Detected: true,
                     Scan: scan,
                     Memories: mem,
-                    Knowledge: know,
+                    Knowledge: null,
                     ToolError: toolErr));
             }
 
+            foreach (var (index, importer) in pending)
+            {
+                try
+                {
+                    results[index] = results[index] with { Knowledge = session.ImportKnowledge(importer) };
+                }
+                catch (Exception ex)
+                {
+                    results[index] = results[index] with { ToolError = ex.Message };
+                }
+            }
+
+            var skipped = session.KnowledgeSkipped ? HostImportSession.KnowledgeSkippedNote : null;
             if (emitJson)
             {
-                var json = SerializeJson(results);
+                var json = SerializeJson(results, skipped);
                 if (_out is not null) _out.WriteLine(json);
                 else Console.Out.WriteLine(json);
                 return 0;
             }
 
             Render(results);
+            if (skipped is not null) (_out ?? Console.Out).WriteLine(skipped);
             return 0;
         }
         catch (Exception ex)
@@ -223,7 +228,7 @@ public sealed class ImportHostCommand : ICliCommand
         }
         finally
         {
-            owned?.Dispose();
+            session.Dispose();
         }
     }
 
@@ -275,7 +280,7 @@ public sealed class ImportHostCommand : ICliCommand
 
     // ---------- JSON emission (hand-rolled, AOT-safe) ----------
 
-    internal static string SerializeJson(IReadOnlyList<PerToolResult> results)
+    internal static string SerializeJson(IReadOnlyList<PerToolResult> results, string? knowledgeSkipped)
     {
         var sb = new StringBuilder();
         sb.Append("{\"results\":[");
@@ -315,7 +320,13 @@ public sealed class ImportHostCommand : ICliCommand
 
             sb.Append('}');
         }
-        sb.Append("]}");
+        sb.Append(']');
+        if (knowledgeSkipped is not null)
+        {
+            sb.Append(',');
+            AppendString(sb, "knowledgeSkipped"); sb.Append(':'); AppendString(sb, knowledgeSkipped);
+        }
+        sb.Append('}');
         return sb.ToString();
     }
 

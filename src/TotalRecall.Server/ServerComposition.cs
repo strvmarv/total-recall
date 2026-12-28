@@ -149,8 +149,15 @@ public sealed class ServerCompositionHandles : IDisposable
     /// <summary>Whether <see cref="UsageRefresh"/>'s pass queues what it stores for Cortex. For tests.</summary>
     internal bool UsageRefreshQueuesForCortex { get; }
 
-    internal ServerCompositionHandles(IDisposable resource, ToolRegistry registry, IStore store, string storageMode = "sqlite", Infrastructure.Sync.PeriodicSync? periodicSync = null, ReindexProgress? reindexProgress = null, System.Threading.CancellationTokenSource? reindexCts = null, bool skillAutoImportEnabled = false, Infrastructure.Transcripts.ArchivePass? archivePass = null, Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null, Infrastructure.GitSync.IGitSyncScheduler? gitSync = null, Func<IEmbedder>? gitSyncEmbedderFactory = null, IEmbedder? gitSyncSharedEmbedder = null, Infrastructure.Usage.UsageRefreshScheduler? usageRefresh = null, bool usageRefreshQueuesForCortex = false, System.Threading.Tasks.Task? reindexTask = null)
+    /// <summary>
+    /// What <c>session_start</c> starts and does not wait for: the imports, the usage scan and the self-test (every
+    /// storage mode). Built unstarted: only the session's initialization starts it.
+    /// </summary>
+    internal BackgroundLoader? Loader { get; }
+
+    internal ServerCompositionHandles(IDisposable resource, ToolRegistry registry, IStore store, string storageMode = "sqlite", Infrastructure.Sync.PeriodicSync? periodicSync = null, ReindexProgress? reindexProgress = null, System.Threading.CancellationTokenSource? reindexCts = null, bool skillAutoImportEnabled = false, Infrastructure.Transcripts.ArchivePass? archivePass = null, Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null, Infrastructure.GitSync.IGitSyncScheduler? gitSync = null, Func<IEmbedder>? gitSyncEmbedderFactory = null, IEmbedder? gitSyncSharedEmbedder = null, Infrastructure.Usage.UsageRefreshScheduler? usageRefresh = null, bool usageRefreshQueuesForCortex = false, System.Threading.Tasks.Task? reindexTask = null, BackgroundLoader? loader = null)
     {
+        Loader = loader;
         _reindexTask = reindexTask;
         _resource = resource;
         Registry = registry;
@@ -175,6 +182,8 @@ public sealed class ServerCompositionHandles : IDisposable
         // before anything below closes. It is disposed after the wait below, when its runs have ended, so that its
         // runner can close its own connection.
         try { GitSync?.Cancel(); } catch { /* best-effort */ }
+        // The background loader: this only cancels it, so it can end while the rest is stopped.
+        try { Loader?.Dispose(); } catch { /* best-effort */ }
         // The usage refresh next: its pass owns its own connection, and disposing it waits briefly for a running one.
         try { UsageRefresh?.Dispose(); } catch { /* best-effort */ }
         // Signal the background re-index worker to stop BEFORE tearing down the
@@ -186,10 +195,10 @@ public sealed class ServerCompositionHandles : IDisposable
         // sessions or batches) and disposes the source once the pass has ended.
         try { ArchivePass?.Dispose(); } catch { /* best-effort */ }
         try { _reindexCts?.Cancel(); } catch { /* best-effort */ }
-        // The re-index, the archive pass and a git sync run ONNX Runtime on their own threads. Returning while one is
-        // inside it crashes the process in the runtime's static destructors (#226), so wait for them here.
+        // The re-index, the archive pass, a git sync and the loader run ONNX Runtime on their own threads. Returning
+        // while one is inside it crashes the process in the runtime's static destructors (#226), so wait for them here.
         BackgroundWorkStillRunning = !WaitForStop(
-            ShutdownDelay, _reindexTask, ArchivePass?.WaitIdleAsync(), GitSync?.Completion);
+            ShutdownDelay, _reindexTask, ArchivePass?.WaitIdleAsync(), GitSync?.Completion, Loader?.Completion);
         try { GitSync?.Dispose(); } catch { /* best-effort */ }
         try { _reindexCts?.Dispose(); } catch { /* best-effort */ }
         try { _periodicSync?.Dispose(); } catch { /* best-effort */ }
@@ -259,7 +268,10 @@ public static class ServerComposition
         Infrastructure.Transcripts.CurrentHost? currentHost = null,
         Func<(string Storage, Func<Core.SyncReport.Block>? Sync)>? storage = null,
         Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
+        BackgroundLoader? loader = null,
+        SmokeTestFailureStore? smokeTestFailures = null,
         Func<Infrastructure.GitSync.IGitSessionSync?>? gitSession = null,
+        Core.Config.EmbeddingConfig? embeddingConfig = null,
         SyncReviewSources? syncReview = null)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -318,7 +330,7 @@ public static class ServerComposition
         registry.Register(new KbResolveHandler(store));
 
         // ---- Session (4) ----
-        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, syncService, whatsNew, archivePass: archivePass, currentHost: currentHost, gitSession: gitSession));
+        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, whatsNew, archivePass: archivePass, currentHost: currentHost, takeSmokeTestFailure: smokeTestFailures is null ? null : smokeTestFailures.Take, gitSession: gitSession));
         registry.Register(new SessionEndHandler(sessionLifecycle, store, compactionLogWriter, syncService: syncService, hotMaxContentChars: hotMaxChars, configSnapshot: configSnapshot, gitSession: gitSession, currentHost: currentHost));
         registry.Register(new SessionContextHandler(store));
         registry.Register(new SessionRefreshHandler(sessionLifecycle));
@@ -338,8 +350,9 @@ public static class ServerComposition
         registry.Register(new ConfigSetHandler());
 
         // ---- Misc (4) ----
-        registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress, storage, transcriptTasks));
-        registry.Register(new ImportHostHandler()); // self-bootstraps the 7 importers
+        registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress, storage, transcriptTasks, loader is null ? null : loader.Snapshot));
+        // Self-bootstraps the 7 importers. A sync queue is wired where the loader's writer has one.
+        registry.Register(new ImportHostHandler(embeddingConfig, queueForCortex: syncQueue is not null));
         registry.Register(new CompactNowHandler());
         registry.Register(new MigrateToRemoteHandler()); // self-bootstraps source+target stores
 
@@ -381,13 +394,16 @@ public static class ServerComposition
     /// <paramref name="pathVariable"/> is the <c>PATH</c> value <c>git</c> is looked for in (null: the process's own);
     /// a test passes its own so it need not change the process environment. <paramref name="configWatch"/> is the git
     /// sync follower's watch, seeded before <paramref name="cfg"/> was loaded (null: one is made here);
-    /// <paramref name="followDelay"/> is the follower's delay between checks, a test seam.
+    /// <paramref name="followDelay"/> is the follower's delay between checks, a test seam;
+    /// <paramref name="loaderWorkForTests"/> changes what the background loader runs, and
+    /// <paramref name="loaderOptionsForTests"/> its delay and log, in the sqlite mode only.
     /// </summary>
     internal static ServerCompositionHandles OpenConfigured(
         Core.Config.TotalRecallConfig cfg, string? dbPath, string querySource, string? pathVariable,
         Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null,
         Infrastructure.GitSync.ConfigFileWatch? configWatch = null,
-        Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null)
+        Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null,
+        Func<LoaderWork, LoaderWork>? loaderWorkForTests = null, BackgroundLoaderOptions? loaderOptionsForTests = null)
     {
         var storage = FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage) ? cfg.Storage.Value : null;
         var configuredMode = Core.SyncSetup.effectiveMode(
@@ -404,11 +420,12 @@ public static class ServerComposition
         {
             return configuredMode switch
             {
-                "cortex" => OpenCortex(cfg, dbPath, FriendlyName(configuredMode), querySource, archivePassOptions),
-                "postgres" => OpenPostgres(cfg, FriendlyName(configuredMode), querySource),
-                "git" => OpenGit(cfg, dbPath, querySource, pathVariable, archivePassOptions, configWatch, followDelay),
+                "cortex" => OpenCortex(cfg, dbPath, FriendlyName(configuredMode), querySource, archivePassOptions, loaderWorkForTests),
+                "postgres" => OpenPostgres(cfg, FriendlyName(configuredMode), querySource, loaderWorkForTests),
+                "git" => OpenGit(cfg, dbPath, querySource, pathVariable, archivePassOptions, configWatch, followDelay, loaderWorkForTests),
                 _ => OpenSqlite(cfg, dbPath, FriendlyName(configuredMode), querySource, archivePassOptions,
-                    gitPathVariable: pathVariable, configWatch: configWatch, followDelay: followDelay)
+                    gitPathVariable: pathVariable, configWatch: configWatch, followDelay: followDelay,
+                    loaderWorkForTests: loaderWorkForTests, loaderOptionsForTests: loaderOptionsForTests)
             };
         }
         catch (Exception ex) when (configuredMode is "cortex" or "postgres" or "git")
@@ -420,7 +437,7 @@ public static class ServerComposition
                 $"[total-recall] {friendly} storage failed, falling back to sqlite: {ex.Message}");
             return OpenSqlite(cfg, dbPath, $"sqlite ({friendly} failed)", querySource, archivePassOptions,
                 gitPathVariable: pathVariable, gitProblem: configuredMode == "git" ? ex.Message : null,
-                configWatch: configWatch, followDelay: followDelay);
+                configWatch: configWatch, followDelay: followDelay, loaderWorkForTests: loaderWorkForTests);
         }
     }
 
@@ -435,7 +452,8 @@ public static class ServerComposition
         Core.Config.TotalRecallConfig cfg, string? dbPath, string querySource, string? pathVariable,
         Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null,
         Infrastructure.GitSync.ConfigFileWatch? configWatch = null,
-        Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null)
+        Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null,
+        Func<LoaderWork, LoaderWork>? loaderWorkForTests = null)
     {
         var settings = GitSettingsOf(cfg);
 
@@ -447,7 +465,7 @@ public static class ServerComposition
             Console.Error.WriteLine($"[total-recall] {warning}"); // normalise warnings never quote the remote
 
         return OpenSqlite(cfg, dbPath, "git", querySource, archivePassOptions,
-            gitPathVariable: pathVariable, configWatch: configWatch, followDelay: followDelay);
+            gitPathVariable: pathVariable, configWatch: configWatch, followDelay: followDelay, loaderWorkForTests: loaderWorkForTests);
     }
 
     /// <summary>
@@ -613,34 +631,31 @@ public static class ServerComposition
     }
 
     /// <summary>
-    /// Builds the version-gated first-run smoke test for <c>SessionLifecycle</c>.
-    /// <paramref name="meta"/> is the store whose <c>_meta</c> holds the record: the
-    /// local SQLite store in sqlite and cortex modes (cortex's lifecycle store is a
-    /// <c>RoutingStore</c>, which is not an <see cref="IMetaStore"/>), the Postgres
-    /// store in postgres mode. Postgres <c>_meta</c> is shared by every machine on
-    /// the database, so <paramref name="shared"/> keys the record by machine name;
-    /// otherwise one machine's pass would hide the test everywhere else. The run
-    /// reuses the session's embedder against an isolated throwaway database and the
-    /// bundled <c>eval/</c> files, resolved when it runs so a missing file is
-    /// reported by the gate rather than failing composition. <paramref name="run"/>,
-    /// <paramref name="machineName"/> and <paramref name="evalDir"/> are test seams.
+    /// Builds the version-gated first-run smoke test for the background loader, over the loader's own store and
+    /// embedder. Null when it is not due, or when now is no time to measure the local embedder: a background re-embed
+    /// has not finished (it competes for the CPU and the vectors are mid-change), or the embedder is not the bundled
+    /// 384-dimension local model (a remote one would blow the time cap, and the isolated database's vector tables are
+    /// fixed at 384). <paramref name="shared"/>: see <see cref="SmokeTestKey"/>. The run uses an isolated throwaway
+    /// database and the bundled <c>eval/</c> files, resolved when it runs so a missing file is reported by the gate.
+    /// <paramref name="run"/>, <paramref name="machineName"/> and <paramref name="evalDir"/> are test seams.
     /// </summary>
-    internal static Func<SmokeTestResult?> BuildSmokeTest(
+    internal static SmokeTestGate? BuildSmokeTest(
         IMetaStore meta,
         string version,
         bool shared,
-        IEmbedder? embedder = null,
+        IEmbedder embedder,
+        ReindexProgress? reindexProgress = null,
         Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Infrastructure.Eval.BenchmarkResult>>? run = null,
         string? machineName = null,
         string? evalDir = null)
     {
-        var key = shared
-            ? $"{SmokeTestGate.MetaKey}:{machineName ?? Environment.MachineName}"
-            : SmokeTestGate.MetaKey;
+        // A progress object exists only when a re-embed was started; Idle covers the time before it reports Running.
+        if (reindexProgress is { State: ReindexProgress.Phase.Idle or ReindexProgress.Phase.Running }) return null;
+        var described = embedder.Descriptor;
+        if (!string.Equals(described.Provider, "local", StringComparison.Ordinal) || described.Dimensions != 384) return null;
 
         System.Threading.Tasks.Task<Infrastructure.Eval.BenchmarkResult> DefaultRun(System.Threading.CancellationToken ct)
         {
-            if (embedder is null) throw new InvalidOperationException("no embedder is available for the smoke test");
             var start = evalDir ?? AppContext.BaseDirectory;
             var opts = new Infrastructure.Eval.BenchmarkOptions(
                 Infrastructure.Eval.EvalPaths.ResolveFrom(start, "corpus", "memories.jsonl"),
@@ -648,10 +663,28 @@ public static class ServerComposition
             return Infrastructure.Eval.IsolatedBenchmark.RunAsync(opts, embedder, ct);
         }
 
-        return new SmokeTestGate(meta, version, run ?? DefaultRun, key).RunIfNeeded;
+        var gate = new SmokeTestGate(
+            meta, version, run ?? DefaultRun, SmokeTestKey(SmokeTestGate.MetaKey, shared, machineName),
+            failures: BuildSmokeTestFailures(meta, version, shared, machineName));
+        return gate.IsDue() ? gate : null;
     }
 
-    private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, string? gitPathVariable = null, string? gitProblem = null, Infrastructure.GitSync.ConfigFileWatch? configWatch = null, Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null)
+    /// <summary>
+    /// The failed self-test that waits for a <c>session_start</c>: written by the loader's gate, taken by the handler,
+    /// each over its own connection.
+    /// </summary>
+    internal static SmokeTestFailureStore BuildSmokeTestFailures(
+        IMetaStore meta, string version, bool shared, string? machineName = null) =>
+        new(meta, version, SmokeTestKey(SmokeTestFailureStore.MetaKey, shared, machineName));
+
+    /// <summary>
+    /// Postgres <c>_meta</c> is shared by every machine on the database, so there the key carries the machine name:
+    /// one machine's pass would otherwise hide the test everywhere else.
+    /// </summary>
+    private static string SmokeTestKey(string key, bool shared, string? machineName) =>
+        shared ? $"{key}:{machineName ?? Environment.MachineName}" : key;
+
+    private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, string? gitPathVariable = null, string? gitProblem = null, Infrastructure.GitSync.ConfigFileWatch? configWatch = null, Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null, Func<LoaderWork, LoaderWork>? loaderWorkForTests = null, BackgroundLoaderOptions? loaderOptionsForTests = null)
     {
         var resolvedDbPath = dbPath ?? ConfigLoader.GetDbPath();
         Directory.CreateDirectory(ConfigLoader.GetDataDir());
@@ -693,36 +726,16 @@ public static class ServerComposition
             var hybrid = new HybridSearch(vec, fts, store, ResolveScopeDefault(cfg));
 
             var compactionLog = new CompactionLog(conn);
-            var importLog = new ImportLog(conn);
 
             var index = new HierarchicalIndex(store, embedder, vec);
             var validator = new IngestValidator(embedder, vec, store);
             var fileIngester = new FileIngester(index, validator);
 
-            // Host importer set — mirrors ImportHostCommand.Execute.
-            var importers = new List<IImporter>
-            {
-                new ClaudeCodeImporter(store, embedder, vec, importLog),
-                new CopilotCliImporter(store, embedder, vec, importLog),
-                new CursorImporter(store, embedder, vec, importLog),
-                new ClineImporter(store, embedder, vec, importLog),
-                new OpenCodeImporter(store, embedder, vec, importLog),
-                new HermesImporter(store, embedder, vec, importLog),
-                new ProjectDocsImporter(fileIngester, index, importLog),
-            };
-
-            // Usage tracking wiring — Phase 1 registers Claude Code only.
-            // Phase 2 adds Copilot CLI. See token-usage-tracking spec §5.
-            var usageEventLog = new TotalRecall.Infrastructure.Telemetry.UsageEventLog(conn);
-            var usageWatermarks = new TotalRecall.Infrastructure.Telemetry.UsageWatermarkStore(conn);
-            var usageImporters = new List<TotalRecall.Infrastructure.Usage.IUsageImporter>
-            {
-                new TotalRecall.Infrastructure.Usage.ClaudeCodeUsageImporter(),
-                new TotalRecall.Infrastructure.Usage.CopilotCliUsageImporter(),
-            };
-            var usageRollup = new TotalRecall.Infrastructure.Telemetry.UsageDailyRollup(conn);
-            var usageIndexer = new TotalRecall.Infrastructure.Usage.UsageIndexer(
-                usageImporters, usageEventLog, usageWatermarks, rollup: usageRollup);
+            // The loader opens its own connection, stores and embedder when the session starts it.
+            var usageScans = new Infrastructure.Usage.UsageScanGate();
+            var loader = NewLoader(
+                ct => OpenLocalLoaderWork(cfg, resolvedDbPath, usageScans, reindexProgress, cortex: null, ct),
+                loaderWorkForTests, loaderOptionsForTests);
 
             // Skill infrastructure — always wire in sqlite mode so locally-scanned
             // skills are invokable via skill_get / skill_search without cortex.
@@ -860,8 +873,7 @@ public static class ServerComposition
             }
 
             var sessionLifecycle = new SessionLifecycle(
-                importers, store, compactionLog,
-                usageIndexer: usageIndexer,
+                loader, store, compactionLog,
                 storageMode: storageMode,
                 skillImportService: sqliteSkillService,
                 tokenBudget: cfg.Tiers.Hot.TokenBudget,
@@ -884,7 +896,6 @@ public static class ServerComposition
                 compactionConfig: cfg.Compaction,
                 configSnapshot: configSnapshot,
                 regressionCheck: BuildRegressionCheck(conn, retrievalLog, configSnapshot, cfg),
-                smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
                 transcriptTasks: transcriptTasks,
                 coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress),
                 currentStorage: follower is null ? null : () => follower.StorageName);
@@ -919,7 +930,10 @@ public static class ServerComposition
                 currentHost: currentHost,
                 storage: follower is null ? null : () => follower.Current,
                 transcriptTasks: transcriptTasks,
+                loader: loader,
+                smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: false),
                 gitSession: follower is null ? null : () => follower.Session,
+                embeddingConfig: cfg.Embedding,
                 syncReview: new SyncReviewSources(
                     follower is null ? () => null : () => follower.Review,
                     () => ReadInactiveReview(cfg, resolvedDbPath, ConfigFilePath()),
@@ -964,10 +978,12 @@ public static class ServerComposition
                 ? null
                 : new Infrastructure.Usage.UsageRefreshScheduler(
                     host: currentHost.Get,
-                    pass: ct => Infrastructure.Usage.UsageRefreshPass.RunAsync(
-                        resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, ct));
+                    pass: ct => usageScans.RunIfFreeAsync(
+                        token => Infrastructure.Usage.UsageRefreshPass.RunAsync(
+                            resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, token),
+                        ct));
 
-            return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass, transcriptTasks: transcriptTasks, gitSync: gitSync, gitSyncEmbedderFactory: gitSyncEmbedder, gitSyncSharedEmbedder: gitSyncShared, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex, reindexTask: reindexTask);
+            return new ServerCompositionHandles(conn, registry, store, storageMode, reindexProgress: reindexProgress, reindexCts: reindexCts, archivePass: archivePass, transcriptTasks: transcriptTasks, gitSync: gitSync, gitSyncEmbedderFactory: gitSyncEmbedder, gitSyncSharedEmbedder: gitSyncShared, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex, reindexTask: reindexTask, loader: loader);
         }
         catch
         {
@@ -1149,7 +1165,7 @@ public static class ServerComposition
         return parsed.Host + ":" + parsed.Port + "/" + database;
     }
 
-    private static ServerCompositionHandles OpenPostgres(Core.Config.TotalRecallConfig cfg, string storageMode = "postgres", string querySource = "assistant")
+    private static ServerCompositionHandles OpenPostgres(Core.Config.TotalRecallConfig cfg, string storageMode = "postgres", string querySource = "assistant", Func<LoaderWork, LoaderWork>? loaderWorkForTests = null)
     {
         if (!FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage)
             || !FSharpOption<string>.get_IsSome(cfg.Storage.Value.ConnectionString))
@@ -1182,24 +1198,15 @@ public static class ServerComposition
             var hybrid = new HybridSearch(vec, fts, store);
 
             var compactionLog = new PostgresCompactionLog(dataSource);
-            var importLog = new PostgresImportLog(dataSource);
 
             var index = new HierarchicalIndex(store, embedder, vec);
             var validator = new IngestValidator(embedder, vec, store);
             var fileIngester = new FileIngester(index, validator);
 
-            var importers = new List<IImporter>
-            {
-                new ClaudeCodeImporter(store, embedder, vec, importLog),
-                new CopilotCliImporter(store, embedder, vec, importLog),
-                new CursorImporter(store, embedder, vec, importLog),
-                new ClineImporter(store, embedder, vec, importLog),
-                new OpenCodeImporter(store, embedder, vec, importLog),
-                new HermesImporter(store, embedder, vec, importLog),
-                new ProjectDocsImporter(fileIngester, index, importLog),
-            };
+            // Over the shared data source, which is a thread-safe pool.
+            var loader = NewLoader(ct => OpenPostgresLoaderWork(cfg, dataSource, userId, ct), loaderWorkForTests);
 
-            var sessionLifecycle = new SessionLifecycle(importers, store, compactionLog,
+            var sessionLifecycle = new SessionLifecycle(loader, store, compactionLog,
                 storageMode: storageMode,
                 tokenBudget: cfg.Tiers.Hot.TokenBudget,
                 maxEntries: cfg.Tiers.Hot.MaxEntries,
@@ -1212,8 +1219,6 @@ public static class ServerComposition
                 promoteMinAccess: cfg.Compaction.PromoteMinAccess,
                 promoteThreshold: cfg.Compaction.PromoteThreshold,
                 compactionConfig: cfg.Compaction,
-                // Postgres _meta is shared across machines: the record is per machine.
-                smokeTest: BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: true, embedder: embedder),
                 coldSweep: BuildColdSweep(store, store, store, compactionLog.LogEvent, cfg, embedder, reindexProgress: null));
 
             var statusOptions = new StatusOptions(
@@ -1230,10 +1235,13 @@ public static class ServerComposition
                 hotMaxChars: cfg.Tiers.Hot.MaxContentChars,
                 querySource: querySource,
                 whatsNew: BuildWhatsNew(),
+                loader: loader,
+                smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: true),
+                embeddingConfig: cfg.Embedding,
                 syncReview: new SyncReviewSources(
                     () => null, () => new Infrastructure.GitSync.ReviewListing([], null), () => (storageMode, null)));
 
-            return new ServerCompositionHandles(dataSource, registry, store, storageMode);
+            return new ServerCompositionHandles(dataSource, registry, store, storageMode, loader: loader);
         }
         catch
         {
@@ -1242,7 +1250,7 @@ public static class ServerComposition
         }
     }
 
-    private static ServerCompositionHandles OpenCortex(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "cortex", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null)
+    private static ServerCompositionHandles OpenCortex(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "cortex", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, Func<LoaderWork, LoaderWork>? loaderWorkForTests = null)
     {
         // Cortex mode uses SQLite locally, plus a RoutingStore that enqueues
         // writes for eventual push to the remote Cortex backend.
@@ -1264,7 +1272,7 @@ public static class ServerComposition
         var cortexUrl = cfg.Cortex.Value.Url;
         var cortexPat = cfg.Cortex.Value.Pat;
 
-        return OpenCortexCore(cfg, resolvedDbPath, cortexUrl, cortexPat, storageMode, querySource, archivePassOptions);
+        return OpenCortexCore(cfg, resolvedDbPath, cortexUrl, cortexPat, storageMode, querySource, archivePassOptions, loaderWorkForTests);
     }
 
     /// <summary>
@@ -1273,16 +1281,18 @@ public static class ServerComposition
     /// </summary>
     public static ServerCompositionHandles OpenCortexForTest(
         string sqliteDbPath, string cortexUrl, string cortexPat,
-        Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null)
+        Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null,
+        Func<LoaderWork, LoaderWork>? loaderWorkForTests = null)
     {
         var cfg = new ConfigLoader().LoadEffectiveConfig();
-        return OpenCortexCore(cfg, sqliteDbPath, cortexUrl, cortexPat, "cortex", archivePassOptions: archivePassOptions);
+        return OpenCortexCore(cfg, sqliteDbPath, cortexUrl, cortexPat, "cortex", archivePassOptions: archivePassOptions, loaderWorkForTests: loaderWorkForTests);
     }
 
     private static ServerCompositionHandles OpenCortexCore(
         Core.Config.TotalRecallConfig cfg, string resolvedDbPath,
         string cortexUrl, string cortexPat, string storageMode = "cortex", string querySource = "assistant",
-        Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null)
+        Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null,
+        Func<LoaderWork, LoaderWork>? loaderWorkForTests = null)
     {
         var conn = SqliteConnection.Open(resolvedDbPath);
         System.Threading.CancellationTokenSource? reindexCts = null;
@@ -1325,8 +1335,10 @@ public static class ServerComposition
             var routingStore = new RoutingStore(localStore, cortexClient, syncQueue);
             var skillCache = new SqliteSkillCache(conn);
             var localSkillSearch = new LocalSkillSearch(skillCache, embedder);
+            // One gate for this service and the loader's, so the queue is never sent twice at a time.
+            var flushGate = new System.Threading.SemaphoreSlim(1, 1);
             var syncService = new Infrastructure.Sync.SyncService(
-                localStore, cortexClient, syncQueue, conn, skillCache);
+                localStore, cortexClient, syncQueue, conn, skillCache, flushGate);
 
             var syncIntervalSeconds = FSharpOption<Core.Config.CortexConfig>.get_IsSome(cfg.Cortex)
                 && FSharpOption<int>.get_IsSome(cfg.Cortex.Value.SyncIntervalSeconds)
@@ -1338,35 +1350,16 @@ public static class ServerComposition
                 : null;
 
             var compactionLog = new CompactionLog(conn);
-            var importLog = new ImportLog(conn);
 
             var index = new HierarchicalIndex(routingStore, embedder, vec);
             var validator = new IngestValidator(embedder, vec, routingStore);
             var fileIngester = new FileIngester(index, validator);
 
-            var importers = new List<IImporter>
-            {
-                new ClaudeCodeImporter(routingStore, embedder, vec, importLog),
-                new CopilotCliImporter(routingStore, embedder, vec, importLog),
-                new CursorImporter(routingStore, embedder, vec, importLog),
-                new ClineImporter(routingStore, embedder, vec, importLog),
-                new OpenCodeImporter(routingStore, embedder, vec, importLog),
-                new HermesImporter(routingStore, embedder, vec, importLog),
-                new ProjectDocsImporter(fileIngester, index, importLog),
-            };
-
-            var usageEventLog = new TotalRecall.Infrastructure.Telemetry.UsageEventLog(conn);
-            var usageWatermarks = new TotalRecall.Infrastructure.Telemetry.UsageWatermarkStore(conn);
-            var usageImporters = new List<TotalRecall.Infrastructure.Usage.IUsageImporter>
-            {
-                new TotalRecall.Infrastructure.Usage.ClaudeCodeUsageImporter(),
-                new TotalRecall.Infrastructure.Usage.CopilotCliUsageImporter(),
-            };
-            var usageRollup = new TotalRecall.Infrastructure.Telemetry.UsageDailyRollup(conn);
-            var usageIndexer = new TotalRecall.Infrastructure.Usage.UsageIndexer(
-                usageImporters, usageEventLog, usageWatermarks,
-                rollup: usageRollup,
-                syncQueue: syncQueue);
+            // See OpenSqlite; here what the loader stores is also queued for Cortex and sent when it ends.
+            var usageScans = new Infrastructure.Usage.UsageScanGate();
+            var loader = NewLoader(
+                ct => OpenLocalLoaderWork(cfg, resolvedDbPath, usageScans, reindexProgress, (cortexClient, flushGate), ct),
+                loaderWorkForTests);
 
             // Plan 2: skill infrastructure — cortex-mode only. Scanner walks
             // local ~/.claude/skills and {project}/.claude/skills; when
@@ -1428,8 +1421,7 @@ public static class ServerComposition
             var transcriptTasks = BuildTranscriptTasks(cfg, resolvedDbPath, storageMode, localStore, transcriptSentinel.IsEnabled, archivePassOptions);
 
             var sessionLifecycle = new SessionLifecycle(
-                importers, routingStore, compactionLog,
-                usageIndexer: usageIndexer,
+                loader, routingStore, compactionLog,
                 storageMode: storageMode,
                 skillImportService: skillImportService,
                 tokenBudget: cfg.Tiers.Hot.TokenBudget,
@@ -1451,9 +1443,6 @@ public static class ServerComposition
                 compactionConfig: cfg.Compaction,
                 configSnapshot: configSnapshot,
                 regressionCheck: BuildRegressionCheck(conn, retrievalLog, configSnapshot, cfg),
-                // The lifecycle store here is a RoutingStore (not an IMetaStore): the
-                // record lives in the local SQLite store.
-                smokeTest: BuildSmokeTest(localStore, McpServer.ResolveServerVersion(), shared: false, embedder: embedder),
                 coldSweep: BuildColdSweep(localStore, localStore, localStore, compactionLog.LogEvent, cfg, embedder, reindexProgress),
                 transcriptTasks: transcriptTasks);
 
@@ -1487,6 +1476,10 @@ public static class ServerComposition
                 archivePass: archivePass,
                 currentHost: currentHost,
                 transcriptTasks: transcriptTasks,
+                loader: loader,
+                // The routing store has no _meta: the result lives in the local store.
+                smokeTestFailures: BuildSmokeTestFailures(localStore, McpServer.ResolveServerVersion(), shared: false),
+                embeddingConfig: cfg.Embedding,
                 syncReview: new SyncReviewSources(
                     () => null,
                     () => ReadInactiveReview(cfg, resolvedDbPath, ConfigFilePath()),
@@ -1526,10 +1519,12 @@ public static class ServerComposition
             const bool queueForCortex = true;
             var usageRefresh = new Infrastructure.Usage.UsageRefreshScheduler(
                 host: currentHost.Get,
-                pass: ct => Infrastructure.Usage.UsageRefreshPass.RunAsync(
-                    resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, ct));
+                pass: ct => usageScans.RunIfFreeAsync(
+                    token => Infrastructure.Usage.UsageRefreshPass.RunAsync(
+                        resolvedDbPath, new Infrastructure.Usage.ClaudeCodeUsageImporter(), queueForCortex, Console.Error, token),
+                    ct));
 
-            return new ServerCompositionHandles(conn, registry, routingStore, storageMode, periodicSync, reindexProgress, reindexCts, skillAutoImportEnabled: autoImportEnabled, archivePass: archivePass, transcriptTasks: transcriptTasks, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex, reindexTask: reindexTask);
+            return new ServerCompositionHandles(conn, registry, routingStore, storageMode, periodicSync, reindexProgress, reindexCts, skillAutoImportEnabled: autoImportEnabled, archivePass: archivePass, transcriptTasks: transcriptTasks, usageRefresh: usageRefresh, usageRefreshQueuesForCortex: queueForCortex, reindexTask: reindexTask, loader: loader);
         }
         catch
         {
@@ -1547,6 +1542,99 @@ public static class ServerComposition
         var envUserId = Environment.GetEnvironmentVariable("TOTAL_RECALL_USER_ID");
         return envUserId ?? "local";
     }
+
+    private static BackgroundLoader NewLoader(
+        Func<System.Threading.CancellationToken, LoaderWork> open, Func<LoaderWork, LoaderWork>? forTests,
+        BackgroundLoaderOptions? options = null) =>
+        new(forTests is null ? open : ct => forTests(open(ct)), options);
+
+    /// <summary>
+    /// The background loader's work in the sqlite, git and cortex modes, over a connection and an embedder of its own;
+    /// both are closed when the run ends, or here when building the work fails. With <paramref name="cortex"/> what is
+    /// stored is also queued, and sent when the run ends.
+    /// </summary>
+    internal static LoaderWork OpenLocalLoaderWork(
+        Core.Config.TotalRecallConfig cfg, string resolvedDbPath, Infrastructure.Usage.UsageScanGate usageScans,
+        ReindexProgress? reindexProgress, (IRemoteBackend Remote, System.Threading.SemaphoreSlim FlushGate)? cortex,
+        System.Threading.CancellationToken ct)
+    {
+        var conn = SqliteConnection.Open(resolvedDbPath);
+        CancellableEmbedder? embedder = null;
+        void Close()
+        {
+            try { embedder?.Dispose(); }
+            finally { conn.Dispose(); }
+        }
+
+        try
+        {
+            embedder = OpenLoaderEmbedder(cfg, ct);
+            var store = new SqliteStore(conn, ResolveScopeDefault(cfg));
+            var queue = cortex is null ? null : new SyncQueue(conn);
+            var writer = new SqliteImportWriter(store, queue);
+            var usageIndexer = new Infrastructure.Usage.UsageIndexer(
+                [new Infrastructure.Usage.ClaudeCodeUsageImporter(), new Infrastructure.Usage.CopilotCliUsageImporter()],
+                new UsageEventLog(conn), new UsageWatermarkStore(conn),
+                rollup: new UsageDailyRollup(conn), syncQueue: queue);
+            var selfTest = BuildSmokeTest(
+                store, McpServer.ResolveServerVersion(), shared: false, embedder, reindexProgress);
+
+            return new LoaderWork
+            {
+                Importers = HostImporters.Create(store, embedder, new VectorSearch(conn), new ImportLog(conn), writer),
+                ScanUsage = token => usageScans.RunAsync(usageIndexer.RunAsync, token),
+                AcquireDocsLock = () => DocsLock.TryAcquire(resolvedDbPath),
+                UseDocsLock = held => writer.HoldsLock = held is null ? null : held.IsHeldIn,
+                RunSelfTest = selfTest is null ? null : token => selfTest.RunIfNeeded(token),
+                Flush = cortex is { } c
+                    ? new SyncService(store, c.Remote, queue!, conn, flushGate: c.FlushGate).FlushAllAsync
+                    : null,
+                OnDispose = Close,
+            };
+        }
+        catch
+        {
+            try { Close(); } catch { /* the first failure is the one to report */ }
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The background loader's work in postgres mode. The data source is the server's and stays open; there is no usage
+    /// tracking, no docs lock and no Cortex here.
+    /// </summary>
+    private static LoaderWork OpenPostgresLoaderWork(
+        Core.Config.TotalRecallConfig cfg, NpgsqlDataSource dataSource, string userId, System.Threading.CancellationToken ct)
+    {
+        var embedder = OpenLoaderEmbedder(cfg, ct);
+        try
+        {
+            var store = new PostgresStore(dataSource, userId, cfg.Tiers.Hot.MaxEntries, ResolveScopeDefault(cfg));
+            var vec = new PgvectorSearch(dataSource, userId);
+            var importLog = new PostgresImportLog(dataSource);
+            var selfTest = BuildSmokeTest(store, McpServer.ResolveServerVersion(), shared: true, embedder);
+
+            return new LoaderWork
+            {
+                Importers = HostImporters.Create(store, embedder, vec, importLog, new PlainImportWriter(store, vec, importLog)),
+                RunSelfTest = selfTest is null ? null : token => selfTest.RunIfNeeded(token),
+                OnDispose = embedder.Dispose,
+            };
+        }
+        catch
+        {
+            try { embedder.Dispose(); } catch { /* the first failure is the one to report */ }
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The loader's own embedder: few threads, so that the machine stays usable, and cancelled between two embeddings.
+    /// The local model is loaded by the first embedding, so a run with nothing to embed loads none.
+    /// </summary>
+    private static CancellableEmbedder OpenLoaderEmbedder(
+        Core.Config.TotalRecallConfig cfg, System.Threading.CancellationToken ct) =>
+        new(EmbedderFactory.CreateFromConfig(cfg.Embedding, Infrastructure.Transcripts.ArchivePass.PassIntraOpThreads), ct);
 
     /// <summary>
     /// The effective default scope: <c>[scope] default</c> from the TOML config,

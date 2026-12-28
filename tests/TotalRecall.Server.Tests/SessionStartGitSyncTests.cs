@@ -427,22 +427,76 @@ public sealed class SessionStartGitSyncTests
     }
 
     [Fact]
-    public async Task ADeferredSmokeTest_DoesNotRun_AndRunsInALaterLifecycle()
+    public async Task ADeferredSelfTest_StillReportsAFailureOfAnEarlierRun()
+    {
+        var fake = new FakeGitSessionSync { WaitedPastSoft = true };
+        var handler = new SessionStartHandler(
+            new Lifecycle(fake.Events), gitSession: () => fake,
+            takeSmokeTestFailure: () => new SmokeTestResult(false, "too few matches"));
+
+        var result = await handler.ExecuteAsync(null, CancellationToken.None);
+
+        var smokeTest = JsonDocument.Parse(result.Content[0].Text).RootElement.GetProperty("smokeTest");
+        Assert.Equal("too few matches", smokeTest.GetProperty("notes").GetString());
+    }
+
+    /// <summary>
+    /// The real registry, lifecycle and loader; only the pull and the importer are fakes, because a pull of the real
+    /// composition cannot be held without a joined repository.
+    /// </summary>
+    [Fact]
+    public async Task AHeldPull_IsWaitedFor_BeforeTheLoaderStartsAnyImporter()
     {
         using var conn = SqliteConnection.Open(":memory:");
         MigrationRunner.RunMigrations(conn);
-        var calls = 0;
-        SessionLifecycle Make() => new(
-            new List<IImporter>(), new SqliteStore(conn), new NoCompactionLog(),
-            smokeTest: () => { calls++; return new SmokeTestResult(true, "ok"); });
+        var store = new SqliteStore(conn);
+        var pull = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new FakeGitSessionSync
+        {
+            Pull = pull.Task,
+            Report = FakeGitSessionSync.MakeReport(FakeGitSessionSync.MakeBlock(pins: 1)),
+        };
+        using var importing = new ManualResetEventSlim();
+        var opened = 0;
+        using var loader = new BackgroundLoader(
+            _ => { opened++; return new LoaderWork { Importers = [new Waiting(importing)] }; },
+            new BackgroundLoaderOptions((_, _) => Task.CompletedTask, TextWriter.Null));
+        var registry = ServerComposition.BuildRegistry(
+            store, new FakeVectorSearch(), new RecordingFakeEmbedder(), new RecordingFakeHybridSearch(),
+            new RecordingFakeFileIngester(), new FakeCompactionLog(),
+            new SessionLifecycle(loader, store, new NoCompactionLog()), new StatusOptions("/nonexistent/x.db", "m", 384),
+            loader: loader, gitSession: () => fake);
+        Assert.True(registry.TryGet("session_start", out var handler));
 
-        var deferred = await Make().EnsureInitializedAsync(deferSmokeTest: true, CancellationToken.None);
-        Assert.Null(deferred.SmokeTest);
-        Assert.Equal(0, calls);
+        var call = handler!.ExecuteAsync(null, CancellationToken.None);
 
-        var later = await Make().EnsureInitializedAsync(CancellationToken.None);
-        Assert.NotNull(later.SmokeTest);
-        Assert.Equal(1, calls);
+        Assert.Equal(new[] { "start" }, fake.Events);
+        Assert.Equal(LoadState.NotStarted, loader.Snapshot().State);
+        Assert.Equal(0, opened);
+
+        pull.SetResult();
+        var root = JsonDocument.Parse((await call.Soon()).Content[0].Text).RootElement;
+        Assert.Equal("running", root.GetProperty("backgroundTasks").GetProperty("loading").GetProperty("state").GetString());
+        // what waits for the person first, then what is still loading
+        Assert.Equal(new[] { "sync_waiting", "loading_in_progress" }, HintTypes(root).Take(2));
+
+        importing.Set();
+        await loader.Completion.Soon();
+        Assert.Equal(1, opened);
+    }
+
+    private sealed class Waiting(ManualResetEventSlim release) : IImporter
+    {
+        public string Name => "waiting";
+        public bool Detect() => true;
+        public ImporterScanResult Scan() => new(0, 0, 0);
+        public ImportResult ImportKnowledge() => ImportResult.Empty;
+
+        public ImportResult ImportMemories(string? project = null)
+        {
+            release.Wait();
+            return ImportResult.Empty;
+        }
     }
 
     [Fact]
@@ -464,8 +518,12 @@ public sealed class SessionStartGitSyncTests
                 hash = (string)cmd.ExecuteScalar()!;
             }
 
-            using var conn = SqliteConnection.Open(":memory:");
-            var importer = Importer(conn);
+            // the loader works beside the lifecycle, so over a connection of its own, as in a server
+            var db = Path.Combine(home, "total-recall.db");
+            using var conn = SqliteConnection.Open(db, pooling: false);
+            MigrationRunner.RunMigrations(conn);
+            using var loaderConn = SqliteConnection.Open(db, pooling: false);
+            using var loader = TestLoader.Over(Importer(loaderConn));
             var fake = new FakeGitSessionSync
             {
                 // what a pull writes for the record it inserts
@@ -473,10 +531,11 @@ public sealed class SessionStartGitSyncTests
                     "git-sync", "sync:m1", hash, "m1", Tier.Warm, ContentType.Memory),
             };
             var lifecycle = new SessionLifecycle(
-                new List<IImporter> { importer }, new SqliteStore(conn), new NoCompactionLog());
+                loader, new SqliteStore(conn), new NoCompactionLog());
             var handler = new SessionStartHandler(lifecycle, gitSession: () => fake);
 
-            var result = await handler.ExecuteAsync(null, CancellationToken.None);
+            var result = await handler.ExecuteAsync(null, CancellationToken.None).Soon();
+            await loader.Completion.Soon();
 
             var summary = JsonDocument.Parse(result.Content[0].Text).RootElement.GetProperty("importSummary")[0];
             Assert.Equal(0, summary.GetProperty("memoriesImported").GetInt32());

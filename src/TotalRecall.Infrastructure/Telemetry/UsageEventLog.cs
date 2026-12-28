@@ -12,6 +12,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Threading;
+using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Usage;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 using MsSqliteException = Microsoft.Data.Sqlite.SqliteException;
@@ -33,11 +35,13 @@ public sealed class UsageEventLog
         "input_tokens, cache_creation_5m, cache_creation_1h, cache_read, output_tokens";
 
     private readonly MsSqliteConnection _conn;
+    private readonly WriteBreaks _breaks;
 
-    public UsageEventLog(MsSqliteConnection conn)
+    public UsageEventLog(MsSqliteConnection conn, WriteBreaks? breaks = null)
     {
         ArgumentNullException.ThrowIfNull(conn);
         _conn = conn;
+        _breaks = breaks ?? new WriteBreaks();
     }
 
     /// <summary>
@@ -94,10 +98,13 @@ VALUES
     /// with no row is added, unless its host's day is already rolled up, and
     /// <paramref name="onAdded"/> is called for it. Messages are written in
     /// batches, each in one write transaction with what onAdded writes on this
-    /// connection; a failure undoes the batch and keeps the earlier ones.
+    /// connection; a failure undoes the batch and keeps the earlier ones, and
+    /// so does cancelling, which takes effect between two batches. A long
+    /// series of batches pauses for other writers.
     /// </summary>
     public UsageApplyResult ApplyMessages(
-        IReadOnlyList<UsageMessage> messages, Action<UsageEvent>? onAdded = null)
+        IReadOnlyList<UsageMessage> messages, Action<UsageEvent>? onAdded = null,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(messages);
 
@@ -105,6 +112,7 @@ VALUES
         for (var start = 0; start < messages.Count; start += ApplyBatchSize)
         {
             var end = Math.Min(start + ApplyBatchSize, messages.Count);
+            _breaks.WaitForTurn(ct);
 
             // SQL commands, not BeginTransaction(): onAdded writes on this
             // connection with commands that carry no Transaction, which a
@@ -137,6 +145,7 @@ VALUES
                 catch (MsSqliteException) { }
                 throw;
             }
+            _breaks.Wrote();
         }
 
         return new UsageApplyResult(kept, removed, added);

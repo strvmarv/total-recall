@@ -25,4 +25,10 @@ public interface IMetaStore
     /// Remove a meta key. No-op if absent.
     /// </summary>
     void DeleteMeta(string key);
+
+    /// <summary>
+    /// Remove a meta key only while it still has <paramref name="value"/>, in one statement, so that a value another
+    /// connection wrote since the read is not lost. True when it was removed.
+    /// </summary>
+    bool DeleteMeta(string key, string value);
 }

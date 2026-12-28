@@ -33,7 +33,7 @@ public sealed class HermesImporter : IImporter
 
     private readonly IStore _store;
     private readonly IEmbedder _embedder;
-    private readonly IVectorSearch _vectorSearch;
+    private readonly IImportWriter _writer;
     private readonly IImportLog _importLog;
     private readonly string _basePath;
 
@@ -44,7 +44,8 @@ public sealed class HermesImporter : IImporter
         IEmbedder embedder,
         IVectorSearch vectorSearch,
         IImportLog importLog,
-        string? basePath = null)
+        string? basePath = null,
+        IImportWriter? writer = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(embedder);
@@ -52,7 +53,7 @@ public sealed class HermesImporter : IImporter
         ArgumentNullException.ThrowIfNull(importLog);
         _store = store;
         _embedder = embedder;
-        _vectorSearch = vectorSearch;
+        _writer = writer ?? new PlainImportWriter(store, vectorSearch, importLog);
         _importLog = importLog;
 
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -128,7 +129,7 @@ public sealed class HermesImporter : IImporter
         if (File.Exists(soulPath))
         {
             var outcome = ImportUtils.ImportMarkdownFile(
-                _store, _embedder, _vectorSearch, _importLog,
+                _store, _embedder, _writer, _importLog,
                 Name, SourceTool.Hermes,
                 soulPath, Tier.Warm, ContentType.Knowledge,
                 baseTags: new[] { "hermes-soul" },
@@ -148,7 +149,7 @@ public sealed class HermesImporter : IImporter
 
                 var skillName = Path.GetFileName(sub);
                 var outcome = ImportUtils.ImportMarkdownFile(
-                    _store, _embedder, _vectorSearch, _importLog,
+                    _store, _embedder, _writer, _importLog,
                     Name, SourceTool.Hermes,
                     skillPath, Tier.Cold, ContentType.Knowledge,
                     baseTags: new[] { "hermes-skill", skillName },
@@ -197,14 +198,11 @@ public sealed class HermesImporter : IImporter
                 var summaryLen = Math.Min(200, piece.Length);
                 var summary = piece.Substring(0, summaryLen);
 
-                // Hash-derived id and repair-on-retry, shared with the markdown
-                // memory import: a half-imported piece from an earlier run is
-                // completed on retry instead of being duplicated. (A failure
-                // here still aborts the remaining pieces of this run via the
-                // file-level catch below; the next run finishes them.)
-                ImportUtils.InsertOrRepairMemory(
-                    _store, _embedder, _vectorSearch, _importLog,
-                    Name, filePath, hash, Tier.Warm,
+                // A failure here aborts the remaining pieces of this run via
+                // the file-level catch below; the next run finishes them.
+                var result = ImportUtils.ImportEntry(
+                    _store, _embedder, _writer,
+                    Name, filePath, hash, Tier.Warm, ContentType.Memory,
                     new InsertEntryOpts(
                         Content: piece,
                         Summary: summary,
@@ -213,10 +211,11 @@ public sealed class HermesImporter : IImporter
                         Project: project,
                         Tags: tags,
                         EntryType: EntryType.Imported));
-                imported++;
+                if (result == ImportWriteResult.AlreadyImported) skipped++;
+                else imported++;
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ImportStoppedException)
         {
             errors.Add($"{filePath}: {ex.Message}");
         }

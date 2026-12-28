@@ -11,7 +11,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Eval;
-using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using Xunit;
@@ -46,7 +45,7 @@ public sealed class ServerCompositionRegressionTests
             conn, log, snapshot, new ConfigLoader().LoadDefaults(),
             nowMs: () => DateTimeOffset.UtcNow.AddHours(3).ToUnixTimeMilliseconds());
         var lifecycle = new SessionLifecycle(
-            importers: new List<IImporter>(), store: new SqliteStore(conn), compactionLog: new NoCompactionLog(),
+            loader: null, store: new SqliteStore(conn), compactionLog: new NoCompactionLog(),
             sessionId: "s-" + Guid.NewGuid().ToString("N"), configSnapshot: snapshot, regressionCheck: check);
         return await lifecycle.EnsureInitializedAsync();
     }

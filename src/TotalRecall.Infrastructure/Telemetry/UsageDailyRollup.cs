@@ -5,15 +5,18 @@
 // up whole, groups them by (day_utc, host, model, project), adds each group
 // to the day's total in usage_daily (or inserts the total when there is
 // none), then deletes the source rows. A total is only ever added to, never
-// replaced. The whole operation is wrapped in a transaction so partial
-// failures don't leave a split state (some events rolled up but not deleted,
-// or vice versa), and a second run finds nothing left to add.
+// replaced. Each day is one transaction, so that a partial failure doesn't
+// leave a split state (some events rolled up but not deleted, or vice versa),
+// a second run finds only the days left to add, and other connections can
+// write between two days of a long history.
 //
 // model and project can be NULL, and NULLs are distinct in the composite
 // PK, so rows are matched with IS and one key can hold several rows; a
 // group is added to the lowest rowid of its key only.
 
 using System;
+using System.Threading;
+using TotalRecall.Infrastructure.Storage;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
 namespace TotalRecall.Infrastructure.Telemetry;
@@ -22,6 +25,8 @@ public sealed record UsageRollupResult(int EventsAggregated, int DailyRowsWritte
 
 public sealed class UsageDailyRollup
 {
+    private const long DayMs = 86_400_000;
+
     // The expiring events as one row per total. day_utc is stored as unix
     // seconds (start-of-day UTC) to match the schema comment; use integer
     // arithmetic on milliseconds to floor to the day.
@@ -86,22 +91,47 @@ WHERE NOT EXISTS (
     AND d.model IS n.model AND d.project IS n.project)";
 
     private readonly MsSqliteConnection _conn;
+    private readonly WriteBreaks _breaks;
 
-    public UsageDailyRollup(MsSqliteConnection conn)
+    public UsageDailyRollup(MsSqliteConnection conn, WriteBreaks? breaks = null)
     {
         ArgumentNullException.ThrowIfNull(conn);
         _conn = conn;
+        _breaks = breaks ?? new WriteBreaks();
     }
 
     /// <summary>
     /// Roll up all events older than the start of cutoffMs's UTC day into
     /// usage_daily, then delete them from usage_events. Returns (events
-    /// aggregated, daily rows updated or inserted).
+    /// aggregated, daily rows updated or inserted). Cancelling takes effect
+    /// between two days and keeps the days done.
     /// </summary>
-    public UsageRollupResult RollupOlderThan(long cutoffMs)
+    public UsageRollupResult RollupOlderThan(long cutoffMs, CancellationToken ct = default)
     {
-        cutoffMs -= cutoffMs % 86_400_000;
+        cutoffMs -= cutoffMs % DayMs;
 
+        int events = 0, dailyRows = 0;
+        while (OldestEventMs() is { } oldest && oldest < cutoffMs)
+        {
+            _breaks.WaitForTurn(ct);
+            var day = RollupBefore(oldest - oldest % DayMs + DayMs);
+            _breaks.Wrote();
+            events += day.EventsAggregated;
+            dailyRows += day.DailyRowsWritten;
+        }
+        return new UsageRollupResult(events, dailyRows);
+    }
+
+    private long? OldestEventMs()
+    {
+        using var cmd = _conn.CreateCommand();
+        cmd.CommandText = "SELECT MIN(ts) FROM usage_events";
+        return cmd.ExecuteScalar() as long?;
+    }
+
+    /// <summary>One transaction over the events before the start of a UTC day.</summary>
+    private UsageRollupResult RollupBefore(long cutoffMs)
+    {
         // IMMEDIATE tx so the reserved lock is taken before the count SELECT.
         // DEFERRED would allow a concurrent writer to slip an event between the
         // count and the writes, which the trailing DELETE would then wipe.

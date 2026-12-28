@@ -35,7 +35,7 @@ public sealed class ImporterFailureTests : IngestFailureTestBase
         FailsThenStoresOnce(() =>
         {
             var outcome = ImportUtils.ImportMarkdownFile(
-                Store, Embedder, Vec, log, "claude-code", SourceTool.ClaudeCode, file,
+                Store, Embedder, new PlainImportWriter(Store, Vec, log), log, "claude-code", SourceTool.ClaudeCode, file,
                 Tier.Cold, ContentType.Knowledge, ["claude-md"], prependFrontmatterName: false);
             return new ImportResult(0, 0, outcome.Error is null ? [] : [outcome.Error], 0);
         }, Tier.Cold);

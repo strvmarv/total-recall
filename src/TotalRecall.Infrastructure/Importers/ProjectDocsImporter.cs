@@ -15,15 +15,16 @@ namespace TotalRecall.Infrastructure.Importers;
 /// <c>doc/</c> (recursive) and funnels them through the
 /// chunker + HierarchicalIndex pipeline.
 ///
-/// Differs from the other six importers: they write individual entries via
-/// <c>IStore.Insert</c>, whereas this one produces a collection ->
-/// document -> chunk tree in cold/knowledge.
+/// Differs from the other six importers: they store single entries through
+/// the import writer (<see cref="IImportWriter"/>), whereas this one stores a
+/// collection -> document -> chunk tree in cold/knowledge, one document per
+/// batch.
 ///
 /// TS-parity quirk: the <c>import_log.target_entry_id</c> for each file is
 /// the collection id (not the document id), matching the TS reference's
 /// <c>logIngest(db, filePath, hash, collectionId)</c> call.
 /// </summary>
-public sealed class ProjectDocsImporter : IImporter
+public sealed class ProjectDocsImporter : IImporter, IReportsProgress
 {
     private static readonly string[] DocFiles =
         { "README.md", "CONTRIBUTING.md", "CLAUDE.md", "AGENTS.md" };
@@ -36,6 +37,8 @@ public sealed class ProjectDocsImporter : IImporter
     private readonly string _cwd;
 
     public string Name => "project-docs";
+
+    public Action<int, int>? Progress { private get; set; }
 
     public ProjectDocsImporter(
         FileIngester ingester,
@@ -113,7 +116,10 @@ public sealed class ProjectDocsImporter : IImporter
         var skipped = 0;
         var errors = new List<string>();
 
-        foreach (var filePath in files)
+        var done = 0;
+        Progress?.Invoke(done, files.Count);
+
+        void Look(string filePath)
         {
             string content;
             try
@@ -123,39 +129,44 @@ public sealed class ProjectDocsImporter : IImporter
             catch (Exception ex)
             {
                 errors.Add($"{filePath}: {ex.Message}");
-                continue;
+                return;
             }
 
             if (content.Length == 0)
             {
                 skipped++;
-                continue;
+                return;
             }
 
             var hash = ImportLog.ContentHash(content);
             if (_importLog.IsAlreadyImported(hash))
             {
                 skipped++;
-                continue;
+                return;
             }
 
             try
             {
-                var ingest = _ingester.IngestFile(filePath, collectionId);
-                _importLog.LogImport(
-                    Name,
-                    filePath,
-                    hash,
-                    collectionId,
-                    Tier.Cold,
-                    ContentType.Knowledge);
+                var ingest = _ingester.ImportFile(filePath, collectionId, new ImportLogRow(
+                    Name, filePath, hash, collectionId, Tier.Cold, ContentType.Knowledge));
+                if (ingest is null)
+                {
+                    skipped++;
+                    return;
+                }
                 imported++;
                 chunks += ingest.ChunkCount;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not ImportStoppedException)
             {
                 errors.Add($"{filePath}: {ex.Message}");
             }
+        }
+
+        foreach (var filePath in files)
+        {
+            Look(filePath);
+            Progress?.Invoke(++done, files.Count);
         }
 
         return new ImportResult(imported, skipped, errors, chunks);

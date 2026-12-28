@@ -15,7 +15,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
-using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Transcripts;
 using TotalRecall.Server.Handlers;
@@ -60,12 +59,11 @@ public sealed class TranscriptTasksReportingTests : IDisposable
     }
 
     private static SessionLifecycle Lifecycle(ITranscriptTasks? tasks, ReindexProgress? progress = null) =>
-        new(Array.Empty<IImporter>().ToList(),
+        new(loader: null,
             new SessionLifecycleTests.FakeStore(),
             new FakeCompactionLog(),
             "sess-tasks",
             () => 1_000_000_000_000L,
-            usageIndexer: null,
             storageMode: "sqlite",
             reindexProgress: progress,
             transcriptTasks: tasks);

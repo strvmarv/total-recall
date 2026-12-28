@@ -14,6 +14,7 @@ using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Infrastructure.Usage;
+using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
@@ -69,11 +70,11 @@ public sealed class SessionLifecycleLastSessionAgeTests
     }
 
     private static SessionLifecycle Build(
-        MsSqliteConnection conn, Func<long>? nowMs = null, IEnumerable<IImporter>? importers = null)
+        MsSqliteConnection conn, Func<long>? nowMs = null, IBackgroundLoader? loader = null)
     {
         var retrieval = new RetrievalEventLog(conn);
         return new SessionLifecycle(
-            importers: new List<IImporter>(importers ?? Array.Empty<IImporter>()),
+            loader: loader,
             store: new SqliteStore(conn),
             compactionLog: new CompactionLog(conn),
             sessionId: "s-" + Guid.NewGuid().ToString("N"),
@@ -180,7 +181,10 @@ public sealed class SessionLifecycleLastSessionAgeTests
             AddUsage(conn, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         });
 
-        var result = await Build(conn, importers: new[] { importer }).EnsureInitializedAsync();
+        using var loader = TestLoader.Over(importer);
+        var lifecycle = Build(conn, loader: loader);
+        await loader.RunToEnd(); // the importer writes on this test's connection, so not beside the lifecycle
+        var result = await lifecycle.EnsureInitializedAsync();
 
         Assert.Equal("2 days ago", result.LastSessionAge);
     }

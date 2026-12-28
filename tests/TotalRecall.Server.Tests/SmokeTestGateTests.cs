@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Eval;
+using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Storage;
 using Xunit;
 
@@ -21,13 +22,18 @@ public sealed class SmokeTestGateTests
     {
         public readonly Dictionary<string, string> Values = new();
         public bool ThrowOnSet;
+        public string? ThrowOnSetKey;
+        public readonly List<string> SetKeys = new();
         public string? GetMeta(string key) => Values.TryGetValue(key, out var v) ? v : null;
         public void SetMeta(string key, string value)
         {
-            if (ThrowOnSet) throw new InvalidOperationException("database is locked");
+            SetKeys.Add(key);
+            if (ThrowOnSet || key == ThrowOnSetKey) throw new InvalidOperationException("database is locked");
             Values[key] = value;
         }
         public void DeleteMeta(string key) => Values.Remove(key);
+        public bool DeleteMeta(string key, string value) =>
+            ((ICollection<KeyValuePair<string, string>>)Values).Remove(KeyValuePair.Create(key, value));
     }
 
     private static BenchmarkResult Result(double exact, int total = 22)
@@ -132,6 +138,34 @@ public sealed class SmokeTestGateTests
         Assert.Null(gate.RunIfNeeded());
         Assert.Equal(0, runner.Calls);
         Assert.Null(meta.GetMeta(SmokeTestGate.MetaKey));
+    }
+
+    [Theory]
+    [InlineData("4.6.0", null, true)]
+    [InlineData("4.6.0", "4.5.0", true)]
+    [InlineData("4.6.0", "4.6.0", false)]
+    [InlineData("unknown", null, false)]
+    [InlineData("", null, false)]
+    public void IsDue_FollowsTheSkipRules_AndChangesNothing(string version, string? recorded, bool due)
+    {
+        var meta = new DictMetaStore();
+        if (recorded is not null) meta.Values[SmokeTestGate.MetaKey] = recorded;
+        var runner = new CountingRunner();
+        var gate = new SmokeTestGate(meta, version, runner.Run(Result(1.0)));
+
+        Assert.Equal(due, gate.IsDue());
+
+        Assert.Equal(0, runner.Calls);
+        Assert.Empty(meta.SetKeys);
+        Assert.Equal(due, gate.RunIfNeeded() is not null);
+    }
+
+    [Fact]
+    public void IsDue_WhenTheVersionCannotBeRead_LeavesTheReportToTheRun()
+    {
+        var gate = new SmokeTestGate(new ThrowingReadMetaStore(), "4.6.0", new CountingRunner().Run(Result(1.0)));
+
+        Assert.True(gate.IsDue());
     }
 
     [Fact]
@@ -250,6 +284,7 @@ public sealed class SmokeTestGateTests
         public string? GetMeta(string key) => throw new InvalidOperationException("database is locked");
         public void SetMeta(string key, string value) { }
         public void DeleteMeta(string key) { }
+        public bool DeleteMeta(string key, string value) => false;
     }
 
     [Fact]
@@ -264,5 +299,101 @@ public sealed class SmokeTestGateTests
         Assert.False(result!.Passed);
         Assert.Contains("no smoke queries ran", result.Notes);
         Assert.Null(meta.GetMeta(SmokeTestGate.MetaKey));
+    }
+
+    private const string FailureKey = "smoke_test_failure";
+
+    [Fact]
+    public void AKillBetweenTheResultAndTheVersion_KeepsTheResult()
+    {
+        var meta = new DictMetaStore { ThrowOnSetKey = SmokeTestGate.MetaKey };
+        var failures = new SmokeTestFailureStore(meta, "4.6.0");
+        var gate = new SmokeTestGate(meta, "4.6.0", new CountingRunner().Run(Result(0.5)), failures: failures);
+
+        var result = gate.RunIfNeeded();
+
+        Assert.Null(meta.GetMeta(SmokeTestGate.MetaKey));
+        Assert.Equal([FailureKey, SmokeTestGate.MetaKey], meta.SetKeys);
+        Assert.NotNull(result);
+        Assert.Equal(result, failures.Take());
+    }
+
+    [Fact]
+    public void AResultThatCannotBeKept_LeavesTheRunOwed()
+    {
+        var meta = new DictMetaStore { ThrowOnSetKey = FailureKey };
+        var gate = new SmokeTestGate(
+            meta, "4.6.0", new CountingRunner().Run(Result(0.5)), failures: new SmokeTestFailureStore(meta, "4.6.0"));
+
+        var result = gate.RunIfNeeded();
+
+        Assert.False(result!.Passed);
+        Assert.Contains("below", result.Notes);
+        Assert.Null(meta.GetMeta(SmokeTestGate.MetaKey));
+    }
+
+    [Fact]
+    public void ARunThatCouldNotComplete_IsKeptToo()
+    {
+        var meta = new DictMetaStore();
+        var failures = new SmokeTestFailureStore(meta, "4.6.0");
+        var gate = new SmokeTestGate(
+            meta, "4.6.0", _ => throw new InvalidOperationException("no corpus"), failures: failures);
+
+        var result = gate.RunIfNeeded();
+
+        Assert.Equal(result, failures.Take());
+        Assert.Contains("no corpus", result!.Notes);
+        Assert.Null(meta.GetMeta(SmokeTestGate.MetaKey));
+    }
+
+    [Fact]
+    public void APass_ClearsAKeptFailure()
+    {
+        var meta = new DictMetaStore();
+        var failures = new SmokeTestFailureStore(meta, "4.6.0");
+        failures.Keep(new SmokeTestResult(false, "low"));
+        var gate = new SmokeTestGate(meta, "4.6.0", new CountingRunner().Run(Result(1.0)), failures: failures);
+
+        Assert.True(gate.RunIfNeeded()!.Passed);
+
+        Assert.Null(failures.Take());
+        Assert.Equal("4.6.0", meta.GetMeta(SmokeTestGate.MetaKey));
+    }
+
+    [Fact]
+    public void ACancelInsideAnEmbed_IsNoSelfTestResult()
+    {
+        // The loader's embedder throws ImportStoppedException, not OperationCanceledException.
+        AssertCancelLeavesNothing(_ => throw new ImportStoppedException(ImportStopReason.Cancelled));
+    }
+
+    [Fact]
+    public void ACancelBetweenSteps_IsNoSelfTestResult() =>
+        AssertCancelLeavesNothing(ct =>
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(Result(1.0));
+        });
+
+    [Fact]
+    public void ACancelAsTheRunEnds_IsNoSelfTestResult() =>
+        AssertCancelLeavesNothing(_ => Task.FromResult(Result(0.5)));
+
+    private static void AssertCancelLeavesNothing(Func<CancellationToken, Task<BenchmarkResult>> afterTheCancel)
+    {
+        var meta = new DictMetaStore();
+        using var cts = new CancellationTokenSource();
+        var gate = new SmokeTestGate(
+            meta, "4.6.0",
+            ct =>
+            {
+                cts.Cancel();
+                return afterTheCancel(ct);
+            },
+            failures: new SmokeTestFailureStore(meta, "4.6.0"));
+
+        Assert.Null(gate.RunIfNeeded(cts.Token));
+        Assert.Empty(meta.Values);
     }
 }

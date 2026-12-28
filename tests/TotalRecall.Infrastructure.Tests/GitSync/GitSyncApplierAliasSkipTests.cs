@@ -275,6 +275,55 @@ public sealed class GitSyncApplierAliasSkipTests : IDisposable
         AssertSkipped(Hi);
     }
 
+    /// <summary>The background import of the same host file commits while the pull embeds the record's text.</summary>
+    [Fact]
+    public void AnImportOfTheSameOriginWhileTheRecordIsEmbedded_DefersTheInsert_AndTheNextApplySkipsIt()
+    {
+        _rig.Applier.BeforeTransaction = id =>
+        {
+            if (id == Hi)
+                Seed(Lo);
+        };
+
+        var deferred = Is<EntryResult.Deferred>(_rig.Apply(Rec(Hi)));
+
+        Assert.Equal("the entry changed since the decision was made", deferred.Reason);
+        AssertSkipped(Hi);
+        Assert.Empty(Rows());
+
+        _rig.Applier.BeforeTransaction = null;
+        Is<EntryResult.NoOp>(_rig.Apply(Rec(Hi)));
+
+        AssertSkipped(Hi);
+        Assert.NotNull(_rig.Entry(Lo));
+        Assert.Equal([$"{Lo}|{Hi}|{H}|open"], Rows());
+    }
+
+    /// <summary>
+    /// A record with a row is no first arrival, so the alias rule never skips it. Deferring its insert because another
+    /// memory has the origin would repeat at every pull.
+    /// </summary>
+    [Theory]
+    [InlineData(false)] // the entry is gone and the row does not know yet
+    [InlineData(true)] // the row is Forgotten
+    public void ADeletedRecordEditedElsewhere_ReturnsAtOnce_ThoughAnotherMemoryHasItsOrigin(bool forgotten)
+    {
+        Is<EntryResult.Carried>(_rig.Apply(Rec(Hi)));
+        if (forgotten)
+            Is<EntryResult.Carried>(_rig.Apply(Hi, null));
+        else
+            _rig.Scan.Store.Delete(Tier.Warm, ContentType.Memory, Hi);
+        Assert.Equal(
+            forgotten ? SyncMerge.RowState.Forgotten : SyncMerge.RowState.Active, _rig.Scan.Rows()[Hi].State);
+        Seed(Lo);
+
+        var edited = ApplyRig.Rec(
+            Hi, "Use bun 2.", minute: 20, originHash: H, writtenBy: ApplyRig.OtherMachine);
+        Assert.Equal(CarriedKind.Inserted, Is<EntryResult.Carried>(_rig.Apply(edited)).Kind);
+
+        Assert.Equal("Use bun 2.", _rig.Entry(Hi)!.Row.Content);
+    }
+
     // ---- the pull ----
 
     private static (PullRig Rig, GitSyncApplier Applier) NewPull(Func<long> now)
@@ -358,6 +407,36 @@ public sealed class GitSyncApplierAliasSkipTests : IDisposable
         Assert.Equal(1, summary.Inserted);
         Assert.Equal(1, summary.Unchanged);
         Assert.True(Has(rig, Top));
+        Assert.True(Has(rig, Lo));
+        Assert.False(Has(rig, Hi));
+        Assert.Equal([$"{Lo}|{Hi}|{H}|open"], AliasTestSupport.AliasRows(rig.Connection));
+    }
+
+    [GitFact]
+    public async Task AnImportWhileThePullEmbeds_LeavesOneMemory_AndTheNextPullRecordsTheAlias()
+    {
+        const long now = 1_800_000_000_000L;
+        var (rig, applier) = NewPull(() => now);
+        using var pullRig = rig;
+        rig.PutRecord(Rec(Hi));
+        var head = rig.Commit("record");
+        applier.BeforeTransaction = id =>
+        {
+            if (id == Hi)
+                AliasTestSupport.SeedLegacy(rig.Store, rig.Connection, Lo, "Use bun.", H);
+        };
+
+        var first = await Pull(rig, applier, now);
+
+        Assert.Equal(Hi, Assert.Single(first.Deferred).Id);
+        Assert.False(Has(rig, Hi));
+
+        applier.BeforeTransaction = null;
+        var second = await Pull(rig, applier, now);
+
+        Assert.True(second.Complete);
+        Assert.Empty(second.Deferred);
+        Assert.Equal(head, rig.Last);
         Assert.True(Has(rig, Lo));
         Assert.False(Has(rig, Hi));
         Assert.Equal([$"{Lo}|{Hi}|{H}|open"], AliasTestSupport.AliasRows(rig.Connection));

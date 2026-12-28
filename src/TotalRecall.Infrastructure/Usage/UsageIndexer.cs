@@ -2,7 +2,7 @@
 //
 // Orchestrator: iterates registered IUsageImporter adapters, streams
 // their events into UsageEventLog, and advances per-host watermarks
-// on success. Runs at session_start, and again from UsageRefreshPass while
+// on success. Runs in the loader session_start starts, and again from UsageRefreshPass while
 // a session is open.
 //
 // A host read as whole messages (IMessageUsageImporter) is written with
@@ -28,6 +28,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Diagnostics;
+using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Sync;
 using TotalRecall.Infrastructure.Telemetry;
 
@@ -43,6 +44,7 @@ public sealed class UsageIndexer
     private readonly int _retentionDays;
     private readonly SyncQueue? _syncQueue;
     private readonly bool _quiet;
+    private readonly WriteBreaks _breaks;
 
     // Sentinel host used to store the global rollup watermark in the
     // usage_watermarks table — avoids adding a separate singleton table.
@@ -61,7 +63,8 @@ public sealed class UsageIndexer
         UsageDailyRollup? rollup = null,
         int retentionDays = 30,
         SyncQueue? syncQueue = null,
-        bool quiet = false)
+        bool quiet = false,
+        WriteBreaks? breaks = null)
     {
         ArgumentNullException.ThrowIfNull(importers);
         ArgumentNullException.ThrowIfNull(eventLog);
@@ -74,6 +77,7 @@ public sealed class UsageIndexer
         _retentionDays = retentionDays;
         _syncQueue = syncQueue;
         _quiet = quiet;
+        _breaks = breaks ?? new WriteBreaks();
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -125,7 +129,7 @@ public sealed class UsageIndexer
                     {
                         var cutoff = DateTimeOffset.UtcNow
                             .AddDays(-_retentionDays).ToUnixTimeMilliseconds();
-                        var result = _rollup.RollupOlderThan(cutoff);
+                        var result = _rollup.RollupOlderThan(cutoff, ct);
                         _watermarks.SetLastRollupAt(RollupHostKey, nowMs);
                         if (result.EventsAggregated > 0)
                         {
@@ -135,7 +139,7 @@ public sealed class UsageIndexer
                         }
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     ExceptionLogger.LogChain(
                         _stderr, "total-recall: usage rollup failed", ex);
@@ -159,7 +163,7 @@ public sealed class UsageIndexer
             _stderr.WriteLine($"total-recall: usage indexer: could not read {path}");
 
         var result = _eventLog.ApplyMessages(
-            scan.Messages, _syncQueue is null ? null : Enqueue);
+            scan.Messages, _syncQueue is null ? null : Enqueue, ct);
 
         // Only older versions read the plain row. It moves forward only, so
         // that they do not read old lines again.
@@ -192,8 +196,10 @@ public sealed class UsageIndexer
         {
             // Only newly-inserted rows (not dedup hits) are enqueued so
             // cortex never sees duplicates from a replayed scan.
+            _breaks.WaitForTurn(ct);
             if (_eventLog.InsertOrIgnore(evt) == 1 && _syncQueue is not null)
                 Enqueue(evt);
+            _breaks.Wrote();
             if (evt.TimestampMs > newMax) newMax = evt.TimestampMs;
             inserted++;
         }

@@ -25,5 +25,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\TotalRecall.Infrastructure.Tests\Transcripts\Support\*.cs" LinkBase="TranscriptSupport" />
+    <Compile Include="..\TotalRecall.Server.Tests\TestSupport\LoopbackEmbeddings.cs" Link="TestSupport\LoopbackEmbeddings.cs" />
   </ItemGroup>
 </Project>

@@ -10,6 +10,8 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Sync;
 using TotalRecall.Server.Handlers;
 using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
@@ -150,11 +152,25 @@ public sealed class SessionStartHandlerTests
         Assert.Equal(JsonValueKind.Object, handler.InputSchema.ValueKind);
     }
 
+    // session_start starts the periodic sync and waits for nothing the remote does: here its pull is never
+    // answered, and a memory waits in the queue for a flush.
     [Fact]
-    public void Constructor_DoesNotRequireSyncService()
+    public async Task SessionStart_NeverFlushes()
     {
-        var lifecycle = new FakeSessionLifecycle();
-        var handler = new SessionStartHandler(lifecycle); // no SyncService arg
-        Assert.NotNull(handler);
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var queue = new SyncQueue(conn);
+        queue.Enqueue("memory", "upsert", "m1", "{\"id\":\"m1\",\"content\":\"c\"}");
+        var remote = new UnansweringRemote();
+        using var periodic = new PeriodicSync(
+            new SyncService(new SqliteStore(conn), remote, queue, conn), intervalSeconds: 3600);
+        var handler = new SessionStartHandler(new FakeSessionLifecycle(), periodic);
+
+        var result = await handler.ExecuteAsync(null, CancellationToken.None);
+
+        Assert.False(result.IsError ?? false);
+        await remote.Called;
+        Assert.Equal(new[] { "pull" }, remote.Calls);
+        Assert.Equal(1, queue.PendingCount());
     }
 }

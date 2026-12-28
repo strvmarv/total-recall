@@ -88,11 +88,13 @@ public sealed class StatusHandler : IToolHandler
     private readonly ReindexProgress? _reindexProgress;
     private readonly Func<(string Storage, Func<SyncReport.Block>? Sync)>? _storage;
     private readonly Infrastructure.Transcripts.ITranscriptTasks? _transcriptTasks;
+    private readonly Func<LoadSnapshot>? _loading;
 
     /// <param name="storage">The current storage name and git sync block reader, read once per call (#354: a running
     /// server follows the configuration). The reader is non-null only in the <c>git</c> storage mode (owner decision
     /// O2); a null one leaves <c>sync</c> a literal null. With no provider the name is the options' and there is no
     /// block.</param>
+    /// <param name="loading">What the background loader is doing now, read once per call.</param>
     public StatusHandler(
         IStore store,
         ISessionLifecycle sessionLifecycle,
@@ -100,7 +102,8 @@ public sealed class StatusHandler : IToolHandler
         SyncBacklogReader? syncBacklog = null,
         ReindexProgress? reindexProgress = null,
         Func<(string Storage, Func<SyncReport.Block>? Sync)>? storage = null,
-        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null)
+        Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
+        Func<LoadSnapshot>? loading = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _sessionLifecycle = sessionLifecycle
@@ -110,6 +113,7 @@ public sealed class StatusHandler : IToolHandler
         _reindexProgress = reindexProgress;
         _storage = storage;
         _transcriptTasks = transcriptTasks;
+        _loading = loading;
     }
 
     public string Name => "status";
@@ -251,9 +255,10 @@ public sealed class StatusHandler : IToolHandler
 
         // transcripts — the archive's re-embed after an embedder change, read live (sub-spec 2026-11-30, section 7).
         var transcripts = TranscriptTasksReport.Read(_transcriptTasks);
-        var backgroundTasks = reindex is null && transcripts is null
+        var loading = _loading is null ? null : LoadingReport.ForStatus(_loading());
+        var backgroundTasks = reindex is null && transcripts is null && loading is null
             ? null
-            : new BackgroundTasksDto(reindex, null, transcripts);
+            : new BackgroundTasksDto(reindex, null, transcripts, loading);
 
         // one read, so the name and the block belong together
         var current = _storage?.Invoke();

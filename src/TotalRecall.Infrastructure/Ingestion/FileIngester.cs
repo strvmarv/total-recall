@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Importers;
 
 namespace TotalRecall.Infrastructure.Ingestion;
 
@@ -77,6 +78,24 @@ public sealed class FileIngester : IFileIngester
     public IngestFileResult IngestFile(string filePath, string? collectionId = null, string? scope = null)
     {
         ArgumentNullException.ThrowIfNull(filePath);
+        return Ingest(filePath, collectionId, scope, log: null)!;
+    }
+
+    /// <summary>
+    /// <see cref="IngestFile"/> as one import into an existing collection: <paramref name="log"/> is
+    /// stored together with the document (<see cref="HierarchicalIndex.ImportDocument"/>), and the
+    /// ingest check runs after that. Returns null when the content is already logged.
+    /// </summary>
+    public IngestFileResult? ImportFile(string filePath, string collectionId, ImportLogRow log)
+    {
+        ArgumentNullException.ThrowIfNull(filePath);
+        ArgumentNullException.ThrowIfNull(collectionId);
+        ArgumentNullException.ThrowIfNull(log);
+        return Ingest(filePath, collectionId, scope: null, log);
+    }
+
+    private IngestFileResult? Ingest(string filePath, string? collectionId, string? scope, ImportLogRow? log)
+    {
         var content = File.ReadAllText(filePath);
         var chunks = Chunker.chunkFile(content, filePath, DefaultChunkerOpts);
         var chunkArray = ListModule.ToArray(chunks);
@@ -103,8 +122,11 @@ public sealed class FileIngester : IFileIngester
                 new CreateCollectionOpts(dirName, dirPath, scope));
         }
 
-        var docId = _index.AddDocumentToCollection(new AddDocumentOpts(
-            resolvedCollectionId, filePath, chunkInputs, scope), prepared);
+        var document = new AddDocumentOpts(resolvedCollectionId, filePath, chunkInputs, scope);
+        var docId = log is null
+            ? _index.AddDocumentToCollection(document, prepared)
+            : _index.ImportDocument(document, prepared, log);
+        if (docId is null) return null;
 
         var chunkContents = new string[chunkArray.Length];
         for (var i = 0; i < chunkArray.Length; i++)
@@ -115,9 +137,9 @@ public sealed class FileIngester : IFileIngester
         {
             validation = _validator.ValidateChunks(chunkContents, resolvedCollectionId);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ImportStoppedException)
         {
-            // The rows are stored. Throwing here would make an import store the file again on its retry.
+            // The rows are stored. Throwing here would report a stored file as failed.
             Console.Error.WriteLine($"total-recall: could not check the ingest of {filePath}: {ex.Message}");
             validation = new ValidationResult(false, Array.Empty<ProbeResult>());
         }
@@ -166,7 +188,7 @@ public sealed class FileIngester : IFileIngester
                 if (!result.ValidationPassed)
                     validationFailures.Add(Path.GetFileName(filePath));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not ImportStoppedException)
             {
                 errors.Add($"{filePath}: {ex.Message}");
             }

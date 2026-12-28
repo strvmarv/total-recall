@@ -50,7 +50,7 @@
 // v3.0.4 moved the re-index to a background worker for exactly this reason.
 // Prior art for the pattern already exists: the first-run binary download
 // backgrounds in bin/start.js / scripts/fetch-binary.js, and host import
-// backgrounds in SessionLifecycle (session_start reports zero immediately).
+// runs in BackgroundLoader (session_start starts it and waits 3 s at most).
 // When you add new startup work, follow that pattern.
 // ============================================================================
 //

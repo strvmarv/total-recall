@@ -182,6 +182,10 @@ public sealed class UsageRefreshCompositionTests : IDisposable
             Assert.Single(Regex.Matches(slice, @"\bcurrentHost: currentHost\b"));
             Assert.Single(construct.Matches(slice));
             Assert.Matches(@"UsageRefreshScheduler\s*\(\s*host:\s*currentHost\.Get\s*,", slice);
+            // the pass stands back while the loader's scan runs: both go through the composition's one gate
+            Assert.Single(Regex.Matches(slice, @"new Infrastructure\.Usage\.UsageScanGate\(\)"));
+            Assert.Matches(@"pass: ct => usageScans\.RunIfFreeAsync\(\s*token => Infrastructure\.Usage\.UsageRefreshPass\.RunAsync\(", slice);
+            Assert.Matches(@"OpenLocalLoaderWork\(cfg, resolvedDbPath, usageScans,", slice);
             // what the pass runs: the composition's database, and the queue flag the handles report
             Assert.Matches(@"UsageRefreshPass\.RunAsync\(\s*resolvedDbPath,[^;]*\bqueueForCortex\b", slice);
             Assert.Matches($@"const bool queueForCortex = {queueForCortex};", slice);

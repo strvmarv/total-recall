@@ -528,6 +528,11 @@ public sealed partial class GitSyncApplier
             return new EntryResult.Deferred("the entry changed since the decision was made", Busy: false);
         if (plan.Insert && ApplyPlanning.InKnowledge(tx, id))
             return new EntryResult.Deferred("the id now exists as a knowledge entry", Busy: false);
+        // Alias D1: the same host file was imported here while the text was embedded, and the next pull skips the record.
+        // Only a first arrival (no row): a record with a row is never an alias, so deferring its insert would never end.
+        if (plan.Insert && convergence is null && row is null && theirs!.Record.Origin is { } origin
+            && GitSyncAliases.PlanSkip(conn, id, origin.Value.Hash, dbTx) is not null)
+            return new EntryResult.Deferred("the entry changed since the decision was made", Busy: false);
 
         phase("work");
         var current = (read as LocalRead.Present)?.Tier;

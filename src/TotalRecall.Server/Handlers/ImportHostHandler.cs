@@ -11,24 +11,19 @@
 //   dry_run (bool,   optional, default false) — if true, run Detect+Scan
 //           only, skip ImportMemories/ImportKnowledge.
 //
-// Production provider (in composition root / Host) wires the 7 real
-// importers against SqliteStore, Embedder, VectorSearch, ImportLog. The
+// In production each call opens a HostImportSession: the real importers
+// over a connection and an embedder of their own, and the docs lock. The
 // test seam takes a pre-built IReadOnlyList<IImporter> so unit tests do
 // not need to touch ONNX/Sqlite.
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Importers;
-using TotalRecall.Infrastructure.Ingestion;
-using TotalRecall.Infrastructure.Search;
-using TotalRecall.Infrastructure.Storage;
-using TotalRecall.Infrastructure.Telemetry;
 
 namespace TotalRecall.Server.Handlers;
 
@@ -47,17 +42,30 @@ public sealed class ImportHostHandler : IToolHandler
         }
         """).RootElement.Clone();
 
-    private readonly ImporterSetProvider _provider;
+    private readonly Func<HostImportSession> _open;
 
-    public ImportHostHandler()
+    /// <summary>The production handler.</summary>
+    /// <param name="embedding">The server's embedder settings; null reads them from the config at each call.</param>
+    /// <param name="queueForCortex">Whether this server's background import queues what it stores.</param>
+    public ImportHostHandler(Core.Config.EmbeddingConfig? embedding = null, bool queueForCortex = false)
     {
-        _provider = BuildProductionImporters;
+        _open = () => HostImportSession.Open(
+            ConfigLoader.GetDbPath(),
+            EmbedderFactory.CreateFromConfig(embedding ?? new ConfigLoader().LoadEffectiveConfig().Embedding),
+            queueForCortex);
     }
 
-    /// <summary>Test/composition seam.</summary>
+    /// <summary>Test/composition seam: importers of the caller's own, imported without the docs lock.</summary>
     public ImportHostHandler(ImporterSetProvider provider)
     {
-        _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+        ArgumentNullException.ThrowIfNull(provider);
+        _open = () => new HostImportSession(provider());
+    }
+
+    /// <summary>Test seam for the docs lock.</summary>
+    internal ImportHostHandler(Func<HostImportSession> open)
+    {
+        _open = open;
     }
 
     public string Name => "import_host";
@@ -87,49 +95,36 @@ public sealed class ImportHostHandler : IToolHandler
 
         ct.ThrowIfCancellationRequested();
 
-        var importers = _provider();
-        var results = new List<ImportHostSourceDto>(importers.Count);
+        using var session = _open();
+        var picked = new List<(IImporter Importer, bool Detected, ImportResult Memories)>(session.Importers.Count);
 
-        foreach (var importer in importers)
+        // Every tool's memories before any knowledge: see HostImportSession.
+        foreach (var importer in session.Importers)
         {
             if (source is not null && !string.Equals(importer.Name, source, StringComparison.Ordinal))
                 continue;
 
             bool detected = importer.Detect();
-            if (!detected)
+            var memories = ImportResult.Empty;
+            if (detected)
             {
-                results.Add(new ImportHostSourceDto(
-                    Source: importer.Name,
-                    Detected: false,
-                    MemoriesImported: 0,
-                    KnowledgeImported: 0,
-                    Skipped: 0,
-                    Errors: Array.Empty<string>()));
-                continue;
+                _ = importer.Scan(); // for parity with CLI; result currently unused here
+                if (!dryRun) memories = importer.ImportMemories();
             }
+            picked.Add((importer, detected, memories));
+        }
 
-            _ = importer.Scan(); // for parity with CLI; result currently unused here
-            if (dryRun)
-            {
-                results.Add(new ImportHostSourceDto(
-                    Source: importer.Name,
-                    Detected: true,
-                    MemoriesImported: 0,
-                    KnowledgeImported: 0,
-                    Skipped: 0,
-                    Errors: Array.Empty<string>()));
-                continue;
-            }
-
-            var mem = importer.ImportMemories();
-            var know = importer.ImportKnowledge();
+        var results = new List<ImportHostSourceDto>(picked.Count);
+        foreach (var (importer, detected, mem) in picked)
+        {
+            var know = (detected && !dryRun ? session.ImportKnowledge(importer) : null) ?? ImportResult.Empty;
             var errors = new List<string>(mem.Errors.Count + know.Errors.Count);
             errors.AddRange(mem.Errors);
             errors.AddRange(know.Errors);
 
             results.Add(new ImportHostSourceDto(
                 Source: importer.Name,
-                Detected: true,
+                Detected: detected,
                 MemoriesImported: mem.Imported,
                 KnowledgeImported: know.Imported,
                 Skipped: mem.Skipped + know.Skipped,
@@ -138,37 +133,13 @@ public sealed class ImportHostHandler : IToolHandler
 
         var dto = new ImportHostResultDto(
             Results: results.ToArray(),
-            Count: results.Count);
+            Count: results.Count,
+            KnowledgeSkipped: session.KnowledgeSkipped ? HostImportSession.KnowledgeSkippedNote : null);
         var jsonText = JsonSerializer.Serialize(dto, JsonContext.Default.ImportHostResultDto);
         return Task.FromResult(new ToolCallResult
         {
             Content = new[] { new ToolContent { Type = "text", Text = jsonText } },
             IsError = false,
         });
-    }
-
-    private static IReadOnlyList<IImporter> BuildProductionImporters()
-    {
-        var dbPath = ConfigLoader.GetDbPath();
-        var conn = SqliteConnection.Open(dbPath);
-        MigrationRunner.RunMigrations(conn);
-        var store = new SqliteStore(conn);
-        var vec = new VectorSearch(conn);
-        var embedder = EmbedderFactory.CreateProduction();
-        var importLog = new ImportLog(conn);
-        var index = new HierarchicalIndex(store, embedder, vec);
-        var validator = new IngestValidator(embedder, vec, store);
-        var fileIngester = new FileIngester(index, validator);
-
-        return new List<IImporter>
-        {
-            new ClaudeCodeImporter(store, embedder, vec, importLog),
-            new CopilotCliImporter(store, embedder, vec, importLog),
-            new CursorImporter(store, embedder, vec, importLog),
-            new ClineImporter(store, embedder, vec, importLog),
-            new OpenCodeImporter(store, embedder, vec, importLog),
-            new HermesImporter(store, embedder, vec, importLog),
-            new ProjectDocsImporter(fileIngester, index, importLog),
-        };
     }
 }

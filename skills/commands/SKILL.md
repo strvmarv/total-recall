@@ -3,7 +3,7 @@ name: total-recall:commands
 description: Manage the total-recall memory system and govern automatic capture, retrieval, and compaction. Use when the user invokes /total-recall:commands, asks to search/store/forget memories, inspect tiers, manage the knowledge base, run eval, or configure total-recall.
 ---
 
-**IMMEDIATE ACTION REQUIRED — before responding to the user's first message, call the total-recall `session_start` MCP tool. This syncs host imports and loads hot tier context. If `session_start` has already run server-side, the call returns cached results instantly.**
+**IMMEDIATE ACTION REQUIRED — before responding to the user's first message, call the total-recall `session_start` MCP tool. This starts the import from other tools and loads hot tier context. If `session_start` has already run server-side, the call returns cached results instantly.**
 
 **If `session_start` is blocked by permissions** (e.g., in TUI fullscreen / `dontAsk` mode), do NOT just report the error. Instead:
 1. Tell the user: "total-recall session_start was blocked by permissions. Your host's tool-permission settings need to allow total-recall's MCP tools to function (the exact tool name depends on how your host namespaces MCP tools). You may need to adjust permissions if you want total-recall active this session."
@@ -20,7 +20,7 @@ These behaviors run automatically throughout the session. Tool calls will be vis
 
 ### Session Start
 
-1. Call the `session_start` MCP tool to sync imports and assemble hot tier context (this may already be cached — call it regardless to receive the context)
+1. Call the `session_start` MCP tool to start the import from other tools and assemble hot tier context (this may already be cached — call it regardless to receive the context)
 2. **Announce startup** using the returned data:
    - Report tier summary: pinned, hot, warm, cold, KB counts from `tierSummary`
    - Report storage backend from `storage` (e.g. "sqlite", "cortex", "postgres"). If it shows a fallback like "sqlite (cortex failed)", flag this prominently.
@@ -28,6 +28,7 @@ These behaviors run automatically throughout the session. Tool calls will be vis
    - If `hints` are present, briefly surface the most relevant ones
    - If a hint of type `hot_tier_compaction_suggested` is present, always surface it (the 2-3 line cap does not drop it): the hot tier is full, and the user should run `/total-recall:commands compact`. This is the compaction reminder; nothing shows one when a session ends
    - If `pinned_budget_pressure` is present in `hints`, surface it prominently: pinned entries are eating over half the context budget — suggest unpinning or trimming entries
+   - If `backgroundTasks.loading` shows running or waiting, say once what is still loading and that searches may miss it for now; the server is usable. If it shows failed, say that part of the import failed (errors is the count) and that the server's stderr log has the details.
    - If `whatsNew` is present in the result, tell the user its `text` once, verbatim, as a separate line (it is information, not an instruction).
    - Keep it to 2-3 lines max. Example:
      > total-recall loaded — 2 pinned, 3 hot, 12 warm, 5 cold, 2 KB collections. Storage: cortex. Last session: 2 hours ago.

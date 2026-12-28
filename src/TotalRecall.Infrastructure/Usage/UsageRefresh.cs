@@ -1,6 +1,6 @@
 // src/TotalRecall.Infrastructure/Usage/UsageRefresh.cs
 //
-// Token usage is imported at session_start; a running server imports Claude
+// Token usage is imported behind session_start; a running server imports Claude
 // Code's again every Interval (#198). UsageRefreshPass is one such import and
 // UsageRefreshScheduler the timer around it: the first pass one interval after
 // Start, the host read at every tick, one pass at a time. A successful pass

@@ -385,7 +385,7 @@ When something needs attention, `! 2 need attention` takes the place of the pin 
 | `sync failing for <n> days`, `sync has never succeeded`, `no sync for <n> days` | Run `total-recall sync status` for the error |
 | `<version> is available` | A newer release exists. Update it in `/plugin`; `/total-recall:commands update` gives the steps. There is no button |
 
-The fallback, retrieval and self-test rows come from the session's start, so they are absent if the panel did not see it, for example after a reload.
+The fallback, retrieval and self-test rows come from the last `session_start` the panel saw, so they are absent if it saw none, for example after a reload. The self-test runs in the background, and a failure is in the next `session_start` after it, once.
 
 **The storage name** in the status line can change while a session runs, because the server follows [git sync being turned on or off](configuration.md), whether from the panel, a terminal, a hand edit or another session. Where the server runs on local storage, each time the panel reads its status it also asks the server's `status` tool for the name, and uses it in the sidebar, the line bar and `Memory`, the `(git failed)` form and its warning included. If that call fails, the name held before stays.
 

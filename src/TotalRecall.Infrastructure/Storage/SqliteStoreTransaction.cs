@@ -2,13 +2,14 @@ using System;
 using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Sync;
 using TotalRecall.Infrastructure.Telemetry;
 using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 
 namespace TotalRecall.Infrastructure.Storage;
 
 /// <summary>
-/// An all-or-nothing group of store operations on one connection (git sync).
+/// An all-or-nothing group of store operations on one connection (git sync, imports).
 /// Created by <see cref="SqliteStore.BeginTransaction"/>. Embeddings are
 /// computed by the caller before the transaction opens; the transaction
 /// never calls the embedder. <see cref="Dispose"/> rolls back unless
@@ -76,6 +77,11 @@ public sealed class SqliteStoreTransaction : IDisposable
     /// <summary>Read an entry inside the transaction.</summary>
     public Entry? Get(Tier tier, ContentType type, string id) =>
         SqlRows.ReadRow(_conn, Tx, MigrationRunner.TableName(tier, type), id);
+
+    /// <summary>Whether the entry exists and has a vector row.</summary>
+    internal bool HasEmbedding(Tier tier, ContentType type, string id) =>
+        SqlRows.RowId(_conn, Tx, MigrationRunner.TableName(tier, type), id) is { } rowid
+        && VecRows.ReadBytes(_conn, Tx, MigrationRunner.VecTableName(tier, type), rowid) is not null;
 
     /// <summary>
     /// Move a row between tiers/types: copy it to the target table as
@@ -226,6 +232,20 @@ public sealed class SqliteStoreTransaction : IDisposable
         Step("log-import");
         ImportLog.LogImportRow(
             _conn, tx, sourceTool, sourcePath, contentHash, targetEntryId, tier, type);
+    }
+
+    /// <summary>Whether <c>import_log</c> has the hash, as <see cref="ImportLog.IsAlreadyImported"/> asks.</summary>
+    internal bool IsImported(string contentHash) => ImportLog.HasHash(_conn, Tx, contentHash);
+
+    /// <summary>
+    /// Queue a row for Cortex, so that it is queued exactly when what it
+    /// describes is committed. Step: <c>enqueue</c>.
+    /// </summary>
+    internal void EnqueueSync(string entityType, string operation, string? entityId, string payload)
+    {
+        var tx = Tx;
+        Step("enqueue");
+        SyncQueue.EnqueueRow(_conn, tx, entityType, operation, entityId, payload);
     }
 
     public void Commit()

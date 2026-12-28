@@ -1,8 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Ingestion;
+using TotalRecall.Infrastructure.Search;
+using TotalRecall.Infrastructure.Storage;
 using Xunit;
 
 namespace TotalRecall.Infrastructure.Tests.Ingestion;
@@ -35,6 +40,45 @@ public sealed class CollectionRefresherTests : IngestFailureTestBase
         Assert.NotNull(result.Error);
         Assert.Contains(expected, result.Error, StringComparison.Ordinal);
         Assert.Equal(_before, Ids());
+    }
+
+    [Fact]
+    public void AFileStoredWhileTheOldCopyIsRemoved_IsRemovedToo()
+    {
+        var late = new ImportRow(
+            Tier.Cold, ContentType.Knowledge,
+            new InsertEntryOpts("late", Id: "late", ParentId: _collection, CollectionId: _collection),
+            new float[384]);
+        var vectors = new MeanwhileVectorSearch(
+            Vec, () => new SqliteImportWriter(Store).Write(new ImportBatch(new[] { late })));
+
+        var result = CollectionRefresher.Refresh(Store, vectors, Ingester, _collection, _source, scope: null);
+
+        Assert.Null(result.Error);
+        Assert.DoesNotContain("late", Ids());
+    }
+
+    /// <summary>Runs <paramref name="meanwhile"/> at the first vector delete: after the members were listed.</summary>
+    private sealed class MeanwhileVectorSearch(IVectorSearch inner, Action meanwhile) : IVectorSearch
+    {
+        private Action? _meanwhile = meanwhile;
+
+        public void DeleteEmbedding(Tier tier, ContentType type, long rowid)
+        {
+            Interlocked.Exchange(ref _meanwhile, null)?.Invoke();
+            inner.DeleteEmbedding(tier, type, rowid);
+        }
+
+        public void InsertEmbedding(Tier tier, ContentType type, string entryId, ReadOnlyMemory<float> embedding) =>
+            inner.InsertEmbedding(tier, type, entryId, embedding);
+
+        public IReadOnlyList<VectorSearchResult> SearchByVector(
+            Tier tier, ContentType type, ReadOnlyMemory<float> queryVec, VectorSearchOpts opts) =>
+            inner.SearchByVector(tier, type, queryVec, opts);
+
+        public IReadOnlyList<VectorSearchResult> SearchMultipleTiers(
+            IReadOnlyList<(Tier Tier, ContentType Type)> targets, ReadOnlyMemory<float> queryVec, VectorSearchOpts opts) =>
+            inner.SearchMultipleTiers(targets, queryVec, opts);
     }
 
     [Fact]

@@ -11,7 +11,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Eval;
-using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Server.Handlers;
@@ -37,7 +36,7 @@ public sealed class SessionLifecycleRegressionTests
         {
             MigrationRunner.RunMigrations(conn);
             var lifecycle = new SessionLifecycle(
-                importers: new List<IImporter>(),
+                loader: null,
                 store: new SqliteStore(conn),
                 compactionLog: new NoCompactionLog(),
                 sessionId: "s-" + Guid.NewGuid().ToString("N"),

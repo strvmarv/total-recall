@@ -1,12 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using TotalRecall.Cli.Commands;
 using TotalRecall.Cli.Tests.TestSupport;
+using TotalRecall.Server.Tests.TestSupport;
 using TotalRecall.Infrastructure.Importers;
+using TotalRecall.Infrastructure.Ingestion;
+using TotalRecall.Infrastructure.Storage;
 using Xunit;
+using SqliteConnection = TotalRecall.Infrastructure.Storage.SqliteConnection;
 
 namespace TotalRecall.Cli.Tests.Commands;
 
@@ -193,5 +198,94 @@ public sealed class ImportHostCommandTests : IDisposable
         var cmd = new ImportHostCommand(AllSevenFakes(), new StringWriter());
         var code = await cmd.RunAsync(Array.Empty<string>());
         Assert.Equal(0, code);
+    }
+
+    [Fact]
+    public async Task Cli_WhileTheLockIsHeld_MemoriesOnly_ExitZero()
+    {
+        var dir = Directory.CreateTempSubdirectory("tr-import-host-cli-").FullName;
+        try
+        {
+            var db = Path.Combine(dir, "total-recall.db");
+            using (var conn = SqliteConnection.Open(db, pooling: false))
+                MigrationRunner.RunMigrations(conn);
+            using var held = DocsLock.TryAcquire(db);
+
+            foreach (var args in new[] { Array.Empty<string>(), ["--json"] })
+            {
+                var claude = new FakeImporter("claude-code", detect: true);
+                var output = new StringWriter();
+                var cmd = new ImportHostCommand(
+                    () => new HostImportSession([claude], () => DocsLock.TryAcquire(db)), output);
+
+                Assert.Equal(0, await cmd.RunAsync(args));
+
+                Assert.Equal(1, claude.ImportMemoriesCalls);
+                Assert.Equal(0, claude.ImportKnowledgeCalls);
+                if (args.Length == 0)
+                {
+                    Assert.Equal(HostImportSession.KnowledgeSkippedNote + Environment.NewLine, output.ToString());
+                    continue;
+                }
+                using var doc = JsonDocument.Parse(output.ToString());
+                Assert.Equal(
+                    HostImportSession.KnowledgeSkippedNote, doc.RootElement.GetProperty("knowledgeSkipped").GetString());
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>The command as the CLI builds it, over a repository with one doc and a remote embedder on loopback.</summary>
+    [Theory]
+    [InlineData("cortex")]
+    [InlineData("local")]
+    public async Task Cli_UsesTheConfiguredEmbedder_AndQueuesInCortexModeOnly(string mode)
+    {
+        var dir = Directory.CreateTempSubdirectory("tr-import-host-cli-").FullName;
+        var saved = new[] { "TOTAL_RECALL_HOME", "TOTAL_RECALL_DB_PATH" }
+            .ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        var cwd = Directory.GetCurrentDirectory();
+        try
+        {
+            using var embeddings = new LoopbackEmbeddings();
+            var repo = Directory.CreateDirectory(Path.Combine(dir, "repo")).FullName;
+            File.WriteAllText(Path.Combine(dir, ".git"), ""); // no repository above, whatever TMPDIR is
+            File.WriteAllText(Path.Combine(repo, "README.md"), "# Readme\n\nThe readme.\n");
+            File.WriteAllText(Path.Combine(dir, "config.toml"),
+                "[embedding]\nprovider = \"openai\"\nendpoint = \"" + embeddings.Url + "\"\napi_key = \"x\"\n"
+                + "[storage]\nmode = \"" + mode + "\"\n");
+            Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", dir);
+            Environment.SetEnvironmentVariable("TOTAL_RECALL_DB_PATH", null);
+            Directory.SetCurrentDirectory(repo);
+
+            Assert.Equal(0, await new ImportHostCommand().RunAsync(["--source", "project-docs", "--json"]));
+
+            Assert.Contains(embeddings.Texts, t => t.Contains("The readme."));
+            using var conn = SqliteConnection.Open(Path.Combine(dir, "total-recall.db"), pooling: false);
+            List<string> Ids(string sql)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = sql;
+                using var reader = cmd.ExecuteReader();
+                var ids = new List<string>();
+                while (reader.Read()) ids.Add(reader.GetString(0));
+                return ids;
+            }
+            var stored = Ids("SELECT id FROM cold_knowledge ORDER BY id");
+            Assert.NotEmpty(stored);
+            Assert.Equal(
+                mode == "cortex" ? stored : [],
+                Ids("SELECT entity_id FROM sync_queue WHERE operation = 'upsert' ORDER BY entity_id"));
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(cwd);
+            foreach (var (name, value) in saved) Environment.SetEnvironmentVariable(name, value);
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }

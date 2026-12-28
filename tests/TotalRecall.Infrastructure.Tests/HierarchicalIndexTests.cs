@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Ingestion;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
@@ -351,5 +352,26 @@ public sealed class HierarchicalIndexTests : IDisposable
         Assert.Equal(3, doc2Chunks.Count);
         Assert.All(doc1Chunks, c => Assert.Equal(doc1, c.ParentId.Value));
         Assert.All(doc2Chunks, c => Assert.Equal(doc2, c.ParentId.Value));
+    }
+
+    // --- ImportDocument -------------------------------------------------
+
+    [Fact]
+    public void ImportDocument_AlreadyLogged_ReturnsNull_AndStoresNothing()
+    {
+        var index = new HierarchicalIndex(
+            _store, _embedder, _vectorSearch, new SqliteImportWriter(_store));
+        var collectionId = index.CreateCollection(new CreateCollectionOpts("c", "/c"));
+        var chunks = new[] { new ChunkInput("one") };
+        var opts = new AddDocumentOpts(collectionId, "/c/a.md", chunks);
+        var log = new ImportLogRow("t", "/c/a.md", "hash", collectionId, Tier.Cold, ContentType.Knowledge);
+
+        var first = index.ImportDocument(opts, index.PrepareDocument(chunks), log);
+        var second = index.ImportDocument(opts, index.PrepareDocument(chunks), log);
+
+        Assert.NotNull(first);
+        Assert.Null(second);
+        Assert.Single(index.GetDocumentChunks(first!));
+        Assert.Equal(3, _store.List(Tier.Cold, ContentType.Knowledge).Count);
     }
 }

@@ -86,7 +86,7 @@ public sealed class SessionLifecyclePromotionTests
     {
         var store = new SessionLifecycleTests.FakeStore();
         var lifecycle = new SessionLifecycle(
-            Array.Empty<TotalRecall.Infrastructure.Importers.IImporter>(),
+            loader: null,
             store,
             new FakeCompactionLog(),
             "sess-test",

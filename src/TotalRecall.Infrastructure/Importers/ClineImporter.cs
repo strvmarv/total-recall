@@ -33,7 +33,7 @@ public sealed class ClineImporter : IImporter
 {
     private readonly IStore _store;
     private readonly IEmbedder _embedder;
-    private readonly IVectorSearch _vectorSearch;
+    private readonly IImportWriter _writer;
     private readonly IImportLog _importLog;
     private readonly string _dataPath;
     private readonly string _legacyPath;
@@ -50,7 +50,8 @@ public sealed class ClineImporter : IImporter
         string? dataPath = null,
         string? legacyPath = null,
         string? globalRulesPath = null,
-        string? globalRulesFallback = null)
+        string? globalRulesFallback = null,
+        IImportWriter? writer = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(embedder);
@@ -58,7 +59,7 @@ public sealed class ClineImporter : IImporter
         ArgumentNullException.ThrowIfNull(importLog);
         _store = store;
         _embedder = embedder;
-        _vectorSearch = vectorSearch;
+        _writer = writer ?? new PlainImportWriter(store, vectorSearch, importLog);
         _importLog = importLog;
 
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -157,7 +158,7 @@ public sealed class ClineImporter : IImporter
 
                 // Cline rules are imported VERBATIM — no frontmatter parsing.
                 var outcome = ImportUtils.ImportMarkdownFile(
-                    _store, _embedder, _vectorSearch, _importLog,
+                    _store, _embedder, _writer, _importLog,
                     Name, SourceTool.Cline,
                     filePath, Tier.Warm, ContentType.Knowledge,
                     baseTags: new[] { "cline-rule", "global" },
@@ -219,20 +220,20 @@ public sealed class ClineImporter : IImporter
                 var summaryLen = Math.Min(200, item.Task!.Length);
                 var summary = item.Task.Substring(0, summaryLen);
 
-                var embedding = _embedder.Embed(content);
-                var entryId = _store.Insert(Tier.Cold, ContentType.Knowledge, new InsertEntryOpts(
-                    Content: content,
-                    Summary: summary,
-                    Source: $"cline:task:{item.Id}",
-                    SourceTool: SourceTool.Cline,
-                    Tags: new[] { "cline-task" },
-                    EntryType: EntryType.Imported));
-                _vectorSearch.InsertEmbedding(Tier.Cold, ContentType.Knowledge, entryId, embedding);
-                _importLog.LogImport(
-                    Name, $"task:{item.Id}", hash, entryId, Tier.Cold, ContentType.Knowledge);
-                imported++;
+                var result = ImportUtils.ImportEntry(
+                    _store, _embedder, _writer,
+                    Name, $"task:{item.Id}", hash, Tier.Cold, ContentType.Knowledge,
+                    new InsertEntryOpts(
+                        Content: content,
+                        Summary: summary,
+                        Source: $"cline:task:{item.Id}",
+                        SourceTool: SourceTool.Cline,
+                        Tags: new[] { "cline-task" },
+                        EntryType: EntryType.Imported));
+                if (result == ImportWriteResult.AlreadyImported) skipped++;
+                else imported++;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not ImportStoppedException)
             {
                 errors.Add($"cline task {item.Id}: {ex.Message}");
             }

@@ -23,6 +23,7 @@ public sealed class ServerCompositionGitTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "tr-open-git-" + Guid.NewGuid().ToString("N"));
     private readonly string? _prevHome = Environment.GetEnvironmentVariable("TOTAL_RECALL_HOME");
+    private readonly System.Collections.Generic.Dictionary<string, string?> _prevHostDirs = new();
     private readonly TextWriter _prevErr = Console.Error;
     private readonly StringWriter _err = new();
     private readonly string _gitDir;
@@ -32,6 +33,18 @@ public sealed class ServerCompositionGitTests : IDisposable
         Directory.CreateDirectory(_root);
         // OpenSqlite creates the data directory even when a database path is given: keep it out of the real home.
         Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", Path.Combine(_root, "home"));
+        // session_start imports from the host tools' directories: keep them out of the real home.
+        var userHome = Path.Combine(_root, "user");
+        Directory.CreateDirectory(userHome);
+        foreach (var name in new[]
+        {
+            "HOME", "USERPROFILE", "APPDATA", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
+            "XDG_CONFIG_HOME", "XDG_DATA_HOME", "HERMES_HOME",
+        })
+        {
+            _prevHostDirs[name] = Environment.GetEnvironmentVariable(name);
+            Environment.SetEnvironmentVariable(name, userHome);
+        }
         Console.SetError(_err);
         _gitDir = Path.Combine(_root, "bin");
         Directory.CreateDirectory(_gitDir);
@@ -42,6 +55,7 @@ public sealed class ServerCompositionGitTests : IDisposable
     {
         Console.SetError(_prevErr);
         Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", _prevHome);
+        foreach (var (name, value) in _prevHostDirs) Environment.SetEnvironmentVariable(name, value);
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 

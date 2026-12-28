@@ -282,36 +282,34 @@ Results are merged and re-ranked by `TotalRecall.Core.Ranking` (F# pure function
 
 ### IImporter
 
-```csharp
-interface IImporter
-{
-    string SourceTool { get; }  // e.g., "claude-code"
-    Task ImportAsync(CancellationToken ct);
-}
-```
+`Importers/IImporter.cs`: `Name`, `Detect()`, `Scan()`, `ImportMemories(project)` and `ImportKnowledge()`; both imports are
+synchronous and return an `ImportResult`. An importer gets its stores, embedder and writer through its constructor, and
+deduplicates via `ImportLog` (content hash lookup in the `import_log` table). `IReportsProgress` (project docs) reports
+files looked at.
 
-Each importer:
-1. Detects the host tool's memory directory (platform-specific paths)
-2. Reads the host's memory format (markdown, JSON, etc.)
-3. Deduplicates via `ImportLog` (content hash lookup in `import_log` table)
-4. Calls `IStore.StoreAsync()` + `IVectorSearch.UpsertAsync()` for new entries
+`HostImporters.Create` is the one list, project docs last. The server's `BackgroundLoader` runs every importer's memories,
+then every importer's knowledge, over a connection and embedder of its own, behind `session_start` (root `AGENTS.md`,
+Session Lifecycle step 2). `HostImportSession` is the explicit import (`import_host`, `import-host`): the same importers
+and writer, the configured embedder, knowledge only under the docs lock (else `KnowledgeSkipped`), and queued for Cortex
+in cortex mode.
 
-Importers run during `session_start` step 2. Order in `ServerComposition` matches the registration order.
+**Import ids and writers.** Every importer stores through an `IImportWriter`. Every host importer (not `ProjectDocs`) stores each entry, memory or knowledge,
+through `ImportUtils.ImportEntry` (internal to the assembly) and an `IImportWriter`. It derives the entry id
+from the import hash (`ImportIds.FromHash`: first 16 bytes of `SHA-256(hash)`, lowercase `8-4-4-4-12`), so the
+same source is one entry however often and by however many processes it is imported (and, with git sync, on
+every machine). It looks for an entry with that id in the target tier and then the other tiers and embeds the
+**stored** text when there is one, else the imported text, **before** anything is written: a failing embedder
+leaves nothing. An existing entry is completed, not repeated (vector and missing `import_log` row; the vector
+is left alone when the entry's text is no longer the one embedded). Each importer's last constructor parameter
+is the writer. `PlainImportWriter` (one statement after another, the log row last, so the next run completes an
+interrupted import) is the default, and what `postgres` and a `RoutingStore` use. `SqliteImportWriter` (sqlite, git and
+cortex) stores one batch (rows, vectors, sync queue rows and log row) in one transaction, and answers `AlreadyImported`
+(counted as skipped) when another process logged the hash meanwhile. While `HoldsLock` is set it also throws
+`ImportStoppedException` when the docs lock is lost, and always when the batch's required collection is gone. Project
+docs store a collection and then one document per batch through `HierarchicalIndex`. Entries imported before content ids
+keep their random ids.
 
-**Memory import ids and crash repair.** An import that inserts a **memory** (today: Claude Code memory
-files via `ImportUtils.ImportMarkdownFile` with `ContentType.Memory`, and the Hermes `MEMORY.md`/`USER.md`
-sections) goes through `ImportUtils.InsertOrRepairMemory` (internal to the assembly). It derives the entry id from the import hash
-(`ImportIds.FromHash`: first 16 bytes of `SHA-256(hash)`, lowercase `8-4-4-4-12`), so the same host memory is
-the same entry on every machine (git sync relies on this), looks for an existing entry with that id in the
-target tier and then the other tiers, and if one exists skips the insert and repairs it: it re-embeds the
-**stored** text, inserts the vector (which replaces an orphan row) and writes the missing `import_log` row.
-A kill between the insert, the embedding and the log row is therefore repaired by the next run instead of
-leaving a duplicate. It is a repair on retry and not a transaction because in cortex mode importers write
-through `RoutingStore`, which cannot share one. Knowledge imports keep random ids; memories imported before
-this was added keep their random ids.
-
-**Adding a new importer**: implement `IImporter`, add to the `importers` list in both `OpenSqlite`
-and `OpenPostgres` / `OpenCortexCore` in `ServerComposition.cs`.
+**Adding a new importer**: implement `IImporter` and add it to `HostImporters.Create`.
 
 Current importers: `ClaudeCode`, `CopilotCli`, `Cursor`, `Cline`, `OpenCode`, `Hermes`, `ProjectDocs`.
 
@@ -326,6 +324,10 @@ Flow:
 2. `Chunker.chunk()` splits file content into semantic chunks (Markdown heading-aware or regex code parser)
 3. Each chunk is embedded and stored as a `cold_knowledge` entry with `collection_id` linking siblings
 4. `HierarchicalIndex` tracks parent/child relationships via `parent_id`
+
+`DocsLock` lets one importer at a time import knowledge into a SQLite database (root `AGENTS.md`, row "Docs lock").
+On a SQLite store (`cortex` included), `CollectionRemoval.Finish` ends every collection removal in one write transaction, so a file stored beside it is not left
+without a collection.
 
 **Supported parsers** (in `TotalRecall.Core/Parsers.fs`): Markdown, code (regex-based).
 
@@ -363,6 +365,9 @@ misses rather than silently counting as hits.
 - Writes enqueue items to `sync_queue` AND write locally
 - `SyncService` drains `sync_queue` → `CortexClient` HTTP calls
 - `PeriodicSync` calls `SyncService` every N seconds (default 300s) on a background thread
+- The background loader calls `FlushAllAsync` when it ends, over its own connection: it flushes until a flush sends
+  nothing or cannot reach Cortex. All flushes of a server share one gate, so the queue is never sent twice at a time;
+  `FlushAsync` skips when a flush is under way
 
 **Offline resilience**: if Cortex is unreachable, local reads/writes continue. The queue
 is durable (SQLite) and survives process restarts.

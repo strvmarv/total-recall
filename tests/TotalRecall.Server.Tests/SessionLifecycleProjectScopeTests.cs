@@ -11,7 +11,6 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using TotalRecall.Core;
-using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
@@ -71,12 +70,11 @@ public sealed class SessionLifecycleProjectScopeTests : IDisposable
         ProjectResolver? resolver = null)
     {
         return new SessionLifecycle(
-            importers: new List<IImporter>(),
+            loader: null,
             store: store,
             compactionLog: new FakeCompactionLog(),
             sessionId: "test-" + Guid.NewGuid().ToString("N"),
             nowMs: () => 1_000_000_000_000L,
-            usageIndexer: null,
             storageMode: "sqlite",
             tokenBudget: 4000,
             maxEntries: 50,
