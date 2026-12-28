@@ -43,6 +43,8 @@ public sealed class ToolAllowlistTests
     [InlineData("transcript_search")]
     [InlineData("transcript_get")]
     [InlineData("transcript_sessions")]
+    // Review answers are the person's, passed on by the agent: not browser-reachable.
+    [InlineData("sync_review")]
     [InlineData("")]
     [InlineData(null)]
     [InlineData("does_not_exist")]

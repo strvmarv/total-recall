@@ -563,7 +563,8 @@ public sealed class GitSessionSyncTests
     public async Task End_awaits_a_held_run_and_then_runs_one_full_cycle()
     {
         var rig = new Rig();
-        var held = Pending();
+        // continuations run inline: the cycle behind the held run has ended before the poll loop reads the fake clock again
+        var held = new TaskCompletionSource<GitSyncRunResult>();
         rig.Runner.Returns(held.Task, joined: true);
         rig.OnPoll = _ => held.TrySetResult(Done());
 

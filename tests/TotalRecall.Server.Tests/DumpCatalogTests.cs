@@ -2,7 +2,7 @@
 //
 // Contract test for CatalogDumper.DumpLocalCatalogJson():
 //   - output is valid JSON with shape { "tools": [...] }
-//   - exactly 57 tools (local/sqlite mode registers 57: 46 core + 8 sqlite-only + 3 archive tools)
+//   - exactly 58 tools (local/sqlite mode registers 58: 47 core + 8 sqlite-only + 3 archive tools)
 //   - contains memory_store and usage_status (always in local mode)
 //   - does NOT contain skill_delete (cortex-only)
 
@@ -23,7 +23,7 @@ public class DumpCatalogTests
         var json = CatalogDumper.DumpLocalCatalogJson();
         using var doc = JsonDocument.Parse(json);
         var tools = doc.RootElement.GetProperty("tools");
-        Assert.Equal(57, tools.GetArrayLength());
+        Assert.Equal(58, tools.GetArrayLength());
 
         var names = new System.Collections.Generic.HashSet<string>();
         foreach (var t in tools.EnumerateArray())
@@ -36,12 +36,14 @@ public class DumpCatalogTests
         Assert.Contains("transcript_sessions", names);
         Assert.Contains("task_create", names);
         Assert.Contains("panel_search", names);
+        Assert.Contains("sync_review", names);
         Assert.DoesNotContain("skill_delete", names); // cortex-only
     }
 
-    // Claude Code diverts a tool result above its default limit to a file, so five tools declare the
+    // Claude Code diverts a tool result above its default limit to a file, so six tools declare the
     // largest limit it allows: session_start and session_refresh, which return the session context,
-    // and memory_get, insights and panel_search, whose whole answers the panel reads. No other tool carries _meta:
+    // memory_get, insights and panel_search, whose whole answers the panel reads, and sync_review, whose list can be
+    // long. No other tool carries _meta:
     // a client that validates the tool list could reject "_meta": null.
     [Fact]
     public void LocalCatalog_DeclaresTheResultLimitOnTheLargeAnswerToolsOnly()
@@ -52,7 +54,7 @@ public class DumpCatalogTests
         foreach (var tool in doc.RootElement.GetProperty("tools").EnumerateArray())
         {
             var name = tool.GetProperty("name").GetString();
-            if (name is "session_start" or "session_refresh" or "memory_get" or "insights" or "panel_search")
+            if (name is "session_start" or "session_refresh" or "memory_get" or "insights" or "panel_search" or "sync_review")
             {
                 Assert.Equal(500000, tool.GetProperty("_meta").GetProperty("anthropic/maxResultSizeChars").GetInt32());
                 limited++;
@@ -65,6 +67,6 @@ public class DumpCatalogTests
             }
         }
 
-        Assert.Equal(5, limited);
+        Assert.Equal(6, limited);
     }
 }

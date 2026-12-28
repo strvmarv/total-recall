@@ -35,7 +35,8 @@ public sealed class ToolRegistry
     // the largest limit it allows (500,000 characters). memory_get declares it too: the panel shows
     // one memory whole, and one set aside in a file could not be shown. insights declares it for the same
     // panel, which reads the whole report, near-duplicate groups included. Other hosts ignore the setting.
-    // panel_search is the panel's too, and also asks to be kept from the model (ui.visibility).
+    // panel_search is the panel's too, and also asks to be kept from the model (ui.visibility). sync_review declares it
+    // because a long list of waiting items must reach the model whole.
     private static readonly JsonElement LargeAnswerMeta = ParseMeta(
         """{"anthropic/maxResultSizeChars":500000}""");
 
@@ -92,7 +93,7 @@ public sealed class ToolRegistry
                 InputSchema = h.InputSchema,
                 Meta = h.Name switch
                 {
-                    "session_start" or "session_refresh" or "memory_get" or "insights" => LargeAnswerMeta,
+                    "session_start" or "session_refresh" or "memory_get" or "insights" or "sync_review" => LargeAnswerMeta,
                     "panel_search" => PanelOnlyMeta,
                     _ => null,
                 },

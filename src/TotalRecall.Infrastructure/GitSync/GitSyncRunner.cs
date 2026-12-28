@@ -58,6 +58,14 @@ public sealed record GitSyncRunResult(
     CycleOutcome? Cycle,
     DateTimeOffset? RetryNotBefore);
 
+/// <summary>How <see cref="GitSyncRunner.TryExclusiveAsync{T}"/> ended (#185).</summary>
+internal enum ExclusiveState
+{
+    Ran,
+    Busy,
+    Retired,
+}
+
 /// <summary>
 /// The part of <see cref="GitSyncRunner"/> a session start or end uses (#184): a run under way can be joined, and one full
 /// cycle can wait behind it. The runs it starts never run on the caller's thread.
@@ -228,7 +236,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// <summary>Test seam: called when the pending cycle gives the gate back to wait for a sharer's previous run.</summary>
     internal Action? PendingWaits { get; set; }
 
-    private bool Stopped => _disposed || _cancelled;
+    /// <summary>True once the runner was cancelled or disposed.</summary>
+    internal bool Stopped => _disposed || _cancelled;
 
     // linked into every run token; the runner's shutdown (D10) cancels it
     private readonly CancellationTokenSource _lifetime = new();
@@ -314,6 +323,57 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         try
         {
             return await ExecuteAsync(run, kind, ct, null, mode).ConfigureAwait(false);
+        }
+        finally
+        {
+            Leave();
+        }
+    }
+
+    // ---- other work under the gate (#185) ----
+
+    /// <summary>
+    /// Runs <paramref name="work"/> while holding the gate, waiting at most <paramref name="wait"/> for it: <c>Busy</c> when
+    /// it stayed held, <c>Retired</c> when the runner was cancelled or disposed, before or during the wait or the work. The
+    /// work is outstanding (<see cref="Idle"/> waits for it) and its token also ends with the runner; it is not a run, so it
+    /// is not published, and a stored no-git or public-repo ending does not stop it. A cancel by <paramref name="ct"/> alone
+    /// throws <see cref="OperationCanceledException"/>. The work holds the gate without setting the current run, so a
+    /// <c>StartOrJoin</c> call meanwhile queues a run of its own; that is accepted.
+    /// </summary>
+    internal async Task<(ExclusiveState State, T? Value)> TryExclusiveAsync<T>(
+        TimeSpan wait, Func<CancellationToken, Task<T>> work, CancellationToken ct)
+    {
+        lock (_runs)
+        {
+            if (Stopped)
+                return (ExclusiveState.Retired, default);
+            Enter();
+        }
+
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            if (!await _gate.WaitAsync(wait, linked.Token).ConfigureAwait(false))
+                return (ExclusiveState.Busy, default);
+            try
+            {
+                if (Stopped)
+                    return (ExclusiveState.Retired, default);
+                return (ExclusiveState.Ran, await work(linked.Token).ConfigureAwait(false));
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        catch (OperationCanceledException) when (Stopped)
+        {
+            return (ExclusiveState.Retired, default);
+        }
+        catch (ObjectDisposedException) when (Stopped)
+        {
+            // a Dispose with the gate free completed between the check above and the wait
+            return (ExclusiveState.Retired, default);
         }
         finally
         {

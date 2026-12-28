@@ -271,7 +271,8 @@ public static class ServerComposition
         BackgroundLoader? loader = null,
         SmokeTestFailureStore? smokeTestFailures = null,
         Func<Infrastructure.GitSync.IGitSessionSync?>? gitSession = null,
-        Core.Config.EmbeddingConfig? embeddingConfig = null)
+        Core.Config.EmbeddingConfig? embeddingConfig = null,
+        SyncReviewSources? syncReview = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(vectors);
@@ -333,6 +334,9 @@ public static class ServerComposition
         registry.Register(new SessionEndHandler(sessionLifecycle, store, compactionLogWriter, syncService: syncService, hotMaxContentChars: hotMaxChars, configSnapshot: configSnapshot, gitSession: gitSession, currentHost: currentHost));
         registry.Register(new SessionContextHandler(store));
         registry.Register(new SessionRefreshHandler(sessionLifecycle));
+
+        // ---- Git sync review (1): always registered; it says when sync is not active (#185) ----
+        registry.Register(new SyncReviewHandler(syncReview));
 
         // ---- Eval (5) — self-bootstrap production executors ----
         registry.Register(new EvalReportHandler());
@@ -462,6 +466,30 @@ public static class ServerComposition
 
         return OpenSqlite(cfg, dbPath, "git", querySource, archivePassOptions,
             gitPathVariable: pathVariable, configWatch: configWatch, followDelay: followDelay, loaderWorkForTests: loaderWorkForTests);
+    }
+
+    /// <summary>
+    /// The <c>sync_review</c> listing when sync is not active (#185), so that items left by an earlier git setup can still
+    /// be seen: read-only, no git, no network, no lock and nothing created. A failure is the listing's reason.
+    /// </summary>
+    internal static Infrastructure.GitSync.ReviewListing ReadInactiveReview(
+        Core.Config.TotalRecallConfig cfg, string databasePath, string configPath)
+    {
+        try
+        {
+            var env = Infrastructure.GitSync.SyncEnvironmentFactory.CreateReview(
+                cfg, null, databasePath, configPath, McpServer.ResolveServerVersion(), _ => { }, null, null, out var probe);
+            using (probe)
+            {
+                using var service = new Infrastructure.GitSync.ReviewService(env, readTimeoutSeconds: 3);
+                return service.List();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Infrastructure.Diagnostics.ExceptionLogger.LogChain(Console.Error, "sync review", ex);
+            return new Infrastructure.GitSync.ReviewListing([], ex.Message);
+        }
     }
 
     private static Core.Config.GitSyncConfig GitSettingsOf(Core.Config.TotalRecallConfig cfg) =>
@@ -809,7 +837,9 @@ public static class ServerComposition
                         // read-only connection and gives up on a locked database after 3 s; the runner opens its own
                         var session = Infrastructure.GitSync.GitSessionSyncFactory.Create(
                             runner, settings, conn, source, new Infrastructure.GitSync.ReviewService(env, readTimeoutSeconds: 3));
-                        return new Infrastructure.GitSync.GitSyncScheduler(runner, settings.IntervalSeconds, session: session);
+                        return new Infrastructure.GitSync.GitSyncScheduler(
+                            runner, settings.IntervalSeconds, session: session,
+                            review: new Infrastructure.GitSync.GitReview(runner, env, settings.SessionStartStallSeconds));
                     }
 
                     return new Infrastructure.GitSync.GitSyncPlan(
@@ -903,7 +933,11 @@ public static class ServerComposition
                 loader: loader,
                 smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: false),
                 gitSession: follower is null ? null : () => follower.Session,
-                embeddingConfig: cfg.Embedding);
+                embeddingConfig: cfg.Embedding,
+                syncReview: new SyncReviewSources(
+                    follower is null ? () => null : () => follower.Review,
+                    () => ReadInactiveReview(cfg, resolvedDbPath, ConfigFilePath()),
+                    follower is null ? () => (storageMode, null) : () => (follower.StorageName, follower.Problem)));
 
             registry.Register(new UsageStatusHandler(usageQuery));
 
@@ -1203,7 +1237,9 @@ public static class ServerComposition
                 whatsNew: BuildWhatsNew(),
                 loader: loader,
                 smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: true),
-                embeddingConfig: cfg.Embedding);
+                embeddingConfig: cfg.Embedding,
+                syncReview: new SyncReviewSources(
+                    () => null, () => new Infrastructure.GitSync.ReviewListing([], null), () => (storageMode, null)));
 
             return new ServerCompositionHandles(dataSource, registry, store, storageMode, loader: loader);
         }
@@ -1443,7 +1479,11 @@ public static class ServerComposition
                 loader: loader,
                 // The routing store has no _meta: the result lives in the local store.
                 smokeTestFailures: BuildSmokeTestFailures(localStore, McpServer.ResolveServerVersion(), shared: false),
-                embeddingConfig: cfg.Embedding);
+                embeddingConfig: cfg.Embedding,
+                syncReview: new SyncReviewSources(
+                    () => null,
+                    () => ReadInactiveReview(cfg, resolvedDbPath, ConfigFilePath()),
+                    () => (storageMode, null)));
 
             registry.Register(new UsageStatusHandler(usageQuery));
 
