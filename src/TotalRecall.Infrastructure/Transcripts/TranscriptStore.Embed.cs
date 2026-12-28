@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using TotalRecall.Infrastructure.Diagnostics;
+using TotalRecall.Infrastructure.Storage;
 
 namespace TotalRecall.Infrastructure.Transcripts;
 
@@ -20,11 +21,6 @@ namespace TotalRecall.Infrastructure.Transcripts;
 public sealed partial class TranscriptStore
 {
     private const int VectorDimensions = 384;
-    private const long LeaseStaleMs = 10L * 60 * 1000;
-
-    /// <summary>How far after now a lease may be dated and still count: clocks differ a little between machines.</summary>
-    private const long LeaseSkewMs = 60L * 1000;
-
     private const string LeaseKey = "embed.lease";
     private const string LastRunKey = "embed.last_run";
     private const string ProviderKey = "embed.provider";
@@ -202,7 +198,7 @@ public sealed partial class TranscriptStore
             WriteState(tx, RevisionKey, current.Revision);
             WriteState(tx, DimensionsKey, current.Dimensions.ToString(CultureInfo.InvariantCulture));
         }
-        WriteState(tx, LeaseKey, LeaseValue(holder, now));
+        WriteState(tx, LeaseKey, FormatLease(holder, now));
         if (markers.Present)
             ClearMarkersIfDoneCore(tx, markers.MaxId);
 
@@ -223,7 +219,7 @@ public sealed partial class TranscriptStore
         Exec(null, "UPDATE tx_chunk SET embed_attempts = 0 WHERE embed_attempts <> 0");
 
     // ------------------------------------------------------------------
-    // Lease: "<machine>:<pid>:<run id>:<unix ms>" in tx_state
+    // Lease: a LeaseValue in tx_state, whose token is the run id
     // ------------------------------------------------------------------
 
     public bool TryAcquireEmbedLease(EmbedLeaseHolder holder, DateTimeOffset now, Func<string, int, bool> holderIsAlive)
@@ -233,14 +229,15 @@ public sealed partial class TranscriptStore
 
         using var tx = _conn.BeginTransaction(deferred: false); // read, decide and write under one write lock
         var existing = ReadState(tx, LeaseKey);
-        var take = existing is null || !TryParseLease(existing, out var machine, out var pid, out var runId, out var atMs)
-            || runId == holder.RunId
-            || LeaseIsStale(atMs, now)
-            || (string.Equals(machine, holder.Machine, StringComparison.Ordinal) && !holderIsAlive(machine, pid));
+        var take = existing is null || !LeaseValue.TryParse(existing, out var lease)
+            || lease.Token == holder.RunId
+            || lease.IsStale(now)
+            || (string.Equals(lease.Machine, holder.Machine, StringComparison.Ordinal)
+                && !holderIsAlive(lease.Machine, lease.Pid));
         if (!take)
             return false;
 
-        WriteState(tx, LeaseKey, LeaseValue(holder, now));
+        WriteState(tx, LeaseKey, FormatLease(holder, now));
         tx.Commit();
         return true;
     }
@@ -293,40 +290,13 @@ public sealed partial class TranscriptStore
     /// </summary>
     internal const int ReleaseBusyTimeoutMs = 4000;
 
-    /// <summary>Too old, or dated further in the future than the clocks can explain (a clock was set back).</summary>
-    private static bool LeaseIsStale(long atMs, DateTimeOffset now)
-    {
-        var ageMs = now.ToUnixTimeMilliseconds() - atMs;
-        return ageMs > LeaseStaleMs || ageMs < -LeaseSkewMs;
-    }
-
-    private static string LeaseValue(EmbedLeaseHolder h, DateTimeOffset now) =>
-        string.Create(CultureInfo.InvariantCulture, $"{h.Machine}:{h.Pid}:{h.RunId}:{now.ToUnixTimeMilliseconds()}");
-
-    /// <summary>Parses from the right, so a machine name that holds a colon still works.</summary>
-    private static bool TryParseLease(string value, out string machine, out int pid, out string runId, out long atMs)
-    {
-        machine = string.Empty;
-        runId = string.Empty;
-        pid = 0;
-        atMs = 0;
-        var i3 = value.LastIndexOf(':');
-        if (i3 <= 0) return false;
-        var i2 = value.LastIndexOf(':', i3 - 1);
-        if (i2 <= 0) return false;
-        var i1 = value.LastIndexOf(':', i2 - 1);
-        if (i1 <= 0) return false;
-        if (!long.TryParse(value.AsSpan(i3 + 1), NumberStyles.None, CultureInfo.InvariantCulture, out atMs)) return false;
-        if (!int.TryParse(value.AsSpan(i1 + 1, i2 - i1 - 1), NumberStyles.None, CultureInfo.InvariantCulture, out pid)) return false;
-        machine = value[..i1];
-        runId = value.Substring(i2 + 1, i3 - i2 - 1);
-        return true;
-    }
+    private static string FormatLease(EmbedLeaseHolder h, DateTimeOffset now) =>
+        new LeaseValue(h.Machine, h.Pid, h.RunId, now.ToUnixTimeMilliseconds()).Format();
 
     private bool LeaseCarriesRun(SqliteTransaction tx, string runId) =>
         ReadState(tx, LeaseKey) is { } v
-        && TryParseLease(v, out _, out _, out var stored, out _)
-        && string.Equals(stored, runId, StringComparison.Ordinal);
+        && LeaseValue.TryParse(v, out var lease)
+        && string.Equals(lease.Token, runId, StringComparison.Ordinal);
 
     // ------------------------------------------------------------------
     // Fingerprint
@@ -525,11 +495,11 @@ public sealed partial class TranscriptStore
         SqliteTransaction tx, string machine, DateTimeOffset now, Func<string, int, bool> holderIsAlive)
     {
         var value = ReadState(tx, LeaseKey);
-        if (value is null || !TryParseLease(value, out var leaseMachine, out var pid, out _, out var atMs))
+        if (value is null || !LeaseValue.TryParse(value, out var lease))
             return false;
-        if (LeaseIsStale(atMs, now))
+        if (lease.IsStale(now))
             return false;
-        return !string.Equals(leaseMachine, machine, StringComparison.Ordinal) || holderIsAlive(leaseMachine, pid);
+        return !string.Equals(lease.Machine, machine, StringComparison.Ordinal) || holderIsAlive(lease.Machine, lease.Pid);
     }
 
     private ArchiveFingerprint? ReadFingerprintCore(SqliteTransaction tx)
