@@ -448,7 +448,7 @@ public sealed record LastCompactionDto(
 //
 // Host-agnostic, MCP-standard background-task progress relayed through
 // session_start (SessionInitResult.BackgroundTasks) and status
-// (StatusResultDto.BackgroundTasks). Two tasks are surfaced:
+// (StatusResultDto.BackgroundTasks). These tasks are surfaced:
 //   - reindex — in-process embedding re-index progress (ReindexProgress).
 //   - setup   — one-time "first-run binary download complete" notice, read
 //               from the Node provisioner's `.provisioned.json` marker.
@@ -456,16 +456,27 @@ public sealed record LastCompactionDto(
 //               change ("waiting" | "reembedding"); left out of the JSON when
 //               null (the context's default writes nulls), so an idle archive
 //               leaves backgroundTasks as it was.
+//   - loading — the background loader's imports and self-test (LoadingReport);
+//               left out of the JSON when there is nothing to say.
 public sealed record BackgroundTasksDto(
     [property: JsonPropertyName("reindex")] ReindexStatusDto? Reindex,
     [property: JsonPropertyName("setup")]   SetupNoticeDto?   Setup,
     [property: JsonPropertyName("transcripts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    TranscriptTasksDto? Transcripts = null);
+    TranscriptTasksDto? Transcripts = null,
+    [property: JsonPropertyName("loading"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    LoadingStatusDto? Loading = null);
 
 public sealed record TranscriptTasksDto(
     [property: JsonPropertyName("state")] string State,   // "waiting" | "reembedding"
     [property: JsonPropertyName("done")] long Done,
     [property: JsonPropertyName("total")] long Total);
+
+public sealed record LoadingStatusDto(
+    [property: JsonPropertyName("state")] string State,   // "running" | "waiting" | "failed" | "completed" (status only)
+    [property: JsonPropertyName("step")] string Step,     // "memories" | "usage" | "knowledge" | "selfTest"
+    [property: JsonPropertyName("done")] int? Done,       // project-docs files looked at and found, once known
+    [property: JsonPropertyName("total")] int? Total,
+    [property: JsonPropertyName("errors")] int Errors);
 
 public sealed record ReindexStatusDto(
     [property: JsonPropertyName("state")] string State,   // "running" | "completed" | "failed"
@@ -1075,6 +1086,7 @@ public sealed record InsightsResultDto(
 [JsonSerializable(typeof(BackgroundTasksDto))]
 [JsonSerializable(typeof(ReindexStatusDto))]
 [JsonSerializable(typeof(TranscriptTasksDto))]
+[JsonSerializable(typeof(LoadingStatusDto))]
 [JsonSerializable(typeof(SetupNoticeDto))]
 [JsonSerializable(typeof(ProvisionMarker))]
 // ---- Task 6.0a: memory admin DTOs ----

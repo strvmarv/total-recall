@@ -12,17 +12,18 @@ namespace TotalRecall.Server;
 
 /// <summary>
 /// Lazy, idempotent session bootstrap. The first call to
-/// <see cref="EnsureInitializedAsync"/> runs the host-importer sweep, computes
+/// <see cref="EnsureInitializedAsync"/> starts the background loader, waits
+/// briefly for the imported memories and token usage, computes
 /// the tier summary, assembles hot-tier context + actionable hints, and caches
 /// the resulting <see cref="SessionInitResult"/>. Every subsequent call
 /// (regardless of caller — initialized notification, session_start tool,
-/// session_context tool) returns the cached value cheaply.
+/// session_context tool) returns the cached value cheaply, with what the
+/// loader is doing now laid over it.
 ///
-/// It runs the importers (project docs
-/// included), the warm sweep and hot-tier assembly, pins the per-session
+/// It also runs the warm sweep and hot-tier assembly, pins the per-session
 /// config snapshot, and reports retrieval regressions against the previous
-/// snapshot. It also runs the version-gated first-run smoke test and reports it
-/// in <c>SessionInitResult.SmokeTest</c> (null when it is not due or is skipped).
+/// snapshot. The other imports and the self-test go on in the
+/// <see cref="BackgroundLoader"/>.
 /// </summary>
 public interface ISessionLifecycle
 {

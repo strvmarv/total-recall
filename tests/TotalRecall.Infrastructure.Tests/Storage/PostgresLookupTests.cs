@@ -84,7 +84,10 @@ public sealed class PostgresLookupTests : IDisposable
             var importer = new ProjectDocsImporter(
                 new FileIngester(index, new IngestValidator(embedder, vectors, store)),
                 index, importLog, project.FullName);
-            var lifecycle = new SessionLifecycle(new IImporter[] { importer }, store,
+            using var loader = new BackgroundLoader(_ => new LoaderWork { Importers = [importer] });
+            loader.Start();
+            await loader.Completion;
+            var lifecycle = new SessionLifecycle(loader, store,
                 new PostgresCompactionLog(DataSource()), storageMode: "postgres", embedder: embedder, vec: vectors);
 
             var started = await lifecycle.EnsureInitializedAsync();

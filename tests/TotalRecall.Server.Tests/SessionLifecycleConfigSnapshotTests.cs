@@ -8,7 +8,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Eval;
-using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using Xunit;
@@ -27,7 +26,7 @@ public sealed class SessionLifecycleConfigSnapshotTests
 
     private static SessionLifecycle Build(SqliteStore store, SessionConfigSnapshot? snapshot) =>
         new(
-            importers: new List<IImporter>(),
+            loader: null,
             store: store,
             compactionLog: new NoCompactionLog(),
             sessionId: "s-" + Guid.NewGuid().ToString("N"),

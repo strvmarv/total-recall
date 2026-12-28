@@ -11,8 +11,10 @@ namespace TotalRecall.Server;
 /// </summary>
 /// <param name="version">The running version. A failure of another one says nothing about this engine.</param>
 /// <param name="key">One per machine where the database is shared.</param>
-public sealed class SmokeTestFailureStore(IMetaStore meta, string version, string key = "smoke_test_failure")
+public sealed class SmokeTestFailureStore(IMetaStore meta, string version, string key = SmokeTestFailureStore.MetaKey)
 {
+    public const string MetaKey = "smoke_test_failure";
+
     private readonly IMetaStore _meta = meta ?? throw new ArgumentNullException(nameof(meta));
     private readonly string _version = version ?? throw new ArgumentNullException(nameof(version));
 

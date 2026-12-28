@@ -1,13 +1,11 @@
 // src/TotalRecall.Server/SessionLifecycle.cs
 //
-// Runs the host
-// importers (including project-docs ingest), the tier v2 data move, the
+// Starts the background loader (host importers, project docs, usage scan,
+// self-test) and waits briefly for it, then runs the tier v2 data move, the
 // warm sweep, and sticky/hot context assembly. The per-session config snapshot
 // is pinned at session_start (SessionConfigSnapshot), and retrieval regressions
 // against the previous snapshot are reported in regressionAlerts
-// (RegressionDetector, supplied as the optional regressionCheck delegate). The
-// version-gated first-run smoke test is reported in smokeTest (SmokeTestGate,
-// supplied as the optional smokeTest delegate; this class owns its skip rules).
+// (RegressionDetector, supplied as the optional regressionCheck delegate).
 //
 // Wire shape returned by EnsureInitializedAsync is consumed by Task 4.10's
 // session_start handler. The shape is registered with JsonContext so the
@@ -25,7 +23,6 @@ using System.Threading.Tasks;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Embedding;
-using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Memory;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Skills;
@@ -35,16 +32,15 @@ using TotalRecall.Infrastructure.Telemetry;
 namespace TotalRecall.Server;
 
 /// <summary>
-/// Production <see cref="ISessionLifecycle"/>. Composes a list of host
-/// importers, an <see cref="IStore"/>, and a small
-/// <see cref="ICompactionLogReader"/> seam. Caches the first
-/// <see cref="EnsureInitializedAsync"/> result behind an async lock so
-/// concurrent callers (notification + first tool call racing) collapse to a
-/// single import sweep.
+/// Production <see cref="ISessionLifecycle"/>. Composes the background loader,
+/// an <see cref="IStore"/>, and a small <see cref="ICompactionLogReader"/>
+/// seam. Caches the first <see cref="EnsureInitializedAsync"/> result behind an
+/// async lock so concurrent callers (notification + first tool call racing)
+/// collapse to a single initialization.
 /// </summary>
 public sealed class SessionLifecycle : ISessionLifecycle
 {
-    private readonly IReadOnlyList<IImporter> _importers;
+    private readonly IBackgroundLoader? _loader;
     private readonly IStore _store;
     private readonly ICompactionLogReader _compactionLog;
     private readonly Func<string, string, int>? _coldSweep;
@@ -55,7 +51,6 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private readonly string _sessionId;
     private readonly string _storageMode;
     private readonly Func<string>? _currentStorage;
-    private readonly TotalRecall.Infrastructure.Usage.UsageIndexer? _usageIndexer;
     private readonly TotalRecall.Infrastructure.Usage.UsageQueryService? _usageQuery;
     private readonly ISkillImportService? _skillImportService;
     private readonly IEmbedder? _embedder;
@@ -78,7 +73,6 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private readonly Core.Config.CompactionConfig _compactionConfig;
     private readonly TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? _configSnapshot;
     private readonly Func<IReadOnlyList<TotalRecall.Infrastructure.Eval.RegressionFinding>?>? _regressionCheck;
-    private readonly Func<SmokeTestResult?>? _smokeTest;
     private readonly Infrastructure.Transcripts.ITranscriptTasks? _transcriptTasks;
 
     /// <summary>Phase 3 idea 2a — advisory thresholds for RefreshAsync recommendations.</summary>
@@ -89,13 +83,13 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private SessionInitResult? _cached;
     private DateTimeOffset _sessionStartedAt = DateTimeOffset.MinValue;
 
+    /// <param name="loader">Started by the first initialization, whichever tool causes it; null imports nothing.</param>
     public SessionLifecycle(
-        IReadOnlyList<IImporter> importers,
+        IBackgroundLoader? loader,
         IStore store,
         ICompactionLogReader compactionLog,
         string? sessionId = null,
         Func<long>? nowMs = null,
-        TotalRecall.Infrastructure.Usage.UsageIndexer? usageIndexer = null,
         string storageMode = "sqlite",
         ISkillImportService? skillImportService = null,
         TimeSpan? skillImportTimeout = null, // kept for source compat; ignored — import is fire-and-forget
@@ -119,22 +113,19 @@ public sealed class SessionLifecycle : ISessionLifecycle
         Core.Config.CompactionConfig? compactionConfig = null,
         TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? configSnapshot = null,
         Func<IReadOnlyList<TotalRecall.Infrastructure.Eval.RegressionFinding>?>? regressionCheck = null,
-        Func<SmokeTestResult?>? smokeTest = null,
         Func<long, long?>? lastRetrievalBefore = null,
         Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
         Func<string, string, int>? coldSweep = null,
         Func<string>? currentStorage = null)
     {
-        ArgumentNullException.ThrowIfNull(importers);
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(compactionLog);
-        _importers = importers;
+        _loader = loader;
         _store = store;
         _compactionLog = compactionLog;
         _sessionId = sessionId ?? Guid.NewGuid().ToString();
         _nowMs = nowMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         _startedAtMs = _nowMs();
-        _usageIndexer = usageIndexer;
         _usageQuery = usageQuery;
         _storageMode = storageMode;
         _currentStorage = currentStorage;
@@ -156,7 +147,6 @@ public sealed class SessionLifecycle : ISessionLifecycle
         _vec = vec;
         _configSnapshot = configSnapshot;
         _regressionCheck = regressionCheck;
-        _smokeTest = smokeTest;
         _transcriptTasks = transcriptTasks;
         _coldSweep = coldSweep;
         _promoteMinAccess = promoteMinAccess > 0 ? promoteMinAccess : 5;
@@ -183,15 +173,21 @@ public sealed class SessionLifecycle : ISessionLifecycle
     /// <inheritdoc />
     public async Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default)
     {
-        if (_cached is not null) return WithCurrentStorage(_cached);
+        if (_cached is not null) return WithLiveState(_cached);
 
         await _initLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is not null) return WithCurrentStorage(_cached);
+            if (_cached is not null) return WithLiveState(_cached);
+            if (_loader is not null)
+            {
+                // A call cancelled during the wait leaves the loader running; the next one does not start another.
+                _loader.Start();
+                await _loader.WaitForFirstStepsAsync(ct).ConfigureAwait(false);
+            }
             _cached = RunInit();
             _sessionStartedAt = DateTimeOffset.UtcNow;
-            return WithCurrentStorage(_cached);
+            return WithLiveState(_cached);
         }
         finally
         {
@@ -199,9 +195,25 @@ public sealed class SessionLifecycle : ISessionLifecycle
         }
     }
 
-    // The storage name can change while the server runs (#354), so the cached result carries the current one.
-    private SessionInitResult WithCurrentStorage(SessionInitResult result) =>
-        _currentStorage is null ? result : result with { Storage = _currentStorage() };
+    // What goes on changing after the first answer is laid over the cached one: the storage name (#354) and what the
+    // background loader is doing.
+    private SessionInitResult WithLiveState(SessionInitResult result)
+    {
+        if (_currentStorage is not null) result = result with { Storage = _currentStorage() };
+        if (_loader is null) return result;
+
+        // One snapshot, so that the field and the hint agree.
+        var now = _loader.Snapshot();
+        if (LoadingReport.ForSessionStart(now) is { } loading)
+        {
+            var tasks = result.BackgroundTasks ?? new BackgroundTasksDto(null, null);
+            result = result with { BackgroundTasks = tasks with { Loading = loading } };
+        }
+        // First, and exempt from the five-hint cap like the other background hints.
+        if (LoadingReport.HintFor(now) is { } hint)
+            result = result with { Hints = result.Hints.Prepend(hint).ToList() };
+        return result;
+    }
 
     private SessionInitResult RunInit()
     {
@@ -210,48 +222,24 @@ public sealed class SessionLifecycle : ISessionLifecycle
         // cannot disagree. Null when no git repo is detected.
         var detectedProject = _projectResolver.Resolve(Environment.CurrentDirectory);
 
-        // 0. Usage indexer — best-effort, failures never block session_start.
-        //    Runs before the existing importer sweep so quota nudges reflect
-        //    the latest data. See token-usage-tracking spec §5.4.
-        if (_usageIndexer is not null)
-        {
-            try
-            {
-                _usageIndexer.RunAsync(CancellationToken.None).GetAwaiter().GetResult();
-            }
-            catch (Exception ex)
-            {
-                // Never propagate — usage tracking must not prevent server boot.
-                Console.Error.WriteLine($"total-recall: usage indexer failed: {ex.Message}");
-            }
-        }
-
-        // 1. Host importer sweep — only invoke importers whose Detect() trips.
+        // 1. What the background loader imported before this answer. Project docs
+        // are the only importer that reports a chunk count; sum over every
+        // importer that does, so the field is not tied to a name.
         var importSummary = new List<ImportSummaryRow>();
-        // Project docs are the only importer that reports a chunk count; sum
-        // over every importer that does, so the field is not tied to a name.
         var docsFiles = 0;
         var docsChunks = 0;
-        foreach (var importer in _importers)
+        foreach (var imported in _loader?.Imported() ?? Array.Empty<ImportedByHost>())
         {
-            if (!importer.Detect()) continue;
-
-            // TODO: importers always get project: null (the "global memories"
-            // path). The detected project (detectedProject, reported as
-            // SessionInitResult.Project) is not passed here; see docs/TODO.md,
-            // "Pass the detected project to the host importers".
-            var memResult = importer.ImportMemories(project: null);
-            var kbResult = importer.ImportKnowledge();
-            if (kbResult.Chunks is int chunks && kbResult.Imported > 0)
+            if (imported.KnowledgeChunks is int chunks && imported.Knowledge > 0)
             {
-                docsFiles += kbResult.Imported;
+                docsFiles += imported.Knowledge;
                 docsChunks += chunks;
             }
 
             importSummary.Add(new ImportSummaryRow(
-                importer.Name,
-                memResult.Imported,
-                kbResult.Imported,
+                imported.Name,
+                imported.Memories,
+                imported.Knowledge,
                 SkillsImported: 0,
                 SkillsUpdated: 0,
                 SkillsUnchanged: 0,
@@ -327,9 +315,6 @@ public sealed class SessionLifecycle : ISessionLifecycle
 
             skillsBlock = BuildSkillsBlock(cortexList, localExtraSkills);
         }
-
-        // Project docs auto-ingest is not a separate step: ProjectDocsImporter
-        // is one of the importers in the loop above (see ServerComposition).
 
         // 1d. Tier model v2 (Task 6) — one-time data move. Runs here (at
         // session_start, where an embedder exists for re-embedding) BEFORE the
@@ -547,10 +532,6 @@ public sealed class SessionLifecycle : ISessionLifecycle
         // failure here must never fail session_start.
         var regressionAlerts = RunRegressionCheck();
 
-        // First-run smoke test (version-gated; see SmokeTestGate). Runs last, once
-        // the imports are done, and never fails session_start.
-        var smokeTest = RunSmokeTest();
-
         return new SessionInitResult(
             SessionId: _sessionId,
             Project: detectedProject,
@@ -563,44 +544,12 @@ public sealed class SessionLifecycle : ISessionLifecycle
             TierSummary: tierSummary,
             Hints: hints,
             LastSessionAge: lastSessionAge,
-            SmokeTest: smokeTest,
+            SmokeTest: null, // the session_start handler adds a kept failure
             RegressionAlerts: regressionAlerts,
             Storage: _storageMode,
             HotContextTruncated: hotContextTruncated,
             SessionAgeHint: null, // fresh session, no hint needed
             BackgroundTasks: backgroundTasks);
-    }
-
-    /// <summary>
-    /// Runs the injected version-gated smoke test. Null when none is wired, when
-    /// it is not due, or when this session is not in a state to measure the local
-    /// embedder: a background re-embed that has not finished (it competes for the
-    /// CPU and the vectors are mid-change) or an embedder that is not the bundled
-    /// 384-dimension local model (a remote one would blow the time cap, and the
-    /// isolated database's vector tables are fixed at 384). A failure here is reported
-    /// as <c>passed=false</c> with the reason and never fails session_start.
-    /// </summary>
-    private SmokeTestResult? RunSmokeTest()
-    {
-        if (_smokeTest is null) return null;
-        try
-        {
-            // A reindex object exists only when one was started; it is finished
-            // only once Completed or Failed (Idle covers the startup window).
-            if (_reindexProgress is not null
-                && _reindexProgress.State is ReindexProgress.Phase.Idle or ReindexProgress.Phase.Running)
-                return null;
-            if (_embedder is not null
-                && !(string.Equals(_embedder.Descriptor.Provider, "local", StringComparison.Ordinal)
-                     && _embedder.Descriptor.Dimensions == 384))
-                return null;
-            return _smokeTest();
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"[total-recall] smoke test failed: {ex.Message}");
-            return new SmokeTestResult(false, $"smoke test could not run: {ex.Message}");
-        }
     }
 
     /// <summary>
@@ -1792,9 +1741,9 @@ public sealed record Hint
 /// Aggregate result of <see cref="ISessionLifecycle.EnsureInitializedAsync"/>.
 /// <c>Project</c> is the detected project key (null outside a git repo),
 /// <c>WarmSweep</c> is null only when the sweep failed, and <c>ProjectDocs</c>
-/// is null when no project docs were ingested during the call. SmokeTest is
-/// null unless the first-run smoke test ran in this call (see
-/// <see cref="SmokeTestGate"/>). RegressionAlerts is null unless the regression check found a miss-rate or
+/// is null when no project docs were ingested before the answer. SmokeTest is
+/// null unless an earlier self-test failed and was not reported yet (see
+/// <see cref="SmokeTestFailureStore"/>). RegressionAlerts is null unless the regression check found a miss-rate or
 /// latency regression against the previous config snapshot.
 /// </summary>
 public sealed record SessionInitResult(
@@ -1850,7 +1799,7 @@ public sealed record WarmSweepResult(
     [property: JsonPropertyName("demoted")] int? Demoted,
     [property: JsonPropertyName("coldDemoted")] int? ColdDemoted = null);
 
-/// <summary>Project docs ingested during this call: files ingested and the chunks they produced.
+/// <summary>Project docs ingested before this answer: files ingested and the chunks they produced.
 /// Null when nothing was ingested (including a re-run deduplicated by import_log).</summary>
 public sealed record ProjectDocsResult(
     [property: JsonPropertyName("filesIngested")] int FilesIngested,
@@ -1867,7 +1816,7 @@ public sealed record WhatsNewDto(
 
 /// <summary>First-run smoke test outcome: <c>Passed</c> and a short human-readable
 /// <c>Notes</c> (the exact-match rate and threshold, or why it could not finish).
-/// The whole field is null when the test is not due or was skipped.</summary>
+/// The whole field is null when there is no failure to report.</summary>
 public sealed record SmokeTestResult(
     [property: JsonPropertyName("passed")] bool Passed,
     [property: JsonPropertyName("notes")] string? Notes);

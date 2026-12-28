@@ -7,12 +7,13 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
 
 namespace TotalRecall.Server.Tests;
 
 /// <summary>
-/// The real composition over a temporary repository: <c>session_start</c> stores its docs. Every
+/// The real composition over a temporary repository: <c>session_start</c> has its docs stored. Every
 /// host folder an importer reads is pointed at a temporary one, and the embedder is a loopback
 /// server, so no file of the machine is read and no model is loaded.
 /// </summary>
@@ -99,6 +100,7 @@ public sealed class SessionStartProjectDocsTests : IDisposable
             Assert.True(handles.Registry.TryGet("session_start", out var sessionStart));
             var result = await sessionStart!.ExecuteAsync(null, CancellationToken.None);
             Assert.NotEqual(true, result.IsError);
+            await handles.Loader!.Completion.Soon(); // the docs are stored behind the answer
         }
 
         using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(db);

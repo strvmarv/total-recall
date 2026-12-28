@@ -26,18 +26,22 @@ public sealed class SessionStartHandler : IToolHandler
     private readonly TimeProvider _time;
     private readonly IArchivePass? _archivePass;
     private readonly CurrentHost? _currentHost;
+    private readonly Func<SmokeTestResult?>? _takeSmokeTestFailure;
 
     /// <summary>A call that took longer than this gets no notice: the model's
     /// own tool timeout is near, and a notice that is not shown must not be recorded.</summary>
     private static readonly TimeSpan NoticeDeadline = TimeSpan.FromSeconds(30);
 
+    /// <param name="takeSmokeTestFailure">Returns the failed self-test nobody was told about yet and forgets it
+    /// (<see cref="SmokeTestFailureStore.Take"/>).</param>
     public SessionStartHandler(
         ISessionLifecycle sessionLifecycle,
         TotalRecall.Infrastructure.Sync.PeriodicSync? periodicSync = null,
         WhatsNewService? whatsNew = null,
         TimeProvider? timeProvider = null,
         IArchivePass? archivePass = null,
-        CurrentHost? currentHost = null)
+        CurrentHost? currentHost = null,
+        Func<SmokeTestResult?>? takeSmokeTestFailure = null)
     {
         _sessionLifecycle = sessionLifecycle
             ?? throw new ArgumentNullException(nameof(sessionLifecycle));
@@ -46,6 +50,7 @@ public sealed class SessionStartHandler : IToolHandler
         _time = timeProvider ?? TimeProvider.System;
         _archivePass = archivePass;
         _currentHost = currentHost;
+        _takeSmokeTestFailure = takeSmokeTestFailure;
     }
 
     public string Name => "session_start";
@@ -90,6 +95,19 @@ public sealed class SessionStartHandler : IToolHandler
         }
         catch (OperationCanceledException) { throw; }
         catch { pending = null; }
+
+        // Per call, outside the cached init result: the self-test runs behind an earlier answer, perhaps this process's.
+        if (_takeSmokeTestFailure is not null)
+        {
+            try
+            {
+                if (_takeSmokeTestFailure() is { } failure) result = result with { SmokeTest = failure };
+            }
+            catch (Exception ex)
+            {
+                try { ExceptionLogger.LogChain("[total-recall] session_start: reading the self-test result", ex); } catch { /* logging must not throw */ }
+            }
+        }
 
         var jsonText = JsonSerializer.Serialize(result, JsonContext.Default.SessionInitResult);
         if (pending is not null)

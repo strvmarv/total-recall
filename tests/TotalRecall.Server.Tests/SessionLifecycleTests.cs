@@ -21,6 +21,7 @@ using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Skills;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
+using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
 using TotalRecall.Infrastructure.Memory;
 
@@ -254,7 +255,7 @@ public sealed class SessionLifecycleTests
 
     private static SessionLifecycle BuildLifecycle(
         FakeStore? store = null,
-        IEnumerable<IImporter>? importers = null,
+        IBackgroundLoader? loader = null,
         ICompactionLogReader? compaction = null,
         long now = 1_000_000_000_000L,
         string sessionId = "sess-test",
@@ -268,12 +269,11 @@ public sealed class SessionLifecycleTests
         string? binaryDir = null)
     {
         return new SessionLifecycle(
-            (importers ?? Array.Empty<IImporter>()).ToList(),
+            loader,
             store ?? new FakeStore(),
             compaction ?? new FakeCompactionLog(),
             sessionId,
             () => now,
-            usageIndexer: null,
             storageMode: "sqlite",
             skillImportService: skillImportService,
             skillImportTimeout: skillImportTimeout,
@@ -490,7 +490,7 @@ public sealed class SessionLifecycleTests
     {
         var store = new FakeStore();
         var importer = new FakeImporter("claude-code");
-        var lifecycle = BuildLifecycle(store, new[] { importer });
+        var lifecycle = BuildLifecycle(store, await TestLoader.FinishedOver(importer));
 
         Assert.False(lifecycle.IsInitialized);
         var first = await lifecycle.EnsureInitializedAsync();
@@ -702,7 +702,7 @@ public sealed class SessionLifecycleTests
     {
         var detected = new FakeImporter("claude-code", detect: true);
         var notDetected = new FakeImporter("hermes", detect: false);
-        var lifecycle = BuildLifecycle(new FakeStore(), new IImporter[] { detected, notDetected });
+        var lifecycle = BuildLifecycle(new FakeStore(), await TestLoader.FinishedOver(detected, notDetected));
 
         var result = await lifecycle.EnsureInitializedAsync();
 
@@ -724,7 +724,7 @@ public sealed class SessionLifecycleTests
             MemResult = new ImportResult(7, 0, Array.Empty<string>()),
             KbResult = new ImportResult(3, 0, Array.Empty<string>()),
         };
-        var lifecycle = BuildLifecycle(new FakeStore(), new[] { importer });
+        var lifecycle = BuildLifecycle(new FakeStore(), await TestLoader.FinishedOver(importer));
 
         var result = await lifecycle.EnsureInitializedAsync();
 
@@ -741,7 +741,7 @@ public sealed class SessionLifecycleTests
         {
             KbResult = new ImportResult(3, 0, Array.Empty<string>(), Chunks: 11),
         };
-        var lifecycle = BuildLifecycle(new FakeStore(), new[] { importer });
+        var lifecycle = BuildLifecycle(new FakeStore(), await TestLoader.FinishedOver(importer));
 
         var result = await lifecycle.EnsureInitializedAsync();
 
@@ -758,7 +758,7 @@ public sealed class SessionLifecycleTests
         {
             KbResult = new ImportResult(0, 3, Array.Empty<string>(), Chunks: 0),
         };
-        var lifecycle = BuildLifecycle(new FakeStore(), new[] { importer });
+        var lifecycle = BuildLifecycle(new FakeStore(), await TestLoader.FinishedOver(importer));
 
         var result = await lifecycle.EnsureInitializedAsync();
 
@@ -773,7 +773,7 @@ public sealed class SessionLifecycleTests
         {
             KbResult = new ImportResult(5, 0, Array.Empty<string>()),
         };
-        var lifecycle = BuildLifecycle(new FakeStore(), new[] { importer });
+        var lifecycle = BuildLifecycle(new FakeStore(), await TestLoader.FinishedOver(importer));
 
         var result = await lifecycle.EnsureInitializedAsync();
 
@@ -897,7 +897,7 @@ public sealed class SessionLifecycleTests
             });
         var lifecycle = BuildLifecycle(
             new FakeStore(),
-            importers: new[] { importer },
+            loader: await TestLoader.FinishedOver(importer),
             skillImportService: svc);
 
         var result = await lifecycle.EnsureInitializedAsync();
@@ -942,7 +942,7 @@ public sealed class SessionLifecycleTests
         };
         var lifecycle = BuildLifecycle(
             new FakeStore(),
-            importers: new[] { importer },
+            loader: await TestLoader.FinishedOver(importer),
             skillImportService: null);
 
         var result = await lifecycle.EnsureInitializedAsync();

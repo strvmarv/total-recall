@@ -18,7 +18,6 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TotalRecall.Infrastructure.Embedding;
-using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Infrastructure.Transcripts;
@@ -177,7 +176,7 @@ public sealed class SessionStartArchiveSpeedTests : IDisposable
     private static async Task<Timed> Call(Arm arm)
     {
         var lifecycle = new SessionLifecycle(
-            Array.Empty<IImporter>(),
+            loader: null,
             new SqliteStore(arm.Conn),
             new CompactionLog(arm.Conn),
             sessionId: "speed-" + Guid.NewGuid().ToString("N"),

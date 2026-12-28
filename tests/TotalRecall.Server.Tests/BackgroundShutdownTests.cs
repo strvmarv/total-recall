@@ -16,6 +16,7 @@ using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
+using TotalRecall.Infrastructure.Importers;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Transcripts;
 using TotalRecall.Server.Tests.TestSupport;
@@ -119,13 +120,63 @@ public sealed class BackgroundShutdownTests
         Assert.False(handles.BackgroundWorkStillRunning);
     }
 
+    [Fact]
+    public async Task Dispose_WaitsForTheLoader()
+    {
+        var embedder = new GatedEmbedder();
+        BackgroundLoader loader = new(ct =>
+        {
+            var cancellable = new CancellableEmbedder(embedder, ct);
+            return new LoaderWork
+            {
+                Importers = [new EmbeddingImporter(cancellable)],
+                OnDispose = cancellable.Dispose,
+            };
+        });
+        loader.Start();
+        await embedder.Entered;
+        var handles = Handles(new Resource(), loader: loader);
+        var waiting = NeverEndingDelay(handles);
+
+        var dispose = Task.Run(handles.Dispose);
+
+        Assert.Same(waiting, await Task.WhenAny(waiting, dispose));
+        Assert.Equal(ServerCompositionHandles.BackgroundStopWait, await waiting);
+        Assert.False(dispose.IsCompleted);
+
+        embedder.Release();
+        await dispose;
+
+        Assert.False(handles.BackgroundWorkStillRunning);
+        Assert.True(embedder.Disposed);
+        Assert.Equal(1, embedder.Calls); // cancelled: no further embed
+        Assert.Equal(LoadState.Cancelled, loader.Snapshot().State);
+    }
+
+    [Fact]
+    public async Task Dispose_WhenTheLoaderDoesNotStopInTime_ReportsIt()
+    {
+        var embedder = new GatedEmbedder();
+        BackgroundLoader loader = new(_ => new LoaderWork { Importers = [new EmbeddingImporter(embedder)] });
+        loader.Start();
+        await embedder.Entered;
+        var handles = Handles(new Resource(), loader: loader);
+        handles.ShutdownDelay = (_, _) => Task.CompletedTask;
+
+        handles.Dispose();
+
+        Assert.True(handles.BackgroundWorkStillRunning);
+        embedder.Release();
+        await loader.Completion;
+    }
+
     // ---- helpers ---------------------------------------------------------------
 
     private static ServerCompositionHandles Handles(
         IDisposable resource, CancellationTokenSource? reindexCts = null, Task? reindexTask = null,
-        ArchivePass? archivePass = null, IGitSyncScheduler? gitSync = null) =>
+        ArchivePass? archivePass = null, IGitSyncScheduler? gitSync = null, BackgroundLoader? loader = null) =>
         new(resource, new ToolRegistry(), new FakeStore(), reindexCts: reindexCts, reindexTask: reindexTask,
-            archivePass: archivePass, gitSync: gitSync);
+            archivePass: archivePass, gitSync: gitSync, loader: loader);
 
     // The returned task completes, with the budget asked for, once Dispose starts to wait.
     private static Task<TimeSpan> NeverEndingDelay(ServerCompositionHandles handles)
@@ -142,6 +193,22 @@ public sealed class BackgroundShutdownTests
     private sealed class Resource(Action? onDispose = null) : IDisposable
     {
         public void Dispose() => onDispose?.Invoke();
+    }
+
+    /// <summary>Embeds two texts, as an importer with two files does.</summary>
+    private sealed class EmbeddingImporter(IEmbedder embedder) : IImporter
+    {
+        public string Name => "embedding";
+        public bool Detect() => true;
+        public ImporterScanResult Scan() => new(0, 0, 0);
+        public ImportResult ImportKnowledge() => ImportResult.Empty;
+
+        public ImportResult ImportMemories(string? project = null)
+        {
+            embedder.Embed("one");
+            embedder.Embed("two");
+            return new ImportResult(2, 0, []);
+        }
     }
 
     private sealed class LiveSync : IGitSyncScheduler
