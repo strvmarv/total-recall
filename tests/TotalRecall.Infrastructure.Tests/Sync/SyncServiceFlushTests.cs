@@ -169,13 +169,15 @@ public sealed class SyncServiceFlushTests : IDisposable
     [Fact]
     public async Task FlushAll_EndsWhenCortexIsUnreachable()
     {
+        // Accepted, so the first flush counts something sent and only the unreachable upsert can end the loop.
+        _queue.Enqueue("memory", "delete", "gone", SyncPayload.Delete("gone"));
         EnqueueUpserts(60);
         _remote.UpsertMemoriesAsync(default!, default)
             .ThrowsAsyncForAnyArgs(new CortexUnreachableException("down"));
 
         await Service().FlushAllAsync(CancellationToken.None);
 
-        // The rows of the failed batch wait for their retry time, so a second flush would have sent the next 25.
+        // The rows of the failed batch wait for their retry time, so a second flush would have tried the next ones.
         Assert.Equal(1, UpsertCalls());
         Assert.Equal(60, _queue.PendingCount());
     }
