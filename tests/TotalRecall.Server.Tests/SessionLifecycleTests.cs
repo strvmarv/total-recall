@@ -537,6 +537,22 @@ public sealed class SessionLifecycleTests
         Assert.Equal(2, result.HotEntryCount);
     }
 
+    [Fact]
+    public async Task TierSummary_Hot_IncludesPinnedMemories()
+    {
+        var store = new FakeStore();
+        store.Entries[(Tier.Hot, ContentType.Memory)] = new()
+        {
+            MakeEntry("h1", "hot1"), MakeEntry("p1", "pinned1"),
+        };
+        store.SetSticky(ContentType.Memory, "p1", true);
+
+        var result = await BuildLifecycle(store).EnsureInitializedAsync();
+
+        Assert.Equal(2, result.TierSummary.Hot);
+        Assert.Equal(1, result.TierSummary.Pinned);
+    }
+
     // ---------- 3. context format ----------
 
     [Fact]
