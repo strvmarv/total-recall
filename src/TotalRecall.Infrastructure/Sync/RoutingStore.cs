@@ -29,13 +29,13 @@ public sealed class RoutingStore : IStore
     public IRemoteBackend Remote => _remote;
 
     /// <summary>
-    /// The local store and the queue, for a caller that must delete and queue in one transaction. False when the
-    /// local store is not SQLite.
+    /// The local store, for a caller that must delete and queue in one transaction. False when the local store is
+    /// not SQLite. Such a caller queues through the store's transaction, so the sync queue must live in the local
+    /// store's database.
     /// </summary>
-    internal bool TryGetLocal([NotNullWhen(true)] out SqliteStore? local, out SyncQueue queue)
+    internal bool TryGetLocal([NotNullWhen(true)] out SqliteStore? local)
     {
         local = _local as SqliteStore;
-        queue = _syncQueue;
         return local is not null;
     }
 

@@ -44,7 +44,7 @@ public static class CollectionRemoval
         if (store is SqliteStore sqlite)
             return InOneTransaction(sqlite, queueDeletes: false, id, withMembers, beforeStep);
         // The queue is in the local store's database, so the transaction writes its rows itself.
-        if (store is RoutingStore routing && routing.TryGetLocal(out var local, out _))
+        if (store is RoutingStore routing && routing.TryGetLocal(out var local))
             return InOneTransaction(local, queueDeletes: true, id, withMembers, beforeStep);
         return RowByRow(store, vectors, id, withMembers);
     }
