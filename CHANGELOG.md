@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`sync now` and the background sync report progress and apply the important memories first.** A large fetch or apply prints `[total-recall]` progress lines on standard error, and a pull applies removals first, then pinned, hot, warm and cold memories.
 
+## [4.31.0](https://github.com/strvmarv/total-recall/compare/v4.30.0...v4.31.0) (2026-12-28)
+
+
+### Added
+
+* The agent can show what git sync holds for review and pass on your answer ([#389](https://github.com/strvmarv/total-recall/issues/389)) ([e6a7fb2](https://github.com/strvmarv/total-recall/commit/e6a7fb28365d78a803f040d96e252447ea1e5888))
+
 ## [4.30.0](https://github.com/strvmarv/total-recall/compare/v4.29.1...v4.30.0) (2026-12-28)
 
 
