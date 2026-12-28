@@ -55,7 +55,6 @@ Nothing on this path tells the model to call `session_start`; see User steps.
 1. Restart Cursor (or run `Developer: Reload Window`) so it reads the plugin or the MCP config.
 2. Plugin path: approve the server. On the MCP-only path whether approval is needed was not observed: tell the user that if the server shows as unapproved or disabled, they approve it. Cursor asks before using a plugin's MCP server (it shows as `plugin-total-recall-total-recall`). Interactively, approve it. With `cursor-agent -p`, the user passes `--approve-mcps` on their own command line. The refusal text for an unapproved server was not observed.
 3. MCP-only path: this is a user step; do not write the file yourself. Fetch the file linked here and give the user the text to add to your harness's persistent instructions file. The text is the body, below its front matter, of [`.kiro/steering/total-recall.md`](https://raw.githubusercontent.com/strvmarv/total-recall/main/.kiro/steering/total-recall.md); its "Sticky directives" paragraph describes Kiro's hook and does not apply here.
-4. First session on a store with a large history: the first `session_start` can exceed Cursor's 60 second MCP request limit (see Known gaps); the user may need to ask the model to call it once more.
 
 ## Verify
 
@@ -86,7 +85,7 @@ MCP-only path: the tools, no startup instructions, no floor.
 
 ## Known gaps
 
-- **First `session_start` can time out.** On a fresh store the first call imports other tools' history and can exceed Cursor's 60 second MCP request limit, which a plugin cannot raise (seen with a very large history: about 87 s). The hook's note tells the model to call it once more; the import is incremental. In `-p` the process exit kills the engine mid-import (both `-p` runs on a cold large store timed out), so on a big history repeat the run or warm the store with one interactive session first.
+- **A large first import takes several `-p` runs.** `session_start` waits for imports at most 3 seconds and the rest goes on in the background, but in `-p` the process exit closes the engine and cancels what is still running; the next run goes on from there. One interactive session lets a large history finish. The background import was not observed in Cursor.
 - **No custom store on the plugin path.** Cursor starts plugin servers with a sanitized environment, so `TOTAL_RECALL_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and `HERMES_HOME` cannot reach the server; the hook ignores them too so the floor and the server agree. If a non-default store is needed, use the MCP-only option. On Windows a `HOME` that differs from `USERPROFILE` (MSYS or Git Bash setups) also splits stores between Cursor (`%USERPROFILE%\.total-recall`) and Claude Code or Copilot CLI (`$HOME/.total-recall`).
 - **No `TOTAL_RECALL_NO_UPDATE_CHECK`.** The sanitized environment also stops `TOTAL_RECALL_NO_UPDATE_CHECK` from reaching the plugin server, so it cannot turn the background update check off there; set `updates.check = false` in the `config.toml` of the server's data directory instead (see [configuration](../configuration.md)).
 - **Floor only on turns that use a tool**, and a message whose tools all fail does not count. Subagent tool calls carry the parent's conversation id and may not be distinguishable from the parent's (a subagent run was not observed).

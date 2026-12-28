@@ -17,9 +17,11 @@ A download that fails for a reason that can clear up (the release for this versi
 1. Creates `~/.total-recall/` if it is missing.
 2. Creates the SQLite database and applies the schema migrations.
 3. Loads the bundled `bge-small-en-v1.5` ONNX embedding model from `models/`. Nothing is downloaded for it at run time: it was fetched and sha256-verified at build time and ships inside the archive.
-4. Scans for existing memories from host tools (Claude Code, Copilot CLI, Cursor, Cline, OpenCode, Hermes) and deduplicates them by content hash.
-5. Ingests the project's docs (README, `docs/` and so on) into a `<project>-project-docs` knowledge-base collection.
-6. Runs a quick smoke test (a 22-query benchmark) to check retrieval quality.
+4. Imports existing memories from host tools (Claude Code, Copilot CLI, Cursor, Cline, OpenCode, Hermes) and deduplicates them by content hash.
+5. Imports the project's docs (README, `docs/` and so on) into a `<project>-project-docs` knowledge-base collection.
+6. Runs a quick smoke test (a 22-query benchmark) to check retrieval quality. A failure is reported by the next `session_start`.
+
+Steps 4 to 6 start with the first `session_start` and run in the background. That call waits for the memories at most 3 seconds. A large project's docs can take many minutes: the other tools work meanwhile, and `session_start` and `status` show the progress in `backgroundTasks.loading`. If the session closes first, the next one goes on with what is left.
 
 ## Upgrading from 0.7.x
 

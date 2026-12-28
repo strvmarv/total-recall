@@ -2,7 +2,7 @@
 //
 // Orchestrator: iterates registered IUsageImporter adapters, streams
 // their events into UsageEventLog, and advances per-host watermarks
-// on success. Runs at session_start, and again from UsageRefreshPass while
+// on success. Runs in the loader session_start starts, and again from UsageRefreshPass while
 // a session is open.
 //
 // A host read as whole messages (IMessageUsageImporter) is written with

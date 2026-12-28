@@ -26,9 +26,9 @@ Added Cursor, Cline, OpenCode, and Hermes importers. Extracted shared utilities 
 
 ### ~~First-Run Smoke Test~~
 
-> **.NET.** Implemented in `SmokeTestGate` (issue #51): synchronous at the end of `session_start`, cancelled between steps after 20 s, fixed 0.8 exact-match threshold, isolated ephemeral database, version recorded only after a completed run. See `AGENTS.md`, "What happens on `session_start`", step 5.
+> **.NET.** Implemented in `SmokeTestGate` (issue #51): the last step of the background loader, cancelled between steps after 20 s, fixed 0.8 exact-match threshold, isolated ephemeral database, version recorded only after a completed run. See `AGENTS.md`, "What happens on `session_start`", step 5.
 
-Version-gated smoke test runs on first install and after upgrades. 22-query corpus in `eval/benchmarks/smoke.jsonl` exercises semantic similarity, tier routing, and negative assertions. Results surfaced in `session_start` response as `smokeTest` field. Version tracked in `_meta` table.
+Version-gated smoke test runs on first install and after upgrades. 22-query corpus in `eval/benchmarks/smoke.jsonl` exercises semantic similarity, tier routing, and negative assertions. A failure is surfaced by the next `session_start` as its `smokeTest` field. Version tracked in `_meta` table.
 
 ### ~~Post-Ingest Validation Queries~~
 
@@ -132,7 +132,7 @@ Done. The per-session config snapshot is implemented (events carry its id, so sn
 
 ### Pass the detected project to the host importers
 
-`session_start` now reports `project`, `warmSweep` and `projectDocs` (issue #47), but the host importers are still always called with `project: null` (`SessionLifecycle.cs`, importer loop), so imported memories are stored as global. The detected project is available there (`detectedProject`).
+`session_start` now reports `project`, `warmSweep` and `projectDocs` (issue #47), but the host importers are still always called with `project: null` (`BackgroundLoader.ImportMemories`), so imported memories are stored as global. `SessionLifecycle` detects the project (`detectedProject`) but the loader does not get it.
 
 ### `status` returns stub telemetry
 
@@ -396,7 +396,7 @@ Same root cause as the Claude Code `.mcp.json` item above, now with evidence: Co
 ### Cursor CLI: unobserved, deferred or fragile
 
 - Live runs stopped when the personal account hit Cursor's free-plan limit (resets 2026-12-07). Unobserved: a subagent run (is its `generation_id` the parent's? an extra counted turn otherwise), parallel tool calls inside Cursor (covered by a real-process race test and a unit test), a non-ASCII workspace path through Cursor's PowerShell stdin to the floor, `/compact` (do the instructions and pins survive?), the unapproved-server refusal text, the marketplace/`/plugins` install path (which manifest does Cursor load from a Claude-format marketplace?), macOS/Linux, the desktop IDE agent (its hook set differs: `beforeSubmitPrompt`/`stop` fire there). Re-run with a Pro account or after the reset.
-- The first `session_start` on a fresh store with a very large other-tool history (about 87 s here) exceeds Cursor's 60 s MCP request limit and a plugin cannot raise it. Options: make the engine's first `session_start` return a "warming" result quickly and finish the import in the background, or move the history import out of `session_start`.
+- `session_start` waits for imports at most 3 s, so a large other-tool history does not hold it past Cursor's fixed 60 s MCP request limit; this was not run in Cursor. In `cursor-agent -p` the process exit still cancels an import under way, so a large first import takes several runs.
 - The floor depends on `postToolUse` `additional_context`. If a future Cursor CLI fires a context-capable prompt hook (`beforeSubmitPrompt` today cannot inject and never fires in the CLI), move the floor there so turns without a tool are covered too.
 - `hooks/hooks-cursor.json` and the `CURSOR_PLUGIN_ROOT` branches in `hooks/*/run.sh` are dead under the Cursor plugin; remove them if no hand-wired setup needs them.
 - The four hook files (`pi/extension.js` helpers, `codex/hook.js`, `copilot/hook.js`, `cursor/hook.js`) now duplicate `stripFrontmatter`, `readStdin`, `isMain` (and `storeEnvStrip` in two): extract shared host-hook helpers with a design that cannot crash a hook when the shared file is missing (a static import would).

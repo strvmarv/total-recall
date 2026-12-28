@@ -58,7 +58,7 @@ export function processLiveSessions() {
 /** The host id the engine's what's-new notice and its stamp use for this harness. */
 const HOST_ID = 'pi';
 
-/** pi's default MCP request timeout is 60 s; the first session_start (imports, embedder) can exceed it. */
+/** pi's default MCP request timeout is 60 s; a slow call (a large explicit import, say) can exceed it. */
 const MCP_TIMEOUT_SECONDS = 120;
 
 /**

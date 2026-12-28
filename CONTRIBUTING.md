@@ -120,7 +120,7 @@ scripts/verify-binaries.js        — prepublishOnly safety check (4 RIDs presen
 
 ## Adding a New Host Tool Importer
 
-Host importers detect a specific tool's presence, scan its memory files, and migrate them into total-recall on first run. They're invoked by `session_start` and deduplicated via `import_log` (content hash → entry id).
+Host importers detect a specific tool's presence, scan its memory files, and migrate them into total-recall on first run. They're run by the background loader that `session_start` starts (and by `import_host`), and deduplicated via `import_log` (content hash → entry id).
 
 ### 1. Implement `IImporter`
 
@@ -236,7 +236,7 @@ public sealed class MyToolImporter : IImporter
 
 ### 2. Register the importer
 
-Add it to the importer collection wired up in `src/TotalRecall.Host/Program.cs` or wherever `IEnumerable<IImporter>` is composed (search for `ClaudeCodeImporter` to find the registration site — all importers are added as a group).
+Add it to the list in `HostImporters.Create` (`src/TotalRecall.Infrastructure/Importers/HostImporters.cs`), which the server's background loader, `import_host` and `import-host` all use, and to `ValidSources` in `src/TotalRecall.Cli/Commands/ImportHostCommand.cs`.
 
 ### 3. Add tests
 
