@@ -390,6 +390,7 @@ public sealed class SyncReviewHandlerTests
 
     [Theory]
     [InlineData("stale-item", "the memory changed since the hold; the next sync closes the item")]
+    [InlineData("stale-item", "the memory is deleted here and the deletion is held; nothing changed; restore or accept the held deletion first")]
     [InlineData("failed", "restore or accept the held deletion first; now: x")]
     public async Task Held_delete_conflict_message_passes_through(string refusal, string message)
     {

@@ -235,6 +235,24 @@ public sealed class ServerCompositionGitTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(Remote, true)]
+    [InlineData("[storage]\nmode = \"local\"\n", false)]
+    public async Task SyncReviewList_IsActiveOnlyInGitMode(string toml, bool active)
+    {
+        using var handles = Open(toml);
+        Assert.True(handles.Registry.TryGet("sync_review", out var handler));
+        using var arguments = JsonDocument.Parse("""{"action":"list"}""");
+
+        var result = await handler!.ExecuteAsync(arguments.RootElement, CancellationToken.None);
+
+        Assert.False(result.IsError ?? false);
+        var answer = JsonDocument.Parse(result.Content[0].Text).RootElement;
+        Assert.Equal(active, answer.GetProperty("active").GetBoolean());
+        if (!active)
+            Assert.Contains("storage: sqlite)", answer.GetProperty("notice").GetString());
+    }
+
     [Fact]
     public void LocalModeAndTheGitFallback_HaveNoSessionSync()
     {
