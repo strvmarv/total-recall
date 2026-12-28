@@ -228,11 +228,11 @@ public sealed class MyToolImporter : IImporter
 }
 ```
 
-> **Memory imports.** The example above shows the shape, not the final code: an importer that inserts a
-> **memory** should not mint a random id. Route it through `ImportUtils.ImportMarkdownFile` with
-> `ContentType.Memory` (or `ImportUtils.InsertOrRepairMemory` directly for a custom format), which derives
-> the id from the import hash, so the same host memory is the same entry on every machine, and repairs a
-> half-finished import on the next run. Knowledge imports keep random ids.
+> **Imports.** The example above shows the shape, not the final code: an importer should not mint a random id
+> or insert into the store itself. Route each file through `ImportUtils.ImportMarkdownFile`, or
+> `ImportUtils.ImportEntry` directly for a custom format, with an `IImportWriter`. Both derive the id from the
+> import hash, for memory and knowledge alike, so the same host source is the same entry on every machine, and
+> the next run completes a half-finished import.
 
 ### 2. Register the importer
 

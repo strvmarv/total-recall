@@ -225,8 +225,10 @@ public static class ImportUtils
     }
 
     /// <summary>
-    /// Store one imported entry, memory or knowledge, completely or not at
-    /// all. The caller has already checked
+    /// Store one imported entry, memory or knowledge. Whether an interrupted
+    /// store leaves nothing depends on the writer: <see cref="SqliteImportWriter"/>
+    /// writes all of it or none, and what <see cref="PlainImportWriter"/> leaves
+    /// half written the next run completes. The caller has already checked
     /// <see cref="IImportLog.IsAlreadyImported"/>.
     ///
     /// The id is derived from the content hash, so the same source is one entry
