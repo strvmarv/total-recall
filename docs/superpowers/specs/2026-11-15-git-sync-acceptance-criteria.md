@@ -370,6 +370,17 @@ items moved to 1b-iii, see that section):
 - [ ] Given a storage mode other than git sync, when a session starts or ends, then nothing syncs and the two new result fields are empty.
 - [ ] Given the existing automated checks, when they run, then they pass and the release build shows no new warning.
 
+### 2 part 4. The sync_review tool (#185)
+- [ ] Given each storage mode, when the tools are listed, then `sync_review` is there and in `catalog.json`, and the web API answers 404 for it.
+- [ ] Given waiting items in git mode, when `list` or `show` is called, then each item carries what the review service holds and its shown hash, texts over the pin limit are cut and flagged, and `list` returns at most 50 items and counts the rest.
+- [ ] Given an item whose answer would change the person's other machines, when it is shown, then it carries a warning.
+- [ ] Given an answer with the hash that was shown, when it is called, then exactly that one item is answered; there is no bulk action.
+- [ ] Given a stale or missing hash where the item has one, when an answer is called, then it is refused, no new hash is named, and only a held deletion from another machine is answered without one.
+- [ ] Given an id with both a new pin and a pin edit, when `approve` or `decline` is called without `kind`, then it is refused and both are named.
+- [ ] Given a storage mode other than `git`, when `list` is called, then it reads what an earlier setup left and says how to turn sync on; every answer is refused as not active and nothing is created. A change of mode applies without a restart to a server started on local storage.
+- [ ] Given a running sync, when an answer is called, then it waits at most the stall limit (10 s at most) and is then refused as busy; shutdown waits for an answer under way.
+- [ ] Given the existing automated checks, when they run, then they pass and the release build shows no new warning.
+
 ## 3. MCP progress
 - [ ] With a progress token, at least one notification per phase carries it, with non-decreasing progress,
       and none follows the response; without a token there are none.
