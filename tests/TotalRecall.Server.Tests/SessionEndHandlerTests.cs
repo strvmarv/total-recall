@@ -21,6 +21,7 @@ using Microsoft.FSharp.Collections;
 using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Sync;
 using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Server.Handlers;
 using TotalRecall.Server.Tests.TestSupport;
@@ -298,5 +299,27 @@ public sealed class SessionEndHandlerTests
 
         Assert.Equal(new[] { snapshotId },
             TotalRecall.Server.Tests.TestSupport.ConfigSnapshotTestSupport.CompactionSnapshotIds(conn));
+    }
+
+    // ---- sync ----
+
+    [Fact]
+    public async Task SessionEnd_DoesNotWaitForAFlushUnderWay()
+    {
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var queue = new SyncQueue(conn);
+        queue.Enqueue("memory", "upsert", "m1", "{\"id\":\"m1\",\"content\":\"c\"}");
+        var remote = new UnansweringRemote();
+        using var held = new SemaphoreSlim(0, 1);
+        var sync = new SyncService(new SqliteStore(conn), remote, queue, conn, flushGate: held);
+        var handler = new SessionEndHandler(new FakeSessionLifecycle(), syncService: sync);
+
+        var end = handler.ExecuteAsync(null, CancellationToken.None);
+
+        Assert.True(end.IsCompleted);
+        Assert.False((await end).IsError ?? false);
+        Assert.Empty(remote.Calls);
+        Assert.Equal(1, queue.PendingCount());
     }
 }

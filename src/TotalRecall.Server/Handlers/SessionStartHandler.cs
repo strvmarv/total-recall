@@ -22,7 +22,6 @@ public sealed class SessionStartHandler : IToolHandler
 
     private readonly ISessionLifecycle _sessionLifecycle;
     private readonly TotalRecall.Infrastructure.Sync.PeriodicSync? _periodicSync;
-    private readonly TotalRecall.Infrastructure.Sync.SyncService? _syncService;
     private readonly WhatsNewService? _whatsNew;
     private readonly TimeProvider _time;
     private readonly IArchivePass? _archivePass;
@@ -35,7 +34,6 @@ public sealed class SessionStartHandler : IToolHandler
     public SessionStartHandler(
         ISessionLifecycle sessionLifecycle,
         TotalRecall.Infrastructure.Sync.PeriodicSync? periodicSync = null,
-        TotalRecall.Infrastructure.Sync.SyncService? syncService = null,
         WhatsNewService? whatsNew = null,
         TimeProvider? timeProvider = null,
         IArchivePass? archivePass = null,
@@ -44,7 +42,6 @@ public sealed class SessionStartHandler : IToolHandler
         _sessionLifecycle = sessionLifecycle
             ?? throw new ArgumentNullException(nameof(sessionLifecycle));
         _periodicSync = periodicSync;
-        _syncService = syncService;
         _whatsNew = whatsNew;
         _time = timeProvider ?? TimeProvider.System;
         _archivePass = archivePass;
@@ -72,18 +69,6 @@ public sealed class SessionStartHandler : IToolHandler
 
         var started = _time.GetTimestamp();
         var result = await _sessionLifecycle.EnsureInitializedAsync(ct).ConfigureAwait(false);
-
-        // Startup flush: drain any backlog that survived a prior process.
-        // FlushAsync is internally fault-tolerant (CortexUnreachableException
-        // marks items failed and returns; per-type drains can't take each
-        // other down). Wrap defensively anyway — session_start must not fail
-        // because the sync queue couldn't be drained.
-        if (_syncService is not null)
-        {
-            try { await _syncService.FlushAsync(ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) { throw; }
-            catch { /* best-effort */ }
-        }
 
         _periodicSync?.Start();
 

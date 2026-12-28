@@ -14,6 +14,13 @@ using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 namespace TotalRecall.Infrastructure.Sync;
 
 /// <summary>
+/// What one flush did. <paramref name="Sent"/> counts the rows the remote accepted: memory upserts and deletes,
+/// telemetry and skill usage. <paramref name="Unreachable"/> says that at least one call could not reach it.
+/// <paramref name="Skipped"/> says that another flush held the gate, so this one did nothing.
+/// </summary>
+public sealed record FlushResult(int Sent, bool Unreachable, bool Skipped);
+
+/// <summary>
 /// Orchestrates the sync lifecycle: pull from Cortex, flush queue to Cortex,
 /// push telemetry. Gracefully degrades when Cortex is unreachable.
 /// </summary>
@@ -24,6 +31,7 @@ public sealed class SyncService
     private readonly SyncQueue _syncQueue;
     private readonly MsSqliteConnection _conn;
     private readonly ISkillCache? _skillCache;
+    private readonly SemaphoreSlim _flushGate;
     private const string WatermarkKey = "cortex_last_pull_at";
     private const string SkillsWatermarkKey = "cortex_skills_last_pull_at";
 
@@ -31,13 +39,16 @@ public sealed class SyncService
     // them like any other: a remote change or tombstone applies to a pin too.
     private static readonly Tier[] AllMemoryTiers = { Tier.Hot, Tier.Warm, Tier.Cold };
 
-    public SyncService(IStore localStore, IRemoteBackend remote, SyncQueue syncQueue, MsSqliteConnection conn, ISkillCache? skillCache = null)
+    /// <param name="flushGate">Shared by the services of one process that drain the same queue, each over its own
+    /// connection, so that no row is sent twice at a time. Null gives this service a gate of its own.</param>
+    public SyncService(IStore localStore, IRemoteBackend remote, SyncQueue syncQueue, MsSqliteConnection conn, ISkillCache? skillCache = null, SemaphoreSlim? flushGate = null)
     {
         _localStore = localStore ?? throw new ArgumentNullException(nameof(localStore));
         _remote = remote ?? throw new ArgumentNullException(nameof(remote));
         _syncQueue = syncQueue ?? throw new ArgumentNullException(nameof(syncQueue));
         _conn = conn ?? throw new ArgumentNullException(nameof(conn));
         _skillCache = skillCache;
+        _flushGate = flushGate ?? new SemaphoreSlim(1, 1);
     }
 
     /// <summary>
@@ -124,11 +135,6 @@ public sealed class SyncService
         SetWatermark(WatermarkKey, DateTimeOffset.UtcNow);
     }
 
-    /// <summary>
-    /// Drain the sync queue and push entries to the remote backend. On
-    /// <see cref="CortexUnreachableException"/>, items are marked as failed
-    /// (not removed from the queue).
-    /// </summary>
     // Per-type Phase 1 drain quotas. Each type gets a guaranteed slot per flush
     // so a backlog of one type can't starve the others (see Bug A regression test).
     // These are an anti-starvation floor, NOT a per-flush cap — a Phase 2
@@ -145,8 +151,73 @@ public sealed class SyncService
     private const int CatchUpBatchSize = 100;
     private const int MaxCatchUpBatches = 100;
 
-    public async Task FlushAsync(CancellationToken ct)
+    /// <summary>
+    /// Drain the sync queue and push entries to the remote backend. On
+    /// <see cref="CortexUnreachableException"/>, items are marked as failed
+    /// (not removed from the queue). Does not wait for a flush under way: it
+    /// gives <see cref="FlushResult.Skipped"/> at once.
+    /// </summary>
+    public async Task<FlushResult> FlushAsync(CancellationToken ct)
     {
+        if (!_flushGate.Wait(0))
+            return new FlushResult(0, Unreachable: false, Skipped: true);
+        try
+        {
+            return await FlushOnceAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _flushGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Waits for the gate and flushes until no more goes out: a flush could not reach the remote, or sent nothing.
+    /// A row that failed waits for its retry time, so one that can never be sent does not keep this going.
+    /// </summary>
+    public async Task FlushAllAsync(CancellationToken ct)
+    {
+        await _flushGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            FlushResult result;
+            do
+            {
+                ct.ThrowIfCancellationRequested();
+                result = await FlushOnceAsync(ct).ConfigureAwait(false);
+            }
+            while (!result.Unreachable && result.Sent > 0);
+        }
+        finally
+        {
+            _flushGate.Release();
+        }
+    }
+
+    // What one flush has done so far.
+    private sealed class Tally
+    {
+        public int Sent;
+        public bool Unreachable;
+
+        public FlushResult Result => new(Sent, Unreachable, Skipped: false);
+    }
+
+    private void Accepted(long id, Tally tally)
+    {
+        _syncQueue.MarkCompleted(id);
+        tally.Sent++;
+    }
+
+    private void NotReached(long id, CortexUnreachableException ex, Tally tally)
+    {
+        _syncQueue.MarkFailed(id, ex.Message);
+        tally.Unreachable = true;
+    }
+
+    private async Task<FlushResult> FlushOnceAsync(CancellationToken ct)
+    {
+        var tally = new Tally();
         var memoryItems = _syncQueue.Drain("memory", MemoryDrainLimit);
         var memoryUpserts = memoryItems.Where(i => i.Operation == "upsert").ToList();
         var memoryDeletes = memoryItems.Where(i => i.Operation == "delete").ToList();
@@ -167,12 +238,12 @@ public sealed class SyncService
                     await _remote.UpsertMemoriesAsync(
                         parsed.Select(p => p.Parsed).ToArray(), ct).ConfigureAwait(false);
                     foreach (var (item, _) in parsed)
-                        _syncQueue.MarkCompleted(item.Id);
+                        Accepted(item.Id, tally);
                 }
                 catch (CortexUnreachableException ex)
                 {
                     foreach (var (item, _) in parsed)
-                        _syncQueue.MarkFailed(item.Id, ex.Message);
+                        NotReached(item.Id, ex, tally);
                 }
             }
         }
@@ -183,22 +254,22 @@ public sealed class SyncService
             try
             {
                 await _remote.DeleteMemoryAsync(item.EntityId!, ct).ConfigureAwait(false);
-                _syncQueue.MarkCompleted(item.Id);
+                Accepted(item.Id, tally);
             }
             catch (CortexUnreachableException ex)
             {
-                _syncQueue.MarkFailed(item.Id, ex.Message);
+                NotReached(item.Id, ex, tally);
             }
         }
 
         // Telemetry (usage / retrieval / compaction). Each batch is parsed
         // defensively and pushed; un-parseable rows are quarantined per-item.
         await FlushTelemetryBatchAsync(usageItems, ParseUsage,
-            events => _remote.PushUsageEventsAsync(events, ct), ct).ConfigureAwait(false);
+            events => _remote.PushUsageEventsAsync(events, ct), tally, ct).ConfigureAwait(false);
         await FlushTelemetryBatchAsync(retrievalItems, ParseRetrieval,
-            events => _remote.PushRetrievalEventsAsync(events, ct), ct).ConfigureAwait(false);
+            events => _remote.PushRetrievalEventsAsync(events, ct), tally, ct).ConfigureAwait(false);
         await FlushTelemetryBatchAsync(compactionItems, ParseCompaction,
-            events => _remote.PushCompactionEntriesAsync(events, ct), ct).ConfigureAwait(false);
+            events => _remote.PushCompactionEntriesAsync(events, ct), tally, ct).ConfigureAwait(false);
 
         // Phase 2: catch-up drain for the three telemetry queues. Phase 1's
         // small fair-share quotas protected against starvation; this loop
@@ -208,14 +279,14 @@ public sealed class SyncService
         // larger and per-flush bounding is acceptable until a memory backlog
         // becomes a real problem.
         if (!await CatchUpTelemetryAsync("usage", ParseUsage,
-                events => _remote.PushUsageEventsAsync(events, ct), ct).ConfigureAwait(false))
-            return;
+                events => _remote.PushUsageEventsAsync(events, ct), tally, ct).ConfigureAwait(false))
+            return tally.Result;
         if (!await CatchUpTelemetryAsync("retrieval", ParseRetrieval,
-                events => _remote.PushRetrievalEventsAsync(events, ct), ct).ConfigureAwait(false))
-            return;
+                events => _remote.PushRetrievalEventsAsync(events, ct), tally, ct).ConfigureAwait(false))
+            return tally.Result;
         if (!await CatchUpTelemetryAsync("compaction", ParseCompaction,
-                events => _remote.PushCompactionEntriesAsync(events, ct), ct).ConfigureAwait(false))
-            return;
+                events => _remote.PushCompactionEntriesAsync(events, ct), tally, ct).ConfigureAwait(false))
+            return tally.Result;
 
         // Drain unsynced skill_usage_events in chunks of 100. Each chunk is pushed
         // as a single batch; failure stops the loop and leaves remaining rows queued.
@@ -227,12 +298,15 @@ public sealed class SyncService
             {
                 await _remote.PushSkillUsageAsync(batch.Select(b => b.Event).ToArray(), ct).ConfigureAwait(false);
                 MarkSkillUsageSynced(batch.Select(b => b.Id).ToList());
+                tally.Sent += batch.Count;
             }
             catch (CortexUnreachableException)
             {
-                return;
+                tally.Unreachable = true;
+                break;
             }
         }
+        return tally.Result;
     }
 
     // Phase 2 catch-up helper. Returns true on normal completion (empty queue,
@@ -244,13 +318,14 @@ public sealed class SyncService
         string entityType,
         Func<string, T[]> parse,
         Func<T[], Task> push,
+        Tally tally,
         CancellationToken ct)
     {
         for (int i = 0; i < MaxCatchUpBatches; i++)
         {
             var batch = _syncQueue.Drain(entityType, CatchUpBatchSize);
             if (batch.Count == 0) return true;
-            if (!await FlushTelemetryBatchAsync(batch, parse, push, ct).ConfigureAwait(false))
+            if (!await FlushTelemetryBatchAsync(batch, parse, push, tally, ct).ConfigureAwait(false))
                 return false; // remote unreachable — stop catch-up
         }
         return true;
@@ -263,6 +338,7 @@ public sealed class SyncService
         IReadOnlyList<SyncQueueItem> items,
         Func<string, T[]> parse,
         Func<T[], Task> push,
+        Tally tally,
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -276,13 +352,13 @@ public sealed class SyncService
         {
             await push(events).ConfigureAwait(false);
             foreach (var (item, _) in parsed)
-                _syncQueue.MarkCompleted(item.Id);
+                Accepted(item.Id, tally);
             return true;
         }
         catch (CortexUnreachableException ex)
         {
             foreach (var (item, _) in parsed)
-                _syncQueue.MarkFailed(item.Id, ex.Message);
+                NotReached(item.Id, ex, tally);
             return false;
         }
     }
