@@ -7,7 +7,8 @@
 // error writer; a public-repo or no-git ending adds `; the timer is stopped for this process` and ends the loop. The
 // next wait is the interval, or until the result's RetryNotBefore when that is later. Nothing here writes to standard
 // output, and neither Start nor the loop throws. Shutdown: GitSyncSchedulerRun.Dispose cancels the loop and waits for
-// it at most ShutdownWait through the injected delay; GitSyncScheduler.Dispose also cancels it and disposes the runner.
+// it at most ShutdownWait through the injected delay; GitSyncScheduler.Dispose also cancels it and disposes the runner
+// and the session.
 
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.Diagnostics;
@@ -18,6 +19,12 @@ namespace TotalRecall.Infrastructure.GitSync;
 internal interface IGitSyncRunner : IDisposable
 {
     Task<GitSyncRunResult?> TryRunAsync(GitSyncRunKind kind, CancellationToken ct);
+
+    /// <summary>Cancels the run under way, drops the pending one and refuses every later start.</summary>
+    void Cancel();
+
+    /// <summary>Completes when no run is under way or pending.</summary>
+    Task Idle { get; }
 }
 
 /// <summary>The background git sync timer of the MCP server.</summary>
@@ -27,10 +34,18 @@ public interface IGitSyncScheduler : IDisposable
     GitSyncSchedulerRun? Start();
 
     /// <summary>
-    /// The started loop, complete when none was started. It can be inside the embedder, so shutdown waits for it
-    /// after <see cref="IDisposable.Dispose"/> has cancelled it.
+    /// The started loop (complete when none was started) and any run of its runner, a session's included. Both can be
+    /// inside the embedder, so shutdown waits for it after <see cref="IDisposable.Dispose"/> has cancelled them.
     /// </summary>
     Task Completion { get; }
+
+    /// <summary>The session start and end sync over this timer's runner, or null.</summary>
+    IGitSessionSync? Session => null;
+
+    /// <summary>Cancels every run of its runner and refuses later ones (before it is retired). Never throws.</summary>
+    void Cancel()
+    {
+    }
 }
 
 /// <summary>The running loop. <see cref="Dispose"/> cancels it and waits for it at most <see cref="GitSyncScheduler.ShutdownWait"/>.</summary>
@@ -102,8 +117,9 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         int intervalSeconds,
         Func<DateTimeOffset>? now = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        TextWriter? errors = null)
-        : this((IGitSyncRunner)runner, intervalSeconds, now, delay, errors)
+        TextWriter? errors = null,
+        IGitSessionSync? session = null)
+        : this((IGitSyncRunner)runner, intervalSeconds, now, delay, errors, session)
     {
     }
 
@@ -112,8 +128,10 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         int intervalSeconds,
         Func<DateTimeOffset>? now = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        TextWriter? errors = null)
+        TextWriter? errors = null,
+        IGitSessionSync? session = null)
     {
+        Session = session;
         _runner = runner;
         _intervalSeconds = intervalSeconds;
         _now = now ?? (() => DateTimeOffset.UtcNow);
@@ -121,7 +139,31 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         _errors = errors;
     }
 
-    public Task Completion => Volatile.Read(ref _run)?.Completion ?? Task.CompletedTask;
+    /// <inheritdoc />
+    public IGitSessionSync? Session { get; }
+
+    public Task Completion
+    {
+        get
+        {
+            var loop = Volatile.Read(ref _run)?.Completion ?? Task.CompletedTask;
+            var idle = _runner.Idle;
+            return idle.IsCompleted ? loop : Task.WhenAll(loop, idle);
+        }
+    }
+
+    /// <inheritdoc />
+    public void Cancel()
+    {
+        try
+        {
+            _runner.Cancel();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // the runner's Cancel never throws; belt and braces
+        }
+    }
 
     // resolved at each write
     private TextWriter Errors => _errors ?? Console.Error;
@@ -233,7 +275,10 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         }
     }
 
-    /// <summary>Cancels the started loop (even when its run handle was not disposed) and disposes the runner, once. Never throws.</summary>
+    /// <summary>
+    /// Cancels the started loop (even when its run handle was not disposed) and disposes the runner and the session, once.
+    /// Never throws.
+    /// </summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1)
@@ -253,6 +298,14 @@ public sealed class GitSyncScheduler : IGitSyncScheduler
         catch
         {
             // the runner's Dispose never throws; belt and braces
+        }
+        try
+        {
+            (Session as IDisposable)?.Dispose();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // shutdown is best effort
         }
     }
 }

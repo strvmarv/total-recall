@@ -4,7 +4,7 @@
 // git sync timer (or none) and every CheckInterval asks ConfigFileWatch for a new write; a plan with another key
 // retires the timer and starts one for the new settings. A timer that stopped itself and a failed git mode are
 // replaced on any new write. A configuration that cannot be loaded changes nothing and writes one line per distinct
-// content. Retiring cancels the run and disposes the scheduler once the run has ended. Nothing here writes to standard
+// content. Retiring cancels the timer and every run of its runner and disposes the scheduler once they have ended. Nothing here writes to standard
 // output, runs git or makes a network request.
 
 using TotalRecall.Core;
@@ -82,6 +82,16 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         }
     }
 
+    /// <summary>The session sync of the current plan, or null outside exact git mode. Read it once per call.</summary>
+    public IGitSessionSync? Session
+    {
+        get
+        {
+            lock (_gate)
+                return _scheduler?.Session;
+        }
+    }
+
     public string StorageName => Volatile.Read(ref _published).Storage;
 
     public Func<SyncReport.Block>? Status => Volatile.Read(ref _published).Sync;
@@ -122,6 +132,25 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         {
             Write("[total-recall] git sync timer not started: " + ex.GetType().Name);
             return null;
+        }
+    }
+
+    /// <summary>Cancels the check loop, the timer and every run of the current scheduler. Disposes nothing.</summary>
+    public void Cancel()
+    {
+        CancellationTokenSource? cts;
+        IGitSyncScheduler? scheduler;
+        lock (_gate)
+            (cts, scheduler) = (_cts, _scheduler);
+        try
+        {
+            // the token first, so no swap follows
+            cts?.Cancel();
+            scheduler?.Cancel();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // shutdown is best effort
         }
     }
 
@@ -274,22 +303,27 @@ public sealed class GitSyncFollower : IGitSyncScheduler
         }
     }
 
-    // the scheduler's database connection is closed once its run has ended
+    // the loop and every run are cancelled first; the scheduler's database connection is closed once they have ended
     private static async Task RetireAsync(IGitSyncScheduler scheduler, GitSyncSchedulerRun? run)
     {
+        run?.Cancel();
+        scheduler.Cancel();
         if (run is not null)
-        {
-            run.Cancel();
-            try
-            {
-                await run.Completion.ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // a faulted run has ended too
-            }
-        }
+            await EndedAsync(run.Completion).ConfigureAwait(false);
+        await EndedAsync(scheduler.Completion).ConfigureAwait(false);
         scheduler.Dispose();
+    }
+
+    private static async Task EndedAsync(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // a faulted run has ended too
+        }
     }
 
     private void Write(string line)

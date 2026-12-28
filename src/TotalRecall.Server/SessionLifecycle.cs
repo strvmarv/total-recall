@@ -181,7 +181,11 @@ public sealed class SessionLifecycle : ISessionLifecycle
     public string SessionId => _sessionId;
 
     /// <inheritdoc />
-    public async Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default)
+    public Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default) =>
+        EnsureInitializedAsync(deferSmokeTest: false, ct);
+
+    /// <inheritdoc />
+    public async Task<SessionInitResult> EnsureInitializedAsync(bool deferSmokeTest, CancellationToken ct)
     {
         if (_cached is not null) return WithCurrentStorage(_cached);
 
@@ -189,7 +193,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
         try
         {
             if (_cached is not null) return WithCurrentStorage(_cached);
-            _cached = RunInit();
+            _cached = RunInit(deferSmokeTest);
             _sessionStartedAt = DateTimeOffset.UtcNow;
             return WithCurrentStorage(_cached);
         }
@@ -203,7 +207,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
     private SessionInitResult WithCurrentStorage(SessionInitResult result) =>
         _currentStorage is null ? result : result with { Storage = _currentStorage() };
 
-    private SessionInitResult RunInit()
+    private SessionInitResult RunInit(bool deferSmokeTest)
     {
         // Resolve the project once: the same value scopes the injected pins
         // (step 3a) and is reported as SessionInitResult.Project, so the two
@@ -548,8 +552,9 @@ public sealed class SessionLifecycle : ISessionLifecycle
         var regressionAlerts = RunRegressionCheck();
 
         // First-run smoke test (version-gated; see SmokeTestGate). Runs last, once
-        // the imports are done, and never fails session_start.
-        var smokeTest = RunSmokeTest();
+        // the imports are done, and never fails session_start. Deferred (not run,
+        // nothing recorded) when the sync wait already took long (#184).
+        var smokeTest = deferSmokeTest ? null : RunSmokeTest();
 
         return new SessionInitResult(
             SessionId: _sessionId,
@@ -1815,7 +1820,9 @@ public sealed record SessionInitResult(
     [property: JsonPropertyName("hotContextTruncated")] bool HotContextTruncated,
     [property: JsonPropertyName("sessionAgeHint")] string? SessionAgeHint,
     [property: JsonPropertyName("backgroundTasks")] BackgroundTasksDto? BackgroundTasks = null,
-    [property: JsonPropertyName("whatsNew")] WhatsNewDto? WhatsNew = null);
+    [property: JsonPropertyName("whatsNew")] WhatsNewDto? WhatsNew = null,
+    [property: JsonPropertyName("sync")] GitSessionSyncDto? Sync = null,
+    [property: JsonPropertyName("syncArrivals")] SyncArrivalsDto? SyncArrivals = null);
 
 /// <summary>One row in the host-importer summary. Skill fields default to
 /// zero / empty for legacy memory-only importers; the skill import sweep

@@ -119,6 +119,23 @@ public sealed class BackgroundShutdownTests
         Assert.False(handles.BackgroundWorkStillRunning);
     }
 
+    [Fact]
+    public async Task Dispose_CancelsTheGitSync_AndDisposesItOnlyOnceItEnded()
+    {
+        var sync = new LiveSync();
+        var handles = Handles(new Resource(), gitSync: sync);
+        var waiting = NeverEndingDelay(handles);
+
+        var dispose = Task.Run(handles.Dispose);
+
+        Assert.Same(waiting, await Task.WhenAny(waiting, dispose));
+        Assert.True(sync.Cancelled);
+        Assert.False(sync.Disposed);
+        sync.Finish();
+        await dispose;
+        Assert.True(sync.Disposed);
+    }
+
     // ---- helpers ---------------------------------------------------------------
 
     private static ServerCompositionHandles Handles(
@@ -150,7 +167,10 @@ public sealed class BackgroundShutdownTests
         public Task Completion => _done.Task;
         public void Finish() => _done.SetResult();
         public GitSyncSchedulerRun? Start() => null;
-        public void Dispose() { }
+        public bool Cancelled { get; private set; }
+        public bool Disposed { get; private set; }
+        public void Cancel() => Cancelled = true;
+        public void Dispose() => Disposed = true;
     }
 
     /// <summary>A background re-index held inside its first Embed call.</summary>

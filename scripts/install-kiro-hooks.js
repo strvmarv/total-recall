@@ -40,7 +40,10 @@ export async function installKiroHooks() {
     if (!isRepoSelf()) {
       // --- MCP config ---
       const mcpConfigPath = join(khome, 'settings', 'mcp.json');
-      mergeJsonConfig(mcpConfigPath, 'mcpServers', npxEntry({ cwd: '${workspaceFolder}' }), 'Kiro');
+      mergeJsonConfig(mcpConfigPath, 'mcpServers', npxEntry({
+        cwd: '${workspaceFolder}',
+        env: { TOTAL_RECALL_HOST: 'kiro' }, // Kiro has no session-end event, so session_end must not wait
+      }), 'Kiro');
 
       // --- Steering ---
       const steeringSrc = join(ROOT, '.kiro', 'steering', 'total-recall.md');

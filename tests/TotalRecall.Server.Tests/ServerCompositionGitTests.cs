@@ -160,6 +160,94 @@ public sealed class ServerCompositionGitTests : IDisposable
         Assert.Null(Follower(handles).Scheduler!.Start());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("interval_seconds = 0\n")]
+    public void GitMode_HasASessionSync(string extra)
+    {
+        using var handles = Open(Remote + extra);
+
+        Assert.NotNull(Follower(handles).Session);
+        Assert.Same(Follower(handles).Scheduler!.Session, Follower(handles).Session);
+        Assert.Equal("", _err.ToString());
+        Assert.False(Directory.Exists(Path.Combine(_root, "sync")));
+    }
+
+    [Fact]
+    public async Task GitMode_SessionStartReportsTheSync_OfAMachineThatNeverJoined()
+    {
+        using var handles = Open(Remote);
+        Assert.True(handles.Registry.TryGet("session_start", out var handler));
+
+        var result = await handler!.ExecuteAsync(null, CancellationToken.None);
+
+        Assert.False(result.IsError ?? false);
+        var sync = JsonDocument.Parse(result.Content[0].Text).RootElement.GetProperty("sync");
+        Assert.Equal("not-joined", sync.GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task GitMode_SessionEndReportsTheSync_OfAMachineThatNeverJoined()
+    {
+        using var handles = Open(Remote);
+        Assert.True(handles.Registry.TryGet("session_end", out var handler));
+
+        var result = await handler!.ExecuteAsync(null, CancellationToken.None);
+
+        Assert.False(result.IsError ?? false);
+        var sync = JsonDocument.Parse(result.Content[0].Text).RootElement.GetProperty("sync");
+        Assert.Equal("not-joined", sync.GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task GitMode_SessionEndDoesNotWait_OnTheKiroHostSessionStartRecorded()
+    {
+        // session_start imports from the host tools' directories: keep them out of the real home.
+        var names = new[]
+        {
+            "HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
+            "XDG_CONFIG_HOME", "XDG_DATA_HOME", "HERMES_HOME", "TOTAL_RECALL_HOST",
+        };
+        var saved = names.ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        try
+        {
+            var userHome = Path.Combine(_root, "user");
+            Directory.CreateDirectory(userHome);
+            foreach (var name in names)
+                Environment.SetEnvironmentVariable(name, name == "TOTAL_RECALL_HOST" ? null : userHome);
+
+            using var handles = Open(Remote);
+            Assert.True(handles.Registry.TryGet("session_start", out var start));
+            Assert.True(handles.Registry.TryGet("session_end", out var end));
+            using var arguments = JsonDocument.Parse("""{"host":"kiro"}""");
+            await start!.ExecuteAsync(arguments.RootElement, CancellationToken.None);
+
+            var result = await end!.ExecuteAsync(null, CancellationToken.None);
+
+            // a waited call on this never-joined machine reports not-joined
+            var sync = JsonDocument.Parse(result.Content[0].Text).RootElement.GetProperty("sync");
+            Assert.Equal("continuing", sync.GetProperty("state").GetString());
+        }
+        finally
+        {
+            foreach (var (name, value) in saved)
+                Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+
+    [Fact]
+    public void LocalModeAndTheGitFallback_HaveNoSessionSync()
+    {
+        using (var local = Open("[storage]\nmode = \"local\"\n"))
+            Assert.Null(Follower(local).Session);
+
+        var emptyDir = Path.Combine(_root, "empty");
+        Directory.CreateDirectory(emptyDir);
+        using var fallback = Open(Remote, pathVariable: emptyDir);
+        Assert.Equal("sqlite (git failed)", fallback.StorageMode);
+        Assert.Null(Follower(fallback).Session);
+    }
+
     // The follower's delay, driven by hand: each Check lets one look at config.toml run and returns when it is done.
     private sealed class Ticks
     {

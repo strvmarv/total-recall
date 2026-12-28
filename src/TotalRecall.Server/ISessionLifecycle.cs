@@ -34,6 +34,14 @@ public interface ISessionLifecycle
     Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default);
 
     /// <summary>
+    /// As above; <paramref name="deferSmokeTest"/> leaves the first-run smoke
+    /// test for a later process (#184). Only the call that runs the
+    /// initialization is affected.
+    /// </summary>
+    Task<SessionInitResult> EnsureInitializedAsync(bool deferSmokeTest, CancellationToken ct) =>
+        EnsureInitializedAsync(ct);
+
+    /// <summary>
     /// True after <see cref="EnsureInitializedAsync"/> has completed at least
     /// once. Lets handlers branch on whether they hit the cached path.
     /// </summary>
