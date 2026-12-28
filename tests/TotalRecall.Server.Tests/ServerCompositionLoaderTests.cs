@@ -251,6 +251,27 @@ public sealed class ServerCompositionLoaderTests : IDisposable
         Assert.Equal("completed", Loading(await Call(handles, "status")).GetProperty("state").GetString());
     }
 
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("cortex")]
+    public async Task ASelfTestFailureOfAnEarlierRun_IsReportedOnce(string mode)
+    {
+        using (var conn = SqliteConnection.Open(Db))
+        {
+            MigrationRunner.RunMigrations(conn);
+            new SmokeTestFailureStore(new SqliteStore(conn), McpServer.ResolveServerVersion())
+                .Keep(new SmokeTestResult(false, "too few matches"));
+        }
+        using var handles = Compose(mode);
+
+        var first = (await Call(handles, "session_start")).GetProperty("smokeTest");
+        var second = (await Call(handles, "session_start")).GetProperty("smokeTest");
+
+        Assert.False(first.GetProperty("passed").GetBoolean());
+        Assert.Equal("too few matches", first.GetProperty("notes").GetString());
+        Assert.Equal(JsonValueKind.Null, second.ValueKind);
+    }
+
     [Fact]
     public async Task NothingToImport_LoadsNothing_AndSaysNothing()
     {

@@ -1,6 +1,6 @@
-// The composition root builds the smoke-test delegate from the meta store, the
-// build version and the backend: sqlite and cortex keep one local record;
-// Postgres `_meta` is shared across machines, so its record is per machine.
+// The composition root builds the background loader's smoke-test gate from the
+// meta store, the build version and the backend, or none when no test is to run:
+// sqlite and cortex keep one local record; Postgres `_meta` is shared across machines, so its record is per machine.
 
 namespace TotalRecall.Server.Tests;
 

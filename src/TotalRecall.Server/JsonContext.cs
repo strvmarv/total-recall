@@ -471,6 +471,7 @@ public sealed record TranscriptTasksDto(
     [property: JsonPropertyName("done")] long Done,
     [property: JsonPropertyName("total")] long Total);
 
+// step is the last step reached: with state "failed" it does not name the step that failed.
 public sealed record LoadingStatusDto(
     [property: JsonPropertyName("state")] string State,   // "running" | "waiting" | "failed" | "completed" (status only)
     [property: JsonPropertyName("step")] string Step,     // "memories" | "usage" | "knowledge" | "selfTest"

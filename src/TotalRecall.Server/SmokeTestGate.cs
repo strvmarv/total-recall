@@ -1,11 +1,13 @@
 // src/TotalRecall.Server/SmokeTestGate.cs
 //
-// The version-gated first-run smoke test reported in session_start's
-// `smokeTest` field. The gate decides whether the smoke queries run, runs the
-// injected benchmark delegate, and maps the benchmark result to a
-// SmokeTestResult. The version is recorded in `_meta` only after a run
-// COMPLETES (pass or threshold miss); a run that cannot complete is retried
-// on the next session_start.
+// The version-gated first-run smoke test. The background loader runs it as its
+// last step, so at most once per server process. The gate decides whether the
+// smoke queries run, runs the injected benchmark delegate, and maps the
+// benchmark result to a SmokeTestResult. A failure is kept
+// (SmokeTestFailureStore) and reported in the `smokeTest` field of the next
+// session_start. The version is recorded in `_meta` only after a run COMPLETES
+// (pass or threshold miss); one that cannot complete is retried by the next
+// server process.
 
 using System;
 using System.Globalization;
