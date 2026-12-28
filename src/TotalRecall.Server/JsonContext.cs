@@ -1065,6 +1065,9 @@ public sealed record InsightsResultDto(
 [JsonSerializable(typeof(SyncArrivalsDto))]
 [JsonSerializable(typeof(SessionEndResultDto))]
 [JsonSerializable(typeof(SessionContextResultDto))]
+// ---- sync_review (#185) ----
+[JsonSerializable(typeof(SyncReviewListDto))]
+[JsonSerializable(typeof(SyncReviewAnswerDto))]
 // ---- Task 4.11: status DTOs ----
 [JsonSerializable(typeof(StatusResultDto))]
 [JsonSerializable(typeof(SyncStatusDto))]

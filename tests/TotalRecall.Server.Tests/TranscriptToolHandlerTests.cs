@@ -730,7 +730,7 @@ public sealed class TranscriptToolHandlerTests
     // ---- registration points ----
 
     [Fact]
-    public void SqliteRegistry_ContainsTheThreeToolsAnd57Total()
+    public void SqliteRegistry_ContainsTheThreeToolsAnd58Total()
     {
         var home = Path.Combine(Path.GetTempPath(), "tr-tt-" + Guid.NewGuid().ToString("N"));
         var prev = Environment.GetEnvironmentVariable("TOTAL_RECALL_HOME");
@@ -739,7 +739,7 @@ public sealed class TranscriptToolHandlerTests
             Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", home);
             using var handles = ServerComposition.OpenLocalForCatalog(Path.Combine(home, "t.db"), new ArchivePassOptions(Sync: HermeticSync.Options));
             foreach (var n in ToolNames) Assert.True(handles.Registry.TryGet(n, out _), n);
-            Assert.Equal(57, handles.Registry.Count);
+            Assert.Equal(58, handles.Registry.Count);
         }
         finally
         {
@@ -796,7 +796,7 @@ public sealed class TranscriptToolHandlerTests
     }
 
     [Fact]
-    public void CortexRegistry_ContainsTheThreeToolsAnd58Total()
+    public void CortexRegistry_ContainsTheThreeToolsAnd59Total()
     {
         var home = Path.Combine(Path.GetTempPath(), "tr-tt-" + Guid.NewGuid().ToString("N"));
         var prev = Environment.GetEnvironmentVariable("TOTAL_RECALL_HOME");
@@ -805,7 +805,7 @@ public sealed class TranscriptToolHandlerTests
             Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", home);
             using var handles = ServerComposition.OpenCortexForTest(":memory:", "https://cortex.test", "tr_test123", new ArchivePassOptions(Sync: HermeticSync.Options));
             foreach (var n in ToolNames) Assert.True(handles.Registry.TryGet(n, out _), n);
-            Assert.Equal(58, handles.Registry.Count);
+            Assert.Equal(59, handles.Registry.Count);
         }
         finally
         {
