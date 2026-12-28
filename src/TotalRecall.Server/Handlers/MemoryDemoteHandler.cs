@@ -33,12 +33,15 @@ public sealed class MemoryDemoteHandler : IToolHandler
         }
         """).RootElement.Clone();
 
+    private const string GitNote = "Git sync: other machines keep their own tier for this memory.";
+
     private readonly IStore _store;
     private readonly IVectorSearch _vec;
     private readonly IEmbedder _embedder;
     private readonly CompactionLog? _compactionLog;
     private readonly SyncQueue? _syncQueue;
     private readonly TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? _configSnapshot;
+    private readonly Func<string>? _storageName;
 
     public MemoryDemoteHandler(
         IStore store,
@@ -46,7 +49,8 @@ public sealed class MemoryDemoteHandler : IToolHandler
         IEmbedder embedder,
         CompactionLog? compactionLog = null,
         SyncQueue? syncQueue = null,
-        TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? configSnapshot = null)
+        TotalRecall.Infrastructure.Eval.SessionConfigSnapshot? configSnapshot = null,
+        Func<string>? storageName = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _vec = vec ?? throw new ArgumentNullException(nameof(vec));
@@ -54,6 +58,7 @@ public sealed class MemoryDemoteHandler : IToolHandler
         _compactionLog = compactionLog;
         _syncQueue = syncQueue;
         _configSnapshot = configSnapshot;
+        _storageName = storageName;
     }
 
     public string Name => "memory_demote";
@@ -144,7 +149,9 @@ public sealed class MemoryDemoteHandler : IToolHandler
             FromContentType: TierNames.ContentTypeName(fromType),
             ToTier: TierNames.TierName(toTier),
             ToContentType: TierNames.ContentTypeName(targetType),
-            Success: true);
+            Success: true,
+            // knowledge is never synced, so only a memory that stays a memory has another copy to differ from
+            Note: fromType.IsMemory && targetType.IsMemory && _storageName?.Invoke() == "git" ? GitNote : null);
         var jsonText = JsonSerializer.Serialize(dto, JsonContext.Default.MemoryMoveResultDto);
 
         return Task.FromResult(new ToolCallResult

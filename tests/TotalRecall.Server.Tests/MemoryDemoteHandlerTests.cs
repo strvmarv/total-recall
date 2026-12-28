@@ -240,4 +240,46 @@ public class MemoryDemoteHandlerTests
         Assert.Equal(new[] { snapshotId },
             TotalRecall.Server.Tests.TestSupport.ConfigSnapshotTestSupport.CompactionSnapshotIds(conn));
     }
+
+    private static async Task<string> Demote(Func<string>? storage, ContentType from, string args)
+    {
+        var store = new FakeStore();
+        store.Seed(Tier.Warm, from, MakeEntry("w1"));
+        var handler = new MemoryDemoteHandler(store, new FakeVectorSearch(), new RecordingFakeEmbedder(), storageName: storage);
+        var result = await handler.ExecuteAsync(ParseArgs(args), CancellationToken.None);
+        return result.Content[0].Text;
+    }
+
+    [Fact]
+    public async Task InGitMode_AMemoryThatStaysAMemory_SaysOtherMachinesKeepTheirTier()
+    {
+        using var doc = JsonDocument.Parse(await Demote(() => "git", ContentType.Memory, """{"id":"w1"}"""));
+        Assert.Equal("Git sync: other machines keep their own tier for this memory.",
+            doc.RootElement.GetProperty("note").GetString());
+    }
+
+    [Theory]
+    [InlineData("sqlite", false, false)]
+    [InlineData("sqlite (git failed)", false, false)]
+    [InlineData("git", true, false)]
+    [InlineData("git", false, true)]
+    public async Task WithoutANote_TheOutputIsAsBefore(string storage, bool fromKnowledge, bool toKnowledge)
+    {
+        var from = fromKnowledge ? ContentType.Knowledge : ContentType.Memory;
+        var args = toKnowledge ? """{"id":"w1","type":"knowledge"}""" : """{"id":"w1","type":"memory"}""";
+
+        var text = await Demote(() => storage, from, args);
+
+        Assert.Equal(await Demote(null, from, args), text);
+        Assert.DoesNotContain("note", text);
+    }
+
+    [Fact]
+    public async Task TheStorageNameIsReadOnEveryCall()
+    {
+        var mode = "sqlite";
+        Assert.DoesNotContain("note", await Demote(() => mode, ContentType.Memory, """{"id":"w1"}"""));
+        mode = "git";
+        Assert.Contains("\"note\"", await Demote(() => mode, ContentType.Memory, """{"id":"w1"}"""));
+    }
 }
