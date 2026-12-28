@@ -15,9 +15,10 @@ namespace TotalRecall.Infrastructure.Importers;
 /// <c>doc/</c> (recursive) and funnels them through the
 /// chunker + HierarchicalIndex pipeline.
 ///
-/// Differs from the other six importers: they write individual entries via
-/// <c>IStore.Insert</c>, whereas this one produces a collection ->
-/// document -> chunk tree in cold/knowledge.
+/// Differs from the other six importers: they store single entries through
+/// the import writer (<see cref="IImportWriter"/>), whereas this one stores a
+/// collection -> document -> chunk tree in cold/knowledge, one document per
+/// batch.
 ///
 /// TS-parity quirk: the <c>import_log.target_entry_id</c> for each file is
 /// the collection id (not the document id), matching the TS reference's
