@@ -31,7 +31,7 @@ namespace TotalRecall.Server.Tests;
 [Collection("process-environment-console")]
 public sealed class LoaderAcceptanceTests : IDisposable
 {
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), "tr-load-acc-" + Guid.NewGuid().ToString("N"));
+    private readonly string _dir;
     private readonly Dictionary<string, string?> _saved = new();
     private readonly string _savedCwd = Directory.GetCurrentDirectory();
     private readonly List<Server> _servers = new();
@@ -40,6 +40,11 @@ public sealed class LoaderAcceptanceTests : IDisposable
 
     public LoaderAcceptanceTests()
     {
+        // The importers record paths under the process's working directory, which the system gives with symlinks
+        // resolved (macOS: /var is /private/var). Ask it the same way, so that expected paths are spelled alike.
+        var temp = Directory.CreateTempSubdirectory("tr-load-acc-").FullName;
+        Directory.SetCurrentDirectory(temp);
+        _dir = Directory.GetCurrentDirectory();
         foreach (var d in new[] { Data, Home, Repo }) Directory.CreateDirectory(d);
         File.WriteAllText(Path.Combine(_dir, ".git"), ""); // no repository above, whatever TMPDIR is
         Set("TOTAL_RECALL_HOME", Data);
