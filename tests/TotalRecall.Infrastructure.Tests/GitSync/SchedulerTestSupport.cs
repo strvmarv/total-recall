@@ -88,6 +88,12 @@ internal sealed class FakeRunner(params Func<GitSyncRunResult?>[] entries) : IGi
 
     public void Dispose() => Interlocked.Increment(ref _disposed);
 
+    public void Cancel()
+    {
+    }
+
+    public Task Idle => Task.CompletedTask;
+
     public static GitSyncRunResult Result(SyncRunner.RunEnding e, DateTimeOffset? retry = null) =>
         new(e, null, null, null, retry);
 }

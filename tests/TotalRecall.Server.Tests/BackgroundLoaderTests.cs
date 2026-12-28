@@ -104,6 +104,60 @@ public sealed class BackgroundLoaderTests : IDisposable
     }
 
     [Fact]
+    public async Task ADeferredSelfTest_IsNeitherRunNorRecorded_AndTheNextProcessRunsIt()
+    {
+        using var conn = SqliteConnection.Open(Database(), pooling: false);
+        var meta = new SqliteStore(conn);
+        var runs = 0;
+        BackgroundLoader Process() => Loader(_ => Work(
+            [Tool("a")],
+            selfTest: ct => new SmokeTestGate(
+                meta, "4.6.0", _ => { runs++; throw new InvalidOperationException("ran"); },
+                failures: new SmokeTestFailureStore(meta, "4.6.0")).RunIfNeeded(ct)));
+
+        using var deferred = Process();
+        deferred.Start(deferSelfTest: true);
+        await Soon(deferred.Completion);
+        Assert.Equal(["a memories", "usage", "a knowledge", "flush"], Events());
+        Assert.Equal(0, runs);
+        Assert.Null(meta.GetMeta(SmokeTestGate.MetaKey));
+        Assert.Null(meta.GetMeta(SmokeTestFailureStore.MetaKey));
+
+        using var next = Process();
+        await RunToEnd(next);
+        Assert.Equal(1, runs);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyTheStartThatBeginsTheRun_DecidesOnTheSelfTest(bool defer)
+    {
+        using var release = new ManualResetEventSlim();
+        var tool = Tool("a");
+        tool.Memories = () => { release.Wait(); return ImportResult.Empty; };
+        using var loader = Loader(_ => Work([tool]));
+
+        loader.Start(defer);
+        loader.Start(!defer);
+        release.Set();
+        await Soon(loader.Completion);
+
+        Assert.Equal(!defer, Events().Contains("selftest"));
+    }
+
+    [Fact]
+    public async Task NothingDetected_WithADeferredSelfTest_EndsTheWaitWithTheEndReported()
+    {
+        using var loader = Loader(_ => Work([]));
+
+        loader.Start(deferSelfTest: true);
+        await Soon(loader.WaitForFirstStepsAsync(CancellationToken.None));
+
+        Assert.Equal(LoadState.Completed, loader.Snapshot().State);
+    }
+
+    [Fact]
     public async Task BeforeStart_NothingWaitsAndNothingIsReported()
     {
         using var loader = Loader(_ => Work([]));

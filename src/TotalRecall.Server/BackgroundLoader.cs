@@ -43,7 +43,11 @@ public sealed record ImportedByHost(string Name, int Memories, int Knowledge, in
 public interface IBackgroundLoader
 {
     /// <summary>Starts the one run and returns at once. A later call does nothing. Never throws.</summary>
-    void Start();
+    /// <param name="deferSelfTest">
+    /// Leaves the self-test for a later server process: this run neither runs nor records it (#184). Only the call that
+    /// starts the run counts.
+    /// </param>
+    void Start(bool deferSelfTest = false);
 
     /// <summary>
     /// Ends when the memories and usage steps are done or <see cref="BackgroundLoader.FirstStepsWait"/> has passed
@@ -109,7 +113,7 @@ public sealed class BackgroundLoader(Func<CancellationToken, LoaderWork> open, B
         get { lock (_gate) return _run ?? Task.CompletedTask; }
     }
 
-    public void Start()
+    public void Start(bool deferSelfTest = false)
     {
         lock (_gate)
         {
@@ -117,7 +121,7 @@ public sealed class BackgroundLoader(Func<CancellationToken, LoaderWork> open, B
             var ct = _cts.Token;
             _now = _now with { State = LoadState.Running };
             _firstStepsOrDeadline = Task.WhenAny(_firstSteps.Task, DeadlineAsync(ct));
-            _run = Task.Run(() => RunAsync(ct));
+            _run = Task.Run(() => RunAsync(deferSelfTest, ct));
         }
     }
 
@@ -160,7 +164,7 @@ public sealed class BackgroundLoader(Func<CancellationToken, LoaderWork> open, B
         }
     }
 
-    private async Task RunAsync(CancellationToken ct)
+    private async Task RunAsync(bool deferSelfTest, CancellationToken ct)
     {
         LoaderWork? work = null;
         try
@@ -182,7 +186,7 @@ public sealed class BackgroundLoader(Func<CancellationToken, LoaderWork> open, B
                 .ConfigureAwait(false);
 
             Enter(LoadState.Running, LoadStep.SelfTest);
-            if (work.RunSelfTest is { } selfTest)
+            if (!deferSelfTest && work.RunSelfTest is { } selfTest)
             {
                 _firstSteps.TrySetResult();
                 await StepAsync("the self-test failed", () => { selfTest(ct); return Task.CompletedTask; }, ct)

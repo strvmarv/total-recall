@@ -171,7 +171,11 @@ public sealed class SessionLifecycle : ISessionLifecycle
     public string SessionId => _sessionId;
 
     /// <inheritdoc />
-    public async Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default)
+    public Task<SessionInitResult> EnsureInitializedAsync(CancellationToken ct = default) =>
+        EnsureInitializedAsync(deferSmokeTest: false, ct);
+
+    /// <inheritdoc />
+    public async Task<SessionInitResult> EnsureInitializedAsync(bool deferSmokeTest, CancellationToken ct)
     {
         if (_cached is not null) return WithLiveState(_cached);
 
@@ -182,7 +186,7 @@ public sealed class SessionLifecycle : ISessionLifecycle
             if (_loader is not null)
             {
                 // A call cancelled during the wait leaves the loader running; the next one does not start another.
-                _loader.Start();
+                _loader.Start(deferSelfTest: deferSmokeTest);
                 await _loader.WaitForFirstStepsAsync(ct).ConfigureAwait(false);
             }
             _cached = RunInit();
@@ -1764,7 +1768,9 @@ public sealed record SessionInitResult(
     [property: JsonPropertyName("hotContextTruncated")] bool HotContextTruncated,
     [property: JsonPropertyName("sessionAgeHint")] string? SessionAgeHint,
     [property: JsonPropertyName("backgroundTasks")] BackgroundTasksDto? BackgroundTasks = null,
-    [property: JsonPropertyName("whatsNew")] WhatsNewDto? WhatsNew = null);
+    [property: JsonPropertyName("whatsNew")] WhatsNewDto? WhatsNew = null,
+    [property: JsonPropertyName("sync")] GitSessionSyncDto? Sync = null,
+    [property: JsonPropertyName("syncArrivals")] SyncArrivalsDto? SyncArrivals = null);
 
 /// <summary>One row in the host-importer summary. Skill fields default to
 /// zero / empty for legacy memory-only importers; the skill import sweep

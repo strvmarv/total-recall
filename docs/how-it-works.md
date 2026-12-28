@@ -41,6 +41,8 @@ For enterprise deployments, swap in a remote embedder (OpenAI, Amazon Bedrock) f
 
 ## Session Start
 
+In git storage mode a [git sync](configuration.md) pull starts first, before the import, and is by default waited for within limits (see `[git_sync] session_start`).
+
 Every `session_start` call runs the same sequence:
 
 1. **Import sync** — scans all installed host tools (Claude Code, Copilot CLI, Cursor, Cline, OpenCode, Hermes), deduplicates via content hash, and imports new entries. What is imported from each: Claude Code, the per-project memory files and the top-level `CLAUDE.md`; Copilot CLI, session plans (`plan.md`); Cursor, the personal context rules, `.cursorrules` and `.cursor/rules/*.mdc`; Cline, the task history and global rules files; OpenCode, the global and project `AGENTS.md` and each project's agent and command files; Hermes, `MEMORY.md` and `USER.md` entries, `SOUL.md` and skills.

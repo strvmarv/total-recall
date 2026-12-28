@@ -355,6 +355,21 @@ items moved to 1b-iii, see that section):
 - [ ] Given the apply-order change, when the existing apply, pull, review and cycle tests run, then they pass unedited.
 - [ ] Given a memory removed and added again under a higher id with the same import origin, when a pull applies it, then the old one is deleted and the new one is inserted.
 
+### 2 part 3. session_start and session_end (#184)
+- [ ] Given two joined machines, when a memory stored on machine A has been synced out and a session starts on machine B with default settings, then the memory is in B's store and the start reports what arrived, from which machine, with previews.
+- [ ] Given a session start that pulled memories, when the host's own memory files are imported in the same start, then a memory that just arrived is not imported a second time.
+- [ ] Given a network that hangs, when a session starts, then sync adds no more than the stall limit plus one second; given one that keeps progressing, no more than the hard ceiling plus one second, and the start says sync is continuing while it finishes in the background.
+- [ ] Given a network failure under ten minutes old, when a session starts or ends, then neither waits for sync.
+- [ ] Given each way sync can end, when a session starts or ends, then the result names it and the call succeeds.
+- [ ] Given waiting pins, pin edits, conflicts or held deletions, when a session starts, then their number is reported and each pin, pin edit and conflict is shown with its text (up to 50, the rest counted), a pin edit beside the text pinned here.
+- [ ] Given arrivals that were reported, when the next session starts, then they are not reported again, and nothing that arrived in between is lost.
+- [ ] Given blocked memories, waiting items, a machine that has not joined, or a sync that has been failing or has not succeeded for over an hour, when a session starts, then a hint says so and what to run.
+- [ ] Given the session-start setting `background`, when a session starts, then it does not wait; given `off`, then no sync runs for that start while the timer keeps running.
+- [ ] Given session-end sync is on, when a session ends, then changes made in the session are synced within the configured number of seconds, or the work goes on in the background and the result says so; given it is off, nothing runs.
+- [ ] Given Kiro, which ends a "session" after every turn, when session end runs, then the sync starts in the background and the turn is not held up.
+- [ ] Given a storage mode other than git sync, when a session starts or ends, then nothing syncs and the two new result fields are empty.
+- [ ] Given the existing automated checks, when they run, then they pass and the release build shows no new warning.
+
 ## 3. MCP progress
 - [ ] With a progress token, at least one notification per phase carries it, with non-decreasing progress,
       and none follows the response; without a token there are none.

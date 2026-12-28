@@ -364,4 +364,59 @@ public sealed class GitSyncSchedulerTests
         Assert.True(b.Rig.Recorder.Calls.Count > callsBefore);
         Assert.True(runner.ConnectionOpen);
     }
+
+    [GitFact]
+    public async Task Completion_waits_for_a_session_run_with_interval_zero()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        using var runner = now.Runner();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runner.RunCycle = async ct =>
+        {
+            await release.Task.WaitAsync(ct);
+            return RunnerOutcomes.ZeroDone();
+        };
+        using var scheduler = new GitSyncScheduler(runner, 0);
+        Assert.Null(scheduler.Start());
+        Assert.True(scheduler.Completion.IsCompleted);
+
+        var run = ((IGitSessionRunner)runner).StartOrJoin(GitSyncRunMode.PullOnly, out _);
+        var completion = scheduler.Completion;
+        Assert.False(completion.IsCompleted);
+        release.SetResult();
+
+        await completion.WaitAsync(Guard);
+        Assert.True(run.IsCompletedSuccessfully);
+    }
+
+    private sealed class DisposableSession : IGitSessionSync, IDisposable
+    {
+        public int Disposals { get; private set; }
+
+        public void Dispose() => Disposals++;
+
+        public Task<ISessionSyncStart> StartAsync(CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<SessionSyncOutcome> EndAsync(bool waitAllowed, CancellationToken ct) => throw new NotSupportedException();
+
+        public SessionSyncReport ReadReport() => throw new NotSupportedException();
+
+        public TotalRecall.Core.SyncReport.Block ReadBlock() => throw new NotSupportedException();
+
+        public void ClearArrivals(string? readValue) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void Dispose_Twice_DisposesTheSessionOnce()
+    {
+        var session = new DisposableSession();
+        var scheduler = new GitSyncScheduler(new FakeRunner(), 0, session: session);
+        Assert.Same(session, scheduler.Session);
+
+        scheduler.Dispose();
+        scheduler.Dispose();
+
+        Assert.Equal(1, session.Disposals);
+    }
 }

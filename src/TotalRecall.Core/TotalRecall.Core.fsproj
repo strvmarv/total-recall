@@ -39,6 +39,7 @@
     <Compile Include="SyncCycle.fs" />
     <Compile Include="SyncReport.fs" />
     <Compile Include="SyncRunner.fs" />
+    <Compile Include="SyncBudget.fs" />
     <Compile Include="Tokenizer.fs" />
     <Compile Include="Decay.fs" />
     <Compile Include="Ranking.fs" />

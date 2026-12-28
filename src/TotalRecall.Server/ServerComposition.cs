@@ -122,7 +122,7 @@ public sealed class ServerCompositionHandles : IDisposable
     /// <summary>
     /// The git sync follower (#354; on local storage: <c>sqlite</c>, <c>git</c> and <c>sqlite (git failed)</c>; null on
     /// cortex and postgres, their fallbacks included). It holds the git sync timer while <c>config.toml</c> asks for
-    /// one. Built unstarted: only <c>Program.RunServeAsync</c> starts it. Disposed first by <see cref="Dispose"/>.
+    /// one. Built unstarted: only <c>Program.RunServeAsync</c> starts it. Cancelled first by <see cref="Dispose"/>.
     /// </summary>
     public Infrastructure.GitSync.IGitSyncScheduler? GitSync { get; }
 
@@ -178,9 +178,10 @@ public sealed class ServerCompositionHandles : IDisposable
 
     public void Dispose()
     {
-        // The git sync timer first: its runner owns its own connection, and disposing it here stops a later tick before
-        // anything below closes. (Program.RunServeAsync has already disposed the run, which waits for a live sync.)
-        try { GitSync?.Dispose(); } catch { /* best-effort */ }
+        // The git sync timer first: cancelling it stops a later tick and every run under way, a session's included,
+        // before anything below closes. It is disposed after the wait below, when its runs have ended, so that its
+        // runner can close its own connection.
+        try { GitSync?.Cancel(); } catch { /* best-effort */ }
         // The background loader: this only cancels it, so it can end while the rest is stopped.
         try { Loader?.Dispose(); } catch { /* best-effort */ }
         // The usage refresh next: its pass owns its own connection, and disposing it waits briefly for a running one.
@@ -198,6 +199,7 @@ public sealed class ServerCompositionHandles : IDisposable
         // while one is inside it crashes the process in the runtime's static destructors (#226), so wait for them here.
         BackgroundWorkStillRunning = !WaitForStop(
             ShutdownDelay, _reindexTask, ArchivePass?.WaitIdleAsync(), GitSync?.Completion, Loader?.Completion);
+        try { GitSync?.Dispose(); } catch { /* best-effort */ }
         try { _reindexCts?.Dispose(); } catch { /* best-effort */ }
         try { _periodicSync?.Dispose(); } catch { /* best-effort */ }
         try { _resource.Dispose(); } catch { /* best-effort */ }
@@ -267,7 +269,8 @@ public static class ServerComposition
         Func<(string Storage, Func<Core.SyncReport.Block>? Sync)>? storage = null,
         Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
         BackgroundLoader? loader = null,
-        SmokeTestFailureStore? smokeTestFailures = null)
+        SmokeTestFailureStore? smokeTestFailures = null,
+        Func<Infrastructure.GitSync.IGitSessionSync?>? gitSession = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(vectors);
@@ -325,8 +328,8 @@ public static class ServerComposition
         registry.Register(new KbResolveHandler(store));
 
         // ---- Session (4) ----
-        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, whatsNew, archivePass: archivePass, currentHost: currentHost, takeSmokeTestFailure: smokeTestFailures is null ? null : smokeTestFailures.Take));
-        registry.Register(new SessionEndHandler(sessionLifecycle, store, compactionLogWriter, syncService: syncService, hotMaxContentChars: hotMaxChars, configSnapshot: configSnapshot));
+        registry.Register(new SessionStartHandler(sessionLifecycle, periodicSync, whatsNew, archivePass: archivePass, currentHost: currentHost, takeSmokeTestFailure: smokeTestFailures is null ? null : smokeTestFailures.Take, gitSession: gitSession));
+        registry.Register(new SessionEndHandler(sessionLifecycle, store, compactionLogWriter, syncService: syncService, hotMaxContentChars: hotMaxChars, configSnapshot: configSnapshot, gitSession: gitSession, currentHost: currentHost));
         registry.Register(new SessionContextHandler(store));
         registry.Register(new SessionRefreshHandler(sessionLifecycle));
 
@@ -799,7 +802,11 @@ public static class ServerComposition
                             Infrastructure.GitSync.GitSyncRunnerLifetime.LongLived,
                             TimeSpan.FromSeconds(Core.SyncRunner.backgroundLockWaitSeconds(settings.SessionStartStallSeconds, settings.SessionStartMaxSeconds)),
                             "[total-recall] git sync", OwnedProbe: probe));
-                        return new Infrastructure.GitSync.GitSyncScheduler(runner, settings.IntervalSeconds);
+                        // the session reads and clears on the server's connection, from a handler only; its waiting list opens its own
+                        // read-only connection and gives up on a locked database after 3 s; the runner opens its own
+                        var session = Infrastructure.GitSync.GitSessionSyncFactory.Create(
+                            runner, settings, conn, source, new Infrastructure.GitSync.ReviewService(env, readTimeoutSeconds: 3));
+                        return new Infrastructure.GitSync.GitSyncScheduler(runner, settings.IntervalSeconds, session: session);
                     }
 
                     return new Infrastructure.GitSync.GitSyncPlan(
@@ -891,7 +898,8 @@ public static class ServerComposition
                 storage: follower is null ? null : () => follower.Current,
                 transcriptTasks: transcriptTasks,
                 loader: loader,
-                smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: false));
+                smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: false),
+                gitSession: follower is null ? null : () => follower.Session);
 
             registry.Register(new UsageStatusHandler(usageQuery));
 

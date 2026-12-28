@@ -202,7 +202,8 @@ public sealed class SessionLifecycleLoadingTests
 
     private sealed class Says(LoadSnapshot now) : IBackgroundLoader
     {
-        public void Start() { }
+        public bool? Deferred { get; private set; }
+        public void Start(bool deferSelfTest = false) => Deferred = deferSelfTest;
         public Task WaitForFirstStepsAsync(CancellationToken ct) => Task.CompletedTask;
         public LoadSnapshot Snapshot() => now;
         public IReadOnlyList<ImportedByHost> Imported() => [];
@@ -281,6 +282,18 @@ public sealed class SessionLifecycleLoadingTests
     }
 
     // ---- the self-test ----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADeferredSelfTest_IsPassedToTheLoader(bool defer)
+    {
+        var loader = new Says(new LoadSnapshot(LoadState.Completed, LoadStep.SelfTest, null, null, 0));
+
+        await Lifecycle(loader).EnsureInitializedAsync(deferSmokeTest: defer, CancellationToken.None);
+
+        Assert.Equal(defer, loader.Deferred);
+    }
 
     [Fact]
     public async Task AFailedSelfTest_IsReportedOnce_OnACachedAnswerToo()
