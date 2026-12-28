@@ -617,7 +617,8 @@ public static class ServerComposition
             return Infrastructure.Eval.IsolatedBenchmark.RunAsync(opts, embedder, ct);
         }
 
-        return new SmokeTestGate(meta, version, run ?? DefaultRun, key).RunIfNeeded;
+        var gate = new SmokeTestGate(meta, version, run ?? DefaultRun, key);
+        return () => gate.RunIfNeeded();
     }
 
     private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, string? gitPathVariable = null, string? gitProblem = null, Infrastructure.GitSync.ConfigFileWatch? configWatch = null, Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null)
