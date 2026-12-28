@@ -34,7 +34,7 @@ public interface IGitReview
     /// <summary>Read-only, never waits.</summary>
     ReviewListing List();
 
-    /// <summary>One answer; a refusal is an outcome. Throws only when <paramref name="ct"/> ends the wait for the gate.</summary>
+    /// <summary>One answer; a refusal is an outcome. Throws only when <paramref name="ct"/> ends the wait or the answer.</summary>
     Task<ReviewOutcome> AnswerAsync(ReviewAnswer answer, CancellationToken ct);
 }
 
@@ -78,7 +78,7 @@ public sealed class GitReview : IGitReview
     {
         ArgumentNullException.ThrowIfNull(answer);
         var (state, outcome) = await _runner
-            .TryExclusiveAsync(_wait, token => RunAsync(answer, token), ct)
+            .TryExclusiveAsync(_wait, token => RunAsync(answer, token, ct), ct)
             .ConfigureAwait(false);
         return state switch
         {
@@ -88,7 +88,8 @@ public sealed class GitReview : IGitReview
         };
     }
 
-    private async Task<ReviewOutcome> RunAsync(ReviewAnswer answer, CancellationToken ct)
+    // ct ends with the caller's token or with the runner; callerCt is the caller's alone
+    private async Task<ReviewOutcome> RunAsync(ReviewAnswer answer, CancellationToken ct, CancellationToken callerCt)
     {
         try
         {
@@ -99,7 +100,11 @@ public sealed class GitReview : IGitReview
             // the service catches a cancellation itself and answers `failed`
             var name = SyncSetup.refusalName(result.Refusal);
             if (ct.IsCancellationRequested && name == SyncSetup.refusalName(SyncSetup.Refusal.Failed))
-                return Refused(Retired, RetiredText);
+            {
+                if (_runner.Stopped)
+                    return Refused(Retired, RetiredText);
+                callerCt.ThrowIfCancellationRequested();
+            }
             return new ReviewOutcome(name, result.RefusalText, result.Lines, result.Notes);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)

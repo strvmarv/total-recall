@@ -320,12 +320,44 @@ public sealed class GitReviewTests : IDisposable
         try
         {
             await embedder.Entered.Task.WaitAsync(Guard);
+            runner.Cancel();
             var idle = runner.Idle;
             Assert.False(idle.IsCompleted);
             embedder.Release.Set();
 
-            Assert.Null((await running.WaitAsync(Guard)).Refusal);
+            var outcome = await running.WaitAsync(Guard);
+            Assert.True(outcome.Refusal is null or GitReview.Retired, outcome.Refusal);
             await idle.WaitAsync(Guard);
+        }
+        finally
+        {
+            embedder.Release.Set();
+        }
+    }
+
+    [Fact]
+    public async Task A_cancel_by_the_caller_during_the_answer_is_not_retired()
+    {
+        var answer = Arrange(_rig, ReviewAction.Merge);
+        var embedder = new GatedEmbedder();
+        var (_, review) = Seam(Env(embedder: embedder));
+        using var cts = new CancellationTokenSource();
+
+        var running = Task.Run(() => review.AnswerAsync(answer, cts.Token));
+        try
+        {
+            await embedder.Entered.Task.WaitAsync(Guard);
+            cts.Cancel();
+            embedder.Release.Set();
+
+            try
+            {
+                Assert.NotEqual(GitReview.Retired, (await running.WaitAsync(Guard)).Refusal);
+            }
+            catch (OperationCanceledException)
+            {
+                // the cancel was seen inside the answer
+            }
         }
         finally
         {

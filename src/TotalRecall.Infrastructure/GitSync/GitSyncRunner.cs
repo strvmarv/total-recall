@@ -236,7 +236,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// <summary>Test seam: called when the pending cycle gives the gate back to wait for a sharer's previous run.</summary>
     internal Action? PendingWaits { get; set; }
 
-    private bool Stopped => _disposed || _cancelled;
+    /// <summary>True once the runner was cancelled or disposed.</summary>
+    internal bool Stopped => _disposed || _cancelled;
 
     // linked into every run token; the runner's shutdown (D10) cancels it
     private readonly CancellationTokenSource _lifetime = new();
@@ -336,7 +337,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     /// it stayed held, <c>Retired</c> when the runner was cancelled or disposed, before or during the wait or the work. The
     /// work is outstanding (<see cref="Idle"/> waits for it) and its token also ends with the runner; it is not a run, so it
     /// is not published, and a stored no-git or public-repo ending does not stop it. A cancel by <paramref name="ct"/> alone
-    /// throws <see cref="OperationCanceledException"/>.
+    /// throws <see cref="OperationCanceledException"/>. The work holds the gate without setting the current run, so a
+    /// <c>StartOrJoin</c> call meanwhile queues a run of its own; that is accepted.
     /// </summary>
     internal async Task<(ExclusiveState State, T? Value)> TryExclusiveAsync<T>(
         TimeSpan wait, Func<CancellationToken, Task<T>> work, CancellationToken ct)
