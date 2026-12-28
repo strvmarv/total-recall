@@ -294,17 +294,18 @@ Each importer:
 
 Importers run during `session_start` step 2. Order in `ServerComposition` matches the registration order.
 
-**Memory import ids and crash repair.** An import that inserts a **memory** (today: Claude Code memory
-files via `ImportUtils.ImportMarkdownFile` with `ContentType.Memory`, and the Hermes `MEMORY.md`/`USER.md`
-sections) goes through `ImportUtils.InsertOrRepairMemory` (internal to the assembly). It derives the entry id from the import hash
-(`ImportIds.FromHash`: first 16 bytes of `SHA-256(hash)`, lowercase `8-4-4-4-12`), so the same host memory is
-the same entry on every machine (git sync relies on this), looks for an existing entry with that id in the
-target tier and then the other tiers, and if one exists skips the insert and repairs it: it re-embeds the
-**stored** text, inserts the vector (which replaces an orphan row) and writes the missing `import_log` row.
-A kill between the insert, the embedding and the log row is therefore repaired by the next run instead of
-leaving a duplicate. It is a repair on retry and not a transaction because in cortex mode importers write
-through `RoutingStore`, which cannot share one. Knowledge imports keep random ids; memories imported before
-this was added keep their random ids.
+**Import ids and writers.** Every host importer (not `ProjectDocs`) stores each entry, memory or knowledge,
+through `ImportUtils.ImportEntry` (internal to the assembly) and an `IImportWriter`. It derives the entry id
+from the import hash (`ImportIds.FromHash`: first 16 bytes of `SHA-256(hash)`, lowercase `8-4-4-4-12`), so the
+same source is one entry however often and by however many processes it is imported (and, with git sync, on
+every machine). It looks for an entry with that id in the target tier and then the other tiers and embeds the
+**stored** text when there is one, else the imported text, **before** anything is written: a failing embedder
+leaves nothing. An existing entry is completed, not repeated (vector and missing `import_log` row; the vector
+is left alone when the entry's text is no longer the one embedded). Each importer's last constructor parameter
+is the writer; the default is `PlainImportWriter` (one statement after another, the log row last, so the next
+run completes an interrupted import), which `RoutingStore` needs. `SqliteImportWriter` stores entry, vector,
+sync queue row and log row in one transaction, and answers `AlreadyImported` (counted as skipped) when another
+process logged the hash meanwhile. Entries imported before this keep their random ids.
 
 **Adding a new importer**: implement `IImporter`, add to the `importers` list in both `OpenSqlite`
 and `OpenPostgres` / `OpenCortexCore` in `ServerComposition.cs`.

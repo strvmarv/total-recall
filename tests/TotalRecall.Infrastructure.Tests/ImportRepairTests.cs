@@ -17,9 +17,8 @@ using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 namespace TotalRecall.Infrastructure.Tests;
 
 /// <summary>
-/// Git sync milestone 0a: memory imports get hash-derived ids and an
-/// interrupted import is repaired by the next run. No Integration trait: CI
-/// runs these.
+/// Git sync milestone 0a: imports get hash-derived ids and an interrupted
+/// import is completed by the next run. No Integration trait: CI runs these.
 /// </summary>
 public sealed class ImportRepairTests : IDisposable
 {
@@ -89,11 +88,13 @@ public sealed class ImportRepairTests : IDisposable
     private static InsertEntryOpts Opts(string content) =>
         new(content, SourceTool: SourceTool.ClaudeCode, EntryType: EntryType.Imported);
 
-    private static MemoryImportResult Call(
-        Fixture f, string hash, Tier tier, string content, IStore? store = null) =>
-        ImportUtils.InsertOrRepairMemory(
-            store ?? f.Store, f.Embedder, f.Vec, f.Log,
-            "claude-code", "/p/a.md", hash, tier, Opts(content));
+    private static ImportWriteResult Call(
+        Fixture f, string hash, Tier tier, string content, IStore? store = null,
+        IImportWriter? writer = null) =>
+        ImportUtils.ImportEntry(
+            store ?? f.Store, f.Embedder,
+            writer ?? new PlainImportWriter(store ?? f.Store, f.Vec, f.Log),
+            "claude-code", "/p/a.md", hash, tier, ContentType.Memory, Opts(content));
 
     private static void AssertOneEach(MsSqliteConnection conn, string table, string vecTable)
     {
@@ -102,7 +103,7 @@ public sealed class ImportRepairTests : IDisposable
         Assert.Equal(1, Scalar(conn, "SELECT count(*) FROM import_log"));
     }
 
-    // ---- InsertOrRepairMemory ----
+    // ---- ImportEntry ----
 
     [Fact]
     public void New_InsertsEmbedsAndLogs()
@@ -110,11 +111,9 @@ public sealed class ImportRepairTests : IDisposable
         using var f = NewFixture();
         var hash = ImportLog.ContentHash("content");
 
-        var r = Call(f, hash, Tier.Warm, "content");
+        Assert.Equal(ImportWriteResult.Stored, Call(f, hash, Tier.Warm, "content"));
 
-        Assert.Equal(ImportIds.FromHash(hash), r.EntryId);
-        Assert.Equal(Tier.Warm, r.Tier);
-        Assert.False(r.Repaired);
+        Assert.Equal(ImportIds.FromHash(hash), ScalarText(f.Conn, "SELECT id FROM warm_memories"));
         AssertOneEach(f.Conn, "warm_memories", "warm_memories_vec");
         Assert.True(f.Log.IsAlreadyImported(hash));
     }
@@ -127,9 +126,8 @@ public sealed class ImportRepairTests : IDisposable
         f.Store.Insert(Tier.Warm, ContentType.Memory,
             new InsertEntryOpts("content", Id: ImportIds.FromHash(hash)));
 
-        var r = Call(f, hash, Tier.Warm, "content");
+        Call(f, hash, Tier.Warm, "content");
 
-        Assert.True(r.Repaired);
         AssertOneEach(f.Conn, "warm_memories", "warm_memories_vec");
     }
 
@@ -142,9 +140,8 @@ public sealed class ImportRepairTests : IDisposable
         f.Store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts("content", Id: id));
         f.Vec.InsertEmbedding(Tier.Warm, ContentType.Memory, id, f.Embedder.Embed("content"));
 
-        var r = Call(f, hash, Tier.Warm, "content");
+        Call(f, hash, Tier.Warm, "content");
 
-        Assert.True(r.Repaired);
         AssertOneEach(f.Conn, "warm_memories", "warm_memories_vec");
     }
 
@@ -155,9 +152,8 @@ public sealed class ImportRepairTests : IDisposable
         var hash = ImportLog.ContentHash("content");
 
         Call(f, hash, Tier.Warm, "content");
-        var second = Call(f, hash, Tier.Warm, "content");
+        Call(f, hash, Tier.Warm, "content");
 
-        Assert.True(second.Repaired);
         AssertOneEach(f.Conn, "warm_memories", "warm_memories_vec");
     }
 
@@ -169,16 +165,17 @@ public sealed class ImportRepairTests : IDisposable
         f.Store.Insert(Tier.Hot, ContentType.Memory,
             new InsertEntryOpts("content", Id: ImportIds.FromHash(hash)));
 
-        var r = Call(f, hash, Tier.Warm, "content");
+        Call(f, hash, Tier.Warm, "content");
 
-        Assert.Equal(Tier.Hot, r.Tier);
         Assert.Equal(0, Scalar(f.Conn, "SELECT count(*) FROM warm_memories"));
         Assert.Equal(1, Scalar(f.Conn, "SELECT count(*) FROM hot_memories_vec"));
         Assert.Equal("hot", ScalarText(f.Conn, "SELECT target_tier FROM import_log"));
     }
 
-    [Fact]
-    public void Repair_EmbedsTheStoredContent_NotTheImportedText()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Repair_EmbedsTheStoredContent_NotTheImportedText(bool transactional)
     {
         using var f = NewFixture();
         var hash = ImportLog.ContentHash("imported text");
@@ -186,7 +183,8 @@ public sealed class ImportRepairTests : IDisposable
         f.Store.Insert(Tier.Warm, ContentType.Memory,
             new InsertEntryOpts(stored, Id: ImportIds.FromHash(hash)));
 
-        Call(f, hash, Tier.Warm, "imported text");
+        Call(f, hash, Tier.Warm, "imported text",
+            writer: transactional ? new SqliteImportWriter(f.Store) : null);
 
         Assert.Equal(
             StoreSnapshot.Hex(f.Embedder.Embed(stored)),
@@ -212,25 +210,23 @@ public sealed class ImportRepairTests : IDisposable
         var store = Substitute.For<IStore>();
         var vec = Substitute.For<IVectorSearch>();
         var log = Substitute.For<IImportLog>();
-        // Target tier Warm: the lookups before the insert (Warm, Hot, Cold)
-        // find nothing; the insert throws; the second lookup (Warm first)
-        // finds the entry another importer inserted.
-        store.Get(Tier.Warm, ContentType.Memory, id)
-            .Returns((Entry?)null, MakeEntry(id, "stored"));
+        // The entry is another importer's: it is there once our insert throws.
+        Entry? raced = null;
+        store.Get(Tier.Warm, ContentType.Memory, id).Returns(_ => raced);
         store.Get(Tier.Hot, ContentType.Memory, id).Returns((Entry?)null);
         store.Get(Tier.Cold, ContentType.Memory, id).Returns((Entry?)null);
         store.Insert(Tier.Warm, ContentType.Memory, Arg.Any<InsertEntryOpts>())
-            .Returns(_ => throw new InvalidOperationException("primary key"));
+            .Returns<string>(_ =>
+            {
+                raced = MakeEntry(id, "content");
+                throw new InvalidOperationException("primary key");
+            });
 
-        var r = ImportUtils.InsertOrRepairMemory(
-            store, new FakeEmbedder(), vec, log, "claude-code", "/p/a.md", hash,
-            Tier.Warm, Opts("content"));
+        ImportUtils.ImportEntry(
+            store, new FakeEmbedder(), new PlainImportWriter(store, vec, log),
+            "claude-code", "/p/a.md", hash, Tier.Warm, ContentType.Memory, Opts("content"));
 
-        Assert.True(r.Repaired);
-        Assert.Equal(id, r.EntryId);
-        store.Received(2).Get(Tier.Warm, ContentType.Memory, id);
-        store.Received(1).Get(Tier.Hot, ContentType.Memory, id);
-        store.Received(1).Get(Tier.Cold, ContentType.Memory, id);
+        store.Received(1).Insert(Tier.Warm, ContentType.Memory, Arg.Any<InsertEntryOpts>());
         vec.Received(1).InsertEmbedding(Tier.Warm, ContentType.Memory, id,
             Arg.Any<ReadOnlyMemory<float>>());
         log.Received(1).LogImport("claude-code", "/p/a.md", hash, id, Tier.Warm, ContentType.Memory);
@@ -247,17 +243,20 @@ public sealed class ImportRepairTests : IDisposable
             .Returns(_ => throw new InvalidOperationException("boom"));
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
-            ImportUtils.InsertOrRepairMemory(
-                store, new FakeEmbedder(), Substitute.For<IVectorSearch>(),
-                Substitute.For<IImportLog>(), "claude-code", "/p/a.md", hash,
-                Tier.Warm, Opts("content")));
+            ImportUtils.ImportEntry(
+                store, new FakeEmbedder(),
+                new PlainImportWriter(store, Substitute.For<IVectorSearch>(), Substitute.For<IImportLog>()),
+                "claude-code", "/p/a.md", hash, Tier.Warm, ContentType.Memory, Opts("content")));
         Assert.Equal("boom", ex.Message);
         store.Received(1).Insert(Tier.Warm, ContentType.Memory, Arg.Any<InsertEntryOpts>());
-        // Three lookups before the insert and three after it (no hit).
-        store.Received(6).Get(Arg.Any<Tier>(), ContentType.Memory, id);
+        // Three lookups each (no hit): before embedding, before the insert
+        // and after it.
+        store.Received(9).Get(Arg.Any<Tier>(), ContentType.Memory, id);
     }
 
     // ---- ImportMarkdownFile ----
+
+    private static PlainImportWriter Writer(Fixture f) => new(f.Store, f.Vec, f.Log);
 
     private string WriteFile(string dir, string name, string text)
     {
@@ -276,7 +275,7 @@ public sealed class ImportRepairTests : IDisposable
         var hash = ImportLog.ContentHash(raw);
 
         var first = ImportUtils.ImportMarkdownFile(
-            f.Store, f.Embedder, f.Vec, f.Log, "claude-code", SourceTool.ClaudeCode,
+            f.Store, f.Embedder, Writer(f), f.Log, "claude-code", SourceTool.ClaudeCode,
             path, Tier.Warm, ContentType.Memory, Array.Empty<string>(), true);
 
         Assert.Equal(ImportFileStatus.Imported, first.Status);
@@ -291,7 +290,7 @@ public sealed class ImportRepairTests : IDisposable
         }
 
         var second = ImportUtils.ImportMarkdownFile(
-            f.Store, f.Embedder, f.Vec, f.Log, "claude-code", SourceTool.ClaudeCode,
+            f.Store, f.Embedder, Writer(f), f.Log, "claude-code", SourceTool.ClaudeCode,
             path, Tier.Warm, ContentType.Memory, Array.Empty<string>(), true);
 
         Assert.Equal(ImportFileStatus.Imported, second.Status);
@@ -299,7 +298,7 @@ public sealed class ImportRepairTests : IDisposable
     }
 
     [Fact]
-    public void ImportMarkdownFile_Knowledge_KeepsRandomId()
+    public void ImportMarkdownFile_Knowledge_UsesDerivedId()
     {
         using var a = NewFixture();
         using var b = NewFixture();
@@ -309,15 +308,15 @@ public sealed class ImportRepairTests : IDisposable
         foreach (var f in new[] { a, b })
         {
             ImportUtils.ImportMarkdownFile(
-                f.Store, f.Embedder, f.Vec, f.Log, "claude-code", SourceTool.ClaudeCode,
+                f.Store, f.Embedder, Writer(f), f.Log, "claude-code", SourceTool.ClaudeCode,
                 path, Tier.Warm, ContentType.Knowledge, Array.Empty<string>(), false,
                 parseFrontmatter: false);
         }
 
         var idA = ScalarText(a.Conn, "SELECT id FROM warm_knowledge");
         var idB = ScalarText(b.Conn, "SELECT id FROM warm_knowledge");
-        Assert.NotEqual(ImportIds.FromHash(ImportLog.ContentHash(raw)), idA);
-        Assert.NotEqual(idA, idB);
+        Assert.Equal(ImportIds.FromHash(ImportLog.ContentHash(raw)), idA);
+        Assert.Equal(idA, idB);
     }
 
     [Fact]
@@ -332,7 +331,7 @@ public sealed class ImportRepairTests : IDisposable
             Tier.Warm, ContentType.Memory);
 
         var outcome = ImportUtils.ImportMarkdownFile(
-            f.Store, f.Embedder, f.Vec, f.Log, "claude-code", SourceTool.ClaudeCode,
+            f.Store, f.Embedder, Writer(f), f.Log, "claude-code", SourceTool.ClaudeCode,
             path, Tier.Warm, ContentType.Memory, Array.Empty<string>(), false,
             parseFrontmatter: false);
 
@@ -344,7 +343,7 @@ public sealed class ImportRepairTests : IDisposable
     // ---- the real importers ----
 
     [Fact]
-    public void ClaudeCode_MemoryFile_DerivedId_ReferenceFile_RandomId()
+    public void ClaudeCode_MemoryAndReferenceFiles_GetDerivedIds()
     {
         using var f = NewFixture();
         var basePath = NewTempDir("claude");
@@ -362,12 +361,12 @@ public sealed class ImportRepairTests : IDisposable
         Assert.Equal(
             ImportIds.FromHash(ImportLog.ContentHash(memoryRaw)),
             ScalarText(f.Conn, "SELECT id FROM warm_memories"));
-        Assert.NotEqual(
+        Assert.Equal(
             ImportIds.FromHash(ImportLog.ContentHash(referenceRaw)),
             ScalarText(f.Conn, "SELECT id FROM cold_knowledge"));
     }
 
-    private static void AssertNoDerivedIds(MsSqliteConnection conn)
+    private static void AssertDerivedIds(MsSqliteConnection conn)
     {
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT target_entry_id, content_hash FROM import_log";
@@ -376,13 +375,13 @@ public sealed class ImportRepairTests : IDisposable
         while (reader.Read())
         {
             rows++;
-            Assert.NotEqual(ImportIds.FromHash(reader.GetString(1)), reader.GetString(0));
+            Assert.Equal(ImportIds.FromHash(reader.GetString(1)), reader.GetString(0));
         }
         Assert.True(rows > 0, "the importer imported nothing, so the test proves nothing");
     }
 
     [Fact]
-    public void OtherKnowledgeImporters_KeepRandomIds_Copilot()
+    public void KnowledgeImporters_UseDerivedIds_Copilot()
     {
         using var f = NewFixture();
         var basePath = NewTempDir("copilot");
@@ -391,11 +390,11 @@ public sealed class ImportRepairTests : IDisposable
 
         new CopilotCliImporter(f.Store, f.Embedder, f.Vec, f.Log, basePath).ImportKnowledge();
 
-        AssertNoDerivedIds(f.Conn);
+        AssertDerivedIds(f.Conn);
     }
 
     [Fact]
-    public void OtherKnowledgeImporters_KeepRandomIds_OpenCode()
+    public void KnowledgeImporters_UseDerivedIds_OpenCode()
     {
         using var f = NewFixture();
         var dataPath = NewTempDir("ocdata");
@@ -404,11 +403,11 @@ public sealed class ImportRepairTests : IDisposable
 
         new OpenCodeImporter(f.Store, f.Embedder, f.Vec, f.Log, dataPath, configPath).ImportKnowledge();
 
-        AssertNoDerivedIds(f.Conn);
+        AssertDerivedIds(f.Conn);
     }
 
     [Fact]
-    public void OtherKnowledgeImporters_KeepRandomIds_Cline()
+    public void KnowledgeImporters_UseDerivedIds_Cline()
     {
         using var f = NewFixture();
         var dataPath = NewTempDir("clinedata");
@@ -422,11 +421,11 @@ public sealed class ImportRepairTests : IDisposable
         new ClineImporter(f.Store, f.Embedder, f.Vec, f.Log,
             dataPath, legacyPath, rulesPath, rulesFallback).ImportKnowledge();
 
-        AssertNoDerivedIds(f.Conn);
+        AssertDerivedIds(f.Conn);
     }
 
     [Fact]
-    public void OtherKnowledgeImporters_KeepRandomIds_Cursor()
+    public void KnowledgeImporters_UseDerivedIds_Cursor()
     {
         using var f = NewFixture();
         var configPath = NewTempDir("cursorcfg");
@@ -446,7 +445,7 @@ public sealed class ImportRepairTests : IDisposable
 
         new CursorImporter(f.Store, f.Embedder, f.Vec, f.Log, configPath, extensionPath).ImportKnowledge();
 
-        AssertNoDerivedIds(f.Conn);
+        AssertDerivedIds(f.Conn);
     }
 
     // ---- cortex mode: RoutingStore ----
@@ -471,9 +470,10 @@ public sealed class ImportRepairTests : IDisposable
         var hash2 = ImportLog.ContentHash("two");
         f.Store.Insert(Tier.Warm, ContentType.Memory,
             new InsertEntryOpts("two", Id: ImportIds.FromHash(hash2)));
-        var repaired = Call(f, hash2, Tier.Warm, "two", store: routing);
+        Call(f, hash2, Tier.Warm, "two", store: routing);
 
-        Assert.True(repaired.Repaired);
+        Assert.Equal(1, Scalar(f.Conn, "SELECT count(*) FROM warm_memories_vec WHERE rowid = " +
+            $"(SELECT rowid FROM warm_memories WHERE id = '{ImportIds.FromHash(hash2)}')"));
         Assert.Empty(queue.Drain(10));
     }
 }

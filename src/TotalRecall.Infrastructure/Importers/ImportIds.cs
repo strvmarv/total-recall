@@ -7,8 +7,9 @@ namespace TotalRecall.Infrastructure.Importers;
 /// <summary>
 /// Entry ids derived from an import's content hash. Two machines that import
 /// the same host memory (same file text, same Hermes section) compute the same
-/// id, so git sync sees one record instead of two. Only memory imports use it;
-/// knowledge imports keep random ids.
+/// id, so git sync sees one record instead of two. The host importers use it
+/// for knowledge too: an import that is run again, or by two processes at once,
+/// then finds its own entry instead of adding another.
 /// </summary>
 public static class ImportIds
 {

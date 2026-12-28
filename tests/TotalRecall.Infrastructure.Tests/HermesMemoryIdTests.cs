@@ -15,7 +15,7 @@ namespace TotalRecall.Infrastructure.Tests;
 
 /// <summary>
 /// Git sync milestone 0a: the Hermes memory-section import uses hash-derived
-/// ids and the shared repair-on-retry helper. No Integration trait.
+/// ids and the shared import step. No Integration trait.
 /// </summary>
 public sealed class HermesMemoryIdTests : IDisposable
 {
@@ -138,11 +138,10 @@ public sealed class HermesMemoryIdTests : IDisposable
     {
         using var f = NewFixture("Piece one.\n§\nPiece two.");
 
-        // First run: the embedder fails on the first call, after piece one was inserted.
+        // First run: the embedder fails on the first call, before anything is written.
         var first = NewImporter(f, new ThrowingEmbedder(throwOnCall: 1)).ImportMemories();
         Assert.NotEmpty(first.Errors);
-        // The half-imported state: piece one inserted, no vector, no log row.
-        Assert.Equal(1, Scalar(f.Conn, "SELECT count(*) FROM warm_memories"));
+        Assert.Equal(0, Scalar(f.Conn, "SELECT count(*) FROM warm_memories"));
         Assert.Equal(0, Scalar(f.Conn, "SELECT count(*) FROM warm_memories_vec"));
         Assert.Equal(0, Scalar(f.Conn, "SELECT count(*) FROM import_log"));
 
@@ -156,7 +155,7 @@ public sealed class HermesMemoryIdTests : IDisposable
     }
 
     [Fact]
-    public void HermesKnowledge_KeepsRandomId()
+    public void HermesKnowledge_UsesDerivedId()
     {
         const string soul = "I am the soul file.";
         using var f = NewFixture(soulMd: soul);
@@ -165,6 +164,6 @@ public sealed class HermesMemoryIdTests : IDisposable
 
         var id = Ids(f.Conn, "warm_knowledge");
         Assert.Single(id);
-        Assert.NotEqual(DerivedId(soul), id[0]);
+        Assert.Equal(DerivedId(soul), id[0]);
     }
 }

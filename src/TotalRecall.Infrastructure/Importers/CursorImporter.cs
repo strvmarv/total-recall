@@ -37,7 +37,7 @@ public sealed class CursorImporter : IImporter
 {
     private readonly IStore _store;
     private readonly IEmbedder _embedder;
-    private readonly IVectorSearch _vectorSearch;
+    private readonly IImportWriter _writer;
     private readonly IImportLog _importLog;
     private readonly string _configPath;
     private readonly string _extensionPath;
@@ -50,7 +50,8 @@ public sealed class CursorImporter : IImporter
         IVectorSearch vectorSearch,
         IImportLog importLog,
         string? configPath = null,
-        string? extensionPath = null)
+        string? extensionPath = null,
+        IImportWriter? writer = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(embedder);
@@ -58,7 +59,7 @@ public sealed class CursorImporter : IImporter
         ArgumentNullException.ThrowIfNull(importLog);
         _store = store;
         _embedder = embedder;
-        _vectorSearch = vectorSearch;
+        _writer = writer ?? new PlainImportWriter(store, vectorSearch, importLog);
         _importLog = importLog;
 
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -154,17 +155,17 @@ public sealed class CursorImporter : IImporter
                 return;
             }
 
-            var embedding = _embedder.Embed(content);
-            var entryId = _store.Insert(Tier.Warm, ContentType.Knowledge, new InsertEntryOpts(
-                Content: content,
-                Source: dbPath,
-                SourceTool: SourceTool.Cursor,
-                Tags: new[] { "global-rules" },
-                EntryType: EntryType.Imported));
-            _vectorSearch.InsertEmbedding(Tier.Warm, ContentType.Knowledge, entryId, embedding);
-            _importLog.LogImport(
-                Name, dbPath, hash, entryId, Tier.Warm, ContentType.Knowledge);
-            imported++;
+            var result = ImportUtils.ImportEntry(
+                _store, _embedder, _writer,
+                Name, dbPath, hash, Tier.Warm, ContentType.Knowledge,
+                new InsertEntryOpts(
+                    Content: content,
+                    Source: dbPath,
+                    SourceTool: SourceTool.Cursor,
+                    Tags: new[] { "global-rules" },
+                    EntryType: EntryType.Imported));
+            if (result == ImportWriteResult.AlreadyImported) skipped++;
+            else imported++;
         }
         catch (Exception ex) when (ex is not ImportStoppedException)
         {
@@ -221,7 +222,7 @@ public sealed class CursorImporter : IImporter
         List<string> errors)
     {
         var outcome = ImportUtils.ImportMarkdownFile(
-            _store, _embedder, _vectorSearch, _importLog,
+            _store, _embedder, _writer, _importLog,
             Name, SourceTool.Cursor,
             filePath, Tier.Cold, ContentType.Knowledge,
             baseTags: baseTags,
