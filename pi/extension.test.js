@@ -89,6 +89,7 @@ test('mcpServerConfig: deferred, absolute start.js, direct tools, long timeout, 
   assert.equal(path.normalize(cfg.args[0]), path.join(root, 'bin', 'start.js'));
   for (const t of DIRECT_TOOLS) assert.equal(cfg.toolExposure[t], 'direct', t);
   assert.ok(DIRECT_TOOLS.includes('session_start') && DIRECT_TOOLS.includes('memory_*') && DIRECT_TOOLS.includes('kb_search'));
+  assert.ok(DIRECT_TOOLS.includes('sync_review'));
   assert.equal(cfg.timeout, 120);
   assert.equal('cwd' in cfg, false);
   assert.deepEqual(cfg.env, { TOTAL_RECALL_HOST: 'pi' });
