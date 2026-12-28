@@ -1245,9 +1245,10 @@ public sealed class SessionLifecycle : ISessionLifecycle
         // Emitted first so the 5-hint content cap never drops it.
         if (compactionHintThreshold > 0)
         {
-            // I1: compaction-hint threshold — includes sticky (total hot
-            // occupancy is the right signal for "hot is full").
-            var hotCount = store.Count(Tier.Hot, ContentType.Memory);
+            // Counts what compaction works on (HotTierCompactor): sticky rows
+            // are never compacted, so they must not trigger this hint.
+            var hotCount = store.List(Tier.Hot, ContentType.Memory,
+                new ListEntriesOpts { ExcludeSticky = true }).Count;
             if (hotCount >= compactionHintThreshold)
             {
                 hints.Add(new Hint
