@@ -53,8 +53,12 @@ before asking for the answer.
   answer. A `pin-edit` (`decline`) and a `conflict` (`swap`, `merge`): `ReviewService.RevertWarning`, prefixed with those
   answers. A held deletion: of a local one, `accept` removes the memory from the repository and so from other machines;
   of a remote one, `restore` publishes it again. Other items have none.
+- Every text is cut at the pinned limit (`tiers.pinned.max_content_chars`) by `ReviewService.ShownText`, `show`
+  included (`ReviewService.Show` reads uncut, so the tool cuts what it gets). `list` returns at most 50 items, in the
+  service's order, and counts the rest in `omitted`; `show` returns every item of the id.
 - A listing the service could not read is a result with no items and the reason in `notice`.
-- An answer: `done` (boolean), `refusal` (the service's refusal name, or `busy` or `not-active`; null when done),
+- An answer: `done` (boolean), `refusal` (the service's refusal name, or `busy`, `not-active` or
+  `kind-required`; null when done),
   `message` (the refusal text), `lines` and `notes` from the service's `SetupResult`.
 - No refusal carries a hash. Three of the service's `stale-item` messages end with the item's new hash after
   `now:` (the checks of a held deletion, a pin and a conflict). The handler cuts that part and says to `show` the item
@@ -63,8 +67,8 @@ before asking for the answer.
 
 ### Kind
 
-`kind` is required only when the id has both a `new-pin` and a `pin-edit` item; without it such a call is refused and
-names both. With one pin item the handler uses that item's kind, and a different `kind` given by the caller is passed
+`kind` is required only when the id has both a `new-pin` and a `pin-edit` item; without it such a call is refused as
+`kind-required` and names both. With one pin item the handler uses that item's kind, and a different `kind` given by the caller is passed
 to the service, which refuses it. With no pin item the call is refused as the service refuses it (`no-pin-item`). When
 the listing read that resolves the kind fails, the refusal is `failed` with its reason, never `no-pin-item`.
 
@@ -158,5 +162,5 @@ existing review rigs and a fake cycle holding the gate:
   calls changes the answer;
 - with the gate and lock held, an answer succeeds when the run ends within the wait and is refused with the retry text
   when not, also with `session_start_stall_seconds = 3600` (10 s cap); shutdown waits for an answer inside the embedder;
-- texts over the pin limit are cut and flagged; 51 items give 50 and `omitted` 1;
+- texts over the pin limit are cut and flagged by `list` and by `show`; 51 items give 50 and `omitted` 1;
 - the tool is in `catalog.json` and `tools/list` in every mode, and the web API answers 404 for it.
