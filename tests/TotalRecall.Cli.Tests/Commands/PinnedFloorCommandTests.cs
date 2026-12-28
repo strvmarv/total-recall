@@ -314,6 +314,77 @@ public sealed class PinnedFloorCommandTests : IDisposable
             try { Directory.Delete(repo, recursive: true); } catch { }
         }
     }
+
+    // ---------- compaction nudge ----------
+
+    private static void SeedHot(IStore store, int pinned, int unpinned)
+    {
+        for (var i = 0; i < pinned + unpinned; i++)
+        {
+            var id = store.Insert(Tier.Hot, ContentType.Memory, new InsertEntryOpts($"memory {i}"));
+            if (i < pinned) store.SetSticky(ContentType.Memory, id, true);
+        }
+    }
+
+    /// <summary>The first prompt of a session: the floor only seeds its state,
+    /// so any output is the nudge.</summary>
+    private async Task<string> FirstPromptAsync(IStore store, int compactionThreshold)
+    {
+        var outw = new StringWriter();
+        var cmd = new PinnedFloorCommand(store, _dir, new StringReader("{\"session_id\":\"nudge\"}"), outw,
+            Always, _ => null, compactionThreshold: compactionThreshold);
+        Assert.Equal(0, await cmd.RunAsync(new[] { "--host", "claude-code" }));
+        return outw.ToString().Trim();
+    }
+
+    // Compaction never touches pinned memories, so they must not trigger the
+    // nudge: on their own or by topping up a short unpinned count.
+    [Theory]
+    [InlineData(5, 0, 5)]
+    [InlineData(5, 4, 5)]
+    [InlineData(3, 2, 3)]
+    public async Task Nudge_None_WhenOnlyPinnedReachThreshold(int pinned, int unpinned, int threshold)
+    {
+        var store = new FakeStore();
+        SeedHot(store, pinned, unpinned);
+
+        Assert.Equal("{}", await FirstPromptAsync(store, threshold));
+    }
+
+    [Theory]
+    [InlineData(2, 5, 5)]
+    [InlineData(0, 5, 5)]
+    [InlineData(2, 3, 3)]
+    public async Task Nudge_GivesTheUnpinnedCount(int pinned, int unpinned, int threshold)
+    {
+        var store = new FakeStore();
+        SeedHot(store, pinned, unpinned);
+
+        Assert.Contains($"total-recall: {unpinned} uncompacted hot-tier entries", await FirstPromptAsync(store, threshold));
+    }
+
+    [Fact]
+    public async Task Nudge_None_WhenThresholdIsZero()
+    {
+        var store = new FakeStore();
+        SeedHot(store, pinned: 0, unpinned: 9);
+
+        Assert.Equal("{}", await FirstPromptAsync(store, compactionThreshold: 0));
+    }
+
+    [Fact]
+    public async Task Nudge_RealStore_IgnoresPinnedUntilUnpinnedReachThreshold()
+    {
+        using var conn = SqliteConnection.Open(":memory:");
+        MigrationRunner.RunMigrations(conn);
+        var store = new SqliteStore(conn);
+        SeedHot(store, pinned: 5, unpinned: 4);
+
+        Assert.Equal("{}", await FirstPromptAsync(store, compactionThreshold: 5));
+
+        SeedHot(store, pinned: 0, unpinned: 1);
+        Assert.Contains("total-recall: 5 uncompacted hot-tier entries", await FirstPromptAsync(store, compactionThreshold: 5));
+    }
 }
 
 /// <summary>

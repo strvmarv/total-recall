@@ -36,6 +36,7 @@ public sealed class PinnedFloorCommand : ICliCommand
     private readonly Func<string, long?>? _sizer;
     private readonly bool? _projectScoping;
     private readonly ProjectResolver? _projectResolver;
+    private readonly int? _compactionThreshold;
 
     public PinnedFloorCommand() { }
 
@@ -43,7 +44,8 @@ public sealed class PinnedFloorCommand : ICliCommand
         IStore store, string stateDir, TextReader input, TextWriter output,
         FloorThresholds thresholds, Func<string, long?> transcriptSizer,
         bool? projectScoping = null,
-        ProjectResolver? projectResolver = null)
+        ProjectResolver? projectResolver = null,
+        int? compactionThreshold = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _stateDir = stateDir ?? throw new ArgumentNullException(nameof(stateDir));
@@ -53,6 +55,7 @@ public sealed class PinnedFloorCommand : ICliCommand
         _sizer = transcriptSizer ?? throw new ArgumentNullException(nameof(transcriptSizer));
         _projectScoping = projectScoping;
         _projectResolver = projectResolver;
+        _compactionThreshold = compactionThreshold;
     }
 
     public string Name => "pinned-floor";
@@ -79,8 +82,8 @@ public sealed class PinnedFloorCommand : ICliCommand
             long? bytes = transcriptPath is null ? null : SizeOf(transcriptPath);
             var (verdict, next) = PinnedFloorDecider.Decide(state, new FloorSignal(bytes), thresholds);
 
-            var threshold = LoadCompactionThreshold();
-            var hotCount = CountHot();
+            var threshold = _compactionThreshold ?? LoadCompactionThreshold();
+            var hotCount = CountUnpinnedHot();
             var nudge = CompactionNudge.TryTake(stateDir, sessionId, hotCount, threshold);
 
             if (verdict == FloorVerdict.Inject)
@@ -218,16 +221,18 @@ public sealed class PinnedFloorCommand : ICliCommand
         catch { return 5; }
     }
 
-    private int CountHot()
+    private int CountUnpinnedHot()
     {
-        // I1 (tier model v2): total hot occupancy — INCLUDES sticky.
+        // Counts what compaction works on (HotTierCompactor): sticky rows are
+        // never compacted, so they must not trigger the nudge.
+        var unpinned = new ListEntriesOpts { ExcludeSticky = true };
         try
         {
-            if (_store is not null) return _store.Count(Tier.Hot, ContentType.Memory);
+            if (_store is not null) return _store.List(Tier.Hot, ContentType.Memory, unpinned).Count;
             var dbPath = ConfigLoader.GetDbPath();
             using var conn = SqliteConnection.Open(dbPath);
             MigrationRunner.RunMigrations(conn);
-            return new SqliteStore(conn).Count(Tier.Hot, ContentType.Memory);
+            return new SqliteStore(conn).List(Tier.Hot, ContentType.Memory, unpinned).Count;
         }
         catch { return 0; }
     }
