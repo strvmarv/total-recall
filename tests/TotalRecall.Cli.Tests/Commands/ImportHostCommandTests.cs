@@ -6,7 +6,10 @@ using System.Threading.Tasks;
 using TotalRecall.Cli.Commands;
 using TotalRecall.Cli.Tests.TestSupport;
 using TotalRecall.Infrastructure.Importers;
+using TotalRecall.Infrastructure.Ingestion;
+using TotalRecall.Infrastructure.Storage;
 using Xunit;
+using SqliteConnection = TotalRecall.Infrastructure.Storage.SqliteConnection;
 
 namespace TotalRecall.Cli.Tests.Commands;
 
@@ -193,5 +196,43 @@ public sealed class ImportHostCommandTests : IDisposable
         var cmd = new ImportHostCommand(AllSevenFakes(), new StringWriter());
         var code = await cmd.RunAsync(Array.Empty<string>());
         Assert.Equal(0, code);
+    }
+
+    [Fact]
+    public async Task Cli_WhileTheLockIsHeld_MemoriesOnly_ExitZero()
+    {
+        var dir = Directory.CreateTempSubdirectory("tr-import-host-cli-").FullName;
+        try
+        {
+            var db = Path.Combine(dir, "total-recall.db");
+            using (var conn = SqliteConnection.Open(db, pooling: false))
+                MigrationRunner.RunMigrations(conn);
+            using var held = DocsLock.TryAcquire(db);
+
+            foreach (var args in new[] { Array.Empty<string>(), ["--json"] })
+            {
+                var claude = new FakeImporter("claude-code", detect: true);
+                var output = new StringWriter();
+                var cmd = new ImportHostCommand(
+                    () => new HostImportSession([claude], () => DocsLock.TryAcquire(db)), output);
+
+                Assert.Equal(0, await cmd.RunAsync(args));
+
+                Assert.Equal(1, claude.ImportMemoriesCalls);
+                Assert.Equal(0, claude.ImportKnowledgeCalls);
+                if (args.Length == 0)
+                {
+                    Assert.Equal(HostImportSession.KnowledgeSkippedNote + Environment.NewLine, output.ToString());
+                    continue;
+                }
+                using var doc = JsonDocument.Parse(output.ToString());
+                Assert.Equal(
+                    HostImportSession.KnowledgeSkippedNote, doc.RootElement.GetProperty("knowledgeSkipped").GetString());
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }

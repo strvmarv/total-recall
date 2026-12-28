@@ -1536,7 +1536,7 @@ public static class ServerComposition
 
             return new LoaderWork
             {
-                Importers = LoaderImporters(store, embedder, new VectorSearch(conn), new ImportLog(conn), writer),
+                Importers = HostImporters.Create(store, embedder, new VectorSearch(conn), new ImportLog(conn), writer),
                 ScanUsage = token => usageScans.RunAsync(usageIndexer.RunAsync, token),
                 AcquireDocsLock = () => DocsLock.TryAcquire(resolvedDbPath),
                 UseDocsLock = held => writer.HoldsLock = held is null ? null : held.IsHeldIn,
@@ -1571,7 +1571,7 @@ public static class ServerComposition
 
             return new LoaderWork
             {
-                Importers = LoaderImporters(store, embedder, vec, importLog, new PlainImportWriter(store, vec, importLog)),
+                Importers = HostImporters.Create(store, embedder, vec, importLog, new PlainImportWriter(store, vec, importLog)),
                 RunSelfTest = selfTest is null ? null : token => selfTest.RunIfNeeded(token),
                 OnDispose = embedder.Dispose,
             };
@@ -1590,24 +1590,6 @@ public static class ServerComposition
     private static CancellableEmbedder OpenLoaderEmbedder(
         Core.Config.TotalRecallConfig cfg, System.Threading.CancellationToken ct) =>
         new(EmbedderFactory.CreateFromConfig(cfg.Embedding, Infrastructure.Transcripts.ArchivePass.PassIntraOpThreads), ct);
-
-    /// <summary>The tools the loader imports from, project docs last (mirrors ImportHostCommand.Execute).</summary>
-    private static IReadOnlyList<IImporter> LoaderImporters(
-        IStore store, IEmbedder embedder, IVectorSearch vec, IImportLog importLog, IImportWriter writer)
-    {
-        var index = new HierarchicalIndex(store, embedder, vec, writer);
-        var docs = new FileIngester(index, new IngestValidator(embedder, vec, store));
-        return
-        [
-            new ClaudeCodeImporter(store, embedder, vec, importLog, writer: writer),
-            new CopilotCliImporter(store, embedder, vec, importLog, writer: writer),
-            new CursorImporter(store, embedder, vec, importLog, writer: writer),
-            new ClineImporter(store, embedder, vec, importLog, writer: writer),
-            new OpenCodeImporter(store, embedder, vec, importLog, writer: writer),
-            new HermesImporter(store, embedder, vec, importLog, writer: writer),
-            new ProjectDocsImporter(docs, index, importLog),
-        ];
-    }
 
     /// <summary>
     /// The effective default scope: <c>[scope] default</c> from the TOML config,

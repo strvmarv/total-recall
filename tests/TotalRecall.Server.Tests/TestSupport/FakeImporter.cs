@@ -19,6 +19,8 @@ internal sealed class FakeImporter : IImporter
     public ImportResult MemoriesResult { get; set; } = ImportResult.Empty;
     public ImportResult KnowledgeResult { get; set; } = ImportResult.Empty;
 
+    public System.Func<ImportResult>? OnKnowledge { get; set; }
+
     public int DetectCalls { get; private set; }
     public int ScanCalls { get; private set; }
     public int ImportMemoriesCalls { get; private set; }
@@ -51,6 +53,6 @@ internal sealed class FakeImporter : IImporter
     public ImportResult ImportKnowledge()
     {
         ImportKnowledgeCalls++;
-        return KnowledgeResult;
+        return OnKnowledge?.Invoke() ?? KnowledgeResult;
     }
 }

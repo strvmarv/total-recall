@@ -845,7 +845,9 @@ public sealed record ImportHostSourceDto(
 
 public sealed record ImportHostResultDto(
     [property: JsonPropertyName("results")] ImportHostSourceDto[] Results,
-    [property: JsonPropertyName("count")] int Count);
+    [property: JsonPropertyName("count")] int Count,
+    [property: JsonPropertyName("knowledgeSkipped"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? KnowledgeSkipped = null);
 
 public sealed record CompactNowResultDto(
     [property: JsonPropertyName("compacted")] int Compacted,

@@ -2,18 +2,49 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
+using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Importers;
+using TotalRecall.Infrastructure.Ingestion;
+using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Server.Handlers;
 using TotalRecall.Server.Tests.TestSupport;
 using Xunit;
+using SqliteConnection = TotalRecall.Infrastructure.Storage.SqliteConnection;
 
 namespace TotalRecall.Server.Tests;
 
-public class ImportHostHandlerTests
+/// <summary>The docs-lock tests change the working directory, which the project-docs importer reads.</summary>
+[Collection("process-environment-console")]
+public sealed class ImportHostHandlerTests : IDisposable
 {
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "tr-import-host-" + Guid.NewGuid().ToString("N"));
+    private readonly string _savedCwd = Directory.GetCurrentDirectory();
+
+    public ImportHostHandlerTests()
+    {
+        Directory.CreateDirectory(Repo);
+        File.WriteAllText(Path.Combine(_dir, ".git"), ""); // no repository above, whatever TMPDIR is
+        using var conn = SqliteConnection.Open(Db, pooling: false);
+        MigrationRunner.RunMigrations(conn);
+    }
+
+    private string Repo => Path.Combine(_dir, "repo");
+    private string Db => Path.Combine(_dir, "total-recall.db");
+
+    public void Dispose()
+    {
+        Directory.SetCurrentDirectory(_savedCwd);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+
     private static JsonElement Args(string json) =>
         JsonDocument.Parse(json).RootElement.Clone();
 
@@ -110,5 +141,160 @@ public class ImportHostHandlerTests
     {
         var handler = new ImportHostHandler(() => TwoFakes());
         Assert.Equal("import_host", handler.Name);
+    }
+
+    // ---- the docs lock ----
+
+    private static IReadOnlyList<IImporter> TwoTools(out FakeImporter first, out FakeImporter second)
+    {
+        first = new FakeImporter("claude-code", detect: true)
+        {
+            MemoriesResult = new ImportResult(Imported: 3, Skipped: 0, Errors: Array.Empty<string>()),
+            KnowledgeResult = new ImportResult(Imported: 2, Skipped: 0, Errors: Array.Empty<string>()),
+        };
+        second = new FakeImporter("cursor", detect: true)
+        {
+            MemoriesResult = new ImportResult(Imported: 1, Skipped: 0, Errors: Array.Empty<string>()),
+            KnowledgeResult = new ImportResult(Imported: 4, Skipped: 0, Errors: Array.Empty<string>()),
+        };
+        return [first, second];
+    }
+
+    private static async Task<JsonElement> Run(ImportHostHandler handler, string? args = null)
+    {
+        var result = await handler.ExecuteAsync(args is null ? null : Args(args), CancellationToken.None);
+        using var doc = JsonDocument.Parse(result.Content[0].Text);
+        return doc.RootElement.Clone();
+    }
+
+    private static int[] Counts(JsonElement answer, string field) =>
+        answer.GetProperty("results").EnumerateArray().Select(r => r.GetProperty(field).GetInt32()).ToArray();
+
+    private List<string> Rows(string sql)
+    {
+        using var conn = SqliteConnection.Open(Db, pooling: false);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<string>();
+        while (reader.Read()) rows.Add(reader.GetValue(0).ToString()!);
+        return rows;
+    }
+
+    private List<string> LockRows() => Rows($"SELECT value FROM _meta WHERE key = '{DocsLock.MetaKey}'");
+
+    /// <summary>The production session over this test's database, for a repository with two docs.</summary>
+    private ImportHostHandler OverRepository(HookEmbedder embedder)
+    {
+        File.WriteAllText(Path.Combine(Repo, "README.md"), "# Readme\n\nThe readme.\n");
+        File.WriteAllText(Path.Combine(Repo, "CONTRIBUTING.md"), "# Contributing\n\nThe contributing guide.\n");
+        Directory.SetCurrentDirectory(Repo);
+        return new ImportHostHandler(() => HostImportSession.Open(Db, embedder));
+    }
+
+    private sealed class HookEmbedder : IEmbedder, IDisposable
+    {
+        private readonly RecordingFakeEmbedder _inner = new();
+        public Action<string>? OnEmbed { get; set; }
+        public bool Disposed { get; private set; }
+        public EmbedderDescriptor Descriptor => _inner.Descriptor;
+
+        public float[] Embed(string text)
+        {
+            OnEmbed?.Invoke(text);
+            return _inner.Embed(text);
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+
+    [Fact]
+    public async Task WhileTheLockIsHeld_MemoriesOnly_AndSaysSo()
+    {
+        using var held = DocsLock.TryAcquire(Db);
+        var tools = TwoTools(out var first, out var second);
+        var closed = 0;
+
+        var answer = await Run(new ImportHostHandler(
+            () => new HostImportSession(tools, () => DocsLock.TryAcquire(Db), () => closed++)));
+
+        Assert.Equal(HostImportSession.KnowledgeSkippedNote, answer.GetProperty("knowledgeSkipped").GetString());
+        Assert.Equal([3, 1], Counts(answer, "memories_imported"));
+        Assert.Equal([0, 0], Counts(answer, "knowledge_imported"));
+        Assert.Equal(0, first.ImportKnowledgeCalls + second.ImportKnowledgeCalls);
+        Assert.Equal(1, closed);
+    }
+
+    [Fact]
+    public async Task ADatabaseThatStaysBusy_CountsAsAHeldLock()
+    {
+        var tools = TwoTools(out var first, out _);
+
+        var answer = await Run(new ImportHostHandler(
+            () => new HostImportSession(tools, () => throw new SqliteException("database is locked", 5))));
+
+        Assert.Equal(HostImportSession.KnowledgeSkippedNote, answer.GetProperty("knowledgeSkipped").GetString());
+        Assert.Equal([3, 1], Counts(answer, "memories_imported"));
+        Assert.Equal(0, first.ImportKnowledgeCalls);
+    }
+
+    /// <summary>Through the real writer, which asks in every file's transaction whether the lock is still ours.</summary>
+    [Fact]
+    public async Task ALockLostOnTheWay_IsSaid_NotThrown()
+    {
+        var embedder = new HookEmbedder
+        {
+            OnEmbed = text =>
+            {
+                if (text.Contains("The contributing guide.")) Rows($"DELETE FROM _meta WHERE key = '{DocsLock.MetaKey}'");
+            },
+        };
+
+        var answer = await Run(OverRepository(embedder), """{"source":"project-docs"}""");
+
+        Assert.Equal(HostImportSession.KnowledgeSkippedNote, answer.GetProperty("knowledgeSkipped").GetString());
+        Assert.Equal(["README.md"], Rows("SELECT source_path FROM import_log").Select(Path.GetFileName));
+        Assert.True(embedder.Disposed);
+    }
+
+    [Fact]
+    public async Task WhenFree_KnowledgeIsImported_AndTheLockIsReleased()
+    {
+        var lockedMeanwhile = false;
+        var embedder = new HookEmbedder { OnEmbed = _ => lockedMeanwhile |= LockRows().Count == 1 };
+
+        var answer = await Run(OverRepository(embedder), """{"source":"project-docs"}""");
+
+        Assert.False(answer.TryGetProperty("knowledgeSkipped", out _));
+        Assert.Equal([2], Counts(answer, "knowledge_imported"));
+        Assert.True(lockedMeanwhile);
+        Assert.Empty(LockRows());
+        Assert.True(embedder.Disposed);
+    }
+
+    [Fact]
+    public async Task ACollectionRemovedOnTheWay_EndsThatImport_NotTheCall()
+    {
+        var tools = TwoTools(out var first, out _);
+        first.OnKnowledge = () => throw new ImportStoppedException(ImportStopReason.CollectionGone);
+
+        var answer = await Run(new ImportHostHandler(() => tools));
+
+        Assert.False(answer.TryGetProperty("knowledgeSkipped", out _));
+        Assert.Equal([0, 4], Counts(answer, "knowledge_imported"));
+    }
+
+    [Fact]
+    public async Task DryRun_TakesNoLock()
+    {
+        var tools = TwoTools(out _, out _);
+        var asked = 0;
+
+        var answer = await Run(
+            new ImportHostHandler(() => new HostImportSession(tools, () => { asked++; return null; })),
+            """{"dry_run":true}""");
+
+        Assert.Equal(0, asked);
+        Assert.False(answer.TryGetProperty("knowledgeSkipped", out _));
     }
 }
