@@ -118,10 +118,12 @@ public sealed class LoaderAcceptanceTests : IDisposable
             await _ticks.WaitAsync(ct);
         }
 
-        public async Task EndsWithoutError()
+        /// <param name="lostLock">For the old holder of a takeover, which says that it was taken over.</param>
+        public async Task EndsWithoutError(bool lostLock = false)
         {
             await Loader.Completion.Soon();
-            Assert.Equal("", Errors.ToString().Replace(LostLock + Environment.NewLine, ""));
+            var errors = Errors.ToString();
+            Assert.Equal("", lostLock ? errors.Replace(LostLock + Environment.NewLine, "") : errors);
             Assert.Equal(new LoadSnapshot(LoadState.Completed, LoadStep.SelfTest, null, null, 0), Loader.Snapshot());
         }
 
@@ -390,7 +392,7 @@ public sealed class LoaderAcceptanceTests : IDisposable
         await next.EndsWithoutError();
         AssertDocs((Repo, files));
         old.AskAgain();
-        await old.EndsWithoutError();
+        await old.EndsWithoutError(lostLock: true);
         AssertDocs((Repo, files));
         AssertNoLockRow();
     }
@@ -430,7 +432,7 @@ public sealed class LoaderAcceptanceTests : IDisposable
             await old.Waits();
         }
         old.AskAgain();
-        await old.EndsWithoutError();
+        await old.EndsWithoutError(lostLock: true);
 
         Assert.Equal(["The plan.\n"], Rows("SELECT content FROM cold_knowledge"));
         Assert.Equal(["copilot-cli"], Rows("SELECT source_tool FROM import_log"));
@@ -616,7 +618,9 @@ public sealed class LoaderAcceptanceTests : IDisposable
             {
                 Interlocked.Increment(ref asked);
                 return work.AcquireDocsLock!();
-            }));
+            }),
+            // session_start then waits for the loader itself, however slow the machine
+            loaderOptionsForTests: new BackgroundLoaderOptions(Delay: (_, ct) => Task.Delay(Timeout.Infinite, ct)));
 
         var start = await Call(handles, "session_start");
         await handles.Loader!.Completion.Soon();

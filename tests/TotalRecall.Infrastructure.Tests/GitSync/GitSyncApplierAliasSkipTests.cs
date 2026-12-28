@@ -303,11 +303,18 @@ public sealed class GitSyncApplierAliasSkipTests : IDisposable
     /// A record with a row is no first arrival, so the alias rule never skips it. Deferring its insert because another
     /// memory has the origin would repeat at every pull.
     /// </summary>
-    [Fact]
-    public void ADeletedRecordEditedElsewhere_ReturnsAtOnce_ThoughAnotherMemoryHasItsOrigin()
+    [Theory]
+    [InlineData(false)] // the entry is gone and the row does not know yet
+    [InlineData(true)] // the row is Forgotten
+    public void ADeletedRecordEditedElsewhere_ReturnsAtOnce_ThoughAnotherMemoryHasItsOrigin(bool forgotten)
     {
         Is<EntryResult.Carried>(_rig.Apply(Rec(Hi)));
-        _rig.Scan.Store.Delete(Tier.Warm, ContentType.Memory, Hi);
+        if (forgotten)
+            Is<EntryResult.Carried>(_rig.Apply(Hi, null));
+        else
+            _rig.Scan.Store.Delete(Tier.Warm, ContentType.Memory, Hi);
+        Assert.Equal(
+            forgotten ? SyncMerge.RowState.Forgotten : SyncMerge.RowState.Active, _rig.Scan.Rows()[Hi].State);
         Seed(Lo);
 
         var edited = ApplyRig.Rec(

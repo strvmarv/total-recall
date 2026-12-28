@@ -389,14 +389,15 @@ public static class ServerComposition
     /// a test passes its own so it need not change the process environment. <paramref name="configWatch"/> is the git
     /// sync follower's watch, seeded before <paramref name="cfg"/> was loaded (null: one is made here);
     /// <paramref name="followDelay"/> is the follower's delay between checks, a test seam;
-    /// <paramref name="loaderWorkForTests"/> changes what the background loader runs.
+    /// <paramref name="loaderWorkForTests"/> changes what the background loader runs, and
+    /// <paramref name="loaderOptionsForTests"/> its delay and log, in the sqlite mode only.
     /// </summary>
     internal static ServerCompositionHandles OpenConfigured(
         Core.Config.TotalRecallConfig cfg, string? dbPath, string querySource, string? pathVariable,
         Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null,
         Infrastructure.GitSync.ConfigFileWatch? configWatch = null,
         Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null,
-        Func<LoaderWork, LoaderWork>? loaderWorkForTests = null)
+        Func<LoaderWork, LoaderWork>? loaderWorkForTests = null, BackgroundLoaderOptions? loaderOptionsForTests = null)
     {
         var storage = FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage) ? cfg.Storage.Value : null;
         var configuredMode = Core.SyncSetup.effectiveMode(
@@ -418,7 +419,7 @@ public static class ServerComposition
                 "git" => OpenGit(cfg, dbPath, querySource, pathVariable, archivePassOptions, configWatch, followDelay, loaderWorkForTests),
                 _ => OpenSqlite(cfg, dbPath, FriendlyName(configuredMode), querySource, archivePassOptions,
                     gitPathVariable: pathVariable, configWatch: configWatch, followDelay: followDelay,
-                    loaderWorkForTests: loaderWorkForTests)
+                    loaderWorkForTests: loaderWorkForTests, loaderOptionsForTests: loaderOptionsForTests)
             };
         }
         catch (Exception ex) when (configuredMode is "cortex" or "postgres" or "git")
@@ -653,7 +654,7 @@ public static class ServerComposition
     private static string SmokeTestKey(string key, bool shared, string? machineName) =>
         shared ? $"{key}:{machineName ?? Environment.MachineName}" : key;
 
-    private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, string? gitPathVariable = null, string? gitProblem = null, Infrastructure.GitSync.ConfigFileWatch? configWatch = null, Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null, Func<LoaderWork, LoaderWork>? loaderWorkForTests = null)
+    private static ServerCompositionHandles OpenSqlite(Core.Config.TotalRecallConfig cfg, string? dbPath, string storageMode = "sqlite", string querySource = "assistant", Infrastructure.Transcripts.ArchivePassOptions? archivePassOptions = null, string? gitPathVariable = null, string? gitProblem = null, Infrastructure.GitSync.ConfigFileWatch? configWatch = null, Func<TimeSpan, System.Threading.CancellationToken, System.Threading.Tasks.Task>? followDelay = null, Func<LoaderWork, LoaderWork>? loaderWorkForTests = null, BackgroundLoaderOptions? loaderOptionsForTests = null)
     {
         var resolvedDbPath = dbPath ?? ConfigLoader.GetDbPath();
         Directory.CreateDirectory(ConfigLoader.GetDataDir());
@@ -704,7 +705,7 @@ public static class ServerComposition
             var usageScans = new Infrastructure.Usage.UsageScanGate();
             var loader = NewLoader(
                 ct => OpenLocalLoaderWork(cfg, resolvedDbPath, usageScans, reindexProgress, cortex: null, ct),
-                loaderWorkForTests);
+                loaderWorkForTests, loaderOptionsForTests);
 
             // Skill infrastructure — always wire in sqlite mode so locally-scanned
             // skills are invokable via skill_get / skill_search without cortex.
@@ -1498,8 +1499,9 @@ public static class ServerComposition
     }
 
     private static BackgroundLoader NewLoader(
-        Func<System.Threading.CancellationToken, LoaderWork> open, Func<LoaderWork, LoaderWork>? forTests) =>
-        new(forTests is null ? open : ct => forTests(open(ct)));
+        Func<System.Threading.CancellationToken, LoaderWork> open, Func<LoaderWork, LoaderWork>? forTests,
+        BackgroundLoaderOptions? options = null) =>
+        new(forTests is null ? open : ct => forTests(open(ct)), options);
 
     /// <summary>
     /// The background loader's work in the sqlite, git and cortex modes, over a connection and an embedder of its own;
