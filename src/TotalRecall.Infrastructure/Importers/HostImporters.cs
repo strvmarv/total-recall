@@ -6,6 +6,7 @@ using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Ingestion;
 using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Sync;
 using TotalRecall.Infrastructure.Telemetry;
 using SqliteConnection = TotalRecall.Infrastructure.Storage.SqliteConnection;
 
@@ -62,7 +63,11 @@ public sealed class HostImportSession(
     /// The production session, over a connection of its own to <paramref name="dbPath"/>, brought up to date. It owns
     /// <paramref name="embedder"/> from here on, also when this fails.
     /// </summary>
-    public static HostImportSession Open(string dbPath, IEmbedder embedder)
+    /// <param name="queueForCortex">
+    /// Set where the background import queues what it stores: it skips what is already here, so an entry stored
+    /// without its queue row would never reach Cortex.
+    /// </param>
+    public static HostImportSession Open(string dbPath, IEmbedder embedder, bool queueForCortex = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(dbPath);
         ArgumentNullException.ThrowIfNull(embedder);
@@ -78,7 +83,7 @@ public sealed class HostImportSession(
             conn = SqliteConnection.Open(dbPath);
             MigrationRunner.RunMigrations(conn);
             var store = new SqliteStore(conn);
-            var writer = new SqliteImportWriter(store);
+            var writer = new SqliteImportWriter(store, queueForCortex ? new SyncQueue(conn) : null);
             return new HostImportSession(
                 HostImporters.Create(store, embedder, new VectorSearch(conn), new ImportLog(conn), writer),
                 () =>

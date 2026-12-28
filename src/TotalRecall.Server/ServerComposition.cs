@@ -270,7 +270,8 @@ public static class ServerComposition
         Infrastructure.Transcripts.ITranscriptTasks? transcriptTasks = null,
         BackgroundLoader? loader = null,
         SmokeTestFailureStore? smokeTestFailures = null,
-        Func<Infrastructure.GitSync.IGitSessionSync?>? gitSession = null)
+        Func<Infrastructure.GitSync.IGitSessionSync?>? gitSession = null,
+        Core.Config.EmbeddingConfig? embeddingConfig = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(vectors);
@@ -346,7 +347,8 @@ public static class ServerComposition
 
         // ---- Misc (4) ----
         registry.Register(new StatusHandler(store, sessionLifecycle, statusOptions, syncBacklog, reindexProgress, storage, transcriptTasks, loader is null ? null : loader.Snapshot));
-        registry.Register(new ImportHostHandler()); // self-bootstraps the 7 importers
+        // Self-bootstraps the 7 importers. A sync queue is wired where the loader's writer has one.
+        registry.Register(new ImportHostHandler(embeddingConfig, queueForCortex: syncQueue is not null));
         registry.Register(new CompactNowHandler());
         registry.Register(new MigrateToRemoteHandler()); // self-bootstraps source+target stores
 
@@ -900,7 +902,8 @@ public static class ServerComposition
                 transcriptTasks: transcriptTasks,
                 loader: loader,
                 smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: false),
-                gitSession: follower is null ? null : () => follower.Session);
+                gitSession: follower is null ? null : () => follower.Session,
+                embeddingConfig: cfg.Embedding);
 
             registry.Register(new UsageStatusHandler(usageQuery));
 
@@ -1199,7 +1202,8 @@ public static class ServerComposition
                 querySource: querySource,
                 whatsNew: BuildWhatsNew(),
                 loader: loader,
-                smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: true));
+                smokeTestFailures: BuildSmokeTestFailures(store, McpServer.ResolveServerVersion(), shared: true),
+                embeddingConfig: cfg.Embedding);
 
             return new ServerCompositionHandles(dataSource, registry, store, storageMode, loader: loader);
         }
@@ -1438,7 +1442,8 @@ public static class ServerComposition
                 transcriptTasks: transcriptTasks,
                 loader: loader,
                 // The routing store has no _meta: the result lives in the local store.
-                smokeTestFailures: BuildSmokeTestFailures(localStore, McpServer.ResolveServerVersion(), shared: false));
+                smokeTestFailures: BuildSmokeTestFailures(localStore, McpServer.ResolveServerVersion(), shared: false),
+                embeddingConfig: cfg.Embedding);
 
             registry.Register(new UsageStatusHandler(usageQuery));
 

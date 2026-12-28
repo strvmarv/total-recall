@@ -273,6 +273,27 @@ public sealed class ImportHostHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task AFailingKnowledgeImport_ReleasesTheLock_AndClosesTheConnection()
+    {
+        var tools = TwoTools(out var first, out _);
+        var lockedMeanwhile = false;
+        first.OnKnowledge = () =>
+        {
+            lockedMeanwhile = LockRows().Count == 1;
+            throw new InvalidOperationException("broken");
+        };
+        using var conn = SqliteConnection.Open(Db, pooling: false);
+        var handler = new ImportHostHandler(
+            () => new HostImportSession(tools, () => DocsLock.TryAcquire(Db), conn.Dispose));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(handler));
+
+        Assert.True(lockedMeanwhile);
+        Assert.Empty(LockRows());
+        Assert.Equal(System.Data.ConnectionState.Closed, conn.State);
+    }
+
+    [Fact]
     public async Task ACollectionRemovedOnTheWay_EndsThatImport_NotTheCall()
     {
         var tools = TwoTools(out var first, out _);

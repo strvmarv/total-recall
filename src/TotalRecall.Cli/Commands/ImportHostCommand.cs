@@ -18,6 +18,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.FSharp.Core;
 using Spectre.Console;
 using TotalRecall.Cli.Internal;
 using TotalRecall.Infrastructure.Config;
@@ -47,7 +48,18 @@ public sealed class ImportHostCommand : ICliCommand
 
     public ImportHostCommand()
     {
-        _open = () => HostImportSession.Open(ConfigLoader.GetDbPath(), EmbedderFactory.CreateProduction());
+        _open = OpenConfigured;
+    }
+
+    private static HostImportSession OpenConfigured()
+    {
+        var cfg = new ConfigLoader().LoadEffectiveConfig();
+        var storage = FSharpOption<Core.Config.StorageConfig>.get_IsSome(cfg.Storage) ? cfg.Storage.Value : null;
+        // The server's rule for its mode: in cortex mode what is stored must also be queued.
+        var mode = Core.SyncSetup.effectiveMode(
+            storage?.Mode ?? FSharpOption<string>.None, storage?.ConnectionString ?? FSharpOption<string>.None);
+        return HostImportSession.Open(
+            ConfigLoader.GetDbPath(), EmbedderFactory.CreateFromConfig(cfg.Embedding), queueForCortex: mode == "cortex");
     }
 
     /// <summary>Test/composition seam: importers of the caller's own, imported without the docs lock.</summary>

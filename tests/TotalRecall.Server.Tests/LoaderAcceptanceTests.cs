@@ -663,6 +663,55 @@ public sealed class LoaderAcceptanceTests : IDisposable
         return json.RootElement.Clone();
     }
 
+    // ---- import_host ----
+
+    public enum Mode { Cortex, Sqlite, CortexFallback }
+
+    /// <summary>
+    /// import_host comes first here, so the loader finds everything imported and queues nothing itself: what is not
+    /// queued by import_host never reaches Cortex.
+    /// </summary>
+    [Theory]
+    [InlineData(Mode.Cortex)]
+    [InlineData(Mode.Sqlite)]
+    [InlineData(Mode.CortexFallback)] // no [cortex] section
+    public async Task ImportHostBeforeTheLoader_QueuesForCortexAsTheLoaderWould(Mode mode)
+    {
+        var files = WriteRepository(Repo);
+        var memories = Path.Combine(Home, ".claude", "projects", "p", "memory");
+        Write(Path.Combine(memories, "note.md"), "---\nname: note\n---\nA note.\n");
+        Write(Path.Combine(memories, "ref.md"), "---\nname: ref\ntype: reference\n---\nA reference.\n");
+        foreach (var name in new[] { "TOTAL_RECALL_CORTEX_URL", "TOTAL_RECALL_CORTEX_PAT" }) Set(name, null);
+        using var embeddings = new LoopbackEmbeddings();
+        Write(Path.Combine(Data, "config.toml"),
+            "[embedding]\nprovider = \"openai\"\nendpoint = \"" + embeddings.Url + "\"\napi_key = \"x\"\n"
+            + (mode == Mode.Sqlite ? "" : "[storage]\nmode = \"cortex\"\n")
+            + (mode == Mode.Cortex ? "[cortex]\nurl = \"http://127.0.0.1:1/\"\npat = \"x\"\n" : ""));
+        using var handles = ServerComposition.OpenConfigured(
+            new ConfigLoader().LoadEffectiveConfig(), Db, "assistant", pathVariable: null,
+            // nothing is sent, so the queue rows stay
+            loaderWorkForTests: work => Changed(work, flush: _ => Task.CompletedTask));
+
+        await Call(handles, "import_host");
+
+        // the configured provider made the vectors
+        Assert.Contains(embeddings.Texts, t => t.Contains("A note."));
+        Assert.Contains(embeddings.Texts, t => t.Contains("AGENTS-start"));
+        AssertDocs((Repo, files));
+        var stored = Rows("SELECT id FROM warm_memories UNION ALL SELECT id FROM cold_knowledge ORDER BY id");
+        List<string> Queued() => Rows(
+            "SELECT entity_id FROM sync_queue WHERE entity_type = 'memory' AND operation = 'upsert' ORDER BY entity_id");
+        var expected = mode == Mode.Cortex ? stored.Order(StringComparer.Ordinal).ToList() : [];
+        Assert.Equal(expected, Queued());
+
+        handles.Loader!.Start();
+        await handles.Loader.Completion.Soon();
+
+        Assert.Equal(0, handles.Loader.Snapshot().Errors);
+        Assert.Equal(stored, Rows("SELECT id FROM warm_memories UNION ALL SELECT id FROM cold_knowledge ORDER BY id"));
+        Assert.Equal(expected, Queued());
+    }
+
     // ---- cortex ----
 
     /// <summary>A remote that takes everything and remembers the ids of each batch of entries.</summary>

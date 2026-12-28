@@ -44,9 +44,15 @@ public sealed class ImportHostHandler : IToolHandler
 
     private readonly Func<HostImportSession> _open;
 
-    public ImportHostHandler()
+    /// <summary>The production handler.</summary>
+    /// <param name="embedding">The server's embedder settings; null reads them from the config at each call.</param>
+    /// <param name="queueForCortex">Whether this server's background import queues what it stores.</param>
+    public ImportHostHandler(Core.Config.EmbeddingConfig? embedding = null, bool queueForCortex = false)
     {
-        _open = () => HostImportSession.Open(ConfigLoader.GetDbPath(), EmbedderFactory.CreateProduction());
+        _open = () => HostImportSession.Open(
+            ConfigLoader.GetDbPath(),
+            EmbedderFactory.CreateFromConfig(embedding ?? new ConfigLoader().LoadEffectiveConfig().Embedding),
+            queueForCortex);
     }
 
     /// <summary>Test/composition seam: importers of the caller's own, imported without the docs lock.</summary>
