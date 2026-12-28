@@ -29,8 +29,8 @@ export TOTAL_RECALL_CORTEX_URL="https://your-cortex-instance.example.com"
 export TOTAL_RECALL_CORTEX_PAT="tr_your_personal_access_token"
 ```
 
-With `sync_interval_seconds = 0` there is no periodic sync, and `session_start` sends nothing itself: changes left by an earlier session are sent when the background import ends or at `session_end`.
-
 Generate a PAT from the Cortex web UI under Settings → Personal Access Tokens.
+
+With `sync_interval_seconds = 0` there is no periodic sync, and `session_start` sends nothing itself: changes left by an earlier session are sent when the background import ends or at `session_end`.
 
 **Offline resilience:** If Cortex is unreachable, the plugin continues working locally. A persistent sync queue buffers outbound changes and flushes automatically when connectivity is restored.

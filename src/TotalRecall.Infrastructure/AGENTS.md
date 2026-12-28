@@ -324,7 +324,7 @@ Flow:
 4. `HierarchicalIndex` tracks parent/child relationships via `parent_id`
 
 `DocsLock` lets one importer at a time import knowledge into a SQLite database (root `AGENTS.md`, row "Docs lock").
-`CollectionRemoval.Finish` ends every collection removal in one write transaction, so a file stored beside it is not left
+On a SQLite store (`cortex` included), `CollectionRemoval.Finish` ends every collection removal in one write transaction, so a file stored beside it is not left
 without a collection.
 
 **Supported parsers** (in `TotalRecall.Core/Parsers.fs`): Markdown, code (regex-based).
