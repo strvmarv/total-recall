@@ -65,6 +65,7 @@ Observed on 2026-12-28 with Paseo 0.22.4 and total-recall 4.29.1 on Linux, unles
 - `serve` is not read-only: opening the store can migrate it or start a re-embed (`ServerComposition.cs`).
 - Paseo's plugin compiler accepts `logic.js` and `now-logic.js` unchanged under `shared/`. It refuses imports from
   outside the plugin's `client/`, `server/` and `shared/`.
+- Paseo's online docs describe `timeline.pages()`; the client in 0.22.4 has only `timeline.refetch()`.
 - **Not checked:** what `/clear` does to a Paseo timeline, how Codex, Copilot, pi and other agents label MCP calls, macOS, Windows, and any drawn UI.
 
 ## Part 1
@@ -105,7 +106,7 @@ the Explorer. It never opens itself.
 
 ```text
 paseo/
-  paseo-plugin.json  package.json  tsconfig.json  OVERVIEW.md
+  paseo-plugin.json  package.json  tsconfig.json  README.md
   index.client.tsx   index.server.ts
   client/            the panel and its two views, React Native only
   server/            engine lookup, command runner, session watcher
@@ -126,8 +127,8 @@ for the host's owner.
 
 ### This agent
 
-- `session.watch` subscribes to the agent's timeline first, then reads history, and joins the two by epoch and
-  sequence so nothing is counted twice or missed. Each call is counted once by `callId`, when it reaches a final status.
+- `session.watch` subscribes to the agent's timeline first and holds what arrives, then reads history, then takes up what
+  it held. Each call is counted once, by its `callId`, when it reaches a final status, so the overlap does no harm.
 - History is read back at most 2,000 entries. If there is more, the section says `since <time>`, and what `session_start` reported
   may be missing.
 - After a replacement, a rewind or a reconnect it starts again from history rather than patching.
@@ -152,8 +153,8 @@ copy does not hide a new one:
 The plugin runs that binary directly and never `bin/start.js`, which would download a missing engine. If none is usable
 the panel says so and links to the install page. The lookup is repeated when the panel opens and after a failed run.
 
-An engine older than the plugin's minimum gets `total-recall <version> is too old for this panel, needs <minimum>`.
-The minimum is the release that first has the two new commands.
+An engine without the two new commands answers them with exit code 2. The panel then says `total-recall <version> is
+too old to list memories; update it`, and `Overview` still works. No minimum version is written down anywhere.
 
 ### Which store
 
@@ -177,6 +178,8 @@ a person notices. With `TOTAL_RECALL_DB_PATH` in the environment the foot names 
 - The status line names the storage the agent's `session_start` reported, else the one `panel status` reports.
   `NEEDS ATTENTION` takes fallback, retrieval and self-test from the agent, everything else from `panel status`. When
   the agent runs on a fallback store the pinned list is hidden, as in the Claude Code panel.
+- The Claude Code panel's `no sync for <n> days` row needs a watch over many minutes and is left to Part 4. The status
+  line's `synced 3d` already shows the age.
 - Memory text is never written to the plugin's logs. Failures log the command or tool name only.
 
 ### Keeping the logic in step
