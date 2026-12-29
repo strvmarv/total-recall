@@ -19,12 +19,13 @@ and it works for any agent Paseo runs whose tool calls name total-recall, not on
 - What Paseo already shows: agents, subagents, tasks, context use, pull requests. Also the line bar, docking rules and
   first-time card, which exist because of Claude Code's layout.
 - The repository's issue and pull request lists.
-- Any change to the Claude Code panel's behaviour, or to the engine.
+- Any change to the Claude Code panel's behaviour.
 
 ## Anti-goals
 
 - Showing a different database from the one the agents use without saying which one is shown.
 - A count or list that looks complete when it is not.
+- Looking at the panel changing the database: no migration, re-embedding, sync or new file.
 - Memory text reaching people who only have collaborator access to the Paseo host.
 
 ## Approaches
@@ -42,7 +43,7 @@ Each part is its own pull request. Part 1 is designed here; each later part gets
 
 | Part | Content |
 |---|---|
-| 1 | Read-only `Overview` and `Memory`, installed from a local folder |
+| 1 | Read-only `Overview` and `Memory`, installed from a local folder, with two read-only engine commands |
 | 2 | `Search`, and `Pin`, `Unpin`, `Forget` |
 | 3 | Publishing: npm, the Paseo registry, user docs, `PRIVACY.md` |
 | 4 | `Stats` |
@@ -60,27 +61,30 @@ Observed on 2026-12-28 with Paseo 0.22.4 and total-recall 4.29.1 on Linux, unles
 - `panel status --json --project-dir <dir>` works outside Claude Code.
 - A second `serve` beside a session's own answered its first call in 0.4 s, `memory_list` and `panel_search` without
   `session_start`, and exited when its input closed. It used about 220 MB after a search had loaded the model.
+- `serve` is not read-only: opening the store can migrate it or start a re-embed (`ServerComposition.cs`).
 - Paseo's plugin compiler accepts `logic.js` and `now-logic.js` unchanged under `shared/`. It refuses imports from
   outside the plugin's `client/`, `server/` and `shared/`.
-- **Not checked:** how Codex, Copilot, pi and other agents label MCP calls, macOS, Windows, and any drawn UI.
+- **Not checked:** what `/clear` does to a Paseo timeline, how Codex, Copilot, pi and other agents label MCP calls, macOS, Windows, and any drawn UI.
 
 ## Part 1
 
 ### What the person sees
 
 A workspace panel, `total-recall`, allowed in the Explorer and the main area. It follows the focused agent: when the
-focused tab is an agent's chat it shows that agent, and it keeps the last one while a file or terminal has focus. With
-no agent yet it shows the store alone. A Command Center item, `Open total-recall panel`, opens it in the Explorer. It
-never opens itself.
+focused tab is an agent's chat it shows that agent, and it keeps the last one while a file or terminal has focus. When
+it opens with no chat focused, as on a phone, it takes the workspace's most recently active agent. The agent's title is
+at the top. With no agent at all it shows the store alone. A Command Center item, `Open total-recall panel`, opens it in
+the Explorer. It never opens itself.
 
 ```text
 ┌ total-recall ─────────────────┐   ┌ total-recall ─────────────────┐
+│ Fix the login redirect        │   │ Fix the login redirect        │
 │ [Overview]  Memory            │   │  Overview  [Memory]           │
-│ ● ready · git · synced 12m    │   │ RECALLED THIS SESSION         │
+│ ● ready · git · synced 12m    │   │ RECALLED BY THIS AGENT        │
 │                               │   │  Panel version footer design  │
 │ NEEDS ATTENTION             1 │   │  The panel (Claude Code)      │
-│  ! 2 sync items to review     │   │ STORED THIS SESSION           │
-│ THIS SESSION                  │   │  nothing yet                  │
+│  ! 2 sync items to review     │   │ STORED BY THIS AGENT          │
+│ THIS AGENT                    │   │  nothing yet                  │
 │  searches 3  used 1  stored 0 │   │ PINNED                      5 │
 │ MEMORY                 5 pins │   │ ▾ Open a git worktree before… │
 │  0 hot · 761 warm · 0 cold    │   │    Open a git worktree before │
@@ -103,15 +107,15 @@ paseo/
   paseo-plugin.json  package.json  tsconfig.json  OVERVIEW.md
   index.client.tsx   index.server.ts
   client/            the panel and its two views, React Native only
-  server/            engine lookup, command runner, MCP client, session watcher
-  shared/            RPC contracts; shared/panel/ = copies of the logic files
+  server/            engine lookup, command runner, session watcher
+  shared/            contracts; shared/panel/ = copies of the logic files
 ```
 
 The daemon side does all reading and folding. The client only draws, so a phone never loads an agent's history.
 
 | Contract | Kind | Gives |
 |---|---|---|
-| `session.watch` `{agentId}` | subscription | counts, recalled and stored rows, what `session_start` said, whether history was cut |
+| `session.watch` `{agentId}` | subscription | counts, recalled and stored rows, what `session_start` said, and the time history was read back to, if cut |
 | `store.status` `{agentId or null}` | RPC | engine state, engine version, data folder, parsed `panel status` |
 | `memory.pins` | RPC | the pinned rows |
 | `memory.get` `{id}` | RPC | one memory or knowledge entry, whole |
@@ -119,33 +123,36 @@ The daemon side does all reading and folding. The client only draws, so a phone 
 All four leave `permissions` unset, which Paseo treats as owner-only. A collaborator sees one line saying the panel is
 for the host's owner.
 
-### This session
+### This agent
 
 - `session.watch` subscribes to the agent's timeline first, then reads history, and joins the two by epoch and
   sequence so nothing is counted twice or missed. Each call is counted once by `callId`, when it reaches a final status.
-- History is read back at most 2,000 entries. If there is more, the section says `since <time>`.
+- History is read back at most 2,000 entries. If there is more, the section says `since <time>`, and what `session_start` reported
+  may be missing.
 - After a replacement, a rewind or a reconnect it starts again from history rather than patching.
 - A call belongs to total-recall when `mcp.server`, with `-` read as `_`, is `total_recall` or ends in `_total_recall`.
   Without `mcp`, the names in `TOOL_PREFIXES` count. It is then given the name `mcp__total-recall__<tool>` and passed
   to the existing `countAfter`, `recordCall` and `sessionServer`, with the answer as text.
+- The figures cover the conversation Paseo shows for the agent, which is why the headings say `THIS AGENT`. The Claude
+  Code panel starts again at `/clear`; this one does so only if Paseo's timeline does.
 - An answer in a shape we cannot read still counts, but adds no row.
 - Only the agent's own calls count. A provider's subagents have separate timelines and are left out; the Claude Code
   panel includes them, so the two can differ.
 
 ### Finding the engine
 
-In this order, the first that has a usable binary:
+The `Install folder` setting, when set, and nothing else. Otherwise the newest usable engine of these, so that an old
+copy does not hide a new one:
 
-1. The `Install folder` setting.
-2. The package behind `total-recall` on the daemon's `PATH`, links followed.
-3. The install path Claude Code records in `~/.claude/plugins/installed_plugins.json`.
+1. The package behind `total-recall` on the daemon's `PATH`, links followed.
+2. The install path Claude Code records in `~/.claude/plugins/installed_plugins.json`.
 
 "Usable" is the check `resolveEngine` in `pi/floor.js` makes: supported platform, binary present, model files intact.
 The plugin runs that binary directly and never `bin/start.js`, which would download a missing engine. If none is usable
 the panel says so and links to the install page. The lookup is repeated when the panel opens and after a failed run.
 
 An engine older than the plugin's minimum gets `total-recall <version> is too old for this panel, needs <minimum>`.
-Part 1's minimum is 4.29.1, the version checked above.
+The minimum is the release that first has the two new commands.
 
 ### Which store
 
@@ -158,13 +165,17 @@ a person notices. With `TOTAL_RECALL_DB_PATH` in the environment the foot names 
 - `store.status` runs `panel status --json --project-dir <agent's directory>`, with a 15 s limit. Results are shared per
   directory. It runs when the panel opens, when the agent's turn ends (at most once a minute), and every five minutes
   while the panel is mounted.
-- `memory.pins` and `memory.get` use one `serve` process per host, started on first need and stopped after five minutes
-  without a call or when the plugin stops. It is started in the data folder, so it takes no project from its directory.
-- The plugin never calls `session_start` or `session_end`, which import, sweep and sync.
-- That process is an ordinary server: with git sync on, it also runs the usual background sync while it lives, under
-  the existing sync lock. Its update check is turned off with `TOTAL_RECALL_NO_UPDATE_CHECK=1`.
-- Calls have a 30 s limit. A crash or timeout ends the process, shows `could not read the memories` with a retry, and
-  leaves the last good list in place.
+- `memory.pins` runs a new `panel pins --json` (every pinned memory, whatever its project, at most 200, as previews),
+  and `memory.get` a new `panel show <id> --json` (one local memory or knowledge entry, whole). Both follow the rules
+  of the other `panel` commands: they open the database read-only, write, create and migrate nothing, take no lock, use
+  no network, load no model, and exit 0 with `null` for what could not be read. In `postgres` mode both answer `null`
+  and the panel says the list is not available for that storage.
+- An entry held only by a remote knowledge base cannot be opened; its row says so.
+- The plugin starts no `serve` in this part, so it never imports, sweeps, syncs, migrates or re-embeds.
+- Each has a 15 s limit. A failure shows `could not read the memories` with a retry and leaves the last good list.
+- The status line names the storage the agent's `session_start` reported, else the one `panel status` reports.
+  `NEEDS ATTENTION` takes fallback, retrieval and self-test from the agent, everything else from `panel status`. When
+  the agent runs on a fallback store the pinned list is hidden, as in the Claude Code panel.
 - Memory text is never written to the plugin's logs. Failures log the command or tool name only.
 
 ### Keeping the logic in step
@@ -174,11 +185,14 @@ a person notices. With `TOTAL_RECALL_DB_PATH` in the environment the foot names 
 `test:shim`. Where a function's wording is about Claude Code (`update it in /plugin`), the plugin supplies its own; the
 shared files are not changed to suit Paseo.
 
-The engine lookup is a small TypeScript copy of the rule in `pi/floor.js`, covered by tests that run both over the same
+The engine lookup is a small copy of the rule in `pi/floor.js`, covered by tests that run both over the same
 cases.
 
 ### Tests
 
+Modules under test are plain `.js` with type comments, because CI's Node 20 cannot import TypeScript.
+
+- .NET tests for the two commands, including that an old-schema or missing database is left as it was.
 - Node tests in `test:shim`, with no npm install: folding a recorded timeline (counts, rows, failed calls, cut answers,
   replacement, rewind, history overlapping live events), engine lookup, the drift check.
 - A CI job that installs `paseo/`'s dev dependencies and runs its typecheck.
@@ -191,12 +205,14 @@ cases.
 - Focusing another agent switches the session figures; focusing a file does not.
 - Counts are the same after closing and reopening the panel.
 - With no total-recall installed the panel explains that, and nothing is downloaded.
-- `paseo plugin ls` shows it `running`, and stopping it leaves no `serve` process behind.
+- `paseo plugin ls` shows it `running`, and the database file is unchanged after using the panel with no agent running.
 
 ## Later parts: decisions already made
 
 - **Writes (Part 2)** follow the Claude Code panel's rules: only on an open row whose whole text is shown, one at a
   time, a second press to forget, none on a fallback store. Search uses `panel_search`, which records nothing.
+  Both need a running server, so Part 2's design has to settle first when the plugin may start one: only on an existing
+  database, and how it avoids migrating a store that an agent's older engine still uses.
 - **Publishing (Part 3):** package `@strvmarv/paseo-total-recall`, plugin ID `total-recall`. It is versioned and
   released with total-recall, so its `package.json` joins the version files in `scripts/sync-version.js` and
   `release-please-config.json`, and `release.yml` publishes it after the main package. npm trusted publishing for the
