@@ -45,11 +45,12 @@ Each part is its own pull request. Part 1 is designed here; each later part gets
 |---|---|
 | 1 | Read-only `Overview` and `Memory`, installed from a local folder, with two read-only engine commands |
 | 2 | `Search`, and `Pin`, `Unpin`, `Forget` |
-| 3 | Publishing: npm, the Paseo registry, user docs, `PRIVACY.md` |
-| 4 | `Stats` |
-| 5 | `Sync`: state, sync now, answering what waits. Joining, leaving and archive upkeep only if asked for |
+| 3 | `Stats` |
+| 4 | `Sync`: state, sync now, answering what waits. Joining, leaving and archive upkeep only if asked for |
+| 5 | Publishing: npm, the Paseo registry, user docs, `PRIVACY.md` |
 
-Publishing comes before Stats and Sync so that others can use it early.
+Publishing is on hold and comes last (decided 2026-12-28). Until then the plugin is installed from a local folder or
+this repository, its `package.json` is `private`, and nothing in the release workflow changes.
 
 ## What was checked
 
@@ -213,11 +214,11 @@ Modules under test are plain `.js` with type comments, because CI's Node 20 cann
   time, a second press to forget, none on a fallback store. Search uses `panel_search`, which records nothing.
   Both need a running server, so Part 2's design has to settle first when the plugin may start one: only on an existing
   database, and how it avoids migrating a store that an agent's older engine still uses.
-- **Publishing (Part 3):** package `@strvmarv/paseo-total-recall`, plugin ID `total-recall`. It is versioned and
+- **Publishing (Part 5):** package `@strvmarv/paseo-total-recall`, plugin ID `total-recall`. It is versioned and
   released with total-recall, so its `package.json` joins the version files in `scripts/sync-version.js` and
   `release-please-config.json`, and `release.yml` publishes it after the main package. npm trusted publishing for the
   new package has to be set up once by the owner on npmjs.com.
-- **Privacy (Part 3):** the plugin sends nothing to anyone itself, but memory text shown in the panel travels over
+- **Privacy (Part 5):** the plugin sends nothing to anyone itself, but memory text shown in the panel travels over
   Paseo's own connection to each device the owner uses. `PRIVACY.md` and `OVERVIEW.md` say so.
 
 ## Left to the builder
