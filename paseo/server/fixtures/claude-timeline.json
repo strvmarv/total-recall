@@ -1,0 +1,154 @@
+[
+ {
+  "type": "user_message",
+  "text": "Fix the login redirect"
+ },
+ {
+  "type": "tool_call",
+  "callId": "c1",
+  "name": "mcp__plugin_total-recall_total-recall__session_start",
+  "mcp": {
+   "server": "plugin_total-recall_total-recall",
+   "tool": "session_start"
+  },
+  "status": "completed",
+  "error": null,
+  "detail": {
+   "type": "unknown",
+   "input": {},
+   "output": {
+    "output": {
+     "storage": "git",
+     "hints": [],
+     "regressionAlerts": null,
+     "smokeTest": null
+    }
+   }
+  }
+ },
+ {
+  "type": "tool_call",
+  "callId": "c2",
+  "name": "mcp__plugin_total-recall_total-recall__memory_search",
+  "mcp": {
+   "server": "plugin_total-recall_total-recall",
+   "tool": "memory_search"
+  },
+  "status": "running",
+  "error": null,
+  "detail": {
+   "type": "unknown",
+   "input": {
+    "query": "login"
+   },
+   "output": null
+  }
+ },
+ {
+  "type": "tool_call",
+  "callId": "c2",
+  "name": "mcp__plugin_total-recall_total-recall__memory_search",
+  "mcp": {
+   "server": "plugin_total-recall_total-recall",
+   "tool": "memory_search"
+  },
+  "status": "completed",
+  "error": null,
+  "detail": {
+   "type": "unknown",
+   "input": {
+    "query": "login"
+   },
+   "output": {
+    "output": {
+     "retrievalId": "r1",
+     "results": [
+      {
+       "content_type": "memory",
+       "score": 0.8,
+       "tier": "warm",
+       "entry": {
+        "id": "m1",
+        "content": "The login page lives in app/login",
+        "project": "acme/widgets",
+        "created_at": 1
+       }
+      },
+      {
+       "content_type": "memory",
+       "score": 0.8,
+       "tier": "warm",
+       "entry": {
+        "id": "m2",
+        "content": "Redirects are absolute",
+        "project": null,
+        "created_at": 1
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "type": "tool_call",
+  "callId": "c3",
+  "name": "mcp__plugin_total-recall_total-recall__memory_feedback",
+  "mcp": {
+   "server": "plugin_total-recall_total-recall",
+   "tool": "memory_feedback"
+  },
+  "status": "completed",
+  "error": null,
+  "detail": {
+   "type": "unknown",
+   "input": {
+    "retrievalId": "r1",
+    "used": true
+   },
+   "output": {
+    "output": {
+     "updated": true
+    }
+   }
+  }
+ },
+ {
+  "type": "tool_call",
+  "callId": "c4",
+  "name": "Bash",
+  "status": "completed",
+  "error": null,
+  "detail": {
+   "type": "shell",
+   "command": "ls",
+   "output": "app"
+  }
+ },
+ {
+  "type": "tool_call",
+  "callId": "c5",
+  "name": "mcp__plugin_total-recall_total-recall__memory_store",
+  "mcp": {
+   "server": "plugin_total-recall_total-recall",
+   "tool": "memory_store"
+  },
+  "status": "completed",
+  "error": null,
+  "detail": {
+   "type": "unknown",
+   "input": {
+    "content": "Login redirects keep the query string"
+   },
+   "output": {
+    "output": {
+     "id": "m3"
+    }
+   }
+  }
+ },
+ {
+  "type": "assistant_message",
+  "text": "Done."
+ }
+]
