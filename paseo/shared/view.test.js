@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentToShow, overviewModel, pinsNotice } from './view.js';
+import { agentToShow, entryNotice, isDenied, overviewModel, pinsNotice } from './view.js';
 
 const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
@@ -53,7 +53,7 @@ test('the status line: the storage the agent runs on, and the words for sync', (
 
 test('without an engine to ask, the line says why and no figure is made up', () => {
   for (const [engine, line] of [
-    ['missing', 'total-recall was not found on this machine'],
+    ['missing', 'total-recall was not found on this host'],
     ['failed', 'status unavailable'],
     ['tooOld', 'total-recall 4.33.0 is too old for this panel; update it'],
   ]) {
@@ -105,17 +105,31 @@ test('why there is no pinned list', () => {
   assert.equal(pinsNotice({ state: 'unavailable' }, 'postgres'), 'not available for this storage');
   assert.equal(pinsNotice({ state: 'unavailable' }, 'git'), 'could not read the memories');
   assert.equal(pinsNotice({ state: 'failed' }, 'git'), 'could not read the memories');
-  assert.equal(pinsNotice({ state: 'missing' }, null), 'total-recall was not found on this machine');
+  assert.equal(pinsNotice({ state: 'missing' }, null), 'total-recall was not found on this host');
   assert.equal(pinsNotice({ state: 'tooOld', version: '4.29.1' }, 'git'),
     'total-recall 4.29.1 is too old to list memories; update it');
 });
 
+test('why an entry has no text', () => {
+  assert.equal(entryNotice({ state: 'shown', text: 'x' }), null);
+  assert.equal(entryNotice({ state: 'gone' }), 'no longer in the store');
+  assert.equal(entryNotice({ state: 'unreadable' }), 'could not read the memories');
+  assert.equal(entryNotice({ state: 'missing' }), 'total-recall was not found on this host');
+  assert.equal(entryNotice({ state: 'tooOld', version: null }), 'total-recall is too old to list memories; update it');
+});
+
 test('which agent is shown', () => {
-  const agent = (id, day, background = false) => ({ id, background, lastActivityAt: `2026-12-${day}T00:00:00.000Z` });
-  const agents = [agent('old', '01'), agent('new', '03'), agent('helper', '05', true)];
-  assert.equal(agentToShow({ focusedAgentId: 'x', lastAgentId: 'old', agents }), 'x');
-  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: 'old', agents }), 'old');
-  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: 'closed', agents }), 'new');
-  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: null, agents }), 'new');
-  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: null, agents: [agent('helper', '05', true)] }), null);
+  const agentIds = ['newest', 'old'];
+  assert.equal(agentToShow({ focusedAgentId: 'x', lastAgentId: 'old', agentIds }), 'x');
+  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: 'old', agentIds }), 'old');
+  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: 'closed', agentIds }), 'newest');
+  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: null, agentIds }), 'newest');
+  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: null, agentIds: [] }), null);
+});
+
+test('a refusal is told from a failure', () => {
+  assert.equal(isDenied(Object.assign(new Error('no'), { code: 'access_denied' })), true);
+  assert.equal(isDenied(new Error('Session is not authorized for plugins.rpc.request')), true);
+  assert.equal(isDenied(new Error('Request failed: timeout')), false);
+  assert.equal(isDenied(null), false);
 });

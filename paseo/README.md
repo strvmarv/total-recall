@@ -1,5 +1,62 @@
 # total-recall for Paseo
 
-A Paseo panel that shows what the focused agent recalls and stores, and the state of your total-recall memory store. It only reads.
+A [Paseo](https://paseo.sh) panel that shows what the focused agent recalls and stores, and the state of your
+total-recall memory store. It only reads: it starts no total-recall server, changes no memory and downloads nothing.
 
-It needs Paseo 0.22.4 or newer, and total-recall installed on the daemon's machine.
+It is not published yet. It is installed from this folder.
+
+## What it shows
+
+The panel follows the agent whose chat has focus, and keeps the last one while a file or terminal has focus.
+
+- **Overview**: whether total-recall was found and which storage it uses, what needs attention, the agent's searches,
+  used results and stored memories, the size of the store, and the tokens used. The last lines name the data folder and
+  the engine version, so that a wrong store is easy to notice.
+- **Memory**: what this agent recalled and stored, and every pinned memory. Press a row for the whole text.
+
+## What it needs
+
+- Paseo 0.22.4 or newer, with plugins turned on.
+- total-recall installed on the machine that runs the Paseo daemon: see [INSTALL.md](../INSTALL.md). `Overview` works
+  with any version that has `total-recall panel status`. The pinned list and the text of a memory need a version with
+  `panel pins` and `panel show`; the panel says so when yours is older.
+
+## Install
+
+```sh
+cd paseo && npm install
+paseo plugin install "$PWD"
+```
+
+Then open the Command Center in a workspace and choose `Open total-recall panel`. After a change to the source, run
+`paseo plugin reload total-recall`. `paseo plugin remove total-recall` takes it out again and leaves this folder.
+
+A Paseo plugin is trusted code that runs on the daemon's machine without a sandbox.
+
+## Settings
+
+In Paseo's settings, under Plugins. Both are empty by default.
+
+- **Install folder**: the total-recall folder to use. Empty means the newest one found: the one behind `total-recall`
+  on the daemon's `PATH`, or the one Claude Code installed.
+- **Data folder**: the folder with the memory store. Empty means the one total-recall uses by itself.
+
+`~` is understood. A path that is not absolute counts as empty.
+
+## What it reads
+
+- The focused agent's timeline, through Paseo, to find its total-recall calls. At most the last 2,000 entries; the
+  panel then says since when it counts.
+- The memory store, through `total-recall panel status`, `panel pins` and `panel show`. These open the database
+  read-only.
+
+Nothing leaves the daemon's machine except to your own Paseo apps, and no memory text is written to a log. Only the
+owner of the Paseo host can use the panel.
+
+## Limits
+
+- Calls made by an agent's own subagents are not counted.
+- An agent started with another `TOTAL_RECALL_HOME` than the daemon's uses a store this panel does not show.
+- With `postgres` storage there is no pinned list, and a memory's text cannot be opened.
+- An entry kept only on a remote knowledge base cannot be opened.
+- Checked with Claude agents on Linux. Other agents, macOS and Windows were not tried.

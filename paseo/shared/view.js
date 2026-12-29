@@ -6,7 +6,8 @@
 import { TOKEN_WINDOWS, agoText, attentionOf, formatCount, syncAgeText } from './panel/logic.js';
 import { isFallbackStore, plain } from './panel/now-logic.js';
 
-const NOT_FOUND = 'total-recall was not found on this machine';
+const NOT_FOUND = 'total-recall was not found on this host';
+const UNREAD = 'could not read the memories';
 
 /**
  * The Overview. What is not known is null or left out, never 0.
@@ -66,22 +67,39 @@ export function pinsNotice(answer, storage) {
     case undefined: return null;
     case 'ready': return answer.rows.length === 0 ? 'nothing pinned' : null;
     case 'missing': return NOT_FOUND;
-    case 'tooOld': return `total-recall ${answer.version} is too old to list memories; update it`;
-    case 'unavailable': return storage === 'postgres' ? 'not available for this storage' : 'could not read the memories';
-    default: return 'could not read the memories';
+    case 'tooOld': return tooOldFor(answer);
+    case 'unavailable': return storage === 'postgres' ? 'not available for this storage' : UNREAD;
+    default: return UNREAD;
   }
+}
+
+/** What stands in place of an entry's text, or null when there is text. */
+export function entryNotice(answer) {
+  switch (answer.state) {
+    case 'shown': return null;
+    case 'gone': return 'no longer in the store';
+    case 'missing': return NOT_FOUND;
+    case 'tooOld': return tooOldFor(answer);
+    default: return UNREAD;
+  }
+}
+
+function tooOldFor({ version }) {
+  return `${['total-recall', version].filter(Boolean).join(' ')} is too old to list memories; update it`;
 }
 
 /**
  * The agent the panel follows: the focused one, else the last one while it is listed, else the most recently active.
- * @param {{ focusedAgentId: string | null, lastAgentId: string | null, agents: readonly { id: string, background: boolean, lastActivityAt: string }[] }} options
+ * @param {{ focusedAgentId: string | null, lastAgentId: string | null, agentIds: readonly string[] }} options `agentIds` newest first
  * @returns {string | null}
  */
-export function agentToShow({ focusedAgentId, lastAgentId, agents }) {
+export function agentToShow({ focusedAgentId, lastAgentId, agentIds }) {
   if (focusedAgentId) return focusedAgentId;
-  if (agents.some((one) => one.id === lastAgentId)) return lastAgentId;
-  const [latest] = agents
-    .filter((one) => !one.background)
-    .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt));
-  return latest?.id ?? null;
+  if (lastAgentId && agentIds.includes(lastAgentId)) return lastAgentId;
+  return agentIds[0] ?? null;
+}
+
+/** Whether Paseo refused the call because the person is not the host's owner. The text is all an older app passes on. */
+export function isDenied(error) {
+  return error?.code === 'access_denied' || error?.code === 'permission_denied' || /\bnot authorized\b/.test(error?.message ?? '');
 }

@@ -66,7 +66,16 @@ Observed on 2026-12-28 with Paseo 0.22.4 and total-recall 4.29.1 on Linux, unles
 - Paseo's plugin compiler accepts `logic.js` and `now-logic.js` unchanged under `shared/`. It refuses imports from
   outside the plugin's `client/`, `server/` and `shared/`.
 - Paseo's online docs describe `timeline.pages()`; the client in 0.22.4 has only `timeline.refetch()`.
-- **Not checked:** what `/clear` does to a Paseo timeline, how Codex, Copilot, pi and other agents label MCP calls, macOS, Windows, and any drawn UI.
+- The finished plugin, installed from the folder: `running`; a Claude agent's history was folded in 54 ms and a live
+  `memory_search` was counted within a second. `panel pins` and `panel show`, from an engine built from this branch,
+  answered through the plugin's own code, and the database, `-wal` and `-shm` files were the same before and after.
+  An install folder pointing nowhere and an engine without the two commands (4.29.1) gave the answers designed for them.
+- The compiled client bundle, drawn in a headless browser with `react-native-web` and stand-ins for Paseo's hooks: both
+  views, narrow, wide and compact, light and dark, every notice, one row open at a time, and quick switching between two
+  agents (one subscription left, no figures carried over). The bundle holds no `\p{...}`.
+- **Not checked:** the panel inside a real Paseo app, a phone, the Command Center item, what `/clear` does to a Paseo
+  timeline, macOS and Windows. No provider but Claude was available on the machine, so how Codex, Copilot, pi and other
+  agents label MCP calls is still unknown.
 
 ## Part 1
 

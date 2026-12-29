@@ -1,5 +1,8 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { TotalRecallPanel } from "./client/panel";
+import { createPanel } from "./client/panel";
+import { SettingsScreen } from "./client/settings-screen";
+
+const SETTINGS_SCREEN = "store";
 
 export default function contribute(client: PluginClientContext) {
   client.addWorkspacePanel({
@@ -8,8 +11,9 @@ export default function contribute(client: PluginClientContext) {
     icon: "Brain",
     locations: ["explorer", "workspace"],
     minWidth: 280,
-    Component: TotalRecallPanel,
+    Component: createPanel(() => client.openSettings(SETTINGS_SCREEN)),
   });
+  client.addSettingsScreen({ id: SETTINGS_SCREEN, title: "total-recall", icon: "Brain", Component: SettingsScreen });
   client.addCommandCenterItem({
     id: "open",
     title: "Open total-recall panel",
