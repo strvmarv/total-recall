@@ -57,6 +57,7 @@ export const SHIM_TEST_TARGETS = [
   'hooks/compaction-breadcrumb/',
   'hooks/task-nudge/',
   'hooks/panel/',
+  'paseo/',
 ];
 
 const TEST_FILE = /\.test\.(?:js|mjs|cjs)$/;

@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { runPanel, storeOf } from './run-panel.js';
+
+const run = (script, options = {}) =>
+  runPanel({ binary: process.execPath, args: ['-e', script], env: process.env, ...options });
+
+test('one JSON object is the value', async () => {
+  assert.deepEqual(await run('console.log(JSON.stringify({a:"é"}))'), { state: 'ok', value: { a: 'é' } });
+});
+
+test('the child gets the given environment and runs in the engine folder', async () => {
+  const { value } = await run('console.log(JSON.stringify({x:process.env.X,cwd:process.cwd()}))', { env: { ...process.env, X: 'y' } });
+  assert.equal(value.x, 'y');
+  assert.equal(value.cwd, path.dirname(process.execPath));
+});
+
+test('exit 2 is an engine without the command', async () => {
+  assert.deepEqual(await run('process.exit(2)'), { state: 'tooOld' });
+});
+
+test('anything else is a failure', async () => {
+  for (const script of ['console.log("{}");process.exit(1)', 'console.log("not json")', 'console.log("[]")', 'console.log("null")', '']) {
+    assert.deepEqual(await run(script), { state: 'failed' }, script);
+  }
+  const missing = path.join(os.tmpdir(), 'tr-no-such-dir', 'total-recall');
+  assert.deepEqual(await runPanel({ binary: missing, args: [], env: {} }), { state: 'failed' });
+  assert.deepEqual(await runPanel({ binary: process.execPath, args: ['\0'], env: {} }), { state: 'failed' });
+});
+
+test('a run over its time is ended', async () => {
+  const started = Date.now();
+  assert.deepEqual(await run('setTimeout(()=>{},60000)', { timeoutMs: 200 }), { state: 'failed' });
+  assert.ok(Date.now() - started < 10000);
+});
+
+test('storeOf: a set data folder wins over both variables', () => {
+  const env = { TOTAL_RECALL_HOME: '/a', TOTAL_RECALL_DB_PATH: '/b/x.db', KEEP: '1' };
+  assert.deepEqual(storeOf({ dataDir: '/data', env }), { env: { TOTAL_RECALL_HOME: '/data', KEEP: '1' }, path: '/data' });
+  assert.equal(env.TOTAL_RECALL_DB_PATH, '/b/x.db');
+});
+
+test('storeOf: names what the engine will use', () => {
+  const pathOf = (env) => storeOf({ dataDir: '', env }).path;
+  assert.equal(pathOf({ TOTAL_RECALL_DB_PATH: '/b/x.db', TOTAL_RECALL_HOME: '/a' }), '/b/x.db');
+  assert.equal(pathOf({ TOTAL_RECALL_DB_PATH: ' ', TOTAL_RECALL_HOME: '/a' }), '/a');
+  assert.equal(pathOf({ HOME: '/home/x' }), path.join('/home/x', '.total-recall'));
+  assert.equal(pathOf({ USERPROFILE: '/users/x' }), path.join('/users/x', '.total-recall'));
+  assert.equal(pathOf({}), null);
+});
