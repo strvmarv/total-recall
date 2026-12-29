@@ -399,6 +399,8 @@ The panel runs the plugin's own engine as `panel status --json`, which only read
 
 [`Stats`](#the-stats-view) runs a second command, `panel stats --json`, which reads the sizes of the database and the data folder, and counts memories and searches by day. It only reads and makes no network request.
 
+The engine also has `panel pins` and `panel show <id>`, which print the pinned entries and one entry in full. They only read, and this panel does not use them.
+
 The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository. [`Backfill` and `Embed`](#archive-upkeep) run `transcripts backfill --progress json` and `transcripts embed --progress json`, which send text to an embedding provider only if you [allowed that](transcripts.md#the-remote-embedding-rule), and `Turn off` runs `transcripts disable`. [`Join`, `Start new` and `Leave`](#starting-joining-and-leaving) run `sync join <address>`, `sync init --url <address>` and `sync leave`; a join and a start talk to the repository too.
 
 For [RUNNING](#running-desktop) it also asks Claude Code's own agent list, which makes no network request.

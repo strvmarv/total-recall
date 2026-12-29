@@ -231,6 +231,8 @@ public static class CliApp
             new Commands.Panel.PanelStatsCommand(),
             new Commands.Panel.PanelSyncCommand(),
             new Commands.Panel.PanelReviewCommand(),
+            new Commands.Panel.PanelPinsCommand(),
+            new Commands.Panel.PanelShowCommand(),
             new Commands.WhatsNewCommand(),
             new Commands.UsageCommand(),
             new Commands.MigrateCommand(),
