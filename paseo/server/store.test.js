@@ -8,15 +8,16 @@ const READY = { state: 'ready', root: '/i', binary: '/i/engine', version: '4.33.
 const STATUS = { storage: 'git', pins: { count: 1, tokens: 2 }, memory: { hot: 1, warm: 2, cold: 3 } };
 
 // `answers` gives a run's result by its second argument.
-function setup({ answers = {}, engine = READY, settings = { installDir: '', dataDir: '' }, env = { HOME } } = {}) {
-  const seen = { finds: [], runs: [], engine, settings, now: 1000, answers: { status: { state: 'ok', value: STATUS }, ...answers } };
+function setup({ answers = {}, engine = READY, settings = { installDir: '', dataDir: '' }, env = { HOME }, home = HOME } = {}) {
+  const seen = { finds: [], runs: [], logs: [], engine, settings, now: 1000, answers: { status: { state: 'ok', value: STATUS }, ...answers } };
   const store = createStore({
     find: (options) => { seen.finds.push(options); return seen.engine; },
     run: async (options) => { seen.runs.push(options); return seen.answers[options.args[1]]; },
     settings: async () => seen.settings,
     now: () => seen.now,
-    home: HOME,
+    home,
     env,
+    log: (line) => seen.logs.push(line),
   });
   return { store, seen, args: () => seen.runs.map((one) => one.args) };
 }
@@ -35,6 +36,29 @@ test('status: the command, and what comes of it', async () => {
 
   await store.status(null);
   assert.deepEqual(args()[1], ['panel', 'status', '--json', '--project-dir', HOME]);
+});
+
+test('without a data folder nothing is run, and every answer says so', async () => {
+  const { store, seen } = setup({ env: {}, home: null });
+  assert.deepEqual(await store.status('/a'), { engine: 'noFolder', version: '4.33.0', path: null, at: 1000, status: null });
+  assert.deepEqual(await store.pins(), { state: 'noFolder' });
+  assert.deepEqual(await store.entry('x'), { state: 'noFolder' });
+  assert.equal(seen.runs.length, 0);
+});
+
+test('a daemon without HOME reads the store of the known home', async () => {
+  const { store, seen } = setup({ env: {} });
+  assert.equal((await store.status('/a')).path, path.join('~', '.total-recall'));
+  assert.equal(seen.runs[0].env.HOME, HOME);
+});
+
+test('a failure logs the command and the reason, never the id', async () => {
+  const failed = { state: 'failed', reason: 'exit 1' };
+  const { store, seen } = setup({ answers: { status: failed, pins: { state: 'tooOld' }, show: failed } });
+  await store.status('/work/a');
+  await store.pins();
+  await store.entry('secret-id');
+  assert.deepEqual(seen.logs, ['panel status failed: exit 1', 'panel show failed: exit 1']);
 });
 
 test('status is kept a minute per directory, and calls together share one run', async () => {

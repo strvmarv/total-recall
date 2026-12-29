@@ -3,26 +3,37 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 
+/** The home folder, or undefined: `os.homedir()` throws for a user without a passwd entry, as in some containers. */
+export function homeOf(read) {
+  try {
+    return read() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * The child's environment, and the data folder or database file it will read (null when unknown).
- * @param {{ dataDir: string, env: Record<string, string | undefined> }} options
+ * The child's environment, and the data folder or database file it will read. A null path means that no store is
+ * named: the engine would then take one from the folder it runs in, so it must not be run.
+ * @param {{ dataDir: string, env: Record<string, string | undefined>, home?: string }} options
  * @returns {{ env: Record<string, string | undefined>, path: string | null }}
  */
-export function storeOf({ dataDir, env }) {
+export function storeOf({ dataDir, env, home }) {
   if (dataDir) {
     const child = { ...env, TOTAL_RECALL_HOME: dataDir };
     delete child.TOTAL_RECALL_DB_PATH; // it would win over the folder
     return { env: child, path: dataDir };
   }
-  const home = env.HOME ?? env.USERPROFILE;
-  const folder = env.TOTAL_RECALL_HOME || (home ? path.join(home, '.total-recall') : null);
-  return { env: { ...env }, path: env.TOTAL_RECALL_DB_PATH?.trim() || folder };
+  // the engine reads its home from the environment alone, and a daemon can be started without one
+  const child = home && !(env.HOME ?? env.USERPROFILE) ? { ...env, HOME: home } : { ...env };
+  const folder = child.TOTAL_RECALL_HOME || path.join(child.HOME ?? child.USERPROFILE ?? '', '.total-recall');
+  return { env: child, path: child.TOTAL_RECALL_DB_PATH?.trim() || (path.isAbsolute(folder) ? folder : null) };
 }
 
 /**
- * Never rejects. `tooOld`: the engine does not have the command.
+ * Never rejects. `tooOld`: the engine does not have the command. `reason` is for the log and holds no memory text.
  * @param {{ binary: string, args: string[], env: Record<string, string | undefined>, timeoutMs?: number }} options
- * @returns {Promise<{ state: 'ok', value: Record<string, any> } | { state: 'tooOld' } | { state: 'failed' }>}
+ * @returns {Promise<{ state: 'ok', value: Record<string, any> } | { state: 'tooOld' } | { state: 'failed', reason: string }>}
  */
 export function runPanel({ binary, args, env, timeoutMs = 15000 }) {
   return new Promise((resolve) => {
@@ -36,11 +47,12 @@ export function runPanel({ binary, args, env, timeoutMs = 15000 }) {
     };
     try {
       execFile(binary, args, options, (error, stdout) => {
-        if (error) resolve({ state: error.code === 2 ? 'tooOld' : 'failed' });
-        else resolve(parse(stdout));
+        if (!error) resolve(parse(stdout));
+        else if (error.code === 2) resolve({ state: 'tooOld' });
+        else resolve({ state: 'failed', reason: typeof error.code === 'number' ? `exit ${error.code}` : error.code ?? error.signal ?? 'unknown' });
       });
     } catch { // an argument that no process can be given
-      resolve({ state: 'failed' });
+      resolve({ state: 'failed', reason: 'not started' });
     }
   });
 }
@@ -50,5 +62,5 @@ function parse(stdout) {
     const value = JSON.parse(stdout);
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) return { state: 'ok', value };
   } catch { /* not JSON */ }
-  return { state: 'failed' };
+  return { state: 'failed', reason: 'no JSON object' };
 }

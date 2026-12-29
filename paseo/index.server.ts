@@ -1,7 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { homedir } from "node:os";
 import { findEngine } from "./server/engine.js";
-import { runPanel } from "./server/run-panel.js";
+import { homeOf, runPanel } from "./server/run-panel.js";
 import { watchSession } from "./server/session-watch.js";
 import { createStore } from "./server/store.js";
 import { memoryGet, memoryPins, sessionWatch, storeStatus } from "./shared/contracts";
@@ -9,7 +9,7 @@ import { storeSettings } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(storeSettings);
-  const home = homedir();
+  const home = homeOf(homedir);
   const { env, platform, arch } = process;
   const store = createStore({
     find: ({ installDir }) => findEngine({ installDir, env, platform, arch, home }),
@@ -21,6 +21,7 @@ export default function contribute(server: PluginServerContext) {
     now: Date.now,
     home,
     env,
+    log: (line) => console.error(line),
   });
 
   // None of these names a permission, so only the host's owner may call them.

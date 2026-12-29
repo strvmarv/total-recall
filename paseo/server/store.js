@@ -11,9 +11,10 @@ import { storeOf } from './run-panel.js';
  *   run: (options: { binary: string, args: string[], env: Record<string, string | undefined> }) => Promise<any>,
  *   settings: () => Promise<{ installDir: string, dataDir: string }>,
  *   now: () => number, home: string | undefined, env: Record<string, string | undefined>,
+ *   log: (line: string) => void,
  * }} options
  */
-export function createStore({ find, run, settings, now, home, env }) {
+export function createStore({ find, run, settings, now, home, env, log }) {
   // By settings and directory: the last answer with isDue's record of it, or the run that is out.
   const statuses = new Map();
 
@@ -21,7 +22,10 @@ export function createStore({ find, run, settings, now, home, env }) {
   const ask = async (args, { installDir, dataDir }) => {
     const engine = find({ installDir });
     if (engine.state !== 'ready') return { state: 'missing', version: null, value: null };
-    const answer = await run({ binary: engine.binary, args, env: storeOf({ dataDir, env }).env });
+    const store = storeOf({ dataDir, env, home });
+    if (!store.path) return { state: 'noFolder', version: engine.version, value: null };
+    const answer = await run({ binary: engine.binary, args, env: store.env });
+    if (answer.state === 'failed') log(`panel ${args[1]} failed: ${answer.reason}`);
     return { state: answer.state, version: engine.version, value: answer.value ?? null };
   };
 
@@ -37,7 +41,7 @@ export function createStore({ find, run, settings, now, home, env }) {
     return {
       engine: state === 'ok' ? (status ? 'ready' : 'failed') : state,
       version,
-      path: shortened(storeOf({ dataDir: where.dataDir, env }).path, home),
+      path: shortened(storeOf({ dataDir: where.dataDir, env, home }).path, home),
       at: now(),
       status,
     };
@@ -80,7 +84,7 @@ export function createStore({ find, run, settings, now, home, env }) {
     async entry(id) {
       const { state, version, value } = await ask(['panel', 'show', id, '--json'], await folders());
       if (state === 'tooOld') return { state, version };
-      if (state === 'missing') return { state };
+      if (state === 'missing' || state === 'noFolder') return { state };
       if (value?.state === 'gone') return { state: 'gone' };
       if (value?.state !== 'shown' || typeof value.text !== 'string') return { state: 'unreadable' };
       return {

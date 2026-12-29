@@ -54,6 +54,7 @@ test('the status line: the storage the agent runs on, and the words for sync', (
 test('without an engine to ask, the line says why and no figure is made up', () => {
   for (const [engine, line] of [
     ['missing', 'total-recall was not found on this host'],
+    ['noFolder', 'the data folder is not known on this host'],
     ['failed', 'status unavailable'],
     ['tooOld', 'total-recall 4.33.0 is too old for this panel; update it'],
   ]) {
@@ -105,6 +106,7 @@ test('why there is no pinned list', () => {
   assert.equal(pinsNotice({ state: 'unavailable' }, 'postgres'), 'not available for this storage');
   assert.equal(pinsNotice({ state: 'unavailable' }, 'git'), 'could not read the memories');
   assert.equal(pinsNotice({ state: 'failed' }, 'git'), 'could not read the memories');
+  assert.equal(pinsNotice({ state: 'noFolder' }, null), 'the data folder is not known on this host');
   assert.equal(pinsNotice({ state: 'missing' }, null), 'total-recall was not found on this host');
   assert.equal(pinsNotice({ state: 'tooOld', version: '4.29.1' }, 'git'),
     'total-recall 4.29.1 is too old to list memories; update it');
@@ -114,6 +116,7 @@ test('why an entry has no text', () => {
   assert.equal(entryNotice({ state: 'shown', text: 'x' }), null);
   assert.equal(entryNotice({ state: 'gone' }), 'no longer in the store');
   assert.equal(entryNotice({ state: 'unreadable' }), 'could not read the memories');
+  assert.equal(entryNotice({ state: 'noFolder' }), 'the data folder is not known on this host');
   assert.equal(entryNotice({ state: 'missing' }), 'total-recall was not found on this host');
   assert.equal(entryNotice({ state: 'tooOld', version: null }), 'total-recall is too old to list memories; update it');
 });

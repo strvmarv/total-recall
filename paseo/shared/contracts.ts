@@ -45,7 +45,7 @@ export const storeStatus = defineRpc({
   name: "store.status",
   input: z.object({ projectDir: z.string().nullable() }),
   output: z.object({
-    engine: z.enum(["ready", "missing", "failed", "tooOld"]),
+    engine: z.enum(["ready", "missing", "noFolder", "failed", "tooOld"]),
     version: z.string().nullable(),
     path: z.string().nullable(),
     at: z.number(),
@@ -84,7 +84,7 @@ export const memoryPins = defineRpc({
   input: z.object({}),
   output: z.discriminatedUnion("state", [
     z.object({ state: z.literal("ready"), rows: z.array(row), total: z.number() }),
-    z.object({ state: z.enum(["missing", "failed", "unavailable"]) }),
+    z.object({ state: z.enum(["missing", "noFolder", "failed", "unavailable"]) }),
     tooOld,
   ]),
 });
@@ -99,7 +99,7 @@ export const memoryGet = defineRpc({
       project: z.string().nullable(),
       text: z.string(),
     }),
-    z.object({ state: z.enum(["gone", "unreadable", "missing"]) }),
+    z.object({ state: z.enum(["gone", "unreadable", "missing", "noFolder"]) }),
     tooOld,
   ]),
 });

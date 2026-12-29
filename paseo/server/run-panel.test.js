@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { runPanel, storeOf } from './run-panel.js';
+import { homeOf, runPanel, storeOf } from './run-panel.js';
 
 const run = (script, options = {}) =>
   runPanel({ binary: process.execPath, args: ['-e', script], env: process.env, ...options });
@@ -22,17 +22,18 @@ test('exit 2 is an engine without the command', async () => {
 });
 
 test('anything else is a failure', async () => {
-  for (const script of ['console.log("{}");process.exit(1)', 'console.log("not json")', 'console.log("[]")', 'console.log("null")', '']) {
-    assert.deepEqual(await run(script), { state: 'failed' }, script);
+  assert.deepEqual(await run('console.log("{}");process.exit(1)'), { state: 'failed', reason: 'exit 1' });
+  for (const script of ['console.log("not json")', 'console.log("[]")', 'console.log("null")', '']) {
+    assert.deepEqual(await run(script), { state: 'failed', reason: 'no JSON object' }, script);
   }
   const missing = path.join(os.tmpdir(), 'tr-no-such-dir', 'total-recall');
-  assert.deepEqual(await runPanel({ binary: missing, args: [], env: {} }), { state: 'failed' });
-  assert.deepEqual(await runPanel({ binary: process.execPath, args: ['\0'], env: {} }), { state: 'failed' });
+  assert.deepEqual(await runPanel({ binary: missing, args: [], env: {} }), { state: 'failed', reason: 'ENOENT' });
+  assert.deepEqual(await runPanel({ binary: process.execPath, args: ['\0'], env: {} }), { state: 'failed', reason: 'not started' });
 });
 
 test('a run over its time is ended', async () => {
   const started = Date.now();
-  assert.deepEqual(await run('setTimeout(()=>{},60000)', { timeoutMs: 200 }), { state: 'failed' });
+  assert.deepEqual(await run('setTimeout(()=>{},60000)', { timeoutMs: 200 }), { state: 'failed', reason: 'SIGKILL' });
   assert.ok(Date.now() - started < 10000);
 });
 
@@ -49,4 +50,25 @@ test('storeOf: names what the engine will use', () => {
   assert.equal(pathOf({ HOME: '/home/x' }), path.join('/home/x', '.total-recall'));
   assert.equal(pathOf({ USERPROFILE: '/users/x' }), path.join('/users/x', '.total-recall'));
   assert.equal(pathOf({}), null);
+});
+
+test('storeOf: a home the environment lacks is passed on, so that the engine reads the folder that is named', () => {
+  const home = path.resolve('/home/x');
+  for (const env of [{}, { HOME: '' }]) {
+    assert.deepEqual(storeOf({ dataDir: '', env, home }), { env: { HOME: home }, path: path.join(home, '.total-recall') });
+  }
+  assert.deepEqual(storeOf({ dataDir: '', env: { HOME: '/other' }, home }).env, { HOME: '/other' });
+  assert.deepEqual(storeOf({ dataDir: '', env: { USERPROFILE: '/other' }, home }).env, { USERPROFILE: '/other' });
+});
+
+test('storeOf: a folder the engine would take from its own place is no folder', () => {
+  const pathOf = (env) => storeOf({ dataDir: '', env }).path;
+  assert.equal(pathOf({ HOME: 'here' }), null);
+  assert.equal(pathOf({ TOTAL_RECALL_HOME: 'data', HOME: '/home/x' }), null);
+});
+
+test('a home that cannot be told is undefined', () => {
+  assert.equal(homeOf(() => '/home/x'), '/home/x');
+  assert.equal(homeOf(() => ''), undefined);
+  assert.equal(homeOf(() => { throw new Error('no passwd entry'); }), undefined);
 });

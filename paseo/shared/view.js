@@ -7,6 +7,7 @@ import { TOKEN_WINDOWS, agoText, attentionOf, formatCount, syncAgeText } from '.
 import { isFallbackStore, plain } from './panel/now-logic.js';
 
 const NOT_FOUND = 'total-recall was not found on this host';
+const NO_FOLDER = 'the data folder is not known on this host';
 const UNREAD = 'could not read the memories';
 
 /**
@@ -28,6 +29,7 @@ export function overviewModel({ store, session, now }) {
 function statusLineOf(store, status, session, now) {
   if (!store) return 'checking';
   if (store.engine === 'missing') return NOT_FOUND;
+  if (store.engine === 'noFolder') return NO_FOLDER;
   if (store.engine === 'tooOld') return `total-recall ${store.version} is too old for this panel; update it`;
   if (!status) return 'status unavailable';
   const storage = session?.server?.storage ?? status.storage;
@@ -67,6 +69,7 @@ export function pinsNotice(answer, storage) {
     case undefined: return null;
     case 'ready': return answer.rows.length === 0 ? 'nothing pinned' : null;
     case 'missing': return NOT_FOUND;
+    case 'noFolder': return NO_FOLDER;
     case 'tooOld': return tooOldFor(answer);
     case 'unavailable': return storage === 'postgres' ? 'not available for this storage' : UNREAD;
     default: return UNREAD;
@@ -79,6 +82,7 @@ export function entryNotice(answer) {
     case 'shown': return null;
     case 'gone': return 'no longer in the store';
     case 'missing': return NOT_FOUND;
+    case 'noFolder': return NO_FOLDER;
     case 'tooOld': return tooOldFor(answer);
     default: return UNREAD;
   }

@@ -36,6 +36,7 @@ export function Overview({ styles, theme, store, agent, now, onRetryStore, openS
             <Button styles={styles} label="Set the install folder" onPress={openSettings} />
           </>
         ) : null}
+        {store?.engine === "noFolder" ? <Button styles={styles} label="Set the data folder" onPress={openSettings} /> : null}
         {store?.engine === "failed" ? <Button styles={styles} label="Try again" onPress={onRetryStore} /> : null}
       </View>
 
