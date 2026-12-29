@@ -1,0 +1,105 @@
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
+import { z } from "zod";
+
+const row = z.object({
+  id: z.string(),
+  type: z.enum(["memory", "knowledge"]),
+  project: z.string().nullable(),
+  preview: z.string(),
+  isRemote: z.boolean(),
+});
+export type Row = z.infer<typeof row>;
+
+const list = z.object({ rows: z.array(row), older: z.number() });
+
+const session = z.object({
+  counts: z.object({ searches: z.number(), used: z.number(), stored: z.number() }),
+  recalled: list,
+  stored: list,
+  server: z
+    .object({
+      storage: z.string().nullable(),
+      isFallback: z.boolean(),
+      isRetrievalDropped: z.boolean(),
+      isSelfTestFailed: z.boolean(),
+    })
+    .nullable(),
+  since: z.number().nullable(),
+  turnEnds: z.number(),
+  pinsRevision: z.number(),
+});
+export type Session = z.infer<typeof session>;
+
+export const sessionWatch = defineSubscription({
+  name: "session.watch",
+  input: z.object({ agentId: z.string() }),
+  event: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("session"), session }),
+    z.object({ type: z.literal("unavailable") }),
+  ]),
+});
+
+const tokens = z.object({ in: z.number().nullable(), out: z.number().nullable() });
+
+export const storeStatus = defineRpc({
+  name: "store.status",
+  input: z.object({ projectDir: z.string().nullable() }),
+  output: z.object({
+    engine: z.enum(["ready", "missing", "failed", "tooOld"]),
+    version: z.string().nullable(),
+    path: z.string().nullable(),
+    at: z.number(),
+    status: z
+      .object({
+        storage: z.string().nullable(),
+        pins: z.object({ count: z.number(), tokens: z.number() }).nullable(),
+        memory: z.object({ hot: z.number(), warm: z.number(), cold: z.number() }).nullable(),
+        reembed: z.boolean().nullable(),
+        update: z.string().nullable(),
+        tokens: z
+          .object({ today: tokens, week: tokens, month: tokens, countedAt: z.number().nullable() })
+          .nullable(),
+        sync: z
+          .discriminatedUnion("joined", [
+            z.object({ joined: z.literal(false) }),
+            z.object({
+              joined: z.literal(true),
+              lastSuccess: z.number().nullable(),
+              lastError: z.boolean(),
+              intervalSeconds: z.number(),
+              review: z.number().nullable(),
+              blocked: z.number().nullable(),
+            }),
+          ])
+          .nullable(),
+      })
+      .nullable(),
+  }),
+});
+
+const tooOld = z.object({ state: z.literal("tooOld"), version: z.string().nullable() });
+
+export const memoryPins = defineRpc({
+  name: "memory.pins",
+  input: z.object({}),
+  output: z.discriminatedUnion("state", [
+    z.object({ state: z.literal("ready"), rows: z.array(row), total: z.number() }),
+    z.object({ state: z.enum(["missing", "failed", "unavailable"]) }),
+    tooOld,
+  ]),
+});
+
+export const memoryGet = defineRpc({
+  name: "memory.get",
+  input: z.object({ id: z.string() }),
+  output: z.discriminatedUnion("state", [
+    z.object({
+      state: z.literal("shown"),
+      type: z.enum(["memory", "knowledge"]),
+      project: z.string().nullable(),
+      text: z.string(),
+    }),
+    z.object({ state: z.enum(["gone", "unreadable", "missing"]) }),
+    tooOld,
+  ]),
+});

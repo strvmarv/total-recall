@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { agentToShow, overviewModel, pinsNotice } from './view.js';
+
+const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
+const SYNC = { joined: true, lastSuccess: NOW - 12 * MINUTE, lastError: false, intervalSeconds: 300, review: 0, blocked: 0 };
+const status = (more = {}) => ({
+  storage: 'git', pins: { count: 5, tokens: 200 }, memory: { hot: 0, warm: 761, cold: 3 }, reembed: false, update: null,
+  tokens: { today: { in: 101_000, out: 302 }, week: { in: null, out: null }, month: { in: 1_200_000, out: 9000 }, countedAt: NOW },
+  sync: SYNC, ...more,
+});
+const store = (more = {}, fields = {}) =>
+  ({ engine: 'ready', version: '4.33.0', path: '~/.total-recall', at: NOW - 2 * MINUTE, status: status(more), ...fields });
+const session = (more = {}) => ({
+  counts: { searches: 3, used: 1, stored: 0 }, recalled: { rows: [], older: 0 }, stored: { rows: [], older: 0 },
+  server: null, since: null, turnEnds: 0, pinsRevision: 0, ...more,
+});
+const model = (one, of = session()) => overviewModel({ store: one, session: of, now: NOW });
+
+test('a healthy store', () => {
+  assert.deepEqual(model(store()), {
+    statusLine: 'ready · git · synced 12m',
+    checked: 'checked 2m ago',
+    attention: [],
+    session: { searches: 3, used: 1, stored: 0, since: null },
+    memory: {
+      tiers: '0 hot · 761 warm · 3 cold',
+      pins: '5 pins',
+      tokens: [
+        { label: 'today', text: '101k in · 302 out' },
+        { label: '7 days', text: '— in · — out' },
+        { label: '30 days', text: '1.2M in · 9.0k out' },
+      ],
+    },
+    foot: ['~/.total-recall', 'engine 4.33.0'],
+  });
+});
+
+test('the status line: the storage the agent runs on, and the words for sync', () => {
+  const server = { storage: 'sqlite', isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false };
+  assert.equal(model(store(), session({ server })).statusLine, 'ready · sqlite · synced 12m');
+  assert.equal(model(store(), session({ server: { ...server, storage: null } })).statusLine, 'ready · git · synced 12m');
+  assert.equal(model(store(), session({ server: { ...server, storage: 'a\u0007\nb' } })).statusLine, 'ready · a b · synced 12m');
+  for (const [sync, line] of [
+    [null, 'ready · git'],
+    [{ joined: false }, 'ready · git'],
+    [{ ...SYNC, lastError: true }, 'ready · git · last try failed'],
+    [{ ...SYNC, lastSuccess: null }, 'ready · git · not synced yet'],
+  ]) assert.equal(model(store({ sync })).statusLine, line);
+  assert.equal(model(store({ storage: null, sync: null })).statusLine, 'ready');
+});
+
+test('without an engine to ask, the line says why and no figure is made up', () => {
+  for (const [engine, line] of [
+    ['missing', 'total-recall was not found on this machine'],
+    ['failed', 'status unavailable'],
+    ['tooOld', 'total-recall 4.33.0 is too old for this panel; update it'],
+  ]) {
+    const result = model(store({}, { engine, status: null }));
+    assert.equal(result.statusLine, line);
+    assert.equal(result.memory, null);
+    assert.equal(result.checked, null);
+    assert.deepEqual(result.attention, []);
+    assert.equal(result.session.searches, 3);
+  }
+  const loading = overviewModel({ store: null, session: null, now: NOW });
+  assert.deepEqual(loading, { statusLine: 'checking', checked: null, attention: [], session: null, memory: null, foot: [] });
+});
+
+test('what could not be read is left out', () => {
+  assert.deepEqual(model(store({ memory: null, tokens: null })).memory, { tiers: null, pins: '5 pins', tokens: [] });
+  assert.equal(model(store({ memory: null, tokens: null, pins: null })).memory, null);
+  assert.equal(model(store({ pins: { count: 1, tokens: 3 } })).memory.pins, '1 pin');
+  assert.deepEqual(model(store({}, { path: null, version: null })).foot, []);
+});
+
+test('needs attention', () => {
+  const server = { storage: 'sqlite (git failed)', isFallback: true, isRetrievalDropped: true, isSelfTestFailed: true };
+  const shown = model(store({ reembed: true, update: '4.34.0', sync: { ...SYNC, review: 2 } }), session({ server }));
+  assert.deepEqual(shown.attention, [
+    { text: 'storage fell back to sqlite', detail: null },
+    { text: 'embeddings out of date', detail: null },
+    { text: 'retrieval quality dropped', detail: null },
+    { text: 'startup self-test failed', detail: null },
+    { text: '2 sync items to review', detail: null },
+    { text: '4.34.0 is available', detail: 'update total-recall' },
+  ]);
+  assert.deepEqual(model(store({ sync: { joined: false } })).attention, [
+    { text: 'sync stopped on this machine', detail: 'run sync join to resume' },
+  ]);
+  assert.equal(model(store({}, { engine: 'failed', status: null }), session({ server })).attention.length, 3);
+});
+
+test('a cut history says since when', () => {
+  assert.equal(model(store(), session({ since: 5 })).session.since, 5);
+});
+
+test('why there is no pinned list', () => {
+  const ready = { state: 'ready', rows: [{}], total: 1 };
+  assert.equal(pinsNotice(null, 'git'), null);
+  assert.equal(pinsNotice(ready, 'git'), null);
+  assert.equal(pinsNotice({ state: 'ready', rows: [], total: 0 }, 'git'), 'nothing pinned');
+  assert.equal(pinsNotice(ready, 'sqlite (cortex failed)'), 'the pinned list is not available on a fallback store');
+  assert.equal(pinsNotice({ state: 'unavailable' }, 'postgres'), 'not available for this storage');
+  assert.equal(pinsNotice({ state: 'unavailable' }, 'git'), 'could not read the memories');
+  assert.equal(pinsNotice({ state: 'failed' }, 'git'), 'could not read the memories');
+  assert.equal(pinsNotice({ state: 'missing' }, null), 'total-recall was not found on this machine');
+  assert.equal(pinsNotice({ state: 'tooOld', version: '4.29.1' }, 'git'),
+    'total-recall 4.29.1 is too old to list memories; update it');
+});
+
+test('which agent is shown', () => {
+  const agent = (id, day, background = false) => ({ id, background, lastActivityAt: `2026-12-${day}T00:00:00.000Z` });
+  const agents = [agent('old', '01'), agent('new', '03'), agent('helper', '05', true)];
+  assert.equal(agentToShow({ focusedAgentId: 'x', lastAgentId: 'old', agents }), 'x');
+  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: 'old', agents }), 'old');
+  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: 'closed', agents }), 'new');
+  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: null, agents }), 'new');
+  assert.equal(agentToShow({ focusedAgentId: null, lastAgentId: null, agents: [agent('helper', '05', true)] }), null);
+});
