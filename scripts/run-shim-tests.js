@@ -48,6 +48,7 @@ export const SHIM_TEST_TARGETS = [
   'scripts/host-config.test.js',
   'scripts/update-check-offline.test.js',
   'scripts/panel-mod-copy.test.js',
+  'scripts/sync-paseo-logic.test.js',
   'scripts/run-shim-tests.test.js',
   'hooks/hooks.config.test.js',
   'hooks/claude-hooks.test.js',
