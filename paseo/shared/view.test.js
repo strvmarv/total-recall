@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentToShow, entryNotice, isDenied, overviewModel, pinsNotice } from './view.js';
+import { agentToShow, entryNotice, isDenied, overviewModel, pillLabel, pinsNotice } from './view.js';
 
 const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
@@ -21,6 +21,9 @@ const model = (one, of = session()) => overviewModel({ store: one, session: of, 
 test('a healthy store', () => {
   assert.deepEqual(model(store()), {
     statusLine: 'ready · git · synced 12m',
+    chips: [{ text: 'ready', tone: 'success' }, { text: 'git', tone: null }, { text: 'synced 12m', tone: null }],
+    context: null,
+    tasks: null,
     checked: 'checked 2m ago',
     attention: [],
     session: { searches: 3, used: 1, stored: 0, since: null },
@@ -66,7 +69,10 @@ test('without an engine to ask, the line says why and no figure is made up', () 
     assert.equal(result.session.searches, 3);
   }
   const loading = overviewModel({ store: null, session: null, now: NOW });
-  assert.deepEqual(loading, { statusLine: 'checking', checked: null, attention: [], session: null, memory: null, foot: [] });
+  assert.deepEqual(loading, {
+    statusLine: 'checking', chips: [{ text: 'checking', tone: null }], context: null, tasks: null,
+    checked: null, attention: [], session: null, memory: null, foot: [],
+  });
 });
 
 test('what could not be read is left out', () => {
@@ -135,4 +141,40 @@ test('a refusal is told from a failure', () => {
   assert.equal(isDenied(new Error('Session is not authorized for plugins.rpc.request')), true);
   assert.equal(isDenied(new Error('Request failed: timeout')), false);
   assert.equal(isDenied(null), false);
+});
+
+const of = (more) => model(store(), session(more));
+
+test('context: rounded down, coloured as it fills, absent without a maximum', () => {
+  assert.deepEqual(of({ context: { used: 457_000, max: 1_000_000 } }).context, { percent: 45, of: '457k of 1.0M', tone: 'accent' });
+  assert.equal(of({ context: { used: 75, max: 100 } }).context.tone, 'warning');
+  assert.equal(of({ context: { used: 95, max: 100 } }).context.tone, 'danger');
+  assert.equal(of({ context: { used: 200, max: 100 } }).context.percent, 100);
+  assert.equal(of({ context: { used: 5, max: 0 } }).context, null);
+  assert.equal(of({ context: null }).context, null);
+});
+
+test('tasks: done of total, subjects as one plain line', () => {
+  const tasks = [{ id: '1', subject: 'a\u0007\nb', status: 'completed' }, { id: '2', subject: 'c', status: 'pending' }];
+  const result = of({ tasks }).tasks;
+  assert.equal(result.done, 1);
+  assert.equal(result.total, 2);
+  assert.equal(result.percent, 50);
+  assert.equal(result.rows[0].subject, 'a b');
+  assert.equal(of({ tasks: [] }).tasks, null);
+});
+
+test('the pill', () => {
+  assert.equal(pillLabel([]), 'tr');
+  assert.equal(pillLabel(undefined), 'tr');
+  assert.equal(pillLabel([{ status: 'completed' }, { status: 'pending' }]), 'tr · 1/2 tasks');
+});
+
+test('chips say what the status line said, and what waits for review', () => {
+  assert.deepEqual(model(store({ sync: { ...SYNC, lastError: true, review: 2 } })).chips.slice(2), [
+    { text: 'last try failed', tone: 'warning' }, { text: '2 to review', tone: 'warning' },
+  ]);
+  assert.deepEqual(model({ engine: 'missing' }).chips, [{ text: 'total-recall was not found on this host', tone: 'warning' }]);
+  assert.deepEqual(model(null).chips, [{ text: 'checking', tone: null }]);
+  assert.equal(model(store({ storage: 'sqlite (cortex failed)', sync: null })).chips[0].tone, 'warning');
 });

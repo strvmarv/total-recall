@@ -18,6 +18,9 @@ export function overviewModel({ store, session, now }) {
   const status = store?.engine === 'ready' ? store.status : null;
   return {
     statusLine: statusLineOf(store, status, session, now),
+    chips: chipsOf(store, status, session, now),
+    context: contextOf(session?.context),
+    tasks: tasksOf(session?.tasks),
     checked: status ? agoText(store.at, now) : null,
     attention: attentionOf({ engine: store?.engine, status, server: session?.server ?? null, now, isStalled: false }).map(conditionOf),
     session: session ? { ...session.counts, since: session.since } : null,
@@ -40,6 +43,44 @@ function syncText(sync, now) {
   if (!sync?.joined) return null;
   if (sync.lastError) return 'last try failed';
   return sync.lastSuccess === null ? 'not synced yet' : `synced ${syncAgeText(sync.lastSuccess, now)}`;
+}
+
+function chipsOf(store, status, session, now) {
+  if (!store || !status) return [{ text: statusLineOf(store, status, session, now), tone: store ? 'warning' : null }];
+  const storage = session?.server?.storage ?? status.storage;
+  const sync = syncText(status.sync, now);
+  const review = status.sync?.joined ? status.sync.review : 0;
+  return [
+    { text: 'ready', tone: isFallbackStore(storage) ? 'warning' : 'success' },
+    storage ? { text: plain(storage), tone: null } : null,
+    sync ? { text: sync, tone: status.sync.lastError ? 'warning' : null } : null,
+    review > 0 ? { text: `${review} to review`, tone: 'warning' } : null,
+  ].filter(Boolean);
+}
+
+function contextOf(context) {
+  if (!(context?.max > 0)) return null;
+  const percent = Math.min(100, Math.floor((context.used / context.max) * 100));
+  const tone = percent >= 95 ? 'danger' : percent >= 75 ? 'warning' : 'accent';
+  return { percent, of: `${formatCount(context.used)} of ${formatCount(context.max)}`, tone };
+}
+
+function tasksOf(tasks) {
+  if (!tasks?.length) return null;
+  const done = doneOf(tasks);
+  return {
+    done,
+    total: tasks.length,
+    percent: Math.floor((done / tasks.length) * 100),
+    rows: tasks.map(({ id, subject, status }) => ({ id, subject: plain(subject), status })),
+  };
+}
+
+const doneOf = (tasks) => tasks.filter((one) => one.status === 'completed').length;
+
+/** The composer pill's text. */
+export function pillLabel(tasks) {
+  return tasks?.length ? `tr · ${doneOf(tasks)}/${tasks.length} tasks` : 'tr';
 }
 
 // The shared rows are terminal lines: a mark, the text and perhaps an indented second line.
