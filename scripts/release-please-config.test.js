@@ -43,9 +43,10 @@ test('every other version file has exactly one extra-files entry of the right ty
   assert.ok(expected.length > 0);
   for (const file of expected) {
     const entries = extra.filter((e) => e.path === file);
-    assert.equal(entries.length, 1, `${file} has exactly one extra-files entry`);
-    assert.equal(entries[0].type, file.endsWith('.yaml') ? 'yaml' : 'json', `${file} type`);
-    assert.equal(entries[0].jsonpath, '$.version', `${file} jsonpath`);
+    // a lockfile keeps its version twice, and release-please needs one entry for each
+    const jsonpaths = file.endsWith('package-lock.json') ? ['$.version', "$.packages[''].version"] : ['$.version'];
+    assert.deepEqual(entries.map((e) => e.jsonpath), jsonpaths, `${file} jsonpaths`);
+    for (const e of entries) assert.equal(e.type, file.endsWith('.yaml') ? 'yaml' : 'json', `${file} type`);
   }
   const allowed = new Set(VERSION_FILES.map((v) => v.file));
   for (const e of extra) {

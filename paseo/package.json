@@ -1,6 +1,6 @@
 {
   "name": "@strvmarv/paseo-total-recall",
-  "version": "0.0.0",
+  "version": "4.33.0",
   "description": "Shows what your agents recall and store, and the state of your memory store",
   "license": "MIT",
   "repository": {

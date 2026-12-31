@@ -1163,7 +1163,8 @@ function checkDocs(agents, contributing, deliver, developDoc, exists = (path) =>
   for (const [name, text] of [['AGENTS.md', agents], ['CONTRIBUTING.md', contributing]]) {
     if (/seven[- ]file|seven (version )?files|all seven/i.test(text)) problems.push(`${name} still counts seven version files`);
     if (/`release: v0\.x\.y; …`/.test(text)) problems.push(`${name} still shows the old \`release:\` commit style`);
-    if (!/eight files/i.test(text)) problems.push(`${name} does not say the version is in eight files`);
+    if (!/ten files/i.test(text)) problems.push(`${name} does not say the version is in ten files`);
+    if (/eight[- ](version )?files|all eight/i.test(text)) problems.push(`${name} still counts eight version files`);
     if (/(refactor|perf)[^.]{0,80}release[s]? nothing (alone|by itself)/i.test(text)) problems.push(`${name} says refactor or perf release nothing alone, which a dry run contradicted`);
     if (/needs at least one releasable commit/i.test(text)) problems.push(`${name} says a forced version needs a releasable commit, which a dry run contradicted`);
   }
@@ -1215,7 +1216,7 @@ const docsOf = () => ({
   develop: readRepo('docs/develop.md'),
 });
 
-test('the documents describe the eight files, the pipeline and the pull request title rule', () => {
+test('the documents describe the ten files, the pipeline and the pull request title rule', () => {
   const d = docsOf();
   assert.deepEqual(checkDocs(d.agents, d.contributing, d.deliver, d.develop), []);
 });

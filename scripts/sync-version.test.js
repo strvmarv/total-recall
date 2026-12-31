@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkVersions, syncVersions, main } from './sync-version.js';
 
-// A throwaway tree that holds the eight version files (nine version fields) at one version.
+// A throwaway tree that holds the ten version files (twelve version fields) at one version.
 // The formatting mimics the real files: 2-space JSON, a lockfile whose root entry sits under
 // packages[""], and a YAML manifest with a top-level `version:` line.
 function writeTree(dir, version) {
@@ -23,6 +23,9 @@ function writeTree(dir, version) {
   }
   w('hermes-plugin/plugin.yaml', `name: total-recall\nversion: ${version}\ndescription: d\n`);
   w('.release-please-manifest.json', `{\n  ".": "${version}"\n}\n`);
+  w('paseo/package.json', `{\n  "name": "@x/paseo",\n  "version": "${version}"\n}\n`);
+  w('paseo/package-lock.json',
+    `{\n  "name": "@x/paseo",\n  "version": "${version}",\n  "lockfileVersion": 3,\n  "packages": {\n    "": {\n      "name": "@x/paseo",\n      "version": "${version}"\n    },\n    "node_modules/dep": {\n      "version": "${version}"\n    }\n  }\n}\n`);
 }
 
 function makeTree(version = '4.6.0') {
@@ -60,6 +63,9 @@ const DRIFTS = [
   ['.cursor-plugin/plugin.json', '.cursor-plugin/plugin.json: version', (t) => t.replace('4.6.0', '4.5.0')],
   ['.codex-plugin/plugin.json', '.codex-plugin/plugin.json: version', (t) => t.replace('4.6.0', '4.5.0')],
   ['hermes-plugin/plugin.yaml', 'hermes-plugin/plugin.yaml: version', (t) => t.replace('4.6.0', '4.5.0')],
+  ['paseo/package.json', 'paseo/package.json: version', (t) => t.replace('4.6.0', '4.5.0')],
+  ['paseo/package-lock.json', 'paseo/package-lock.json: version', (t) => t.replace('"version": "4.6.0"', '"version": "4.5.0"')],
+  ['paseo/package-lock.json', 'paseo/package-lock.json: packages[""].version', (t) => t.replace(/(    "": \{[^}]*?"version": ")4\.6\.0/, '$14.5.0')],
 ];
 
 for (const [file, field, mutate] of DRIFTS) {
@@ -167,10 +173,12 @@ const ALL_FILES = [
   '.codex-plugin/plugin.json',
   'hermes-plugin/plugin.yaml',
   '.release-please-manifest.json',
+  'paseo/package.json',
+  'paseo/package-lock.json',
 ];
 const snapshot = (dir) => Object.fromEntries(ALL_FILES.map((f) => [f, read(dir, f)]));
 
-test('syncVersions: sets all nine fields, package.json included', () => {
+test('syncVersions: sets all twelve fields, package.json included', () => {
   const dir = makeTree('4.6.0');
   const r = syncVersions({ root: dir, version: '4.7.0' });
   assert.equal(r.ok, true);
@@ -205,15 +213,17 @@ test('syncVersions: changes nothing but the version value, and leaves a collidin
   syncVersions({ root: dir, version: '4.7.0-beta.1' });
   const after = snapshot(dir);
   for (const f of ALL_FILES) {
-    if (f === 'package-lock.json') continue;
+    if (f.endsWith('package-lock.json')) continue;
     assert.equal(after[f], before[f].replace('4.6.0', '4.7.0-beta.1'), f);
   }
-  // the lockfile: two fields change, the dependency entry that shares the old version string does not
-  const lines = after['package-lock.json'].split('\n');
-  const was = before['package-lock.json'].split('\n');
-  const diff = lines.map((l, i) => (l === was[i] ? null : i)).filter((i) => i !== null);
-  assert.equal(diff.length, 2);
-  assert.match(after['package-lock.json'], /"node_modules\/dep": \{\n      "version": "4\.6\.0"/);
+  // each lockfile: two fields change, the dependency entry that shares the old version string does not
+  for (const lock of ['package-lock.json', 'paseo/package-lock.json']) {
+    const lines = after[lock].split('\n');
+    const was = before[lock].split('\n');
+    const diff = lines.map((l, i) => (l === was[i] ? null : i)).filter((i) => i !== null);
+    assert.equal(diff.length, 2, lock);
+    assert.match(after[lock], /"node_modules\/dep": \{\n      "version": "4\.6\.0"/);
+  }
 });
 
 test('syncVersions: running it again with the same version changes no file', () => {
