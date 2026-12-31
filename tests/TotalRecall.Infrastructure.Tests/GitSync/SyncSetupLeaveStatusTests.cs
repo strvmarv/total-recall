@@ -291,6 +291,7 @@ public sealed class SyncSetupLeaveStatusTests
 
     [GitTheory]
     [InlineData("team/memories", "main", "the configured git_sync.remote cannot be used: fix `[git_sync] remote` in config.toml")]
+    [InlineData("git@host:my memories.git", "main", "the configured git_sync.remote cannot be used: fix `[git_sync] remote` in config.toml")]
     [InlineData(Remote, "not a branch", "the configured git_sync.branch is not a usable branch name: fix it in config.toml")]
     public async Task Status_NotJoined_WithAnUnusableSetting_SaysToFixIt(string remote, string branch, string next)
     {

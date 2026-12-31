@@ -430,7 +430,8 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
             settings.SessionEnd,
             settings.SessionEndSeconds,
             settings.DeleteGuardPercent,
-            settings.Warnings);
+            settings.Warnings,
+            remoteRejected: false);
 
     // ---- the commands -----------------------------------------------------------------------------------------
 

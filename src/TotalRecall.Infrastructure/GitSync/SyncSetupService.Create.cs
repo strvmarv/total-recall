@@ -83,7 +83,7 @@ public sealed partial class SyncSetupService
             SyncSetup.Refusal.AlreadySetUp,
             "this machine is already set up for git sync: run `total-recall sync now` to sync, or `total-recall sync leave` before setting up another repository")
         // only gh could say which repository this run means, so no command that syncs the configured one is suggested
-        with { Next = "this machine already syncs another repository: run `total-recall sync leave` first, then run this command again" };
+        with { Next = "this machine is already set up for git sync: `total-recall sync status` shows the repository; to set up another one, run `total-recall sync leave` first" };
 
     private async Task<SetupResult> CreateCoreAsync(
         LocalSetup local, string? name, bool useExisting, string? branch, bool syncFollows, CancellationToken ct)

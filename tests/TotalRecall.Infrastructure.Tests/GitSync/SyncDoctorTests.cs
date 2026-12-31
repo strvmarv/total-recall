@@ -295,6 +295,33 @@ public sealed class SyncDoctorTests
         Assert.Equal("the configured git_sync.remote cannot be used: fix `[git_sync] remote` in config.toml", result.Next);
     }
 
+    [GitTheory]
+    [InlineData("local", "ok", "not-joined")]
+    [InlineData("git", "ok", "not-joined")]
+    [InlineData("local", "no-gh", "no-gh")]
+    [InlineData("local", "signed-out", "needs-auth")]
+    public async Task ARejectedConfiguredRemote_IsToBeFixedInTheConfig(string mode, string gh, string status)
+    {
+        // the settings drop it, so the default repository is checked: no command may act on that one instead
+        var fake = new FakeGh().Present(true);
+        if (gh == "signed-out")
+            fake.Login = FakeGh.Fail<string>(GhFailure.NotSignedIn);
+        using var remote = BareRemote.Create(0);
+        using var rig = new SetupRig
+        {
+            Mode = mode,
+            Settings = GuardSettings.For("git@host:my memories.git"),
+            Gh = gh == "no-gh" ? null : fake,
+        };
+
+        rig.Redirect(Address, remote.Path); // the default repository, under the fake account
+
+        var result = await Run(rig);
+
+        Assert.Equal(status, result.Status);
+        Assert.Equal(SyncOutcome.remoteUnusable, result.Next);
+    }
+
     // ---- which repository -------------------------------------------------------------------------------------
 
     [GitFact]

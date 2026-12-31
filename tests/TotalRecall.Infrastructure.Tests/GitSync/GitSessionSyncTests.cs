@@ -136,7 +136,7 @@ public sealed class GitSessionSyncTests
             var settings = new GitConfig(
                 d.Remote, d.Branch, d.IntervalSeconds, mode ?? SessionStart.Blocking, d.SessionStartSoftSeconds,
                 d.SessionStartMaxSeconds, d.SessionStartStallSeconds, sessionEnd, d.SessionEndSeconds,
-                d.DeleteGuardPercent, d.Warnings);
+                d.DeleteGuardPercent, d.Warnings, d.RemoteRejected);
             return new GitSessionSync(Runner, settings, Reader, () => Now, Delay, Errors);
         }
 

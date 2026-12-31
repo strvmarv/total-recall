@@ -371,7 +371,7 @@ public sealed class SyncJsonTests : SyncCommandRig
             case "already-set-up":
                 GitModeConfig("git@example.invalid:o/r.git");
                 args = ["init", "--name", "other"];
-                next = "this machine already syncs another repository: run `total-recall sync leave` first, then run this command again";
+                next = "this machine is already set up for git sync: `total-recall sync status` shows the repository; to set up another one, run `total-recall sync leave` first";
                 break;
             case "no-gh":
                 args = ["init"];

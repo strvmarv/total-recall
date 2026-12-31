@@ -198,6 +198,11 @@ let doctorRulesTests =
                 expectNext SyncOutcome.remoteUnusable { f with RemoteUsable = false }
             Expect.equal (next { facts with RemoteUsable = false }) None "ok"
 
+        testCase "next: an unusable setting replaces every sync init of a missing or signed-out gh" <| fun () ->
+            for f in [ noGh facts; ghSignedOut facts; local (noGh facts); local (ghSignedOut facts) ] do
+                expectNext branchUnusable { f with BranchUsable = false }
+                expectNext SyncOutcome.remoteUnusable { f with RemoteUsable = false }
+
         testCase "next in git mode: with a name, leaving the configured repository is not offered" <| fun () ->
             let byName f = repo (fun r -> { r with Source = ByName; GivenName = Some "typo" }) f
             let expectNoLeave f = Expect.isFalse ((next f).Value.Contains "sync leave") (next f).Value

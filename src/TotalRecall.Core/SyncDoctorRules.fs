@@ -64,7 +64,7 @@ type Facts =
       Branch: string option
       /// False: the configured branch is no branch name, and every command that uses it refuses.
       BranchUsable: bool
-      /// `false`: the configured remote is the one checked, and it is not a usable address
+      /// `false`: a remote is set in the config and cannot be used
       RemoteUsable: bool
       Repository: Repository
       Auth: AuthCheck
@@ -194,6 +194,11 @@ let private nextText (facts: Facts) : string option =
     // a machine that already syncs is never told to run `sync init` without `--url`
     let ghNext (first: string) (inLocalMode: string) =
         if inGitMode then first + ", then run this command again" + orLeave facts else inLocalMode
+    // a command suggested over an unusable setting would be refused, or would act on another repository
+    let unlessMisconfigured (otherwise: unit -> string) =
+        if not facts.BranchUsable then branchUnusable
+        elif not facts.RemoteUsable then SyncOutcome.remoteUnusable
+        else otherwise ()
     let found = status facts
     match found with
     | "no-git" -> Some SyncOutcome.installGit
@@ -209,15 +214,19 @@ let private nextText (facts: Facts) : string option =
     | "host-unverified" -> Some hostUnverifiedNext
     | "no-gh" ->
         Some(
-            ghNext
-                "install gh and run `gh auth login`"
-                (SyncOutcome.noGhNext facts.Repository.GivenName facts.Branch false)
+            unlessMisconfigured (fun () ->
+                ghNext
+                    "install gh and run `gh auth login`"
+                    (SyncOutcome.noGhNext facts.Repository.GivenName facts.Branch false))
         )
     | "needs-auth" ->
-        if facts.Repository.Address.IsNone && facts.Gh = GhSignedOut then
-            Some(ghNext "run `gh auth login`" (SyncOutcome.ghSignInNext facts.Repository.GivenName facts.Branch false))
-        else
-            Some SyncOutcome.gitAuth
+        Some(
+            unlessMisconfigured (fun () ->
+                if facts.Repository.Address.IsNone && facts.Gh = GhSignedOut then
+                    ghNext "run `gh auth login`" (SyncOutcome.ghSignInNext facts.Repository.GivenName facts.Branch false)
+                else
+                    SyncOutcome.gitAuth)
+        )
     | "unreachable" ->
         let check = "check the repository's address and the network, then run this command again"
         Some(if facts.Repository.Exists = Value false then check + orLeave facts else check)
@@ -225,11 +234,10 @@ let private nextText (facts: Facts) : string option =
     | "format-too-new" -> Some formatTooNewNext
     | "not-joined" ->
         Some(
-            if not facts.BranchUsable then branchUnusable
-            elif not facts.RemoteUsable then SyncOutcome.remoteUnusable
-            elif not inGitMode then localNotJoinedNext facts
-            elif facts.Repository.Source = ByName then joinOr doctorAgain facts
-            else joinOr "total-recall sync leave" facts
+            unlessMisconfigured (fun () ->
+                if not inGitMode then localNotJoinedNext facts
+                elif facts.Repository.Source = ByName then joinOr doctorAgain facts
+                else joinOr "total-recall sync leave" facts)
         )
     | _ -> None
 

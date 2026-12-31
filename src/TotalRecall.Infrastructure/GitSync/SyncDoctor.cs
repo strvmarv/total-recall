@@ -83,9 +83,7 @@ public sealed class SyncDoctor(SyncSetupEnvironment env)
             // the commands take the configured branch by themselves; it is named only when it is not the default
             branch: FSharpOption<string>.get_IsSome(branch) && branch.Value != "main" ? branch : FSharpOption<string>.None,
             branchUsable: FSharpOption<string>.get_IsSome(branch),
-            remoteUsable: !repository.Source.IsConfigured
-                || SyncSetupService.CheckAddress(
-                    env.Settings.Remote.Value, null, env.Settings, OperatingSystem.IsWindows(), out _, out _) is not { IsBadRemote: true },
+            remoteUsable: SyncNext.RemoteUsable(env),
             repository: repository,
             auth: auth,
             @lock: CheckLock(),

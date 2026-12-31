@@ -15,9 +15,7 @@ internal static class SyncNext
         {
             if (FSharpOption<string>.get_IsNone(branch))
                 return SyncDoctorRules.branchUnusable;
-            if (FSharpOption<string>.get_IsSome(env.Settings.Remote)
-                && SyncSetupService.CheckAddress(
-                    env.Settings.Remote.Value, null, env.Settings, OperatingSystem.IsWindows(), out _, out _) is { IsBadRemote: true })
+            if (!RemoteUsable(env))
                 return SyncOutcome.remoteUnusable;
         }
         var waiting = block is not null && block.PinsAwaitingReview + block.Conflicts + block.HeldDeletions > 0;
@@ -30,4 +28,11 @@ internal static class SyncNext
             waiting);
         return FSharpOption<string>.get_IsSome(next) ? next.Value : null;
     }
+
+    /// <summary>False when a remote is set in the config but cannot be used; true when none is set.</summary>
+    public static bool RemoteUsable(SyncSetupEnvironment env) =>
+        !env.Settings.RemoteRejected
+        && !(FSharpOption<string>.get_IsSome(env.Settings.Remote)
+            && SyncSetupService.CheckAddress(
+                env.Settings.Remote.Value, null, env.Settings, OperatingSystem.IsWindows(), out _, out _) is { IsBadRemote: true });
 }
