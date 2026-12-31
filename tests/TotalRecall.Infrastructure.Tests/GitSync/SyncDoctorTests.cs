@@ -60,6 +60,7 @@ public sealed class SyncDoctorTests
     [InlineData("not-joined")]
     [InlineData("joined")]
     [InlineData("public")]
+    [InlineData("writer-open")]
     public async Task EachState_IsByteIdenticalAfterwards(string state)
     {
         using var now = new NowRig();
@@ -83,6 +84,7 @@ public sealed class SyncDoctorTests
                 expected = "not-joined";
                 break;
             case "joined":
+            case "writer-open":
                 await now.InitAsync();
                 break;
             case "public":
@@ -95,14 +97,22 @@ public sealed class SyncDoctorTests
                 break;
         }
         MsSqliteConnection.ClearAllPools();
-        var before = SyncDb.Snapshot(rig.Root);
+        // a running server: its commits are in the -wal; the -shm is SQLite's shared memory, which a reader also marks
+        using var writer = state == "writer-open" ? SyncDb.OpenMigrated(rig.DbPath) : null;
+        if (writer is not null)
+        {
+            SyncDb.Exec(writer, "INSERT INTO _meta (key, value) VALUES ('doctor_test', 'x')");
+            Assert.True(new FileInfo(rig.DbPath + "-wal").Length > 0);
+        }
+        var ignored = writer is null ? null : "-shm";
+        var before = SyncDb.Snapshot(rig.Root, ignored);
         var home = SyncDb.Snapshot(rig.GitEnv.Root);
         var bare = SyncDb.Snapshot(now.Remote.Path);
 
         var result = await Run(rig);
 
         Assert.Equal(expected, result.Status);
-        SyncDb.AssertUnchanged(before, rig.Root);
+        SyncDb.AssertUnchanged(before, rig.Root, ignored);
         SyncDb.AssertUnchanged(home, rig.GitEnv.Root);
         SyncDb.AssertUnchanged(bare, now.Remote.Path);
     }
@@ -257,6 +267,20 @@ public sealed class SyncDoctorTests
         Assert.Equal($"total-recall sync join {remote.Url} --branch dev", result.Next);
     }
 
+    [GitFact]
+    public async Task AnUnusableConfiguredBranch_IsToBeFixedInTheConfig()
+    {
+        const string text = "the configured git_sync.branch is not a usable branch name: fix it in config.toml";
+        using var remote = BareRemote.Create();
+        using var rig = new SetupRig { Settings = GuardSettings.For(remote.Url, "not a branch") };
+
+        var result = await Run(rig);
+
+        Assert.Equal("not-joined", result.Status);
+        Assert.Equal(text, Reason(Repository(result).Exists));
+        Assert.Equal(text, result.Next);
+    }
+
     // ---- which repository -------------------------------------------------------------------------------------
 
     [GitFact]
@@ -362,6 +386,15 @@ public sealed class SyncDoctorTests
 
         Assert.Equal(1, rig.Probe.Calls);
         Assert.True(Repository(result).Visibility.IsNotKnown);
+    }
+
+    [GitFact]
+    public async Task AnotherHostsRepository_SaysWhyVisibilityIsUnknown()
+    {
+        using var remote = BareRemote.Create();
+        using var rig = new SetupRig { Settings = GuardSettings.For(remote.Url) };
+
+        Assert.Equal("only checked for a github.com repository", Reason(Repository(await Run(rig)).Visibility));
     }
 
     [GitFact]

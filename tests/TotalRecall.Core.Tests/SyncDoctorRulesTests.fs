@@ -26,6 +26,7 @@ let private facts : Facts =
       Host = SyncSetup.Matches
       HostVerified = true
       Branch = None
+      BranchUsable = true
       Repository = repository
       Auth = AuthOk
       Lock = LockFree
@@ -184,6 +185,22 @@ let doctorRulesTests =
             expectNext "total-recall sync leave" (facts |> notJoined |> noAddress)
             for f in [ notJoined facts; facts |> notJoined |> noAddress; facts |> notJoined |> empty; noGh facts; ghSignedOut facts ] do
                 Expect.isFalse ((next f).Value.Contains "sync init") (next f).Value
+
+        testCase "next: an unusable branch is named before a command that would refuse it" <| fun () ->
+            let text = "the configured git_sync.branch is not a usable branch name: fix it in config.toml"
+            for f in [ local facts; notJoined facts; local facts |> absent; local facts |> empty ] do
+                expectNext text { f with BranchUsable = false }
+            Expect.equal (next { facts with BranchUsable = false }) None "ok"
+
+        testCase "next in git mode: with a name, leaving the configured repository is not offered" <| fun () ->
+            let byName f = repo (fun r -> { r with Source = ByName; GivenName = Some "typo" }) f
+            let expectNoLeave f = Expect.isFalse ((next f).Value.Contains "sync leave") (next f).Value
+            expectStatus "unreachable" (facts |> absent |> byName)
+            expectNext "check the repository's address and the network, then run this command again" (facts |> absent |> byName)
+            expectNext "install gh and run `gh auth login`, then run this command again" (facts |> noGh |> byName)
+            expectNoLeave (facts |> ghSignedOut |> byName)
+            expectNoLeave (facts |> notJoined |> noAddress |> byName)
+            Expect.isTrue ((next (facts |> absent |> repo (fun r -> { r with Source = Default }))).Value.Contains "sync leave") "default"
 
         testCase "next of the other statuses" <| fun () ->
             expectNext SyncOutcome.installGit (noGit facts)

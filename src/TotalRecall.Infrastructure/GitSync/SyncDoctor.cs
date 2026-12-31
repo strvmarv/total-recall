@@ -82,6 +82,7 @@ public sealed class SyncDoctor(SyncSetupEnvironment env)
             hostVerified: local.HostVerified,
             // the commands take the configured branch by themselves; it is named only when it is not the default
             branch: FSharpOption<string>.get_IsSome(branch) && branch.Value != "main" ? branch : FSharpOption<string>.None,
+            branchUsable: FSharpOption<string>.get_IsSome(branch),
             repository: repository,
             auth: auth,
             @lock: CheckLock(),
@@ -164,8 +165,9 @@ public sealed class SyncDoctor(SyncSetupEnvironment env)
         else if (source.IsConfigured)
         {
             address = configured;
-            if (SyncSetupService.CheckAddress(configured!, null, env.Settings, OperatingSystem.IsWindows(), out var text, out _) is not null)
-                notChecked = text;
+            var refusal = SyncSetupService.CheckAddress(configured!, null, env.Settings, OperatingSystem.IsWindows(), out var text, out _);
+            if (refusal is not null)
+                notChecked = refusal.IsBadBranch ? Rules.branchUnusable : text; // doctor has no --branch
         }
         else if (account is null)
         {
@@ -188,6 +190,8 @@ public sealed class SyncDoctor(SyncSetupEnvironment env)
         var found = new Findings(notChecked ?? "not checked");
         if (notChecked is null)
         {
+            if (slug is null)
+                found.Visibility = Rules.Check<Rules.Visibility>.NewNotKnown("only checked for a github.com repository");
             var seenByGh = slug is not null && gh is not null
                 && await AskGhAsync(gh, slug, account!.account, found, ct).ConfigureAwait(false);
             if (found.IsAbsent)

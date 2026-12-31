@@ -62,6 +62,8 @@ type Facts =
       HostVerified: bool
       /// Given when a command must name the branch.
       Branch: string option
+      /// False: the configured branch is no branch name, and every command that uses it refuses.
+      BranchUsable: bool
       Repository: Repository
       Auth: AuthCheck
       Lock: LockCheck
@@ -130,9 +132,13 @@ let private formatTooNewNext = "this repository was written by a newer total-rec
 
 let private hostUnverifiedNext = "this machine's identity could not be determined, so it could never sync"
 
+let branchUnusable: string = "the configured git_sync.branch is not a usable branch name: fix it in config.toml"
+
 let private doctorAgain = "run `total-recall sync doctor` again when GitHub can be reached"
 
-let private orLeave = ", or run `total-recall sync leave`"
+/// `sync leave` acts on the configured repository, so it is no answer about another one given by name.
+let private orLeave (facts: Facts) : string =
+    if facts.Repository.Source = ByName then "" else ", or run `total-recall sync leave`"
 
 /// Join of the checked address; without one there is nothing to name.
 let private joinOr (otherwise: string) (facts: Facts) : string =
@@ -185,7 +191,7 @@ let private nextText (facts: Facts) : string option =
     let inGitMode = facts.Mode = SyncSetup.Known "git"
     // a machine that already syncs is never told to run `sync init` without `--url`
     let ghNext (first: string) (inLocalMode: string) =
-        if inGitMode then first + ", then run this command again" + orLeave else inLocalMode
+        if inGitMode then first + ", then run this command again" + orLeave facts else inLocalMode
     let found = status facts
     match found with
     | "no-git" -> Some SyncOutcome.installGit
@@ -212,11 +218,16 @@ let private nextText (facts: Facts) : string option =
             Some SyncOutcome.gitAuth
     | "unreachable" ->
         let check = "check the repository's address and the network, then run this command again"
-        Some(if facts.Repository.Exists = Value false then check + orLeave else check)
+        Some(if facts.Repository.Exists = Value false then check + orLeave facts else check)
     | "public-repo" -> Some publicRepoNext
     | "format-too-new" -> Some formatTooNewNext
     | "not-joined" ->
-        Some(if inGitMode then joinOr "total-recall sync leave" facts else localNotJoinedNext facts)
+        Some(
+            if not facts.BranchUsable then branchUnusable
+            elif not inGitMode then localNotJoinedNext facts
+            elif facts.Repository.Source = ByName then joinOr doctorAgain facts
+            else joinOr "total-recall sync leave" facts
+        )
     | _ -> None
 
 /// The next step of the status, on one line; `None` for `ok`.
