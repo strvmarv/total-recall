@@ -1,12 +1,12 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   type ItemButton, type WaitingRow, memoryCheck, syncAnswer, syncItem, syncList, syncNow, syncView,
 } from "../shared/contracts";
 import { createConfirm } from "../shared/actions.js";
-import { syncNotice, syncOffText } from "../shared/sync.js";
+import { lastGood, syncNotice, syncOffText } from "../shared/sync.js";
 import { useWhenRaised } from "./memory";
 import { Button, Card, Heading, type Look, Notice, type Styles } from "./parts";
 
@@ -15,7 +15,7 @@ const EVERY_WHILE_RUNNING = 3_000;
 const UNSURE = "the answer may not have happened";
 
 // what a sync or an answer can change
-const CHANGED = ["sync.view", "sync.list", "sync.item", "memory.pins", "memory.get", "memory.search"];
+const CHANGED = ["sync.view", "sync.list", "sync.item", "store.status", "memory.pins", "memory.get", "memory.search"];
 
 type Notices = Record<string, string>;
 type Answer = (row: WaitingRow, action: string, hash: string | null) => void;
@@ -76,10 +76,12 @@ export function Sync({ styles, theme, turnEnds }: {
       return answer;
     },
     enabled: state?.isJoined ?? false,
-    placeholderData: keepPreviousData,
     staleTime: 0,
     retry: false,
   });
+
+  const keepList = useRef(lastGood()).current;
+  const listed = keepList(list.data);
 
   // kept in the query cache, so that a refusal outlives a switch of views
   const notices = useQuery({
@@ -161,7 +163,7 @@ export function Sync({ styles, theme, turnEnds }: {
           onRetry={() => void list.refetch()}
         />
       ) : null}
-      {(state.isJoined ? list.data?.sections ?? [] : []).map((section) => (
+      {(state.isJoined ? listed?.sections ?? [] : []).map((section) => (
         <View key={section.key} style={styles.section}>
           <Heading styles={styles} theme={theme} icon={section.key === "held" ? "Lock" : "Inbox"} title={section.title} />
           {section.rows.map((row) => (

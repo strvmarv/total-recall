@@ -17,6 +17,7 @@ const JOINED = ok({
 
 // `answers` gives a read's result by its arguments, without `panel` and `--json`.
 function setup({ answers = {}, engine = READY, env = { HOME }, home = HOME, check, exec } = {}) {
+  let changes = 0;
   const seen = { runs: [], execs: [], logs: [], engine, answers: { sync: JOINED, ...answers } };
   const sync = createSync({
     find: () => seen.engine,
@@ -34,8 +35,9 @@ function setup({ answers = {}, engine = READY, env = { HOME }, home = HOME, chec
     home,
     env,
     log: (line) => seen.logs.push(line),
+    onChanged: () => { changes += 1; },
   });
-  return { sync, seen };
+  return { sync, seen, changes: () => changes };
 }
 
 test('view: a joined machine', async () => {
@@ -61,9 +63,16 @@ test('view: not set up gives the command, for a terminal', async () => {
   assert.ok(view.lines.every((line) => !line.includes('Claude')), view.lines.join());
 });
 
-test('view: a section that cannot be read is unknown', async () => {
-  const { sync } = setup({ answers: { sync: ok({}) } });
-  assert.deepEqual((await sync.view()).lines, ['unknown']);
+test('view: a git section that cannot be read is a failed read, so that what was shown stays', async () => {
+  const { sync } = setup({ answers: { sync: ok({ git: null }) } });
+  assert.deepEqual(await sync.view(), { state: 'failed' });
+});
+
+test('item: a command to type names total-recall, so that it is not the system\'s `sync`', async () => {
+  const review = { kind: 'new-pin', tooLong: true, texts: [] };
+  const { sync } = setup({ answers: { 'review show a': ok({ reviews: [review] }) } });
+  const item = await sync.item({ kind: 'new-pin', id: 'a' });
+  assert.deepEqual(item.lines, ['total-recall sync review show a', 'run it in a terminal']);
 });
 
 test('no engine, no folder, an old engine', async () => {
@@ -210,4 +219,13 @@ test('one answer at a time, and none that cannot be given', async () => {
   assert.deepEqual(await sync.answer({ ...asked, id: '-x' }), { state: 'refused', message: 'cannot be answered: its id starts with -' });
   assert.deepEqual(await sync.answer({ ...asked, action: 'accept' }), { state: 'refused', message: 'that answer does not fit this item' });
   assert.equal(seen.execs.length, 1);
+});
+
+test('a run or an answer that ends says that the store has changed', async () => {
+  const { sync, changes } = setup();
+  await sync.answer({ kind: 'new-pin', id: 'a', action: 'approve', hash: 'h' });
+  assert.equal(changes(), 1);
+  await sync.syncNow();
+  await settle();
+  assert.equal(changes(), 2);
 });

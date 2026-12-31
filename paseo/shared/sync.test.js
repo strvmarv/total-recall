@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { offText } from './actions.js';
-import { syncNotice, syncOffText } from './sync.js';
+import { lastGood, syncNotice, syncOffText } from './sync.js';
 
 test('what stands in place of the sync state', () => {
   assert.equal(syncNotice('tooOld'), 'update total-recall to see sync here');
@@ -16,4 +16,12 @@ test('why nothing can be synced or answered, in the words of this tab', () => {
   for (const reason of ['missing', 'noFolder', 'noDatabase', 'version', 'embedder', 'postgres', 'locked', 'slow', 'failed']) {
     assert.equal(syncOffText(reason), offText(reason), reason);
   }
+});
+
+test('the last list read stays when a later read gives none', () => {
+  const keep = lastGood();
+  assert.equal(keep(undefined), undefined);
+  assert.equal(keep('first'), 'first');
+  assert.equal(keep(undefined), 'first');
+  assert.equal(keep('second'), 'second');
 });

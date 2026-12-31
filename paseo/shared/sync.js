@@ -18,3 +18,13 @@ const OFF = {
 
 /** Why nothing can be synced or answered: the engine's refusal, or what kept it from being asked. */
 export const syncOffText = (reason) => OFF[reason] ?? offText(reason);
+
+/**
+ * Holds the last thing read, for where a later read gives none: react-query drops it under a new key.
+ * @returns {<T>(next: T | undefined) => T | undefined}
+ */
+export function lastGood() {
+  /** @type {any} */
+  let held;
+  return (next) => (held = next ?? held);
+}

@@ -29,7 +29,7 @@ export default function contribute(server: PluginServerContext) {
   };
   const store = createStore(engine);
   const actions = createActions(engine);
-  const sync = createSync({ ...engine, exec: runEngine, check: actions.check });
+  const sync = createSync({ ...engine, exec: runEngine, check: actions.check, onChanged: store.forget });
 
   const work = createWork({ run: runCommand({ home, env }) });
 

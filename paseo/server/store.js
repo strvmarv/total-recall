@@ -17,6 +17,7 @@ import { storeOf } from './run-panel.js';
 export function createStore({ find, run, settings, now, home, env, log }) {
   // By settings and directory: the last answer with isDue's record of it, or the run that is out.
   const statuses = new Map();
+  let changes = 0;
 
   // The engine is looked up for each run: an update replaces its folder while the plugin runs.
   const ask = async (args, { installDir, dataDir }) => {
@@ -48,21 +49,29 @@ export function createStore({ find, run, settings, now, home, env, log }) {
   };
 
   return {
+    /** Drops the answers kept: the store has changed. */
+    forget() {
+      changes += 1;
+      statuses.clear();
+    },
+
     /** @param {string | null} projectDir */
     async status(projectDir) {
+      const asOf = changes;
       const where = await folders();
       const key = JSON.stringify([where, projectDir]);
       const held = statuses.get(key);
       if (held?.running) return held.running;
       if (held && !isDue(held.last, now())) return held.answer;
       const running = readStatus(projectDir, where);
-      statuses.set(key, { running });
+      // forgotten meanwhile: this answer may be of the store as it was, and is not kept
+      if (asOf === changes) statuses.set(key, { running });
       try {
         const answer = await running;
-        statuses.set(key, { answer, last: { at: answer.at, isOk: answer.engine === 'ready' } });
+        if (statuses.get(key)?.running === running) statuses.set(key, { answer, last: { at: answer.at, isOk: answer.engine === 'ready' } });
         return answer;
       } catch (error) {
-        statuses.delete(key);
+        if (statuses.get(key)?.running === running) statuses.delete(key);
         throw error;
       }
     },

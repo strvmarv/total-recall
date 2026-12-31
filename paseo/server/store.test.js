@@ -152,3 +152,17 @@ test('one entry: every way it is not shown', async () => {
   assert.deepEqual(await entryOf({ state: 'tooOld' }), { state: 'tooOld', version: '4.33.0' });
   assert.deepEqual(await entryOf(null, { engine: { state: 'missing' } }), { state: 'missing' });
 });
+
+test('status is read anew after forget, and a read begun before it is not kept', async () => {
+  const { store, seen } = setup();
+  const early = store.status('/a');
+  store.forget();
+  await early;
+  await store.status('/a');
+  assert.equal(seen.runs.length, 2);
+  await store.status('/a');
+  assert.equal(seen.runs.length, 2);
+  store.forget();
+  await store.status('/a');
+  assert.equal(seen.runs.length, 3);
+});

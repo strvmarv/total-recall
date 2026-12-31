@@ -21,7 +21,11 @@ const ANSWERS = {
 };
 
 // The panel's hint names Claude, and the person here may use another agent.
-const worded = (lines) => lines.map((line) => (line === HINT ? 'run it in a terminal' : line));
+// Its commands also lack `total-recall`, and `sync` alone is a program of the system's.
+const worded = (lines) => lines.map((line) => {
+  if (line === HINT) return 'run it in a terminal';
+  return lines.includes(HINT) && line.startsWith('sync ') ? `total-recall ${line}` : line;
+});
 
 /**
  * @param {{
@@ -32,9 +36,10 @@ const worded = (lines) => lines.map((line) => (line === HINT ? 'run it in a term
  *   settings: () => Promise<{ installDir: string, dataDir: string }>,
  *   now: () => number, home: string | undefined, env: Record<string, string | undefined>,
  *   log: (line: string) => void,
+ *   onChanged: () => void,
  * }} options
  */
-export function createSync({ find, run, exec, check, settings, now, home, env, log }) {
+export function createSync({ find, run, exec, check, settings, now, home, env, log, onChanged }) {
   let isRunning = false;
   let ending = null;
   let isAnswering = false;
@@ -82,6 +87,7 @@ export function createSync({ find, run, exec, check, settings, now, home, env, l
         void exec({ binary: at.binary, args: ['sync', 'now'], env: at.env, timeoutMs: SYNC_LIMIT }).then((result) => {
           ending = syncEndText(result.exitCode === null ? null : result);
           isRunning = false;
+          onChanged();
         });
         return { state: 'started' };
       } finally {
@@ -104,6 +110,7 @@ export function createSync({ find, run, exec, check, settings, now, home, env, l
         if (at.state === 'off') return at;
         const args = answerArgv(action, { id, hash });
         const ran = await exec({ binary: at.binary, args, env: at.env, timeoutMs: ANSWER_LIMIT });
+        onChanged();
         if (ran.exitCode === 0) return { state: 'done' };
         if (ran.exitCode === null) log(`sync ${args[1]} did not end`);
         return refused(refusalOf(ran.stderr) ?? UNSURE);
@@ -117,9 +124,10 @@ export function createSync({ find, run, exec, check, settings, now, home, env, l
       const answer = await read(['panel', 'sync']);
       if (answer.state !== 'ok') return { state: answer.state };
       const found = readPanelSync(answer.stdout);
-      if (found.state !== 'ready') return { state: 'failed' };
+      // unreadable for a moment, as a locked database is: the app keeps what it showed
+      if (found.state !== 'ready' || found.git === null) return { state: 'failed' };
       const [git] = syncViewModel({ read: found, ending: null, isSyncing: isRunning, now: now(), isDesktop: false }).sections;
-      const isJoined = found.git?.state === 'joined';
+      const isJoined = found.git.state === 'joined';
       return {
         state: 'ready',
         isJoined,
