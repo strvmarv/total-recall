@@ -266,7 +266,9 @@ public sealed partial class SyncSetupService
                 ExitCode = SyncOutcome.refusalExitCode(SyncSetup.Refusal.NeedsAuth),
                 Refusal = SyncSetup.Refusal.NeedsAuth,
                 RefusalText = $"git cannot use {target.Display} with the credentials it has: set up an ssh key for the account {target.Owner}, or run `gh auth setup-git`",
-                Next = SyncOutcome.gitAuth,
+                // running the same command again would stop on `repo-exists`: name the one that goes on
+                Next = "set up an ssh key, or run `gh auth setup-git`, then run `"
+                    + (_firstCommit == FirstCommit.Pushed ? target.Join : target.UseExisting) + "`",
             };
         }
 

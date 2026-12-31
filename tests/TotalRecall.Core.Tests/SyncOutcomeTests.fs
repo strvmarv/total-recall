@@ -51,13 +51,13 @@ let private isSentenceWithout (address: string) (next: string) =
     Expect.isFalse (next.Contains "\n") "one line"
 
 let private unprintable =
-    [ "https://user:pw@example.com/r"; "/tmp/a b/repo.git"; "-oProxyCommand=x"; "/tmp/a'b"; "/tmp/a;b"; "" ]
+    [ "https://user:pw@example.com/r"; "/tmp/a b/repo.git"; "-oProxyCommand=x"; "/tmp/a'b"; "/tmp/a;b"; "C:\\repos\\r.git"; "" ]
 
 [<Tests>]
 let nextTests =
     testList "SyncOutcome next" [
         testCase "printableArgument" <| fun () ->
-            for a in [ "git@host:o/r.git"; "https://github.com/o/r.git"; "C:\\repos\\r.git"; "file:///tmp/r"; "~/r" ] do
+            for a in [ "git@host:o/r.git"; "https://github.com/o/r.git"; "file:///tmp/r"; "~/r" ] do
                 Expect.isTrue (SyncOutcome.printableArgument a) a
             for a in unprintable do
                 Expect.isFalse (SyncOutcome.printableArgument a) a

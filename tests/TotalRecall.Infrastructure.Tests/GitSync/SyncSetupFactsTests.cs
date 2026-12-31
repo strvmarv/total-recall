@@ -212,7 +212,9 @@ public sealed class SyncSetupFactsTests
                 var result = join is null
                     ? await rig.Service().InitCreateAsync(null, false, null)
                     : await rig.Service().JoinAsync(join, null);
-                AssertNext(result, SyncSetup.Refusal.NeedsAuth, SyncOutcome.gitAuth);
+                AssertNext(result, SyncSetup.Refusal.NeedsAuth, join is null
+                    ? "set up an ssh key, or run `gh auth setup-git`, then run `total-recall sync init --use-existing`"
+                    : SyncOutcome.gitAuth);
             }
         }
 
@@ -253,6 +255,42 @@ public sealed class SyncSetupFactsTests
         }
         using (var rig = Rig(new FakeGh().Present(false)))
             AssertNext(await rig.Service().InitCreateAsync(null, true, null), SyncSetup.Refusal.PublicRepo, null);
+    }
+
+    [GitFact]
+    public async Task InitCreate_NeedingAuth_NextIsTheCommandThatGoesOn()
+    {
+        // at the push, nothing arrived: the repository is there and empty, so it is taken with --use-existing
+        using (var remote = BareRemote.Create(0))
+        {
+            using var rig = Rig(new FakeGh(), remote);
+            rig.Fault = c => c.IsPush ? FaultingGitProcess.Failure(SyncGit.FailureKind.Auth) : null;
+            var result = await rig.Service().InitCreateAsync("total-recall-sync", false, null);
+            AssertNext(
+                result, SyncSetup.Refusal.NeedsAuth,
+                "set up an ssh key, or run `gh auth setup-git`, then run `total-recall sync init --use-existing --name total-recall-sync`");
+        }
+    }
+
+    [GitFact]
+    public async Task ACancelAfterTheRecord_LeavesASuccessASuccess()
+    {
+        using var remote = BareRemote.Create(0);
+        using var rig = Rig();
+        using var cancel = new CancellationTokenSource();
+        rig.RecordFault = name =>
+        {
+            if (name == "after-database")
+                cancel.Cancel();
+            return Task.CompletedTask;
+        };
+
+        var result = await rig.Service().InitAsync(remote.Url, null, ct: cancel.Token);
+
+        Assert.True(cancel.IsCancellationRequested);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Null(result.Refusal);
+        Assert.Equal("ok", result.Status);
     }
 
     [GitFact]

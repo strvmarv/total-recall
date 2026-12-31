@@ -49,7 +49,7 @@ let printableArgument (argument: string) : bool =
     not (System.String.IsNullOrEmpty argument)
     && SyncSetup.displayRemote argument = argument
     && argument.[0] <> '-'
-    && argument |> Seq.forall (fun c -> System.Char.IsAsciiLetterOrDigit c || "@:/._~+%=-\\".IndexOf c >= 0)
+    && argument |> Seq.forall (fun c -> System.Char.IsAsciiLetterOrDigit c || "@:/._~+%=-".IndexOf c >= 0)
 
 let private branchFlag (branch: string option) : string =
     match branch with
