@@ -411,6 +411,21 @@ items moved to 1b-iii, see that section):
 - [ ] Manual checklist, evidence attached to the PR: one `init` and one `join` against a private GitHub
       repository, a sync between two real machines, and a forced `repo-exists`.
 
+### 4 part 1. sync init creates the repository (#400)
+- [ ] Given a signed-in `gh` and no `total-recall-sync` repository (or no repository of the `--name` given), when `sync init` runs, then one private repository is created under the account `gh` is signed in as (which the output names) and the machine ends joined and synced.
+- [ ] Given the repository exists, when `sync init` runs without `--use-existing`, then it ends `repo-exists`, says whether it is private or public, empty or not, whether it has a total-recall manifest (format, last commit) and which command fits, and writes nothing.
+- [ ] Given `--use-existing`, then only a repository that `gh` says is private and that has no branches, tags or other refs is written to.
+- [ ] Given `gh` is missing or signed out, when `sync init` runs without `--url`, then it ends with a named refusal that says to sign in or to use `--url`.
+- [ ] Given a set-up machine, when `sync init` runs without `--url`, then it ends `already-set-up` and points to `sync leave`.
+- [ ] Given a machine that fails a local check (storage mode, branch name, git, host identity, sync lock, database), then no repository is created.
+- [ ] Given `gh` says the repository is public, then it is refused and nothing is pushed, also when the unauthenticated public check gets no answer.
+- [ ] Given a second database, when `sync join <owner>/<name>` runs, then it receives the first one's memories; this works without `gh`, and `<owner>/<name>` is never read as a local path.
+- [ ] Given a refusal after a repository was created, then the repository is kept and the message says how to resume.
+- [ ] After `init` (also with `--url`) and `join`, the first sync runs and its report is printed; `--no-sync` leaves it out; a sync that does not finish cleanly leaves the setup standing, exits 0 and says to run `sync now`.
+- [ ] The panel's `Join` and `Start new` behave as before and pass `--no-sync`.
+- [ ] The command help, the user documentation and the privacy policy describe the new forms.
+- [ ] One real `init` and `join` against a private GitHub repository, run by the owner, is attached to the pull request.
+
 ## 5. Legacy alias pass
 - [ ] In both id orders, after two cycles per machine: one entry with the lowest id on each machine and one
       record in the repository.

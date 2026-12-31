@@ -28,6 +28,7 @@
     <Compile Include="SyncArrivalsTests.fs" />
     <Compile Include="SyncPublicTests.fs" />
     <Compile Include="SyncSettingsGuardTests.fs" />
+    <Compile Include="SyncGitHubTests.fs" />
     <Compile Include="SyncSetupTests.fs" />
     <Compile Include="SyncScanTests.fs" />
     <Compile Include="SyncSecretTests.fs" />

@@ -265,6 +265,30 @@ public sealed class SyncSetupInitTests
     }
 
     [GitFact]
+    public async Task Init_AFailingConfigWrite_SuggestsAJoinThatReachesTheSameBranch()
+    {
+        var cases = new (string? Given, string Configured, string Suffix)[]
+        {
+            (null, "main", ""),
+            ("trunk", "main", " --branch trunk"),
+            (null, "trunk", " --branch trunk"),
+            ("main", "trunk", " --branch main"),
+        };
+        foreach (var (given, configured, suffix) in cases)
+        {
+            using var remote = BareRemote.Create(0);
+            using var rig = new SetupRig();
+            rig.Settings = GuardSettings.For(null, branch: configured);
+            rig.Config.WriteFault = _ => new IOException("disk full");
+
+            var result = await rig.Service().InitAsync(remote.Url, given);
+
+            Assert.Equal(SyncSetup.Refusal.Failed, result.Refusal);
+            Assert.EndsWith($": run `sync join {SyncSetup.displayRemote(remote.Url)}{suffix}`", result.RefusalText);
+        }
+    }
+
+    [GitFact]
     public async Task Init_FaultsBetweenTheRecordSteps_AreRepaired()
     {
         foreach (var point in new[] { "after-placement", "after-database" })

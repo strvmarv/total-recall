@@ -20,10 +20,19 @@ public abstract class SyncCommandBase : ICliCommand
 
     protected abstract string Usage { get; }
 
-    /// <summary>The parsed arguments, or null after a usage error was printed.</summary>
-    protected abstract (string? Address, string? Branch)? Parse(string[] args);
+    /// <summary>The parsed arguments; a command reads only the fields it parses.</summary>
+    protected sealed record SetupArgs(string? Address, string? Branch, string? Name = null, bool UseExisting = false, bool NoSync = false);
 
-    protected abstract Task<SetupResult> RunServiceAsync(SyncSetupService service, string? address, string? branch);
+    /// <summary>The parsed arguments, or null after a usage error was printed.</summary>
+    protected abstract SetupArgs? Parse(string[] args);
+
+    protected abstract Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args);
+
+    /// <summary>The environment the service gets; a test replaces parts of it.</summary>
+    private protected virtual SyncSetupEnvironment Adjust(SyncSetupEnvironment env) => env;
+
+    /// <summary>Runs after the result was printed and the setup service released its lock and connection.</summary>
+    protected virtual Task AfterAsync(SetupArgs args, SetupResult result) => Task.CompletedTask;
 
     public async Task<int> RunAsync(string[] args)
     {
@@ -31,13 +40,15 @@ public abstract class SyncCommandBase : ICliCommand
         if (parsed is null)
             return 2;
 
+        SetupResult result;
         var env = SyncSetupFactory.Create(line => Console.Error.WriteLine(line), out var probe);
         using (probe)
         {
-            var result = await RunServiceAsync(new SyncSetupService(env), parsed.Value.Address, parsed.Value.Branch).ConfigureAwait(false);
+            result = await RunServiceAsync(new SyncSetupService(Adjust(env)), parsed).ConfigureAwait(false);
             Print(result);
-            return result.ExitCode;
         }
+        await AfterAsync(parsed, result).ConfigureAwait(false);
+        return result.ExitCode;
     }
 
     internal static void Print(SetupResult result)
@@ -66,58 +77,14 @@ public abstract class SyncCommandBase : ICliCommand
         return 2;
     }
 
-    /// <summary>Reads <c>--branch &lt;name&gt;</c> and the allowed address form; null (after printing usage) on any other argument.</summary>
-    protected (string? Address, string? Branch)? ParseAddressAndBranch(string[] args, bool addressIsUrlFlag)
-    {
-        string? address = null;
-        string? branch = null;
-        for (var i = 0; i < args.Length; i++)
-        {
-            var a = args[i];
-            if (a == "--branch")
-            {
-                if (i + 1 >= args.Length || branch is not null) { UsageError("--branch needs one value"); return null; }
-                branch = args[++i];
-            }
-            else if (addressIsUrlFlag && a == "--url")
-            {
-                if (i + 1 >= args.Length || address is not null) { UsageError("--url needs one value"); return null; }
-                address = args[++i];
-            }
-            else if (a.StartsWith('-') && a.Length > 1)
-            {
-                // the text before an `=` only: `--url=https://user:pw@host/x` must not be echoed
-                var eq = a.IndexOf('=');
-                UsageError($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
-                return null;
-            }
-            else if (!addressIsUrlFlag && address is null)
-            {
-                address = a;
-            }
-            else
-            {
-                // never echo the value: it may be an address that holds a credential
-                UsageError("unexpected extra argument");
-                return null;
-            }
-        }
-        if (address is null)
-        {
-            UsageError(addressIsUrlFlag ? "--url <repository> is required" : "a repository address is required");
-            return null;
-        }
-        return (address, branch);
-    }
-
     /// <summary>For the commands that take no arguments.</summary>
-    protected (string? Address, string? Branch)? ParseNone(string[] args)
+    protected SetupArgs? ParseNone(string[] args)
     {
         if (args.Length > 0)
         {
             UsageError("unexpected extra argument");
             return null;
         }
-        return (null, null);
+        return new SetupArgs(null, null);
     }
 }

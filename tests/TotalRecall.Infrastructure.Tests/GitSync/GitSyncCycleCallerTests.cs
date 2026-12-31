@@ -24,6 +24,7 @@ public sealed class GitSyncCycleCallerTests
     private const string Composer = Dir + "GitSyncRunner.cs";
     private const string NowService = Dir + "SyncNowService.cs";
     private const string NowCommand = "src/TotalRecall.Cli/Commands/Sync/NowCommand.cs";
+    private const string FirstSync = "src/TotalRecall.Cli/Commands/Sync/FirstSync.cs";
 
     private static readonly string[] PusherFiles =
     [
@@ -100,11 +101,13 @@ public sealed class GitSyncCycleCallerTests
     [Fact]
     public void NothingButTheSyncNowCommandNamesTheSyncNowService()
     {
-        // Criterion 18: only the `sync now` command may name the sync now service.
+        // Criterion 18: only the `sync now` command, and the first sync of `sync init` and `sync join` (#400), may name
+        // the sync now service.
         var sources = ReadSources();
         AssertExists(NowCommand);
+        AssertExists(FirstSync);
 
-        var offenders = Offenders(sources, "SyncNowService", new HashSet<string>([NowService, NowCommand], StringComparer.Ordinal));
+        var offenders = Offenders(sources, "SyncNowService", new HashSet<string>([NowService, NowCommand, FirstSync], StringComparer.Ordinal));
         Assert.True(offenders.Count == 0, "code outside the sync now command names the sync now service:\n  " + string.Join("\n  ", offenders));
         Assert.Contains("SyncNowService", sources.Single(f => f.Relative == NowCommand).Text, StringComparison.Ordinal);
     }

@@ -16,7 +16,7 @@ public sealed class UnblockCommand : SyncCommandBase
     public override string Description => "Allow a memory held back because a secret was found in it: sync unblock <id> [--shown <hash>]";
     protected override string Usage => "Usage: total-recall sync unblock <id> [--shown <hash>]";
 
-    protected override (string? Address, string? Branch)? Parse(string[] args)
+    protected override SetupArgs? Parse(string[] args)
     {
         string? id = null;
         string? shown = null;
@@ -56,9 +56,9 @@ public sealed class UnblockCommand : SyncCommandBase
             UsageError("a memory id is required");
             return null;
         }
-        return (id, shown);
+        return new SetupArgs(id, shown);
     }
 
-    protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, string? address, string? branch) =>
-        service.UnblockAsync(address!, branch);
+    protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args) =>
+        service.UnblockAsync(args.Address!, args.Branch);
 }

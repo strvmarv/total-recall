@@ -21,6 +21,7 @@ namespace TotalRecall.Infrastructure.GitSync;
 /// <param name="Fault">Test seam: called with <c>after-placement</c> and <c>after-database</c> between the record steps.</param>
 /// <param name="Move">Test seam: the directory rename used for sidelining and for moving a clone; null means <see cref="Directory.Move"/>.</param>
 /// <param name="LoadError">Set when the config or the database path could not be resolved; the verbs report it.</param>
+/// <param name="Gh">Looks for <c>gh</c>; null, or a null result, means there is none.</param>
 public sealed record SyncSetupEnvironment(
     string DatabasePath,
     bool CaseInsensitive,
@@ -38,7 +39,8 @@ public sealed record SyncSetupEnvironment(
     Action<string> Report,
     Func<string, Task>? Fault,
     Action<string, string>? Move,
-    string? LoadError);
+    string? LoadError,
+    Func<IGhClient?>? Gh = null);
 
 /// <summary>What a setup command did: an exit code, the refusal if it stopped, the lines to print and the notes after a refusal.</summary>
 public sealed record SetupResult(
@@ -61,16 +63,13 @@ internal enum RecordKind { Init, JoinDifferent, JoinSame }
 /// <param name="SameRepository">True for the same repository (rows kept).</param>
 internal sealed record RecordPlan(RecordKind Kind, string RepoId, bool SameRepository);
 
-/// <summary>What a precondition pass opened. It owns the lock and the connection; disposing it releases both.</summary>
-internal sealed class Prepared : IDisposable
+/// <summary>What the checks that need no address opened. It owns the lock and the connection; disposing it releases both.</summary>
+internal sealed class LocalSetup : IDisposable
 {
-    public required string Address { get; init; }
+    public required string Executable { get; init; }
     public required string Branch { get; init; }
-    public required GitSyncPaths Paths { get; init; }
-    public required GitClient Client { get; init; }
-    public required RepoGuard Guard { get; init; }
     public required MsSqliteConnection Connection { get; init; }
-    public required IMetaStore Meta { get; init; }
+    public required SqliteStore Store { get; init; }
     public required SyncIdentity.StoredIdentity Stored { get; init; }
     /// <summary>The branch configured before this command (null when the configured one was refused).</summary>
     public required string? PreviousBranch { get; init; }
@@ -90,6 +89,23 @@ internal sealed class Prepared : IDisposable
     }
 }
 
+/// <summary>A precondition pass bound to one address. Disposing it disposes the <see cref="LocalSetup"/> it was bound from.</summary>
+internal sealed class Prepared(LocalSetup local) : IDisposable
+{
+    public required string Address { get; init; }
+    public required GitSyncPaths Paths { get; init; }
+    public required GitClient Client { get; init; }
+    public required RepoGuard Guard { get; init; }
+    public string Branch => local.Branch;
+    public MsSqliteConnection Connection => local.Connection;
+    public IMetaStore Meta => local.Store;
+    public SyncIdentity.StoredIdentity Stored => local.Stored;
+    public string? PreviousBranch => local.PreviousBranch;
+    public string Fingerprint => local.Fingerprint;
+
+    public void Dispose() => local.Dispose();
+}
+
 /// <summary>
 /// The setup commands as one service (spec decision 1): <c>init</c> starts a sync repository, <c>join</c> adopts one,
 /// <c>leave</c> turns git mode off, <c>status</c> reads, <c>unblock</c> releases a memory held back by a secret (#161). The
@@ -98,6 +114,9 @@ internal sealed class Prepared : IDisposable
 public sealed partial class SyncSetupService(SyncSetupEnvironment env)
 {
     private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(3);
+    private const string PublicText =
+        "this repository is public: memories must not be synced to a public repository. Make it private, or use another one";
+
     private string _phase = "starting";
 
     /// <summary>The <c>note:</c> lines a refusal prints: what this run left behind (decision 11).</summary>
@@ -127,6 +146,10 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         ExceptionLogger.LogChain(Console.Error, $"sync {verb} ({_phase})", ex);
         return Failed($"{_phase}: {ex.Message}");
     }
+
+    private static string SetUpLine(bool syncFollows) =>
+        "this machine is set up for git sync (storage.mode = \"git\")"
+        + (syncFollows ? "" : "; run `total-recall sync now` to sync your memories");
 
     // ---- the three keys init and join write -------------------------------------------------------------------
 
@@ -187,7 +210,32 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         string address, string? branchOverride, CancellationToken ct) =>
         await PrepareAsync(address, branchOverride, ct).ConfigureAwait(false);
 
+    /// <summary>Both halves, for an address that is known from the start; the caller disposes what they opened.</summary>
     private async Task<(Prepared? Prepared, SetupResult? Refusal)> PrepareAsync(
+        string address, string? branchOverride, CancellationToken ct)
+    {
+        var (local, localRefusal) = await PrepareLocalAsync(address, branchOverride, ct).ConfigureAwait(false);
+        if (local is null)
+            return (null, localRefusal);
+        try
+        {
+            var bound = await BindAsync(local, address, ct).ConfigureAwait(false);
+            if (bound.Prepared is null)
+                local.Dispose();
+            return bound;
+        }
+        catch
+        {
+            local.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Every check that needs no repository. The create path, whose address is not known yet, passes a placeholder: only
+    /// the address check, the config preflight and the client of the version call use the address here.
+    /// </summary>
+    private async Task<(LocalSetup? Local, SetupResult? Refusal)> PrepareLocalAsync(
         string address, string? branchOverride, CancellationToken ct)
     {
         _phase = "reading the settings";
@@ -218,6 +266,7 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         var version = await client.VersionAsync(ct).ConfigureAwait(false);
         if (!version.IsOk)
         {
+            ct.ThrowIfCancellationRequested(); // a cancelled check says nothing about git
             var kind = version.Failure.Failure;
             if (kind is { IsGitTooOld: true })
                 return (null, Refuse(SyncSetup.Refusal.GitTooOld, "git is older than 2.28: update git"));
@@ -245,7 +294,10 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
             _phase = "checking the database";
             var legacy = LegacyDatabaseProbe.Check(env.DatabasePath);
             if (legacy is not null)
-                return Release(handle, null, Failed(legacy));
+            {
+                handle.Dispose();
+                return (null, Failed(legacy));
+            }
 
             _phase = "opening the database";
             connection = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(env.DatabasePath, pooling: false);
@@ -253,40 +305,12 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
             var store = new SqliteStore(connection); // borrowed: it does not own the connection and runs no orphan sweep
             var stored = new GitSyncIdentityStore(store).Read();
 
-            // 4.6 the public check, on a guard for the address being set up
-            _phase = "checking whether the repository is public";
-            var guardSettings = new Core.Config.GitSyncConfig(
-                FSharpOption<string>.Some(address),
-                FSharpOption<string>.Some(branch),
-                env.Settings.IntervalSeconds,
-                env.Settings.SessionStart,
-                env.Settings.SessionStartSoftSeconds,
-                env.Settings.SessionStartMaxSeconds,
-                env.Settings.SessionStartStallSeconds,
-                env.Settings.SessionEnd,
-                env.Settings.SessionEndSeconds,
-                env.Settings.DeleteGuardPercent,
-                env.Settings.Warnings);
-            var guard = new RepoGuard(guardSettings, store, client, env.Host, env.Probe, env.Clock);
-            var pub = await guard.CheckPublicAsync(ct).ConfigureAwait(false);
-            if (pub.Notice is not null)
-                env.Report(pub.Notice);
-            if (pub.Verdict.IsPublic)
+            return (new LocalSetup
             {
-                return Release(handle, connection, Refuse(
-                    SyncSetup.Refusal.PublicRepo,
-                    "this repository is public: memories must not be synced to a public repository. Make it private, or use another one"));
-            }
-
-            return (new Prepared
-            {
-                Address = address,
+                Executable = executable,
                 Branch = branch,
-                Paths = paths,
-                Client = client,
-                Guard = guard,
                 Connection = connection,
-                Meta = store,
+                Store = store,
                 Stored = stored,
                 PreviousBranch = FSharpOption<string>.get_IsSome(env.Settings.Branch) ? env.Settings.Branch.Value : null,
                 Fingerprint = fingerprint,
@@ -301,17 +325,37 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         }
     }
 
-    private static (Prepared?, SetupResult?) Release(SyncLockHandle handle, MsSqliteConnection? connection, SetupResult result)
+    /// <summary>
+    /// The half that needs the (checked) address: the clone paths, the client and the public check. It never disposes
+    /// <paramref name="local"/>.
+    /// </summary>
+    private async Task<(Prepared? Prepared, SetupResult? Refusal)> BindAsync(LocalSetup local, string address, CancellationToken ct)
     {
-        try
-        {
-            connection?.Dispose();
-        }
-        finally
-        {
-            handle.Dispose();
-        }
-        return (null, result);
+        var paths = GitSyncPaths.For(env.DatabasePath, address, env.CaseInsensitive);
+        var client = new GitClient(env.Process, local.Executable, paths, env.GitOptions);
+
+        // 4.6 the public check, on a guard for the address being set up
+        _phase = "checking whether the repository is public";
+        var guardSettings = new Core.Config.GitSyncConfig(
+            FSharpOption<string>.Some(address),
+            FSharpOption<string>.Some(local.Branch),
+            env.Settings.IntervalSeconds,
+            env.Settings.SessionStart,
+            env.Settings.SessionStartSoftSeconds,
+            env.Settings.SessionStartMaxSeconds,
+            env.Settings.SessionStartStallSeconds,
+            env.Settings.SessionEnd,
+            env.Settings.SessionEndSeconds,
+            env.Settings.DeleteGuardPercent,
+            env.Settings.Warnings);
+        var guard = new RepoGuard(guardSettings, local.Store, client, env.Host, env.Probe, env.Clock);
+        var pub = await guard.CheckPublicAsync(ct).ConfigureAwait(false);
+        if (pub.Notice is not null)
+            env.Report(pub.Notice);
+        if (pub.Verdict.IsPublic)
+            return (null, Refuse(SyncSetup.Refusal.PublicRepo, PublicText));
+
+        return (new Prepared(local) { Address = address, Paths = paths, Client = client, Guard = guard }, null);
     }
 
     // ---- the commands -----------------------------------------------------------------------------------------

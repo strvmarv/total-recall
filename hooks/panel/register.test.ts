@@ -7570,7 +7570,7 @@ test('Enter in the desktop field joins and at once syncs', async ($, on) => {
 
   await type(ADDRESS)
 
-  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS], ['sync', 'now']])
+  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS, '--no-sync'], ['sync', 'now']])
   expect(the.engineRuns().find(one => one.argv[2] === 'join')?.init).toEqual({ timeoutMs: 600000 })
   const texts = await textsOf(pane)
   expect(texts).toContain('joined')
@@ -7591,7 +7591,7 @@ test('Join and Start new send what was typed', async ($, on) => {
   await press('sync-start')
 
   expect(syncRuns()).toEqual([
-    ['sync', 'join', ADDRESS], ['sync', 'now'], ['sync', 'init', '--url', '/srv/empty.git'], ['sync', 'now'],
+    ['sync', 'join', ADDRESS, '--no-sync'], ['sync', 'now'], ['sync', 'init', '--url', '/srv/empty.git', '--no-sync'], ['sync', 'now'],
   ])
 })
 
@@ -7602,11 +7602,11 @@ test('the field starts with the known repository, and an edit of it is what is s
   )
   expect(await addressField(pane)).toBe(known)
   await press('sync-join')
-  expect(syncRuns()[0]).toEqual(['sync', 'join', known])
+  expect(syncRuns()[0]).toEqual(['sync', 'join', known, '--no-sync'])
 
   await type(ADDRESS, 'change')
   await press('sync-join')
-  expect(syncRuns()[2]).toEqual(['sync', 'join', ADDRESS])
+  expect(syncRuns()[2]).toEqual(['sync', 'join', ADDRESS, '--no-sync'])
 })
 
 test('a refusal is shown, no sync follows and the field keeps the address', async ($, on) => {
@@ -7615,7 +7615,7 @@ test('a refusal is shown, no sync follows and the field keeps the address', asyn
 
   await type(ADDRESS)
 
-  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS]])
+  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS, '--no-sync']])
   expect(await textsOf(pane)).toContain('public: that repository is public')
   expect(await addressField(pane)).toBe(ADDRESS)
   expect(the.logs.map(one => one.text).join('\n')).not.toMatch(/other\.git|is public/)
@@ -7660,7 +7660,7 @@ test('/clear during a join shows nothing of it, and a new run waits for the old 
   expect(await buttonsOf(pane)).toContain('Join')
 
   await type(ADDRESS)
-  expect(syncRuns().slice(1)).toEqual([['sync', 'join', ADDRESS], ['sync', 'now']])
+  expect(syncRuns().slice(1)).toEqual([['sync', 'join', ADDRESS, '--no-sync'], ['sync', 'now']])
 })
 
 test('Leave needs a second press half a second later', async ($, on) => {
@@ -7728,7 +7728,7 @@ test('the sidebar offers no Sync while a join is out', async ($, on) => {
 
   await press('view-overview')
   expect(await pane.find({ key: 'sync' })).toBeUndefined()
-  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS]])
+  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS, '--no-sync']])
 
   engine.releaseAnswer()
   await the.clock.settle()
@@ -7757,7 +7757,7 @@ test('a run cut off by its time limit says it did not finish', async ($, on) => 
   await type(ADDRESS)
 
   expect(await textsOf(pane)).toContain('did not finish')
-  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS]])
+  expect(syncRuns()).toEqual([['sync', 'join', ADDRESS, '--no-sync']])
 })
 
 test('a change of view takes the Leave confirm back', async ($, on) => {
