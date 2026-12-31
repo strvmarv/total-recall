@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { createPanel } from "./client/panel";
+import { createPill } from "./client/pill";
 import { SettingsScreen } from "./client/settings-screen";
 
 const SETTINGS_SCREEN = "store";
@@ -12,6 +13,15 @@ export default function contribute(client: PluginClientContext) {
     locations: ["explorer", "workspace"],
     minWidth: 280,
     Component: createPanel(() => client.openSettings(SETTINGS_SCREEN)),
+  });
+  client.addComposerPillItem({
+    id: "total-recall",
+    title: "total-recall",
+    Component: createPill((workspaceId) => {
+      const layout = client.workspaceLayout(workspaceId);
+      layout.open({ panelId: "total-recall" }, { placement: { type: "explorer" } });
+      layout.explorer.show();
+    }),
   });
   client.addSettingsScreen({ id: SETTINGS_SCREEN, title: "total-recall", icon: "Brain", Component: SettingsScreen });
   client.addCommandCenterItem({

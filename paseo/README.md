@@ -9,15 +9,18 @@ It is not published yet. It is installed from this folder.
 
 The panel follows the agent whose chat has focus, and keeps the last one while a file or terminal has focus.
 
-- **Overview**: whether total-recall was found and which storage it uses, what needs attention, the agent's searches,
-  used results and stored memories, the size of the store, and the tokens used. The last lines name the data folder and
-  the engine version, so that a wrong store is easy to notice.
+- **Agent**: cards for whether total-recall was found and which storage it uses, what needs attention, how full the
+  agent's context is, its tasks, its searches, used results and stored memories, the size of the store and the tokens
+  used. The last lines name the data folder and the engine version, so that a wrong store is easy to notice.
 - **Memory**: what this agent recalled and stored, and every pinned memory. Press a row for the whole text.
+
+Above the agent's message box a pill reads `tr`, with `· 3/6 tasks` when the agent has tasks. Press it to open the
+panel.
 
 ## What it needs
 
 - Paseo 0.22.4 or newer, with plugins turned on.
-- total-recall installed on the machine that runs the Paseo daemon: see [INSTALL.md](../INSTALL.md). `Overview` works
+- total-recall installed on the machine that runs the Paseo daemon: see [INSTALL.md](../INSTALL.md). `Agent` works
   with any version that has `total-recall panel status`. The pinned list and the text of a memory need a version with
   `panel pins` and `panel show`; the panel says so when yours is older.
 
@@ -55,6 +58,8 @@ owner of the Paseo host can use the panel.
 
 ## Limits
 
+- Tasks are the focused agent's own, read from its task list in Paseo or from its calls of total-recall's or Claude
+  Code's task tools. A subagent's tasks are not shown.
 - Calls made by an agent's own subagents are not counted.
 - An agent started with another `TOTAL_RECALL_HOME` than the daemon's uses a store this panel does not show.
 - With `postgres` storage there is no pinned list, and a memory's text cannot be opened.
