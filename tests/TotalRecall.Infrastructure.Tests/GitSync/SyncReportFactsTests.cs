@@ -241,6 +241,41 @@ public sealed class SyncReportFactsTests
         Assert.Equal(SyncOutcome.updateTotalRecall, result.Next);
     }
 
+    [GitFact]
+    public async Task Status_Facts_HoldOnlyDisplayAddresses()
+    {
+        using var rig = new SetupRig { Mode = "git", Settings = GuardSettings.For("https://user:secretAAA@host/r") };
+        SeedIdentity(rig, "https://user:secretBBB@host/r");
+        MsSqliteConnection.ClearAllPools();
+
+        var facts = Assert.IsType<StatusSyncFacts>((await rig.Service().StatusAsync()).Facts);
+
+        var shown = SyncSetup.Fact.NewKnown("https://***@host/r");
+        Assert.Equal(shown, facts.Status.ConfiguredRemote);
+        Assert.Equal(shown, facts.Status.StoredRemote);
+        Assert.Equal("https://***@host/r", facts.Block.Remote!.Value);
+    }
+
+    [GitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocalFacts_WithNoManifestRead_HoldNone(bool cloneWithoutGit)
+    {
+        using var rig = Joined();
+        if (cloneWithoutGit)
+        {
+            var paths = rig.PathsFor(Remote);
+            paths.EnsureCreated();
+            Directory.CreateDirectory(Path.Combine(paths.CloneDirectory, ".git"));
+            rig.PathVariable = Path.Combine(rig.Root, "no-git-here");
+        }
+
+        var local = await rig.Service().ReadLocalAsync(CancellationToken.None);
+
+        Assert.Equal(cloneWithoutGit, local.Status.Clone.IsKnown);
+        Assert.Null(local.Manifest);
+    }
+
     // ---- review --------------------------------------------------------------------------------------------------
 
     private const string Sha = "0123456789abcdef0123456789abcdef01234567";

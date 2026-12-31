@@ -70,7 +70,7 @@ public sealed partial class SyncSetupService
         var branch = FSharpOption<string>.get_IsSome(env.Settings.Branch) ? env.Settings.Branch.Value : null;
 
         var mode = loadError is null ? SyncSetup.Fact.NewKnown(env.EffectiveMode) : SyncSetup.Fact.NewUnknown(loadError);
-        var configuredRemote = loadError is null ? Opt(remote) : SyncSetup.Fact.NewUnknown(loadError);
+        var configuredRemote = loadError is null ? Shown(Opt(remote)) : SyncSetup.Fact.NewUnknown(loadError);
         var configuredBranch = loadError is null
             ? Opt(branch)
             : SyncSetup.Fact.NewUnknown(loadError);
@@ -140,7 +140,7 @@ public sealed partial class SyncSetupService
                 }
                 else
                 {
-                    storedRemote = ReadFact(meta, SyncIdentity.MetaKeys.Remote);
+                    storedRemote = Shown(ReadFact(meta, SyncIdentity.MetaKeys.Remote));
                     repoId = ReadFact(meta, SyncIdentity.MetaKeys.RepoId);
                     machineId = ReadFact(meta, SyncIdentity.MetaKeys.Machine);
                     host = ReadHost(meta);
@@ -226,6 +226,10 @@ public sealed partial class SyncSetupService
             return SyncSetup.BlockedFact.NewBlockedUnreadable(ex.Message);
         }
     }
+
+    /// <summary>An address fact as it may be shown: no fact of the report holds a credential.</summary>
+    private static SyncSetup.Fact Shown(SyncSetup.Fact address) =>
+        address is SyncSetup.Fact.Known known ? SyncSetup.Fact.NewKnown(SyncSetup.displayRemote(known.Item)) : address;
 
     private static SyncSetup.Fact Opt(string? value) =>
         value is null ? SyncSetup.Fact.Missing : SyncSetup.Fact.NewKnown(value);
@@ -320,7 +324,8 @@ public sealed partial class SyncSetupService
             if (helperFilesMissing)
                 manifest = "manifest not read (the sync directory is incomplete: run a sync command once)";
             // without a clone the guard has no manifest to speak of
-            return (join, CloneFact(manifest), helperFilesMissing ? null : verdict.Manifest);
+            var read = helperFilesMissing || verdict.Manifest.Kind == ManifestReadKind.NoClone ? null : verdict.Manifest;
+            return (join, CloneFact(manifest), read);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
