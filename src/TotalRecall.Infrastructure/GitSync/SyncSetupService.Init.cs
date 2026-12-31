@@ -9,6 +9,13 @@ public sealed partial class SyncSetupService
 {
     private enum Step { Look, Fetch, Clone, Push }
 
+    /// <summary>How far the first commit got: a failure after <c>Pushing</c> may have left it in the repository.</summary>
+    private enum FirstCommit { NotPushed, Pushing, Pushed }
+
+    private const string NotFoundText = "the repository was not found or is not readable";
+
+    private FirstCommit _firstCommit = FirstCommit.NotPushed;
+
     private void Progress(string line) => env.Report("  " + line);
 
     /// <summary>The last non-empty line of git's (already redacted) standard error, short enough to print.</summary>
@@ -43,7 +50,7 @@ public sealed partial class SyncSetupService
             return SetupResult.Refused(SyncSetup.Refusal.Unreachable, text, notes);
         }
         if (kind is { IsRemoteNotFound: true })
-            return SetupResult.Refused(SyncSetup.Refusal.Unreachable, "the repository was not found or is not readable", notes);
+            return SetupResult.Refused(SyncSetup.Refusal.Unreachable, NotFoundText, notes);
         if (kind is { IsOutputTooLarge: true } && step == Step.Look && forInit)
             return SetupResult.Refused(SyncSetup.Refusal.NotEmpty, "this repository lists too many refs to be empty: sync needs an empty repository", notes);
         if (kind is { IsNonFastForward: true } && step == Step.Push)
@@ -59,7 +66,8 @@ public sealed partial class SyncSetupService
     }
 
     /// <summary>Starts a sync repository at an empty remote (decision 5).</summary>
-    public async Task<SetupResult> InitAsync(string address, string? branch, CancellationToken ct = default)
+    /// <param name="syncFollows">True when the caller runs the first sync itself: the advice to run it is left out.</param>
+    public async Task<SetupResult> InitAsync(string address, string? branch, bool syncFollows = false, CancellationToken ct = default)
     {
         try
         {
@@ -67,7 +75,7 @@ public sealed partial class SyncSetupService
             if (refusal is not null)
                 return refusal;
             using (prepared)
-                return WithNotes(await InitCoreAsync(prepared!, ct).ConfigureAwait(false));
+                return WithNotes(await InitCoreAsync(prepared!, syncFollows, ct).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -75,7 +83,7 @@ public sealed partial class SyncSetupService
         }
     }
 
-    private async Task<SetupResult> InitCoreAsync(Prepared p, CancellationToken ct)
+    private async Task<SetupResult> InitCoreAsync(Prepared p, bool syncFollows, CancellationToken ct)
     {
         var client = p.Client;
 
@@ -133,9 +141,11 @@ public sealed partial class SyncSetupService
 
         // 5.4: the push, never forced
         _phase = "pushing the first commit";
+        _firstCommit = FirstCommit.Pushing;
         var push = await client.PushAsync(p.Branch, onStderr: Progress, cancellationToken: ct).ConfigureAwait(false);
         if (!push.IsOk)
             return ClassifyFailure(push.Failure, Step.Push, forInit: true, kept);
+        _firstCommit = FirstCommit.Pushed;
 
         // 5.5, 5.6: record
         IReadOnlyList<string> notes;
@@ -154,7 +164,7 @@ public sealed partial class SyncSetupService
         var lines = new List<string>
         {
             $"initialised a new sync repository at {SyncSetup.displayRemote(p.Address)} (branch {p.Branch})",
-            "this machine is set up for git sync (storage.mode = \"git\"); run `total-recall sync now` to sync your memories",
+            SetUpLine(syncFollows),
         };
         lines.AddRange(notes);
         lines.AddRange(SidelineNotes(lines));

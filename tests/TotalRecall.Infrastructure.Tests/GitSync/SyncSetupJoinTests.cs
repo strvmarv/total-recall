@@ -613,4 +613,65 @@ public sealed class SyncSetupJoinTests
         Assert.Equal(0, result.ExitCode);
         Assert.DoesNotContain("secretXYZ", string.Join("\n", result.Lines.Concat(result.Notes).Concat(rig.Reported)));
     }
+
+    // ---- owner/name (#400) --------------------------------------------------------------------------------------
+
+    [GitFact]
+    public async Task Join_OwnerName_JoinsThatGitHubRepository_WithGhsProtocolOrHttps()
+    {
+        var (remote, repoId) = await NewSyncRepository();
+        using var _ = remote;
+        var cases = new (FakeGh? Gh, string Typed, string Address)[]
+        {
+            (new FakeGh { Protocol = "ssh" }, "acct/notes", "git@github.com:acct/notes.git"),
+            (new FakeGh { Protocol = "https" }, "acct/notes.git", "https://github.com/acct/notes.git"),
+            (new FakeGh { Protocol = null }, "acct/notes", "https://github.com/acct/notes.git"),
+            (null, "acct/notes", "https://github.com/acct/notes.git"),
+        };
+        foreach (var (gh, typed, address) in cases)
+        {
+            using var rig = new SetupRig { Gh = gh };
+            rig.Redirect(address, remote.Path);
+
+            var result = await rig.Service().JoinAsync(typed, null, syncFollows: true);
+
+            Assert.True(result.ExitCode == 0, result.RefusalText);
+            Assert.Equal(repoId, Meta(rig, SyncIdentity.MetaKeys.RepoId));
+            Assert.Contains(("git_sync.remote", (object)address), Assert.Single(rig.Config.Sets));
+            Assert.Equal([("acct", "notes")], rig.Probe.Asked);
+            Assert.DoesNotContain(result.Lines, l => l.Contains("sync now"));
+            if (gh is not null)
+                Assert.Equal(["protocol"], gh.Calls); // no signed-in account is needed
+        }
+    }
+
+    [GitFact]
+    public async Task Join_ANotFoundRepository_NamesTheRemedies_OnlyForOwnerName()
+    {
+        foreach (var (typed, isOwnerName) in new[] { ("acct/notes", true), ("https://github.com/acct/notes.git", false) })
+        {
+            using var rig = new SetupRig();
+            rig.Fault = c => c.IsLsRemote ? FaultingGitProcess.Failure(SyncGit.FailureKind.RemoteNotFound) : null;
+
+            var result = await rig.Service().JoinAsync(typed, null);
+
+            Assert.Equal(SyncSetup.Refusal.Unreachable, result.Refusal);
+            Assert.Equal(
+                "the repository was not found or is not readable"
+                + (isOwnerName ? "; check that your ssh key or git credentials are for an account that can read it (`gh auth setup-git`)" : ""),
+                result.RefusalText);
+        }
+    }
+
+    [Fact]
+    public async Task Join_ARelativePath_IsStillABadRemote_AndAsksGhNothing()
+    {
+        using var rig = new SetupRig { Gh = new FakeGh() };
+
+        var result = await rig.Service().JoinAsync("./x", null);
+
+        Assert.Equal(SyncSetup.Refusal.BadRemote, result.Refusal);
+        Assert.Empty(rig.Gh!.Calls);
+        rig.AssertNothingCreated();
+    }
 }

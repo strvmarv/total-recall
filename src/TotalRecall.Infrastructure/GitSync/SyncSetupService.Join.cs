@@ -11,8 +11,43 @@ public sealed partial class SyncSetupService
             $"the repository has no '{branch}' branch: use `sync init` on a repository you want to start, or check the branch name",
             notes ?? []);
 
-    /// <summary>Adopts an existing sync repository (decision 6).</summary>
-    public async Task<SetupResult> JoinAsync(string address, string? branch, CancellationToken ct = default)
+    /// <summary>
+    /// Adopts an existing sync repository (decision 6). <c>owner/name</c> is that github.com repository, even when a folder
+    /// of that name exists; anything else is an address.
+    /// </summary>
+    /// <param name="syncFollows">True when the caller runs the first sync itself: the advice to run it is left out.</param>
+    public async Task<SetupResult> JoinAsync(
+        string addressOrOwnerName, string? branch, bool syncFollows = false, CancellationToken ct = default)
+    {
+        var ownerName = SyncGitHub.tryOwnerName(addressOrOwnerName);
+        if (!FSharpOption<Tuple<string, string>>.get_IsSome(ownerName))
+            return await JoinAddressAsync(addressOrOwnerName, branch, syncFollows, ct).ConfigureAwait(false);
+
+        string address;
+        try
+        {
+            _phase = "asking gh for the git protocol";
+            var protocol = env.Gh?.Invoke() is { } gh ? await gh.ProtocolAsync(ct).ConfigureAwait(false) : null;
+            address = SyncGitHub.address(protocol ?? "https", ownerName.Value.Item1, ownerName.Value.Item2);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return FailedFrom("join", ex);
+        }
+        var result = await JoinAddressAsync(address, branch, syncFollows, ct).ConfigureAwait(false);
+        return IsNotFound(result)
+            ? result with
+            {
+                RefusalText = NotFoundText
+                    + "; check that your ssh key or git credentials are for an account that can read it (`gh auth setup-git`)",
+            }
+            : result;
+    }
+
+    private static bool IsNotFound(SetupResult result) =>
+        result.Refusal is { IsUnreachable: true } && result.RefusalText == NotFoundText;
+
+    private async Task<SetupResult> JoinAddressAsync(string address, string? branch, bool syncFollows, CancellationToken ct)
     {
         try
         {
@@ -20,7 +55,7 @@ public sealed partial class SyncSetupService
             if (refusal is not null)
                 return refusal;
             using (prepared)
-                return WithNotes(await JoinCoreAsync(prepared!, ct).ConfigureAwait(false));
+                return WithNotes(await JoinCoreAsync(prepared!, syncFollows, ct).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -28,7 +63,7 @@ public sealed partial class SyncSetupService
         }
     }
 
-    private async Task<SetupResult> JoinCoreAsync(Prepared p, CancellationToken ct)
+    private async Task<SetupResult> JoinCoreAsync(Prepared p, bool syncFollows, CancellationToken ct)
     {
         // 6.1: does the remote have the branch?
         _phase = "looking at the repository";
@@ -87,7 +122,7 @@ public sealed partial class SyncSetupService
         var lines = new List<string>
         {
             $"joined the sync repository at {SyncSetup.displayRemote(p.Address)} (branch {p.Branch})",
-            "this machine is set up for git sync (storage.mode = \"git\"); run `total-recall sync now` to sync your memories",
+            SetUpLine(syncFollows),
         };
         lines.AddRange(notes);
         lines.AddRange(SidelineNotes(lines));

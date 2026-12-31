@@ -94,6 +94,9 @@ internal sealed class SetupRig : IDisposable
     public Func<string, Task>? RecordFault { get; set; }
     public Action<string, string>? Move { get; set; }
     public string? LoadError { get; set; }
+
+    /// <summary>The stub <c>gh</c>; null means there is none on the PATH.</summary>
+    public FakeGh? Gh { get; set; }
     public bool CaseInsensitive { get; set; }
     public HostIdentity Host { get; }
 
@@ -133,9 +136,19 @@ internal sealed class SetupRig : IDisposable
         Reported.Add,
         RecordFault,
         Move,
-        LoadError);
+        LoadError,
+        () => Gh);
 
     public SyncSetupService Service() => new(Env());
+
+    /// <summary>
+    /// Sends git's calls for a github.com address to a local bare repository, through the test's own global git
+    /// configuration. It appends: the constructor has already written that file.
+    /// </summary>
+    public void Redirect(string githubAddress, string bareRepository) =>
+        File.AppendAllText(
+            GitEnv.GitConfigPath,
+            $"\n[url \"{bareRepository.Replace('\\', '/')}\"]\n\tinsteadOf = {githubAddress}\n");
 
     public string SyncDirectory => Path.Combine(Path.GetDirectoryName(DbPath)!, "sync");
 
