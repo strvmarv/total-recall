@@ -89,6 +89,11 @@ val initUrlNext: address: string -> branch: string option -> string     // likew
 val updateTotalRecall: string           // sentences for format-too-new, no-git, git-too-old
 val installGit: string
 val updateGit: string
+val gitAuth: string                     // sentence: set up an ssh key, or run `gh auth setup-git`
+// one sentence each: install gh (or run `gh auth login`), then run `<initCommand name branch useExisting>` again,
+// or run `total-recall sync init --url <repository>`, plus ` --branch b` when a branch was given
+val noGhNext: name: string option -> branch: string option -> useExisting: bool -> string
+val ghSignInNext: name: string option -> branch: string option -> useExisting: bool -> string
 val SyncNow: string                     // "total-recall sync now"
 val ReviewList: string                  // "total-recall sync review list"
 ```
@@ -117,17 +122,19 @@ public string Status { get; }           // Finding, else the refusal's name, els
 | `not-empty` | one sentence: use an empty repository (`--url`), or choose another name with `--name` (gh) |
 | `nothing-to-join` | `initUrlNext` of the same address and branch |
 | `already-set-up` | `total-recall sync now` |
-| `no-gh` | one sentence: install gh and sign in, or `total-recall sync init --url <repository>` |
-| `needs-auth` | gh signed out: `gh auth login` in a sentence; git: the ssh key or `gh auth setup-git` sentence |
+| `no-gh` | `noGhNext` with the given name, branch and `--use-existing` |
+| `needs-auth` | gh signed out: `ghSignInNext` with the same three; git: `gitAuth` |
 | `format-too-new`, `no-git`, `git-too-old` | the constants |
 | anything else | null |
 
-A cancel of `init` or `join` becomes `Refusal.Cancelled` at the seven `Failed("cancelled")` sites and the `IsCancelled` arm of `ClassifyFailure`; the texts and notes stay and the exit stays 1. Warnings are the result lines that start `warning:` or `note:` or that advise a next step, collected where they are added; on a refusal the list is empty, because those notes go to standard error. `LastCommit` carries the full instant beside the date `SyncGitHub.Facts` prints.
+A cancel of `init` or `join` becomes `Refusal.Cancelled` at the six `Failed("cancelled")` sites and in the `IsCancelled` arm of `ClassifyFailure`. Other steps can also end on a Ctrl-C with another refusal (`SetOriginAsync`, the probe after a failed fetch, `ReadManifestAsync` and `ResetHardAsync` in `AcquireCloneAsync`), so `InitAsync`, `InitCreateAsync` and `JoinAsync` pass their final result through one private `CancelledIfAsked(SetupResult, CancellationToken)`: a refusal while `ct.IsCancellationRequested` becomes `Cancelled` with exit 1 and a null `Next`, and keeps its text, notes and facts. It runs last, after the steps that choose notes from the refusal; a success is not rewritten. The texts and notes stay.
+
+Warnings are the result lines that start `warning:` or `note:` or that advise a next step, collected where they are added; on a refusal the list is empty, because those notes go to standard error. `LastCommit` carries the full instant beside the date `SyncGitHub.Facts` prints.
 
 - [ ] **Step 1: Write failing tests.**
-  - Core: `joinNext` for an ssh address, for branch `dev`, and for `https://user:pw@example.com/r` and `/tmp/a b/repo.git`, where the result is a sentence that contains neither the address nor `***`; `initUrlNext` likewise.
-  - `SyncSetupFactsTests`: `InitByUrl_CarriesAddressBranchAndMachineId`; `InitCreate_CarriesAccountAndCreated`; `InitCreate_OnAnExistingRepository_CarriesWhatTheNotesSay` (one row per `suggest` result, asserting `Facts`, `Next`, and that the command in `Next` occurs in `Notes`); `EachRefusalWithARemedy_HasItsNext` (each table row; a named command also occurs in the text or notes, up to the `total-recall ` prefix and the address); `Join_NothingToJoin_NextKeepsAddressAndBranch`; `Leave_CarriesChanged` (true, then false); `Unblock_CarriesTheCategories`, and null when they could not be checked.
-  - Change the cancel tests of `SyncSetupCreateTests` (567, 588, 698) and `SyncSetupJoinTests` (380, 708, 722, 744) to expect `Refusal.Cancelled` with the same text.
+  - Core: `joinNext` for an ssh address, for branch `dev`, and for `https://user:pw@example.com/r` and `/tmp/a b/repo.git`, where the result is a sentence that contains neither the address nor `***`; `initUrlNext` likewise. `noGhNext (Some "notes") (Some "dev") true` holds both `total-recall sync init --use-existing --name notes --branch dev` and `total-recall sync init --url <repository> --branch dev`; with nothing given neither option appears; `ghSignInNext` likewise.
+  - `SyncSetupFactsTests`: `InitByUrl_CarriesAddressBranchAndMachineId`; `InitCreate_CarriesAccountAndCreated`; `InitCreate_OnAnExistingRepository_CarriesWhatTheNotesSay` (one row per `suggest` result, asserting `Facts`, `Next`, and that the command in `Next` occurs in `Notes`); `EachRefusalWithARemedy_HasItsNext` (each table row; a named command also occurs in the text or notes, up to the `total-recall ` prefix and the address); `Join_NothingToJoin_NextKeepsAddressAndBranch`; `InitCreate_NoGhOrSignedOut_NextKeepsNameAndBranch` (`--name notes`, `--branch dev`); `Leave_CarriesChanged` (true, then false); `Unblock_CarriesTheCategories`, and null when they could not be checked.
+  - Change the cancel tests of `SyncSetupCreateTests` (567, 588, 698) and `SyncSetupJoinTests` (380, 708, 722, 744) to expect `Refusal.Cancelled` with the same text. Add `Join_CancelledAtTheResetStep_IsCancelled_AndKeepsTheClone` and `Join_CancelledWhileReadingTheManifest_IsCancelled`: `rig.Fault` cancels the token and returns `FailureKind.Cancelled`; each asserts the refusal, exit 1, the kept text and note, and a null `Next`.
 - [ ] **Step 2: Run** `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Infrastructure.Tests --filter "FullyQualifiedName~SyncSetup"`: expect a compile failure (`SetupFacts` missing).
 - [ ] **Step 3: Implement.** Thread the facts through a `SetupFacts` field of the service that each step fills, and attach it to every result `InitAsync`, `InitCreateAsync` and `JoinAsync` return. No line, note or refusal text changes.
 - [ ] **Step 4: Run** the same command, `dotnet test tests/TotalRecall.Core.Tests` and `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Cli.Tests`: expect PASS.
@@ -152,6 +159,8 @@ val joinText: JoinFact -> string
 // SyncOutcome
 val statusFinding: facts: SyncSetup.StatusFacts -> hostVerified: bool -> formatTooNew: bool -> string
 val notJoinedNext: mode: string -> remote: string option -> branch: string option -> string
+/// `next` of every status `sync now` and `sync status` can end with.
+val reportNext: status: string -> mode: string -> remote: string option -> branch: string option -> waiting: bool -> string option
 ```
 
 ```csharp
@@ -163,11 +172,23 @@ internal sealed record LocalSyncFacts(SyncSetup.StatusFacts Status, SyncReport.B
 internal Task<LocalSyncFacts> ReadLocalAsync(CancellationToken ct);
 ```
 
-`statusFinding` follows the order in section 2: `no-git`, `git-too-old`, `wrong-mode` (mode neither `local` nor `git`, or `Unknown` because the config cannot be read), `host-unverified` (`hostVerified` false), `not-joined` (mode `local`, or `NotJoinedFor`), `format-too-new`, else `ok`. An unknown fact is no finding. `notJoinedNext`: with a remote, `joinNext`; without one, `total-recall sync init` in `local` mode and `total-recall sync leave` in `git` mode. `sync now` uses it for `not-joined`; its `deletions-held`, and `ok` with waiting items, give `ReviewList`; its `wrong-mode` gives null. In `status`, `ok` with waiting items gives `ReviewList`, and `wrong-mode` and `host-unverified` give null. A `ReviewFacts` has the first result line as its result and the later lines as `Warnings`; `AlreadyDone` only for "already accepted".
+`statusFinding` follows the order in section 2: `no-git`, `git-too-old`, `wrong-mode` (mode neither `local` nor `git`, or `Unknown` because the config cannot be read), `host-unverified` (`hostVerified` false), `not-joined` (mode `local`, or `NotJoinedFor`), `format-too-new`, else `ok`. An unknown fact is no finding. `notJoinedNext`: with a remote, `joinNext`; without one, `total-recall sync init` in `local` mode and `total-recall sync leave` in `git` mode. Both `SyncNowService` and `StatusAsync` take `Next` from `reportNext` and nowhere else:
+
+| status | next |
+|---|---|
+| `ok` | `ReviewList` when items wait (pins, conflicts or open held deletions), else null |
+| `deletions-held` | `ReviewList` |
+| `not-joined` | `notJoinedNext` |
+| `needs-auth` | `gitAuth` |
+| `format-too-new` | `updateTotalRecall` |
+| `no-git` / `git-too-old` | `installGit` / `updateGit` |
+| any other (`wrong-mode`, `host-unverified`, `public-repo`, `unreachable`, `busy`, `failed`, `cancelled`, ...) | null |
+
+A `ReviewFacts` has the first result line as its result and the later lines as `Warnings`; `AlreadyDone` only for "already accepted".
 
 - [ ] **Step 1: Write failing tests.**
-  - Core: `statusFinding` one case per status, one per adjacent pair of the order, and "an unknown join state is no finding"; `notJoinedNext`'s three outcomes. The existing `renderStatus` cases keep their expected lines and change only how the facts are built.
-  - `SyncReportFactsTests`: `Now_CarriesItsFacts_AndNext`; `Now_NotJoined_NextIsTheConfiguredRemote`; `Status_AfterLeave_IsNotJoined_ExitZero`; `Status_WithAnUnreadableConfig_IsWrongMode_ExitZero`; `Status_AfterANewerFormatStop_IsFormatTooNew`; `Review_EachVerb_CarriesIdKindAndOutcome`; `Accept_Twice_IsAlreadyDone`.
+  - Core: `statusFinding` one case per status, one per adjacent pair of the order, and "an unknown join state is no finding"; `notJoinedNext`'s three outcomes; `reportNext` one case per table row, `ok` with and without waiting items, and null for every other refusal name. The existing `renderStatus` cases keep their expected lines and change only how the facts are built.
+  - `SyncReportFactsTests`: `Now_CarriesItsFacts`; `Now_EachStatus_HasItsNext` (theory: `ok`, `ok` with a waiting pin, `deletions-held`, `not-joined` with and without a remote, `needs-auth`, `format-too-new`, `no-git`, `git-too-old`, `wrong-mode`, `unreachable`); `Status_EachFinding_HasItsNext` (theory: `ok`, `ok` with a waiting pin, `not-joined` in both modes, `no-git`, `git-too-old`, `format-too-new`, `wrong-mode`, `host-unverified`); `Status_AfterLeave_IsNotJoined_ExitZero`; `Status_WithAnUnreadableConfig_IsWrongMode_ExitZero`; `Status_AfterANewerFormatStop_IsFormatTooNew`; `Review_EachVerb_CarriesIdKindAndOutcome`; `Accept_Twice_IsAlreadyDone`.
 - [ ] **Step 2: Run** `dotnet test tests/TotalRecall.Core.Tests`: expect a compile failure.
 - [ ] **Step 3: Implement.** Extract `ReadLocalAsync` from `StatusAsync` without changing a printed line; `StatusAsync` sets `Finding`, `Next` and `Facts` and keeps exit 0.
 - [ ] **Step 4: Run** the Core tests and `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Infrastructure.Tests --filter "FullyQualifiedName~GitSync&Category!=Integration"`: expect PASS, with no change to an existing expected status line.
@@ -211,13 +232,14 @@ internal static Task<SetupResult> FirstSync.RunAsync(SyncOutput output, Func<IEm
 - [ ] **Step 1: Write failing tests** in `SyncJsonTests`. A helper `JsonOf()` asserts that standard output is one line and one object with the four common fields.
   - `EveryCommand_OnAUsageError_WritesOneObject_ExitTwo` (theory: all seven commands and every `review` form, the bulk forms refused for want of a terminal included; status `usage`, no refused value in `message`).
   - `EveryCommand_OnARefusal_WritesOneObject_WithTheTextExitCode` (runs each once with and once without `--json`).
+  - `EachReachableStatus_HasItsExitCode_AndNext` (theory; asserts the exit code, JSON `status` and `next`, null included): `ok`, `deletions-held`, `usage`, `wrong-mode`, `bad-remote`, `bad-branch`, `repo-exists`, `not-empty`, `nothing-to-join`, `not-a-sync-repo`, `format-too-new`, `not-joined`, `already-set-up`, `no-gh`, `needs-auth` (a signed-out stub through the `Gh` seam of `InitCommand`), `unreachable` (a local path that is gone), `cancelled`, `not-blocked`, `no-held-item`, `no-pin-item`, `no-conflict-item`, `unknown-loser`, `stale-item`. `public-repo`, `no-git`, `git-too-old` and `host-unverified` need the network or a changed `PATH` or machine id here; Tasks 1 to 3 and 6 assert their exit code and `next` on `SetupResult`.
   - `Json_IsAcceptedAnywhere` (`--json init --url r`, `init --url --json r`, `init --url r --json --json`, `review --json list`).
   - `Help_WithJson_PrintsText`.
   - `Init_WithAFirstSync_HasEveryField`; `Init_WithNoSync_NextIsSyncNow`; `Init_WhoseFirstSyncFails_IsOk_AndNamesTheFailure`; `Join_...` for the first of these; `Now_HasEveryCount`; `Now_Cancelled_IsCancelled` (injected cancelled token); `Leave_`, `Unblock_`, `Status_HasEveryField`; `Status_WithAnUnreadableConfig_WritesUnknownObjects`.
   - `ReviewList_`, `ReviewShow_`, `ReviewShowLoser_HoldsOneLoser`, `ReviewShow_OfAnUnknownId_IsEmpty`, one case per answer verb, and the bulk form through `UseBulkTerminalCommand`.
   - `HostileText_StaysOneValidLine`: a seeded conflict text with a newline, `\u001b`, a lone quote and an emoji; the parsed value equals what the text output's sanitising gives.
   - `AClosedPipe_KeepsTheExitCode`: an output writer that throws `IOException`.
-  - `AnUnexpectedFailure_WritesFailed`: an embedder factory that throws, for `now`.
+  - `AnUnexpectedFailure_WritesOneFailedObject_ExitOne`: `SyncOutput.RunAsync` called directly with `--json` and a delegate that throws (once before and once after an `await`); without `--json` the same exception passes through. An embedder factory that throws does not test this: `GitSyncRunner` catches it.
   - `AConfiguredCredential_IsNeverWritten`: `status --json` and `now --json` with `https://user:pw@example.invalid/r`; neither stream holds `pw`.
 - [ ] **Step 2: Run** `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Cli.Tests --filter SyncJsonTests`: expect FAIL (`unexpected extra argument` for `--json`).
 - [ ] **Step 3: Implement.** Pass the `SyncOutput` into `ReviewCommand`'s static helpers in place of `Console.Out`, `PrintRefused` and `UsageError`.
@@ -264,6 +286,7 @@ val render: Facts -> string list          // the check lines, "status: <name>", 
 ```
 
 `status` and `next` are section 3, in its order. Points the spec leaves open, decided here:
+- An empty repository under the gh account gives `initCommand` with `--use-existing` and `--name <Repository.Name>` whenever that name is not `SyncGitHub.DefaultRepositoryName`, whatever the source; without it the command would act on `total-recall-sync`. `GivenName` only decides the `--name` of an absent repository.
 - `no-gh` / gh's `needs-auth` hold when `Repository.Address` is `None` and `Gh` is `GhMissing` / `GhSignedOut`, whichever source was chosen.
 - `format-too-new` holds for a `Newer` manifest, and for `LastSyncNewerFormat` when the source is `Configured`, so that doctor agrees with `sync status`.
 - Every command holding an address goes through `joinNext` / `initUrlNext`, so an unprintable one gives a sentence.
@@ -272,7 +295,7 @@ val render: Facts -> string list          // the check lines, "status: <name>", 
   - "status: one case per name" (all of `no-git`, `git-too-old`, `wrong-mode` twice, `host-unverified`, `no-gh`, `needs-auth` twice, `unreachable` twice, `public-repo`, `format-too-new` twice, `not-joined` twice, `ok`).
   - "status: the earlier finding wins" (each adjacent pair).
   - "an unknown check is no finding" (every check unknown, joined, git mode: `ok`).
-  - "next in local mode", one case per sentence of section 3: manifest readable; refs with manifest unknown; absent by default, by `--name`, configured; empty own repository with and without `--name`; empty elsewhere; refs without manifest; existence unknown, configured and default.
+  - "next in local mode", one case per sentence of section 3: manifest readable; refs with manifest unknown; absent by default, by `--name`, configured; empty own repository: the default, one given by `--name`, and a configured one named `notes` (the command holds `--name notes`); empty elsewhere; refs without manifest; existence unknown, configured and default.
   - "next in git mode": with an address, `sync join`; without, `sync leave`; never contains `sync init`.
   - "next is null only for ok", and "every next starts with total-recall or is one line ending without a newline".
   - "render" exact lines for one facts value, with an address holding a credential shown as `***`.
@@ -309,7 +332,7 @@ Rules:
 - One temporary folder from `Directory.CreateTempSubdirectory`, removed in `finally`, also on a cancel. Version and `ls-remote` calls use `GitSyncPaths.For(<scratch>/x.db, "none", ...)`, whose ceiling directory is then the scratch folder. The clone's manifest is read with `WithSyncDirectory(scratch)`, so doctor reads it even when the two helper files are missing. `status` passes no scratch directory and behaves as before.
 - `SyncLock.Probe` opens an existing file with `FileMode.Open`, `FileShare.None` and closes it at once; a sharing violation is `Held`. It calls `EnsureLockingWorks`, so disabled locking is `unknown`.
 - A configured address is checked with `CheckAddress` first. One it refuses starts no git, gh or public check: the repository facts and `auth` are unknown with that reason.
-- The public check runs over `new ReadOnlyMeta(null)`, so the cache is neither read nor written. It runs only for a github.com address.
+- The public check runs over `new ReadOnlyMeta(null)`, so the cache is neither read nor written. It runs only for a github.com address. It can only set `Visibility` to `VisiblePublic`; `VisiblePrivate` comes from gh alone, because an unauthenticated 404 also means an absent repository. Without either, visibility is unknown.
 - gh `NotFound`: absent only for a repository of the gh account; for another owner it may mean no access, so git is asked.
 - `ls-remote` has a 30 s limit. Refs or an empty answer: `auth` ok, and existence and emptiness where gh did not give them. `Auth`: `needs-auth`. `Network`, `TimedOut`: `unreachable`. `RemoteNotFound`: when gh has seen the repository, `needs-auth` (git is signed in as someone else, as `sync init` decides); otherwise the repository is absent and `auth` is `unknown`, so that `local` mode reaches its `not-joined` advice and `git` mode is `unreachable`.
 - The manifest comes from gh, else from the clone when the source is `Configured`, else unknown.
@@ -319,6 +342,7 @@ Rules:
   - `EachState_IsByteIdenticalAfterwards` (theory: no gh, no git, not joined, joined, public): `SyncDb.Snapshot` of the whole rig, data directory, config and bare remote, equal before and after; no scratch folder left.
   - `EachStatus_ComesFromARealState` (theory: `no-git`, `git-too-old`, `wrong-mode`, `host-unverified`, `no-gh`, `needs-auth` from gh and from git, `unreachable`, `public-repo`, `format-too-new`, `not-joined`, `ok`; each asserts `Status`, `Next` and exit 0).
   - `WithNoDataDirectory_CreatesNothing`.
+  - `APublicCheckOf404_WithoutGh_LeavesVisibilityUnknown`, and `GhSaysPrivate_VisibilityIsPrivate`.
   - `WhileAnotherHolderHasTheLock_SaysHeld`, and `Probe_ReleasesAtOnce` in `SyncLockTests`.
   - `ACredentialInTheRemote_StartsNoGit_AndIsNotShown`.
   - `ThePublicCheck_IgnoresAndKeepsTheCache` (a stored private answer, probe 200: `public-repo`, row unchanged).
@@ -345,6 +369,7 @@ Rules:
   - `Doctor_Text_EndsWithStatusAndNext`
   - `Doctor_UsageErrors` (`--name` without a value, twice, or not a name; an extra argument): exit 2
   - `Doctor_Cancelled_IsCancelled_ExitOne`
+  - `Doctor_WithAConfiguredCredential_NeverWritesIt`: `doctor` and `doctor --json` with `https://user:pw-secret@example.invalid/r` configured; neither standard output nor standard error holds `pw-secret`
 
   `HiddenCommandTests` lists eight verbs (rename the test to `TheGroupHelp_ListsTheEightCommands_...`). Add `doctor` to the usage theory of `SyncJsonTests`.
 - [ ] **Step 2: Run** `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Cli.Tests --filter "FullyQualifiedName~DoctorCommandTests|FullyQualifiedName~HiddenCommandTests"`: expect a compile failure.
