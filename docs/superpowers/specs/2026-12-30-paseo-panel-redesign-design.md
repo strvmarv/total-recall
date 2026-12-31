@@ -108,7 +108,8 @@ how it avoids migrating a database that an agent's older engine still uses.
 
 ### Sync (later)
 
-A fourth tab: state, sync now, and answering what waits, as in the Claude Code panel. Designed when it is reached.
+A fourth tab: state, sync now, and answering what waits, as in the Claude Code panel. Designed in
+`2026-12-31-paseo-panel-sync-tab-design.md`.
 
 ## Composer pill
 
