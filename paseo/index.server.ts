@@ -3,11 +3,12 @@ import { homedir } from "node:os";
 import { createActions } from "./server/actions.js";
 import { contextReader } from "./server/context.js";
 import { findEngine } from "./server/engine.js";
-import { homeOf, runPanel } from "./server/run-panel.js";
+import { homeOf, runEngine, runPanel } from "./server/run-panel.js";
 import { watchSession } from "./server/session-watch.js";
 import { createStore } from "./server/store.js";
+import { createSync } from "./server/sync.js";
 import { createWork, runCommand } from "./server/work.js";
-import { memoryChange, memoryCheck, memoryDuplicates, memoryGet, memoryPins, memorySearch, sessionWatch, storeStatus, workLists } from "./shared/contracts";
+import { memoryChange, memoryCheck, memoryDuplicates, memoryGet, memoryPins, memorySearch, sessionWatch, storeStatus, syncAnswer, syncItem, syncList, syncNow, syncView, workLists } from "./shared/contracts";
 import { storeSettings } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
@@ -28,6 +29,7 @@ export default function contribute(server: PluginServerContext) {
   };
   const store = createStore(engine);
   const actions = createActions(engine);
+  const sync = createSync({ ...engine, exec: runEngine, check: actions.check });
 
   const work = createWork({ run: runCommand({ home, env }) });
 
@@ -39,6 +41,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(memorySearch, (input) => actions.search(input));
   server.handle(memoryChange, (input) => actions.change(input));
   server.handle(memoryDuplicates, () => actions.duplicates());
+  server.handle(syncView, () => sync.view());
+  server.handle(syncList, (input) => sync.list(input));
+  server.handle(syncItem, (input) => sync.item(input));
+  server.handle(syncNow, () => sync.syncNow());
+  server.handle(syncAnswer, (input) => sync.answer(input));
   server.handle(workLists, async ({ projectDir, mine }) => {
     const read = await settings.read();
     const on = read.status === "ready" ? read.values : { issues: true, pullRequests: true };

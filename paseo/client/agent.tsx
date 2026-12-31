@@ -12,7 +12,7 @@ const CONTEXT_TONES = { accent: "accent", warning: "statusWarning", danger: "sta
 export type SessionState = { session: Session | null; isFailed: boolean; retry(): void };
 
 /** `store` is null while it is first read. */
-export function Agent({ styles, theme, store, agent, now, onRetryStore, openSettings }: {
+export function Agent({ styles, theme, store, agent, now, onRetryStore, openSettings, openSync }: {
   styles: Styles;
   theme: Look["theme"];
   store: { engine: string } | null;
@@ -20,6 +20,7 @@ export function Agent({ styles, theme, store, agent, now, onRetryStore, openSett
   now: number;
   onRetryStore(): void;
   openSettings(): void;
+  openSync(): void;
 }) {
   const model = overviewModel({ store, session: agent?.session ?? null, now });
   const { colors } = theme;
@@ -29,7 +30,9 @@ export function Agent({ styles, theme, store, agent, now, onRetryStore, openSett
   return (
     <>
       <View style={styles.wrap}>
-        {model.chips.map((chip) => <Chip key={chip.text} styles={styles} theme={theme} text={chip.text} tone={chip.tone} />)}
+        {model.chips.map((chip) => (
+          <Chip key={chip.text} styles={styles} theme={theme} text={chip.text} tone={chip.tone} onPress={chip.view ? openSync : undefined} />
+        ))}
       </View>
       {store?.engine === "missing" ? (
         <>

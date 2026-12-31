@@ -43,7 +43,7 @@ function syncText(sync, now) {
   return sync.lastSuccess === null ? 'not synced yet' : `synced ${syncAgeText(sync.lastSuccess, now)}`;
 }
 
-/** @returns {{ text: string, tone: 'success' | 'warning' | null }[]} */
+/** @returns {{ text: string, tone: 'success' | 'warning' | null, view?: 'Sync' }[]} `view`: the tab a press opens */
 function chipsOf(store, status, session, now) {
   if (!status) return [{ text: reasonOf(store), tone: store ? 'warning' : null }];
   const storage = session?.server?.storage ?? status.storage;
@@ -52,8 +52,8 @@ function chipsOf(store, status, session, now) {
   return [
     { text: 'ready', tone: isFallbackStore(storage) ? 'warning' : 'success' },
     storage ? { text: plain(storage), tone: null } : null,
-    sync ? { text: sync, tone: status.sync.lastError ? 'warning' : null } : null,
-    review > 0 ? { text: `${review} to review`, tone: 'warning' } : null,
+    sync ? { text: sync, tone: status.sync.lastError ? 'warning' : null, view: 'Sync' } : null,
+    review > 0 ? { text: `${review} to review`, tone: 'warning', view: 'Sync' } : null,
   ].flatMap((chip) => chip ?? []);
 }
 

@@ -169,6 +169,91 @@ export const memoryChange = defineRpc({
   ]),
 });
 
+// Why the sync state or what waits could not be read.
+const unread = z.object({ state: z.enum(["tooOld", "missing", "noFolder", "failed"]) });
+const waitingKind = z.enum(["new-pin", "pin-edit", "conflict", "held-delete", "held-back"]);
+
+export const syncView = defineRpc({
+  name: "sync.view",
+  input: z.object({}),
+  output: z.discriminatedUnion("state", [
+    z.object({
+      state: z.literal("ready"),
+      isJoined: z.boolean(),
+      note: z.string().nullable(),
+      lines: z.array(z.string()),
+      canSync: z.boolean(),
+      isRunning: z.boolean(),
+      ending: z.string().nullable(),
+      waiting: z.number().nullable(),
+      blocked: z.number().nullable(),
+    }),
+    unread,
+  ]),
+});
+
+const waitingRow = z.object({
+  key: z.string(),
+  kind: waitingKind,
+  id: z.string(),
+  label: z.string(),
+  preview: z.string().nullable(),
+});
+export type WaitingRow = z.infer<typeof waitingRow>;
+
+const waitingSection = z.object({
+  key: z.enum(["waiting", "held"]),
+  title: z.string(),
+  rows: z.array(waitingRow),
+  range: z.string().nullable(),
+  hasBack: z.boolean(),
+  hasMore: z.boolean(),
+});
+
+export const syncList = defineRpc({
+  name: "sync.list",
+  input: z.object({ waiting: z.number().int().min(0), held: z.number().int().min(0) }),
+  output: z.discriminatedUnion("state", [z.object({ state: z.literal("ready"), sections: z.array(waitingSection) }), unread]),
+});
+
+const itemButton = z.object({
+  key: z.string(),
+  label: z.string(),
+  // what a second press is asked with, or null when one press answers
+  confirm: z.object({ label: z.string(), warning: z.string() }).nullable(),
+});
+export type ItemButton = z.infer<typeof itemButton>;
+
+export const syncItem = defineRpc({
+  name: "sync.item",
+  input: z.object({ kind: waitingKind, id: z.string() }),
+  output: z.discriminatedUnion("state", [
+    z.object({ state: z.literal("ready"), lines: z.array(z.string()), hash: z.string().nullable(), buttons: z.array(itemButton) }),
+    unread,
+  ]),
+});
+
+export const syncNow = defineRpc({
+  name: "sync.now",
+  input: z.object({}),
+  output: z.discriminatedUnion("state", [z.object({ state: z.enum(["started", "running"]) }), off]),
+});
+
+export const syncAnswer = defineRpc({
+  name: "sync.answer",
+  input: z.object({
+    kind: waitingKind,
+    id: z.string(),
+    action: z.string().regex(/^(approve|decline|keep|accept|restore|unblock|swap:\d+)$/),
+    hash: z.string().nullable(),
+  }),
+  output: z.discriminatedUnion("state", [
+    z.object({ state: z.literal("done") }),
+    z.object({ state: z.literal("refused"), message: z.string() }),
+    off,
+  ]),
+});
+
 export const memoryDuplicates = defineRpc({
   name: "memory.duplicates",
   input: z.object({}),

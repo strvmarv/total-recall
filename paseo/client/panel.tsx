@@ -12,12 +12,13 @@ import { type Drafting, NO_DRAFTS } from "./memory-actions";
 import { type Look, Segments, useStyles } from "./parts";
 import type { Starting } from "./start-work";
 import { type ShownAgent, useShownAgent } from "./use-shown-agent";
+import { Sync } from "./sync";
 import { type WorkAsk, Work } from "./work";
 
 const STATUS_EVERY = 5 * 60_000;
 const CLOCK_EVERY = 60_000;
 
-const VIEWS = ["Agent", "Work", "Memory"] as const;
+const VIEWS = ["Agent", "Work", "Memory", "Sync"] as const;
 type ViewName = (typeof VIEWS)[number];
 // a tab saved by an earlier version names a view that is gone
 const tabState = z.object({ view: z.enum(VIEWS).catch("Agent"), agentId: z.string().nullable() });
@@ -118,7 +119,10 @@ function Body({ theme, layout, agent, workspaceId, work, setWork, drafts, setDra
             now={now}
             onRetryStore={() => void refetch()}
             openSettings={openSettings}
+            openSync={() => setView("Sync")}
           />
+        ) : view === "Sync" ? (
+          <Sync styles={styles} theme={theme} turnEnds={session?.turnEnds} />
         ) : view === "Work" ? (
           <Work
             styles={styles}

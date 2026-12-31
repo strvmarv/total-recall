@@ -21,7 +21,7 @@ const lineOf = (result) => result.chips.map((chip) => chip.text).join(' · ');
 
 test('a healthy store', () => {
   assert.deepEqual(model(store()), {
-    chips: [{ text: 'ready', tone: 'success' }, { text: 'git', tone: null }, { text: 'synced 12m', tone: null }],
+    chips: [{ text: 'ready', tone: 'success' }, { text: 'git', tone: null }, { text: 'synced 12m', tone: null, view: 'Sync' }],
     context: null,
     tasks: null,
     checked: 'checked 2m ago',
@@ -172,7 +172,7 @@ test('the pill', () => {
 
 test('chips say what the status line said, and what waits for review', () => {
   assert.deepEqual(model(store({ sync: { ...SYNC, lastError: true, review: 2 } })).chips.slice(2), [
-    { text: 'last try failed', tone: 'warning' }, { text: '2 to review', tone: 'warning' },
+    { text: 'last try failed', tone: 'warning', view: 'Sync' }, { text: '2 to review', tone: 'warning', view: 'Sync' },
   ]);
   assert.deepEqual(model({ engine: 'missing' }).chips, [{ text: 'total-recall was not found on this host', tone: 'warning' }]);
   assert.deepEqual(model(null).chips, [{ text: 'checking', tone: null }]);

@@ -116,18 +116,25 @@ export function Heading({ styles, theme, icon, title, note }: {
 
 const CHIP_TONES = { success: "statusSuccess", warning: "statusWarning" } as const;
 
-export function Chip({ styles, theme, text, tone }: {
+export function Chip({ styles, theme, text, tone, onPress }: {
   styles: Styles;
   theme: Look["theme"];
   text: string;
   tone: keyof typeof CHIP_TONES | null;
+  onPress?: () => void;
 }) {
   const color = tone ? theme.colors[CHIP_TONES[tone]] : null;
-  return (
+  const chip = (
     <View style={[styles.chip, color ? { borderColor: color } : null]}>
       {color ? <View style={[styles.chipDot, { backgroundColor: color }]} /> : null}
       <Text style={styles.chipText}>{text}</Text>
     </View>
+  );
+  if (!onPress) return chip;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={text} onPress={onPress} style={{ flexShrink: 1 }}>
+      {chip}
+    </Pressable>
   );
 }
 
