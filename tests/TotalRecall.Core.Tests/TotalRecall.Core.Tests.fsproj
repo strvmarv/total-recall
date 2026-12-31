@@ -30,6 +30,7 @@
     <Compile Include="SyncSettingsGuardTests.fs" />
     <Compile Include="SyncGitHubTests.fs" />
     <Compile Include="SyncSetupTests.fs" />
+    <Compile Include="SyncOutcomeTests.fs" />
     <Compile Include="SyncScanTests.fs" />
     <Compile Include="SyncSecretTests.fs" />
     <Compile Include="SyncApplyTests.fs" />

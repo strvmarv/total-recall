@@ -30,6 +30,7 @@
     <Compile Include="SyncSettingsGuard.fs" />
     <Compile Include="SyncGitHub.fs" />
     <Compile Include="SyncSetup.fs" />
+    <Compile Include="SyncOutcome.fs" />
     <Compile Include="SyncScan.fs" />
     <Compile Include="SyncSecret.fs" />
     <Compile Include="SyncApply.fs" />

@@ -84,8 +84,8 @@ public sealed class SyncNowService(ReviewEnvironment env, string? machineLabel =
             CycleOutcome.Busy => new SyncReport.NowFacts(
                 SyncReport.NowEnding.NewStopped(SyncSetup.Refusal.Busy, GitSyncRunner.BusyText), none, false, read),
             CycleOutcome.Failed failed => new SyncReport.NowFacts(
-                SyncReport.NowEnding.NewStopped(
-                    SyncSetup.Refusal.Failed, GitSyncStatusReader.Sanitise($"{failed.Step} {failed.Kind}: {failed.Message}")),
+                SyncReport.failedEnding(
+                    failed.Step, failed.Kind, GitSyncStatusReader.Sanitise($"{failed.Step} {failed.Kind}: {failed.Message}")),
                 none,
                 failed.Published.IsYes || failed.Published.IsUnknown,
                 read),

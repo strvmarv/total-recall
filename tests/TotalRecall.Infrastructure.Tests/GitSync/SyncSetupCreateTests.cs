@@ -39,7 +39,7 @@ public sealed class SyncSetupCreateTests
     {
         Assert.True(result.Refusal is not null, "not refused: " + string.Join("\n", result.Lines));
         Assert.True(refusal.Equals(result.Refusal), SyncSetup.refusalName(result.Refusal) + ": " + result.RefusalText);
-        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(SyncOutcome.refusalExitCode(refusal), result.ExitCode);
         Assert.Empty(result.Lines);
     }
 

@@ -316,14 +316,14 @@ says "days ago)"
 echo "--- an unreachable remote"
 mv "$REMOTE" "$REMOTE.away"
 run 1 b sync now
-says "refused: failed: fetch RemoteNotFound: "
+says "refused: unreachable: fetch RemoteNotFound: "
 run 0 b sync status
 says "last error: 2"
 says " fetch RemoteNotFound: "
 # without a local copy the same outage fails in the clone step
 rm -rf "$TMP/b/data/sync"
 run 1 b sync now
-says "refused: failed: clone RemoteNotFound: "
+says "refused: unreachable: clone RemoteNotFound: "
 mv "$REMOTE.away" "$REMOTE"
 run 0 b sync now
 

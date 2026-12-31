@@ -1109,6 +1109,8 @@ test('syncEndText says how the run ended, in its own words', () => {
   for (const [code, stderr] of [
     [1, ''], [2, 'Usage: total-recall sync now'], [137, ''], [1, 'refused: network: private detail'],
     [1, 'it was refused: busy: no'], [1, undefined], [null, ''],
+    [7, 'refused: needs-auth: private detail'], [8, 'refused: public-repo: private detail'],
+    [9, 'refused: no-git: private detail'],
   ]) {
     assert.equal(end(code, stderr), FAILED_SYNC, `${code} ${stderr}`);
   }

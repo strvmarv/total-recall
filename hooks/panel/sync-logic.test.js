@@ -324,6 +324,13 @@ test('a refusal is the engine\'s line and notes, without controls', () => {
     { ok: false, lines: ['public: the repo is public', 'note: a clone was kept at /x'] });
 });
 
+test('a refusal with its own exit code is shown as any other', () => {
+  for (const code of [6, 7, 8, 9]) {
+    assert.deepEqual(setupEnding('join', ran(code, '', 'refused: needs-auth: sign in\n')),
+      { ok: false, lines: ['needs-auth: sign in'] }, `${code}`);
+  }
+});
+
 test('a usage error, a silent failure and a run that did not end', () => {
   assert.deepEqual(setupEnding('join', ran(2, '', 'sync join: unknown option\nusage')),
     { ok: false, lines: ['that is not a repository address'] });

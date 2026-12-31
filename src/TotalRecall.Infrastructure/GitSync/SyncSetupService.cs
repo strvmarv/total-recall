@@ -53,7 +53,7 @@ public sealed record SetupResult(
     public static SetupResult Done(params string[] lines) => new(0, null, null, lines, []);
 
     public static SetupResult Refused(SyncSetup.Refusal refusal, string text, IReadOnlyList<string>? notes = null) =>
-        new(1, refusal, text, [], notes ?? []);
+        new(SyncOutcome.refusalExitCode(refusal), refusal, text, [], notes ?? []);
 }
 
 internal enum RecordKind { Init, JoinDifferent, JoinSame }
