@@ -83,6 +83,8 @@ The [Paseo plugin](paseo/README.md)'s `Work` tab lists the open pull requests an
 
 The answer is shown to you and is not written to disk. Turn the lists off in the plugin's settings (`List pull requests`, `List issues`); `TOTAL_RECALL_NO_UPDATE_CHECK` and `updates.check` do not apply to them. Pressing a card puts the number and address of that item, and its title if your prompt template asks for `{title}`, into Paseo's New workspace screen; nothing is sent to a model until you send it.
 
+The plugin sends nothing else itself. What its panel shows, memory and task text included, travels over Paseo's own connection from the daemon's machine to each device you use Paseo on.
+
 ### 8. Nothing else
 
 By default there is no telemetry, no crash reporting, no usage analytics, no cloud sync and no account system, and apart from the first-launch download (item 1), the version check (item 5), on Claude Code, the panel's issues and pull requests lists (item 6) and, in the Paseo plugin, its `Work` tab (item 7), the plugin contacts nothing on its own.

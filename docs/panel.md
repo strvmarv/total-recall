@@ -2,7 +2,7 @@
 
 The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory, how many pinned directives apply and how many tokens were used, how the git sync is doing, the session's tasks, in the desktop app the agents and background tasks that are running, and anything that needs your attention.
 
-No other harness has it.
+No other harness has it. [Paseo](https://paseo.sh) has a panel of its own, the [Paseo plugin](../paseo/README.md).
 
 ## What it needs
 

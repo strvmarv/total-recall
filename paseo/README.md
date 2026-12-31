@@ -4,8 +4,6 @@ A [Paseo](https://paseo.sh) panel that shows what the focused agent recalls and 
 total-recall memory store, and lists your repository's open pull requests and issues. You can also search, add, edit,
 pin and forget memories from it, and run git sync and answer what it holds for you. It starts no total-recall server and downloads nothing.
 
-It is not published yet. It is installed from this folder.
-
 ## What it shows
 
 The panel follows the agent whose chat has focus, and keeps the last one while a file or terminal has focus.
@@ -24,10 +22,10 @@ The panel follows the agent whose chat has focus, and keeps the last one while a
   the knowledge base (press enter; knowledge can be read, not changed), `Add` (for this project or everywhere), and
   `Find duplicates`, which lists near-duplicates so that you can forget the spare ones. Each search and change loads
   the model once, so it takes a moment.
-- **Sync**: whether [git sync](../docs/configuration.md) works, `Sync now`, and what waits for you: new pins, edits
+- **Sync**: whether [git sync](https://github.com/strvmarv/total-recall/blob/main/docs/configuration.md) works, `Sync now`, and what waits for you: new pins, edits
   of pinned memories, conflicts, held deletions and memories held back. Open a row to read it in full and answer it,
   with the same buttons, second presses and refusals as the
-  [Claude Code panel](../docs/panel.md#answering-what-waits). Joining, starting and leaving sync stay in a terminal.
+  [Claude Code panel](https://github.com/strvmarv/total-recall/blob/main/docs/panel.md#answering-what-waits). Joining, starting and leaving sync stay in a terminal.
   `Sync now` goes on when the tab is closed.
 
 Above the agent's message box a pill reads `tr`, with `· 3/6 tasks` when the agent has tasks. Press it to open the
@@ -37,7 +35,7 @@ panel.
 
 - For `Work`: `git`, and [`gh`](https://cli.github.com) signed in (`gh auth login`), on the daemon's machine.
 - Paseo 0.22.4 or newer, with plugins turned on.
-- total-recall installed on the machine that runs the Paseo daemon: see [INSTALL.md](../INSTALL.md). `Agent` works
+- total-recall installed on the machine that runs the Paseo daemon: see [INSTALL.md](https://github.com/strvmarv/total-recall/blob/main/INSTALL.md). `Agent` works
   with any version that has `total-recall panel status`. The pinned list and the text of a memory need a version with
   `panel pins` and `panel show`, and search, changes, `Sync now` and the answers on `Sync` need one with `panel act`;
   the panel says so when yours is older. Changes work on `sqlite`, `git` (the next sync carries them) and `cortex` (queued until a server next syncs),
@@ -46,12 +44,21 @@ panel.
 ## Install
 
 ```sh
+paseo plugin install npm:@strvmarv/paseo-total-recall
+```
+
+Then open the Command Center in a workspace and choose `Open total-recall panel`. `paseo plugin update total-recall`
+takes a newer version, which is released with each total-recall version, and `paseo plugin remove total-recall` takes
+it out again.
+
+From a checkout of the repository, for work on the plugin (remove an installed one first):
+
+```sh
 cd paseo && npm install
 paseo plugin install "$PWD"
 ```
 
-Then open the Command Center in a workspace and choose `Open total-recall panel`. After a change to the source, run
-`paseo plugin reload total-recall`. `paseo plugin remove total-recall` takes it out again and leaves this folder.
+After a change to the source, run `paseo plugin reload total-recall`.
 
 A Paseo plugin is trusted code that runs on the daemon's machine without a sandbox.
 
@@ -84,7 +91,7 @@ In Paseo's settings, under Plugins. The folders and templates are empty by defau
   the engine's version, because these commands would upgrade an older one.
 
 - The open pull requests and issues, through your `gh`, only while `Work` is open. This is the one thing sent to a third
-  party: the repository's name, to github.com, under your account. See [PRIVACY.md](../PRIVACY.md).
+  party: the repository's name, to github.com, under your account. See [PRIVACY.md](https://github.com/strvmarv/total-recall/blob/main/PRIVACY.md).
 
 Apart from that, nothing leaves the daemon's machine except to your own Paseo apps, and no memory text is written to a log. Only the
 owner of the Paseo host can use the panel.
