@@ -59,6 +59,9 @@ Tags, type and project of an existing memory; promoting and demoting; changing t
 How long `panel_search` and `memory_store` take as one-shot runs of a published engine, on this machine. If it is more
 than a few seconds, the approach is reopened before anything is built on it.
 
+Measured 2026-12-30 with the released 4.32.0 engine on Linux, on a throwaway store of a few entries: a server started,
+asked once and ended took 0.4 s for `memory_store` and for `memory_search`, model load included.
+
 ## Testing
 
 Engine: .NET tests for each tool through the command, for each refusal, and that a refused or missing database is left
