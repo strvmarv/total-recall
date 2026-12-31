@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, groupsAfter, offReason, offText, pinState, seenAgain, shownRow } from './actions.js';
 
 const CARD = { isShown: true, isRemote: false, type: 'memory', isPinned: false, isOff: false, isBusy: false };
@@ -96,4 +97,14 @@ test('a forgotten memory that a later read names again is shown again', () => {
   assert.equal(seenAgain(changes, ['a'], 999), changes); // read before the forget
   assert.equal(seenAgain(changes, ['b'], 2000), changes);
   assert.deepEqual(seenAgain(changes, ['a'], 2000).gone, []);
+});
+
+test('the app bundle does not reach the shared panel logic', () => {
+  const source = fs.readFileSync(new URL('./actions.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /from '\.\/panel\//);
+});
+
+test('an edited preview is one clean line', () => {
+  const changes = applyChange(NO_CHANGES, { do: 'edit', id: 'a', text: ' a\u0007\u202e b\n\tc ' }, 'old');
+  assert.equal(changes.edited.a.to, 'a b c');
 });

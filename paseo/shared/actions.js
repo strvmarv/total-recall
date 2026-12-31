@@ -1,7 +1,5 @@
 // The rules of the Memory tab's actions: what an open card offers, and what a change leaves on screen.
 
-import { rowOf } from './panel/now-logic.js';
-
 export const NO_CHANGES = { gone: [], goneAt: {}, edited: {} };
 
 /** @returns {('edit' | 'pin' | 'unpin' | 'forget')[]} `isPinned` null: not known yet */
@@ -43,7 +41,10 @@ export function seenAgain(changes, ids, readAt) {
   return back.length === 0 ? changes : { ...changes, gone: changes.gone.filter((id) => !back.includes(id)) };
 }
 
-const previewOf = (text) => rowOf('x', 'memory', text, null)?.preview ?? '';
+// As a list's preview, near enough to compare. Not the engine panel's own: its regexes are not for phones.
+const previewOf = (text) => text.slice(0, 200).replace(/[\ud800-\udbff]$/, '')
+  .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ')
+  .replace(/ +/g, ' ').trim();
 
 /**
  * The lists read before a change still name its memory; `changes` says what to show instead.
