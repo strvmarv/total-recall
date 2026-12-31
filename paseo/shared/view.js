@@ -17,7 +17,6 @@ const UNREAD = 'could not read the memories';
 export function overviewModel({ store, session, now }) {
   const status = store?.engine === 'ready' ? store.status : null;
   return {
-    statusLine: statusLineOf(store, status, session, now),
     chips: chipsOf(store, status, session, now),
     context: contextOf(session?.context),
     tasks: tasksOf(session?.tasks),
@@ -29,14 +28,13 @@ export function overviewModel({ store, session, now }) {
   };
 }
 
-function statusLineOf(store, status, session, now) {
+// Why there is nothing to show of the store.
+function reasonOf(store) {
   if (!store) return 'checking';
   if (store.engine === 'missing') return NOT_FOUND;
   if (store.engine === 'noFolder') return NO_FOLDER;
   if (store.engine === 'tooOld') return `total-recall ${store.version} is too old for this panel; update it`;
-  if (!status) return 'status unavailable';
-  const storage = session?.server?.storage ?? status.storage;
-  return ['ready', storage && plain(storage), syncText(status.sync, now)].filter(Boolean).join(' · ');
+  return 'status unavailable';
 }
 
 function syncText(sync, now) {
@@ -45,8 +43,9 @@ function syncText(sync, now) {
   return sync.lastSuccess === null ? 'not synced yet' : `synced ${syncAgeText(sync.lastSuccess, now)}`;
 }
 
+/** @returns {{ text: string, tone: 'success' | 'warning' | null }[]} */
 function chipsOf(store, status, session, now) {
-  if (!store || !status) return [{ text: statusLineOf(store, status, session, now), tone: store ? 'warning' : null }];
+  if (!status) return [{ text: reasonOf(store), tone: store ? 'warning' : null }];
   const storage = session?.server?.storage ?? status.storage;
   const sync = syncText(status.sync, now);
   const review = status.sync?.joined ? status.sync.review : 0;
@@ -55,9 +54,10 @@ function chipsOf(store, status, session, now) {
     storage ? { text: plain(storage), tone: null } : null,
     sync ? { text: sync, tone: status.sync.lastError ? 'warning' : null } : null,
     review > 0 ? { text: `${review} to review`, tone: 'warning' } : null,
-  ].filter(Boolean);
+  ].flatMap((chip) => chip ?? []);
 }
 
+/** @returns {{ percent: number, of: string, tone: 'accent' | 'warning' | 'danger' } | null} */
 function contextOf(context) {
   if (!(context?.max > 0)) return null;
   const percent = Math.min(100, Math.floor((context.used / context.max) * 100));
@@ -65,6 +65,10 @@ function contextOf(context) {
   return { percent, of: `${formatCount(context.used)} of ${formatCount(context.max)}`, tone };
 }
 
+/**
+ * @returns {{ done: number, total: number, percent: number,
+ *   rows: { id: string, subject: string, status: 'pending' | 'in_progress' | 'completed' }[] } | null}
+ */
 function tasksOf(tasks) {
   if (!tasks?.length) return null;
   const done = doneOf(tasks);

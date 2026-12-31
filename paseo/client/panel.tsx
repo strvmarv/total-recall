@@ -2,22 +2,23 @@ import { type PluginWorkspacePanelProps, useRpc, useSubscription, useTabState } 
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { z } from "zod";
 import { type Session, sessionWatch, storeStatus } from "../shared/contracts";
 import { isDenied } from "../shared/view.js";
+import { Agent } from "./agent";
 import { Memory, useWhenRaised } from "./memory";
-import { Overview } from "./overview";
-import { type Look, type Styles, useStyles } from "./parts";
+import { type Look, Segments, useStyles } from "./parts";
 import { type ShownAgent, useShownAgent } from "./use-shown-agent";
 
 const STATUS_EVERY = 5 * 60_000;
 const CLOCK_EVERY = 60_000;
 
-const VIEWS = ["Overview", "Memory"] as const;
+const VIEWS = ["Agent", "Memory"] as const;
 type ViewName = (typeof VIEWS)[number];
-const tabState = z.object({ view: z.enum(VIEWS), agentId: z.string().nullable() });
-const FIRST_STATE: z.infer<typeof tabState> = { view: "Overview", agentId: null };
+// a tab saved by an earlier version names a view that is gone
+const tabState = z.object({ view: z.enum(VIEWS).catch("Agent"), agentId: z.string().nullable() });
+const FIRST_STATE: z.infer<typeof tabState> = { view: "Agent", agentId: null };
 
 /** `openSettings` belongs to the client context, which a component is not given. */
 export function createPanel(openSettings: () => void) {
@@ -91,9 +92,9 @@ function Body({ theme, layout, agent, view, setView, openSettings }: Look & {
       {agent ? <SessionFeed key={attempt} agentId={agent.id} onSession={onSession} /> : null}
       <ScrollView style={styles.grow} contentContainerStyle={styles.body}>
         {agent ? <Text numberOfLines={1} style={styles.title}>{agent.title ?? "Untitled agent"}</Text> : null}
-        <Tabs styles={styles} view={view} setView={setView} />
-        {view === "Overview" ? (
-          <Overview
+        <Segments styles={styles} items={VIEWS} value={view} onChange={setView} />
+        {view === "Agent" ? (
+          <Agent
             styles={styles}
             theme={theme}
             store={store}
@@ -103,7 +104,7 @@ function Body({ theme, layout, agent, view, setView, openSettings }: Look & {
             openSettings={openSettings}
           />
         ) : (
-          <Memory styles={styles} storage={session?.server?.storage ?? store?.status?.storage ?? null} agent={shown} />
+          <Memory styles={styles} theme={theme} storage={session?.server?.storage ?? store?.status?.storage ?? null} agent={shown} />
         )}
       </ScrollView>
     </View>
@@ -120,25 +121,6 @@ function SessionFeed({ agentId, onSession }: { agentId: string; onSession(sessio
     if (hasEnded) onSession(null);
   }, [hasEnded, onSession]);
   return null;
-}
-
-function Tabs({ styles, view, setView }: { styles: Styles; view: ViewName; setView(view: ViewName): void }) {
-  return (
-    <View accessibilityRole="tablist" style={styles.tabs}>
-      {VIEWS.map((one) => (
-        <Pressable
-          key={one}
-          accessibilityRole="tab"
-          accessibilityLabel={one}
-          accessibilityState={{ selected: one === view }}
-          onPress={() => setView(one)}
-          style={[styles.tab, one === view && styles.tabOn]}
-        >
-          <Text style={styles.text}>{one}</Text>
-        </Pressable>
-      ))}
-    </View>
-  );
 }
 
 /** The time, for the ages on show. */

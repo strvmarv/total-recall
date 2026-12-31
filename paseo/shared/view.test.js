@@ -17,10 +17,10 @@ const session = (more = {}) => ({
   server: null, since: null, turnEnds: 0, pinsRevision: 0, ...more,
 });
 const model = (one, of = session()) => overviewModel({ store: one, session: of, now: NOW });
+const lineOf = (result) => result.chips.map((chip) => chip.text).join(' · ');
 
 test('a healthy store', () => {
   assert.deepEqual(model(store()), {
-    statusLine: 'ready · git · synced 12m',
     chips: [{ text: 'ready', tone: 'success' }, { text: 'git', tone: null }, { text: 'synced 12m', tone: null }],
     context: null,
     tasks: null,
@@ -42,16 +42,16 @@ test('a healthy store', () => {
 
 test('the status line: the storage the agent runs on, and the words for sync', () => {
   const server = { storage: 'sqlite', isFallback: false, isRetrievalDropped: false, isSelfTestFailed: false };
-  assert.equal(model(store(), session({ server })).statusLine, 'ready · sqlite · synced 12m');
-  assert.equal(model(store(), session({ server: { ...server, storage: null } })).statusLine, 'ready · git · synced 12m');
-  assert.equal(model(store(), session({ server: { ...server, storage: 'a\u0007\nb' } })).statusLine, 'ready · a b · synced 12m');
+  assert.equal(lineOf(model(store(), session({ server }))), 'ready · sqlite · synced 12m');
+  assert.equal(lineOf(model(store(), session({ server: { ...server, storage: null } }))), 'ready · git · synced 12m');
+  assert.equal(lineOf(model(store(), session({ server: { ...server, storage: 'a\u0007\nb' } }))), 'ready · a b · synced 12m');
   for (const [sync, line] of [
     [null, 'ready · git'],
     [{ joined: false }, 'ready · git'],
     [{ ...SYNC, lastError: true }, 'ready · git · last try failed'],
     [{ ...SYNC, lastSuccess: null }, 'ready · git · not synced yet'],
-  ]) assert.equal(model(store({ sync })).statusLine, line);
-  assert.equal(model(store({ storage: null, sync: null })).statusLine, 'ready');
+  ]) assert.equal(lineOf(model(store({ sync }))), line);
+  assert.equal(lineOf(model(store({ storage: null, sync: null }))), 'ready');
 });
 
 test('without an engine to ask, the line says why and no figure is made up', () => {
@@ -62,7 +62,7 @@ test('without an engine to ask, the line says why and no figure is made up', () 
     ['tooOld', 'total-recall 4.33.0 is too old for this panel; update it'],
   ]) {
     const result = model(store({}, { engine, status: null }));
-    assert.equal(result.statusLine, line);
+    assert.equal(lineOf(result), line);
     assert.equal(result.memory, null);
     assert.equal(result.checked, null);
     assert.deepEqual(result.attention, []);
@@ -70,7 +70,7 @@ test('without an engine to ask, the line says why and no figure is made up', () 
   }
   const loading = overviewModel({ store: null, session: null, now: NOW });
   assert.deepEqual(loading, {
-    statusLine: 'checking', chips: [{ text: 'checking', tone: null }], context: null, tasks: null,
+    chips: [{ text: 'checking', tone: null }], context: null, tasks: null,
     checked: null, attention: [], session: null, memory: null, foot: [],
   });
 });

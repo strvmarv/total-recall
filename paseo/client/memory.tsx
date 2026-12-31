@@ -1,54 +1,63 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { type Row, memoryGet, memoryPins } from "../shared/contracts";
 import { entryNotice, pinsNotice } from "../shared/view.js";
-import { type SessionState, Unread, sinceText } from "./overview";
-import { Notice, Section, type Styles } from "./parts";
+import { type SessionState, Unread, sinceText } from "./agent";
+import { Card, Heading, type Look, Notice, type Styles } from "./parts";
 
 type OpenRow = { openKey: string | null; setOpenKey(key: string | null): void };
 
-export function Memory({ styles, storage, agent }: { styles: Styles; storage: string | null; agent: SessionState | null }) {
+export function Memory({ styles, theme, storage, agent }: {
+  styles: Styles;
+  theme: Look["theme"];
+  storage: string | null;
+  agent: SessionState | null;
+}) {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const open = { openKey, setOpenKey };
   const session = agent?.session;
   return (
     <>
       {agent && (agent.isFailed || !session) ? (
-        <Section styles={styles} title="THIS AGENT">
+        <Card styles={styles} theme={theme} icon="Brain" title="This agent">
           {agent.isFailed ? <Unread styles={styles} agent={agent} /> : <Text style={styles.muted}>reading…</Text>}
-        </Section>
+        </Card>
       ) : null}
       {session && !agent?.isFailed ? (
         <>
-          <Listed styles={styles} title="RECALLED BY THIS AGENT" list={session.recalled} since={session.since} open={open} />
-          <Listed styles={styles} title="STORED BY THIS AGENT" list={session.stored} since={session.since} open={open} />
+          <Listed styles={styles} theme={theme} icon="Search" title="RECALLED BY THIS AGENT" list={session.recalled} since={session.since} open={open} />
+          <Listed styles={styles} theme={theme} icon="Plus" title="STORED BY THIS AGENT" list={session.stored} since={session.since} open={open} />
         </>
       ) : null}
-      <Pinned styles={styles} storage={storage} revision={session?.pinsRevision} open={open} />
+      <Pinned styles={styles} theme={theme} storage={storage} revision={session?.pinsRevision} open={open} />
     </>
   );
 }
 
-function Listed({ styles, title, list, since, open }: {
+function Listed({ styles, theme, icon, title, list, since, open }: {
   styles: Styles;
+  theme: Look["theme"];
+  icon: string;
   title: string;
   list: { rows: Row[]; older: number };
   since: number | null;
   open: OpenRow;
 }) {
   return (
-    <Section styles={styles} title={title} note={sinceText(since)}>
+    <>
+      <Heading styles={styles} theme={theme} icon={icon} title={title} note={sinceText(since)} />
       {list.rows.length === 0 ? <Text style={styles.muted}>nothing yet</Text> : null}
-      <Rows styles={styles} name={title} rows={list.rows} open={open} />
+      <Rows styles={styles} theme={theme} name={title} rows={list.rows} open={open} />
       {list.older > 0 ? <Text style={styles.muted}>+{list.older} older</Text> : null}
-    </Section>
+    </>
   );
 }
 
-function Pinned({ styles, storage, revision, open }: {
+function Pinned({ styles, theme, storage, revision, open }: {
   styles: Styles;
+  theme: Look["theme"];
   storage: string | null;
   revision: number | undefined;
   open: OpenRow;
@@ -74,11 +83,12 @@ function Pinned({ styles, storage, revision, open }: {
   const list = !isHidden && pins.data?.state === "ready" && pinsNotice(pins.data, storage) === null ? pins.data : null;
   const canRetry = pins.isError && pinsNotice({ state: "failed" }, storage) === notice;
   return (
-    <Section styles={styles} title="PINNED" note={list ? countText(list.rows.length, list.total) : null}>
+    <>
+      <Heading styles={styles} theme={theme} icon="Pin" title="PINNED" note={list ? countText(list.rows.length, list.total) : null} />
       {pins.isPending ? <Text style={styles.muted}>reading…</Text> : null}
       {notice ? <Notice styles={styles} text={notice} onRetry={canRetry ? () => void refetch() : undefined} /> : null}
-      {list ? <Rows styles={styles} name="PINNED" rows={list.rows} open={open} /> : null}
-    </Section>
+      {list ? <Rows styles={styles} theme={theme} name="PINNED" rows={list.rows} open={open} /> : null}
+    </>
   );
 }
 
@@ -96,22 +106,29 @@ export function useWhenRaised(count: number | undefined, act: () => unknown) {
   }, [count, act]);
 }
 
-function Rows({ styles, name, rows, open }: { styles: Styles; name: string; rows: Row[]; open: OpenRow }) {
+function Rows({ styles, theme, name, rows, open }: {
+  styles: Styles;
+  theme: Look["theme"];
+  name: string;
+  rows: Row[];
+  open: OpenRow;
+}) {
   return rows.map((row) => {
     const key = `${name}/${row.id}`;
     const isOpen = open.openKey === key;
     return (
-      <View key={key} style={[styles.row, isOpen && styles.rowOpen]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={row.preview}
-          accessibilityState={{ expanded: isOpen }}
-          onPress={() => open.setOpenKey(isOpen ? null : key)}
-          style={styles.line}
-        >
+      <Card
+        key={key}
+        styles={styles}
+        theme={theme}
+        tone={isOpen ? "accent" : undefined}
+        label={{ text: row.preview, isOpen }}
+        onPress={() => open.setOpenKey(isOpen ? null : key)}
+      >
+        <View style={styles.line}>
           <Text style={styles.muted}>{isOpen ? "▾" : "▸"}</Text>
-          <Text numberOfLines={1} style={[styles.text, styles.grow]}>{row.preview}</Text>
-        </Pressable>
+          <Text numberOfLines={isOpen ? 1 : 2} style={[styles.text, styles.grow]}>{row.preview}</Text>
+        </View>
         {isOpen ? (
           <View style={styles.entry}>
             {row.isRemote ? (
@@ -121,7 +138,7 @@ function Rows({ styles, name, rows, open }: { styles: Styles; name: string; rows
             )}
           </View>
         ) : null}
-      </View>
+      </Card>
     );
   });
 }
