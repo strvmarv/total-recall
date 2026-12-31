@@ -6,10 +6,9 @@ import {
 } from "@getpaseo/plugin/client";
 import { useEffect, useRef } from "react";
 import { Pressable, Text } from "react-native";
-import { createStarter, fillPrompt } from "../shared/starter.js";
+import { begin, createStarter, fillPrompt, newShared, relay } from "../shared/starter.js";
 
 const RELAY = "start-work";
-const OPEN_WITHIN = 3000;
 const SETTLE = 500;
 
 export type Starting = {
@@ -25,26 +24,16 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * opens it and switches back. Items on that screen then write the prompt and preset the base.
  */
 export function addStartWork(client: PluginClientContext): Starting {
-  const starter = createStarter({ now: Date.now });
+  const app = globalThis as { __totalRecallStart?: ReturnType<typeof newShared> };
+  const starter = createStarter({ now: Date.now, shared: (app.__totalRecallStart ??= newShared()) });
   const back = () => void client.sidebarView.selectDefault().catch(() => {});
 
   function Relay({ theme, navigation }: PluginSidebarViewProps) {
-    useEffect(() => {
-      const open = () => {
-        const project = starter.claimOpen();
-        if (!project) return;
-        try {
-          navigation.openProject(project as Parameters<typeof navigation.openProject>[0]);
-          starter.opened();
-        } catch {
-          starter.failed();
-        }
-        back();
-      };
-      open();
-      // the sidebar may be on this view already
-      return starter.subscribe(open);
-    }, [navigation]);
+    useEffect(() => relay({
+      starter,
+      openProject: (project) => navigation.openProject(project as Parameters<typeof navigation.openProject>[0]),
+      back,
+    }), [navigation]);
     return (
       <Pressable accessibilityRole="button" style={{ padding: 12 }} onPress={back}>
         <Text style={{ color: theme.colors.foreground }}>Back to projects</Text>
@@ -121,12 +110,7 @@ export function addStartWork(client: PluginClientContext): Starting {
 
   return {
     start(choice) {
-      starter.choose(choice);
-      if (!choice.project) return;
-      client.sidebarView.select(RELAY).catch(() => starter.failed());
-      setTimeout(() => {
-        if (starter.status() === "opening") starter.failed();
-      }, OPEN_WITHIN);
+      begin({ starter, choice, back, select: () => client.sidebarView.select(RELAY), later: setTimeout });
     },
     status: starter.status,
     subscribe: starter.subscribe,

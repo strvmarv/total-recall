@@ -118,3 +118,19 @@ test('the real runner never rejects', async () => {
   const { stdout } = await run(process.execPath, ['-e', 'process.stdout.write(process.env.GH_PROMPT_DISABLED+" "+process.cwd())']);
   assert.ok(stdout.startsWith('1 '));
 });
+
+test('a repository gh cannot see is not an empty one', async () => {
+  const stdout = JSON.stringify({
+    data: { repository: null, pull0: found([]), issue0: found([]) },
+    errors: [{ type: 'NOT_FOUND', path: ['repository'] }],
+  });
+  assert.deepEqual(await lists({ gh: { code: 1, stdout } }), { state: 'noAccess' });
+});
+
+test('the repository is asked for beside the searches', async () => {
+  const { run, calls } = fake();
+  await createWork({ run }).lists({ projectDir: DIR, mine: false, issues: true, pulls: true });
+  const args = calls[1][1];
+  assert.ok(args.includes('owner=o') && args.includes('name=r'));
+  assert.ok(args.some((one) => one.includes('repository(owner:$owner,name:$name){id}')));
+});

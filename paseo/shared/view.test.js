@@ -184,6 +184,7 @@ test('what stands in place of the Work lists', () => {
   assert.equal(workNotice({ state: 'noGh' }), 'the gh command was not found on this host');
   assert.equal(workNotice({ state: 'signedOut' }), 'gh is not signed in: run gh auth login');
   assert.equal(workNotice({ state: 'failed' }), 'GitHub could not be read');
+  assert.equal(workNotice({ state: 'noAccess' }), 'gh cannot see this repository: check which account is signed in');
   assert.equal(workNotice({ state: 'off' }), 'both lists are turned off in the settings');
   assert.equal(workNotice({ state: 'ready' }), null);
   assert.equal(workNotice(undefined), null);

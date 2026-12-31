@@ -128,6 +128,6 @@ export const workLists = defineRpc({
   input: z.object({ projectDir: z.string(), mine: z.boolean() }),
   output: z.discriminatedUnion("state", [
     z.object({ state: z.literal("ready"), repo: z.string(), pulls: workList, issues: workList }),
-    z.object({ state: z.enum(["noRepo", "noGh", "signedOut", "failed", "off"]) }),
+    z.object({ state: z.enum(["noRepo", "noGh", "signedOut", "noAccess", "failed", "off"]) }),
   ]),
 });

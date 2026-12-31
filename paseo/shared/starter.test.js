@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createStarter, fillPrompt } from './starter.js';
+import { begin, createStarter, fillPrompt, newShared, relay } from './starter.js';
 
 const project = { id: 'p1' };
 const make = () => {
@@ -145,4 +145,74 @@ test('stops when the screen is gone', async () => {
   const { seen, fill } = box();
   assert.equal(await fill({ isGone: () => true }), false);
   assert.equal(seen.writes, 0);
+});
+
+test('does not write again when the person types on the line', async () => {
+  const { seen, fill } = box();
+  let sleeps = 0;
+  await fill({ sleep: async () => { if (++sleeps === 2) seen.text += ' please'; } });
+  assert.equal(seen.writes, 1);
+  assert.equal(seen.text, 'ours please');
+});
+
+/** A sidebar that records what is asked of it, and the timers. */
+function sidebar() {
+  const { starter } = make();
+  const log = [];
+  const timers = [];
+  const back = () => void log.push('back');
+  const openProject = () => void log.push('open');
+  const press = (choice) => begin({
+    starter, choice, back,
+    select: async () => void log.push('select'),
+    later: (act) => void timers.push(act),
+  });
+  return { starter, log, timers, press, show: () => relay({ starter, openProject, back }) };
+}
+
+test('a relay already on show opens after it was selected, so that switching back is last', () => {
+  const { log, press, show } = sidebar();
+  show();
+  log.length = 0;
+  press(chosen());
+  assert.deepEqual(log, ['select', 'open', 'back']);
+});
+
+test('a relay shown by the selection opens, then switches back', () => {
+  const { log, press, show } = sidebar();
+  press(chosen());
+  show();
+  assert.deepEqual(log, ['select', 'open', 'back']);
+});
+
+test('a relay with nothing to open switches back', () => {
+  const { log, show } = sidebar();
+  show();
+  assert.deepEqual(log, ['back']);
+});
+
+test('a relay that never opened is left, and the press fails', () => {
+  const { starter, log, timers, press } = sidebar();
+  press(chosen());
+  timers[0]();
+  assert.equal(starter.status(), 'failed');
+  assert.deepEqual(log, ['select', 'back']);
+});
+
+test('without a project the sidebar is not touched', () => {
+  const { starter, log, press } = sidebar();
+  press(chosen({ project: null }));
+  assert.deepEqual(log, []);
+  assert.equal(starter.status(), 'failed');
+});
+
+test('two hosts share what was chosen', () => {
+  const shared = newShared();
+  const first = createStarter({ now: () => 1, shared });
+  const second = createStarter({ now: () => 1, shared });
+  let heard = 0;
+  first.subscribe(() => heard++);
+  second.choose(chosen());
+  assert.equal(heard, 1);
+  assert.equal(first.claimOpen(), project);
 });

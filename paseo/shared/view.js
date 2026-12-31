@@ -126,6 +126,7 @@ const WORK_NOTICES = {
   noGh: 'the gh command was not found on this host',
   signedOut: 'gh is not signed in: run gh auth login',
   failed: 'GitHub could not be read',
+  noAccess: 'gh cannot see this repository: check which account is signed in',
   off: 'both lists are turned off in the settings',
 };
 

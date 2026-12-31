@@ -70,9 +70,10 @@ export function createWork({ run }) {
         name: `${kind}${i}`,
         text: [`repo:${repo}`, KINDS[kind].term, 'is:open', 'sort:updated-desc', who].filter(Boolean).join(' '),
       })));
-      const answer = await run('gh', argsOf(searches));
+      const answer = await run('gh', argsOf(repo, searches));
       if (answer.code === 'ENOENT') return { state: 'noGh' };
       if (answer.code === 4) return { state: 'signedOut' };
+      if (isUnseen(answer.stdout)) return { state: 'noAccess' };
       const data = answer.code === 0 ? dataOf(answer.stdout, searches) : null;
       if (data === null) return { state: 'failed' };
 
@@ -85,14 +86,25 @@ export function createWork({ run }) {
 }
 
 // Each search is a variable, so that nothing in it is read as part of the query.
-function argsOf(searches) {
-  const declared = searches.map(({ name }) => `$${name}:String!`).join(',');
+function argsOf(repo, searches) {
+  const [owner, repository] = repo.split('/');
+  const declared = ['$owner', '$name', ...searches.map(({ name }) => `$${name}`)].map((one) => `${one}:String!`).join(',');
   const asked = searches
     .map(({ name, kind }) => `${name}:search(query:$${name},type:ISSUE,first:${SHOWN}){issueCount nodes{${KINDS[kind].fields}}}`)
     .join(' ');
   return ['api', 'graphql', '--hostname', 'github.com',
+    '-f', `owner=${owner}`, '-f', `name=${repository}`,
     ...searches.flatMap(({ name, text }) => ['-f', `${name}=${text}`]),
-    '-f', `query=query(${declared}){${asked}}`];
+    // a search of a repository that cannot be seen finds nothing and says nothing; asking for it does
+    '-f', `query=query(${declared}){repository(owner:$owner,name:$name){id} ${asked}}`];
+}
+
+function isUnseen(text) {
+  try {
+    return JSON.parse(text).errors.some((one) => one.type === 'NOT_FOUND' && one.path?.[0] === 'repository');
+  } catch {
+    return false;
+  }
 }
 
 function dataOf(text, searches) {
