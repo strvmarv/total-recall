@@ -152,4 +152,4 @@
 
 ## Hand check
 
-The installed engine has no `panel act` until a release, so point the plugin's install folder setting at a local publish (Task 2, Step 5) with its `binaries/` beside it, then: search, add to this project and everywhere, edit, pin, unpin, forget, find duplicates; and with the setting cleared, see `update total-recall to change memories here`.
+The installed engine has no `panel act` until a release, so copy a local publish (Task 2, Step 5) into this worktree's `binaries/linux-x64/` (git ignores it) and set the plugin's install folder setting to the worktree root, then: search, add to this project and everywhere, edit, pin, unpin, forget, find duplicates; and with the setting cleared, see `update total-recall to change memories here`.
