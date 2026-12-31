@@ -47,6 +47,9 @@ One table in `TotalRecall.Core` maps a status name to its exit code, for every s
 `no-gh` (exit 1). Behaviour change to record in the docs: a command that exited 1 for one of the statuses above now exits
 with its own code (for example `sync join` on a public repository: 8).
 
+`sync now` and the first sync report `needs-auth` or `unreachable` when git's fetch or push fails for that reason (today
+`failed`): the cycle's outcome carries the kind of git failure through. Other failures stay `failed`.
+
 The first sync after `init` and `join` never changes their exit code or status (part 1).
 
 ## 2. `--json`
@@ -77,6 +80,7 @@ Per command, beside the common fields:
 | `review list` | `items` [every field of the list, `shownHash` and `losers` included] |
 | `review show` | `item` (the same, uncut) |
 | `review approve\|decline\|keep\|swap\|merge\|accept\|restore` | `id`, `kind` |
+| `review accept-deletions\|restore-deletions --all` | `items` [{`id`, `status`, `message`}]; `status` is `ok`, or the first failed item's (exit as today unless the table says otherwise). They still need a terminal on stdin and stdout, so with stdout captured they give the `usage` object |
 | `doctor` | section 3 |
 
 `repository` on `repo-exists` carries what part 1 puts in its notes (visibility, empty, manifest, last commit), each null
@@ -84,12 +88,15 @@ when it could not be read.
 
 `next` per status, where one exists: after `init`/`join` `ok` with a first sync that did not finish cleanly,
 `total-recall sync now`; `deletions-held` or waiting items, `total-recall sync review list`; `not-joined`, `repo-exists`,
-`already-set-up`, `no-gh`, `needs-auth`, `not-empty`, `nothing-to-join`: the command the text already suggests, with the
-same address and `--branch`; `format-too-new`, `no-git`, `git-too-old`: one sentence saying to update; otherwise null. The
-suggestion comes from the same place as the text, so the two cannot disagree.
+`already-set-up`, `no-gh`, `needs-auth`, `not-empty`, `nothing-to-join`: the command or remedy the text suggests, with the
+same address, `--name` and `--branch`; `format-too-new`, `no-git`, `git-too-old`: one sentence saying to update; otherwise
+null. `next` is built from the refusal and the settings, not parsed from the text, and a test holds the two together. It
+never names a command that would act on another repository than the one the command was about.
 
 A status of `status`: the first of `no-git`, `git-too-old`, `wrong-mode`, `host-unverified`, `not-joined`, `format-too-new`
-(the last sync stopped on a newer format) that holds, else `ok`; it uses no network, as today.
+(the last sync stopped on a newer format) that holds, else `ok`; it uses no network, as today. A machine in `local` mode is
+`not-joined` even when it still has a recorded repository (after `sync leave`); `joinState` still says what it says
+today.
 
 ## 3. `sync doctor [--name <repo>] [--json]`
 
@@ -117,11 +124,14 @@ config cannot be read), `host-unverified`, `no-gh` or `needs-auth` (no configure
 formed because `gh` is missing or signed out), `needs-auth` (check 5), `public-repo`, `format-too-new`, `not-joined`; else
 `ok`. `failed` is not used for a check that could not run: it is `unknown`.
 
-`next`: for `not-joined` in `local` mode, `total-recall sync init` when the repository is absent, `total-recall sync join
-<repository>` when it holds a total-recall manifest; `total-recall sync init --url <repository>` when it is an empty
-repository on a host without `gh`; when it exists, is empty and is github.com, `total-recall sync init --use-existing`
-(with `--name` when one was given); when it has refs and no manifest, one sentence saying to choose another name. In `git`
-mode, `not-joined` gives `total-recall sync join <repository>` or, with no address, `total-recall sync leave`; it never
+As in `status`, a machine in `local` mode is `not-joined`.
+
+`next` for `not-joined` in `local` mode always acts on the repository that was checked: `total-recall sync join
+<repository>` when it holds a total-recall manifest, or has refs and its manifest is `unknown`; when absent,
+`total-recall sync init` (with `--name` when one was given) for the `default` or `name` source, and one sentence saying to
+create it or check the address for a `configured` one; when empty, `total-recall sync init --use-existing` (with `--name`)
+for a github.com repository under the gh account, else `total-recall sync init --url <repository>`; when it has refs and no
+manifest, one sentence saying to use another name. In `git` mode, `not-joined` gives `total-recall sync join <repository>` or, with no address, `total-recall sync leave`; it never
 suggests `sync init` without `--url`. `no-git`, `git-too-old`: install or update git. `no-gh`: install gh, or `total-recall
 sync init --url <repository>`. `needs-auth`: `gh auth login`, or add an ssh key / run `gh auth setup-git`. `wrong-mode`,
 `public-repo`, `format-too-new`, `host-unverified`: one sentence, the one the matching refusal gives today.
