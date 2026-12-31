@@ -279,6 +279,7 @@ public static class CliApp
             new Commands.Sync.NowCommand(),
             new Commands.Sync.LeaveCommand(),
             new Commands.Sync.StatusCommand(),
+            new Commands.Sync.DoctorCommand(),
             new Commands.Sync.UnblockCommand(),
             new Commands.Sync.ReviewCommand(),
             new Commands.Transcripts.EnableCommand(),

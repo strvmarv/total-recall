@@ -55,6 +55,12 @@ if [ ! -f "$APP/models/bge-small-en-v1.5/model.onnx" ]; then
 fi
 BIN=$APP/$EXE
 
+# `sync doctor` asks gh who is signed in: a stub that is signed out (exit 4) stands first on the PATH, so no real gh is
+# asked and nothing uses the network.
+mkdir -p "$TMP/bin"
+printf '#!/bin/sh\nexit 4\n' >"$TMP/bin/gh"
+chmod +x "$TMP/bin/gh"
+
 FAILURES=0
 OUT=$TMP/out
 
@@ -72,7 +78,7 @@ on() {
   (
     cd "$machine/home" &&
       env -i \
-        PATH="$PATH" \
+        PATH="$TMP/bin:$PATH" \
         HOME="$machine/home" \
         TOTAL_RECALL_HOME="$machine/data" \
         TOTAL_RECALL_NO_UPDATE_CHECK=1 \
@@ -200,6 +206,8 @@ configure unjoined '[storage]
 mode = "git"'
 run 5 unjoined sync now
 says "refused: not-joined: "
+run 5 unjoined sync now --json
+says '"status":"not-joined"'
 
 echo "--- init on a, join on b"
 # Below the minimum, so the warning for a number is built on every command. "warn" keeps the MCP
@@ -233,6 +241,15 @@ says "pulled: "
 says "waiting for you: 1 pins"
 run 0 b sync status
 says "pins awaiting review: 1"
+# The --json objects come from source-generated serialisers, which only this binary exercises under AOT.
+run 0 b sync status --json
+says '"joinState":"joined"'
+run 0 b sync doctor --json
+says '"status":"ok"'
+says '"command":"doctor"'
+says '"signedIn":false'
+run 0 b sync review list --json
+says '"kind":"new-pin"'
 run 0 b sync review list
 says "new-pin"
 run 0 b sync review show "$(id_of b alpha-two)"

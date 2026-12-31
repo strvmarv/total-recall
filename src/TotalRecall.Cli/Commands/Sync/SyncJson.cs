@@ -33,6 +33,7 @@ internal abstract record SyncJson
         "init" or "join" => new SetupJson(),
         "now" => new NowJson(),
         "status" => new StatusJson(),
+        "doctor" => new DoctorJson(),
         "leave" => new LeaveJson(),
         "unblock" => new UnblockJson(),
         "review list" or "review show" => new ReviewItemsJson(),
@@ -55,6 +56,7 @@ internal abstract record SyncJson
         },
         NowSyncFacts now => NowJson.Of(now.Now),
         StatusSyncFacts status => StatusJson.Of(status),
+        DoctorSyncFacts doctor => DoctorJson.Of(doctor.Doctor),
         ReviewFacts review => new ReviewAnswerJson
         {
             Id = review.Id,
@@ -114,18 +116,20 @@ internal sealed record RepositoryJson
         Created = facts.Created,
         Visibility = facts.Visibility ?? "unknown",
         Empty = facts.Empty,
-        Manifest = facts.Manifest switch
-        {
-            null => null,
-            SyncGitHub.ManifestFact.Readable readable => new ManifestJson(true, readable.Item),
-            SyncGitHub.ManifestFact.Newer newer => new ManifestJson(true, newer.Item),
-            var other => new ManifestJson(other.IsNoManifest ? false : null, null),
-        },
+        Manifest = facts.Manifest is null ? null : ManifestJson.Of(facts.Manifest),
         LastCommit = facts.LastCommit is { } at ? SyncJson.Time(at) : null,
     };
 }
 
-internal sealed record ManifestJson(bool? Present, int? Format);
+internal sealed record ManifestJson(bool? Present, int? Format)
+{
+    public static ManifestJson Of(SyncGitHub.ManifestFact manifest) => manifest switch
+    {
+        SyncGitHub.ManifestFact.Readable readable => new ManifestJson(true, readable.Item),
+        SyncGitHub.ManifestFact.Newer newer => new ManifestJson(true, newer.Item),
+        var other => new ManifestJson(other.IsNoManifest ? false : null, null),
+    };
+}
 
 // ---- now, and the first sync ----
 
@@ -277,7 +281,6 @@ internal sealed record StatusJson : SyncJson
     public static StatusJson Of(StatusSyncFacts facts)
     {
         var s = facts.Status;
-        var host = s.Host;
         return new StatusJson
         {
             Mode = Fact(s.Mode),
@@ -287,21 +290,25 @@ internal sealed record StatusJson : SyncJson
             RecordedRemote = Fact(s.StoredRemote),
             RepositoryId = Fact(s.RepoId),
             MachineId = Fact(s.MachineId),
-            HostCheck = host is SyncSetup.HostCheck.HostUnknown unknown
-                ? new JsonFact(null, unknown.Item)
-                : new JsonFact(
-                    host.IsMatches ? "matches" : host.IsDiffers ? "differs" : host.IsUnavailable ? "unavailable" : "not recorded",
-                    null),
-            JoinState = s.Join is SyncSetup.JoinFact.JoinUnknown join
-                ? new JsonFact(null, join.Item)
-                : new JsonFact(SyncSetup.joinText(s.Join), null),
+            HostCheck = HostOf(s.Host),
+            JoinState = JoinOf(s.Join),
             LocalClone = Fact(s.Clone),
             Blocked = BlockedOf(s.Blocked),
             Sync = SyncOf(facts.Block),
         };
     }
 
-    private static JsonFact? Fact(SyncSetup.Fact fact) => fact switch
+    public static JsonFact HostOf(SyncSetup.HostCheck host) => host is SyncSetup.HostCheck.HostUnknown unknown
+        ? new JsonFact(null, unknown.Item)
+        : new JsonFact(
+            host.IsMatches ? "matches" : host.IsDiffers ? "differs" : host.IsUnavailable ? "unavailable" : "not recorded",
+            null);
+
+    public static JsonFact JoinOf(SyncSetup.JoinFact join) => join is SyncSetup.JoinFact.JoinUnknown unknown
+        ? new JsonFact(null, unknown.Item)
+        : new JsonFact(SyncSetup.joinText(join), null);
+
+    public static JsonFact? Fact(SyncSetup.Fact fact) => fact switch
     {
         SyncSetup.Fact.Known known => new JsonFact(known.Item, null),
         SyncSetup.Fact.Unknown unknown => new JsonFact(null, unknown.Item),
@@ -419,6 +426,132 @@ internal sealed class SyncSlotConverter : UnknownConverter<SyncSlot>
     }
 }
 
+// ---- doctor ----
+
+internal sealed record DoctorJson : SyncJson
+{
+    public GitSlot? Git { get; init; }
+    public GhSlot? Gh { get; init; }
+    public JsonFact? Mode { get; init; }
+    public JsonFact? Join { get; init; }
+    public JsonFact? Host { get; init; }
+    public DoctorRepositoryJson? Repository { get; init; }
+    public JsonFact? Auth { get; init; }
+    public JsonFact? Lock { get; init; }
+    // a record cannot have a member named Clone
+    [JsonPropertyName("clone")]
+    public JsonFact? LocalClone { get; init; }
+
+    public static DoctorJson Of(SyncDoctorRules.Facts facts) => new()
+    {
+        Git = GitOf(facts.Git),
+        Gh = GhOf(facts.Gh),
+        Mode = StatusJson.Fact(facts.Mode),
+        Join = StatusJson.JoinOf(facts.Join),
+        Host = StatusJson.HostOf(facts.Host),
+        Repository = DoctorRepositoryJson.Of(facts.Repository),
+        Auth = AuthOf(facts.Auth),
+        Lock = facts.Lock is SyncDoctorRules.LockCheck.LockNotKnown unknown
+            ? new JsonFact(null, unknown.Item)
+            : new JsonFact(facts.Lock.IsLockHeld ? "held" : "free", null),
+        LocalClone = facts.Clone is SyncSetup.Fact.Unknown clone
+            ? new JsonFact(null, clone.Item)
+            : new JsonFact(facts.Clone.IsMissing ? "absent" : "present", null),
+    };
+
+    private static GitSlot GitOf(SyncSetup.GitFact git) => git is SyncSetup.GitFact.GitUnknown unknown
+        ? new GitSlot(null, unknown.Item)
+        : new GitSlot(new GitJson(!git.IsGitNotFound, git.IsGitVersion ? SyncSetup.gitText(git) : null), null);
+
+    private static GhSlot GhOf(SyncDoctorRules.GhCheck gh) => gh switch
+    {
+        SyncDoctorRules.GhCheck.GhNotKnown unknown => new GhSlot(null, unknown.Item),
+        SyncDoctorRules.GhCheck.GhSignedIn signedIn => new GhSlot(
+            new GhJson(true, true, signedIn.account, OptionModule.IsSome(signedIn.protocol) ? signedIn.protocol.Value : null),
+            null),
+        _ => new GhSlot(new GhJson(!gh.IsGhMissing, gh.IsGhMissing ? null : false, null, null), null),
+    };
+
+    private static JsonFact AuthOf(SyncDoctorRules.AuthCheck auth) => auth is SyncDoctorRules.AuthCheck.AuthNotKnown unknown
+        ? new JsonFact(null, unknown.Item)
+        : new JsonFact(
+            auth.IsAuthOk ? "ok" : auth.IsAuthNeeded ? "needs-auth" : auth.IsAuthUnreachable ? "unreachable" : "not run",
+            null);
+}
+
+[JsonConverter(typeof(GitSlotConverter))]
+internal sealed record GitSlot(GitJson? Value, string? Unknown);
+
+[JsonConverter(typeof(GhSlotConverter))]
+internal sealed record GhSlot(GhJson? Value, string? Unknown);
+
+[JsonConverter(typeof(BoolSlotConverter))]
+internal sealed record BoolSlot(bool? Value, string? Unknown);
+
+internal sealed record GitJson(bool Found, string? Version);
+
+internal sealed record GhJson(bool Found, bool? SignedIn, string? Account, string? Protocol);
+
+internal sealed record DoctorRepositoryJson
+{
+    public string? Address { get; init; }
+    public string Source { get; init; } = "";
+    public BoolSlot? Exists { get; init; }
+    public JsonFact? Visibility { get; init; }
+    public BoolSlot? Empty { get; init; }
+    public ManifestJson? Manifest { get; init; }
+
+    /// <summary>The address is already the display form.</summary>
+    public static DoctorRepositoryJson Of(SyncDoctorRules.Repository repository) => new()
+    {
+        Address = OptionModule.IsSome(repository.Address) ? repository.Address.Value : null,
+        Source = SyncDoctorRules.sourceName(repository.Source),
+        Exists = BoolOf(repository.Exists),
+        Visibility = repository.Visibility is SyncDoctorRules.Check<SyncDoctorRules.Visibility>.Value visibility
+            ? new JsonFact(visibility.Item.IsVisiblePublic ? "public" : "private", null)
+            : new JsonFact(null, ((SyncDoctorRules.Check<SyncDoctorRules.Visibility>.NotKnown)repository.Visibility).reason),
+        Empty = BoolOf(repository.Empty),
+        Manifest = ManifestJson.Of(repository.Manifest),
+    };
+
+    private static BoolSlot BoolOf(SyncDoctorRules.Check<bool> check) => check is SyncDoctorRules.Check<bool>.Value value
+        ? new BoolSlot(value.Item, null)
+        : new BoolSlot(null, ((SyncDoctorRules.Check<bool>.NotKnown)check).reason);
+}
+
+internal sealed class GitSlotConverter : UnknownConverter<GitSlot>
+{
+    public override void Write(Utf8JsonWriter writer, GitSlot value, JsonSerializerOptions options)
+    {
+        if (value.Unknown is { } reason)
+            WriteUnknown(writer, reason);
+        else
+            JsonSerializer.Serialize(writer, value.Value!, SyncJsonContext.Default.GitJson);
+    }
+}
+
+internal sealed class GhSlotConverter : UnknownConverter<GhSlot>
+{
+    public override void Write(Utf8JsonWriter writer, GhSlot value, JsonSerializerOptions options)
+    {
+        if (value.Unknown is { } reason)
+            WriteUnknown(writer, reason);
+        else
+            JsonSerializer.Serialize(writer, value.Value!, SyncJsonContext.Default.GhJson);
+    }
+}
+
+internal sealed class BoolSlotConverter : UnknownConverter<BoolSlot>
+{
+    public override void Write(Utf8JsonWriter writer, BoolSlot value, JsonSerializerOptions options)
+    {
+        if (value.Unknown is { } reason)
+            WriteUnknown(writer, reason);
+        else
+            writer.WriteBooleanValue(value.Value!.Value);
+    }
+}
+
 // ---- leave, unblock, review ----
 
 internal sealed record LeaveJson : SyncJson
@@ -507,6 +640,9 @@ internal sealed record ReviewBulkItemJson(string Id, string Status, string? Mess
 [JsonSerializable(typeof(SetupJson))]
 [JsonSerializable(typeof(NowJson))]
 [JsonSerializable(typeof(StatusJson))]
+[JsonSerializable(typeof(DoctorJson))]
+[JsonSerializable(typeof(GitJson))]
+[JsonSerializable(typeof(GhJson))]
 [JsonSerializable(typeof(BlockedJson))]
 [JsonSerializable(typeof(SyncBlockJson))]
 [JsonSerializable(typeof(LeaveJson))]

@@ -426,6 +426,15 @@ items moved to 1b-iii, see that section):
 - [ ] The command help, the user documentation and the privacy policy describe the new forms.
 - [ ] One real `init` and `join` against a private GitHub repository, run by the owner, is attached to the pull request.
 
+### 4 part 2. sync doctor, JSON output and distinct exit codes (#401)
+- [ ] Given any `sync` command, when it ends, then its exit code is the one of its status: 0 `ok`, 2 `usage`, 3 `deletions-held`, 4 `format-too-new`, 5 `not-joined`, 6 `repo-exists`, 7 `needs-auth`, 8 `public-repo`, 9 `no-git` or `git-too-old`, 1 any other refusal; `doctor` and `status` exit 0 whenever they could report.
+- [ ] Given `--json`, when any `sync` command ends (success, refusal, usage error or unexpected failure), then standard output holds exactly one JSON object with `status`, `command`, `next` and `message`, with no credential in any field, and standard error and the exit code are as without it.
+- [ ] Given a `next` that names a command, then it never acts on another repository than the one the command was about.
+- [ ] Given each state `doctor` can find (`no-git`, `git-too-old`, `wrong-mode`, `host-unverified`, `no-gh`, `needs-auth`, `unreachable`, `public-repo`, `format-too-new`, `not-joined`, `ok`), when `sync doctor` runs, then it reports that status and the next step.
+- [ ] Given any machine, when `sync doctor` runs, then the data directory, `config.toml` and the remote are unchanged.
+- [ ] Without `--json`, the text output only gains lines, apart from the `refused:` names `needs-auth`, `unreachable` and `cancelled`, and the panel's ending texts still match.
+- [ ] The published NativeAOT binary writes the `--json` objects and exits with the new codes.
+
 ## 5. Legacy alias pass
 - [ ] In both id orders, after two cycles per machine: one entry with the lowest id on each machine and one
       record in the repository.

@@ -53,6 +53,8 @@ total-recall sync init --url <repository> [--branch <name>] [--no-sync]
 total-recall sync join <repository | owner/name> [--branch <name>] [--no-sync]
 ```
 
+Every `sync` command also takes [`--json`](#json-output).
+
 **`sync init`** without `--url` needs `git` and [`gh`](https://cli.github.com), signed in with `gh auth login`. After checking this machine, it runs `gh`, which contacts GitHub as the signed-in account, names that account and looks for `<account>/total-recall-sync` (`--name` chooses another name). If there is none, it creates a private repository. If there is one, it stops with `repo-exists`, says whether it is private or public, empty or not, whether it has a total-recall manifest (format, date of the last commit; `unknown` for what could not be read) and which command fits, and writes nothing. `--use-existing` goes on only with a repository that `gh` says is private and that has no branches, tags or other refs; with a name that does not exist it creates it. A repository `gh` says is public is refused. `--url` takes an empty repository that you made yourself and does not use `gh`; it cannot be combined with `--name` or `--use-existing`.
 
 **`sync join`** takes a repository address or `owner/name`. `owner/name` always means that github.com repository, also when a folder of that name exists; a local repository needs an absolute path. It works without `gh`: the address uses ssh or https as `gh config get git_protocol` says, and https when there is no `gh`.
@@ -61,9 +63,64 @@ Known limit: an owner that contains `_` (Enterprise Managed User logins) is not 
 
 **The first sync.** After `init` or `join` has set the machine up, it runs one sync as `total-recall sync now` does and prints its report; `--no-sync` leaves it out. The setup stands and the exit code is 0 whatever that sync does: if it does not finish cleanly or is cancelled, a `note:` says to run `total-recall sync now`, and held deletions are listed by the report with what to do about them.
 
-**Refusals** exit with 1 and print `refused: <name>: <text>`; a usage error exits with 2. `already-set-up` means `init` without `--url` ran on a machine already in git mode (run `total-recall sync leave` first), `no-gh` that `gh` is not on the PATH, and `needs-auth` that `gh` is not signed in or git has no usable credentials for the repository (set up an ssh key, or run `gh auth setup-git`). A refusal after the repository was created or found keeps it, and the refusal text or its `note:` lines say what to do; a creation that got no answer may still have created it, and the note then names `sync init --use-existing`. total-recall does not read or store the `gh` token.
+**Refusals** print `refused: <name>: <text>` on standard error and exit with the code of their name (see [Exit codes](#exit-codes)). `already-set-up` means `init` without `--url` ran on a machine already in git mode (run `total-recall sync leave` first), `no-gh` that `gh` is not on the PATH, and `needs-auth` that `gh` is not signed in or git has no usable credentials for the repository (set up an ssh key, or run `gh auth setup-git`). A refusal after the repository was created or found keeps it, and the refusal text or its `note:` lines say what to do; a creation that got no answer may still have created it, and the note then names `sync init --use-existing`. total-recall does not read or store the `gh` token.
 
-The other verbs are `sync now`, `status`, `review`, `unblock` and `leave`; see [Configuration](configuration.md).
+The other verbs are `sync now`, `status`, `doctor`, `review`, `unblock` and `leave`; see [Configuration](configuration.md).
+
+### `sync doctor`
+
+```
+total-recall sync doctor [--name <repo>] [--json]
+```
+
+Says why sync does not work, and changes nothing: nothing in the data directory, in `config.toml` or in the repository (scratch files go to a temporary folder that is removed). It checks:
+
+- `git` (found, version) and `gh` (found, signed in, account, git protocol);
+- the storage mode, whether this machine has joined, and the host check;
+- the repository: the one `--name` names, else the configured `[git_sync] remote`, else `<gh account>/total-recall-sync`; whether it exists, is public or private and is empty, and whether it has a total-recall manifest;
+- whether git can authenticate to it (one `git ls-remote`, no prompt);
+- whether the sync lock is held, and whether there is a local clone.
+
+A check that could not be made reads `unknown (reason)`. The report is one `label: value` line per check, then `status: <name>` and, when there is something to do, `next: <command or sentence>`. The status is the first of these that holds: `no-git`, `git-too-old`, `wrong-mode` (the mode is neither `local` nor `git`, or `config.toml` cannot be read), `host-unverified`, `no-gh` or `needs-auth` (no repository address can be formed because `gh` is missing or signed out), `needs-auth` (git cannot authenticate), `unreachable` (the repository cannot be reached, or this machine is in `git` mode and the repository is absent), `public-repo`, `format-too-new`, `not-joined`; else `ok`. A machine in `local` mode is `not-joined`. In `git` mode, `next` offers `sync leave` only when the checked repository is the configured or default one, never for one given with `--name`. An absent or empty repository is not reported as `format-too-new` because of what the last sync or a leftover clone saw.
+
+### JSON output
+
+Every `sync` command (`init`, `join`, `leave`, `now`, `status`, `unblock`, `review` and each of its forms, `doctor`) accepts `--json` anywhere among its arguments. Standard output then holds exactly one JSON object on one line, on success, refusal, usage error and unexpected failure alike. Standard error and the exit code are the same as without `--json`, and `--help` still prints text. Empty output means the command was stopped before it could answer (a second Ctrl-C, which the npm launcher can deliver with the first, or Ctrl-C on a command with no cancel step): read it as cancelled.
+
+Every object has `status` (`ok`, `deletions-held`, `usage` or a refusal name), `command`, `next` (a suggested `total-recall ...` command or one sentence, else `null`) and `message` (the refusal or usage text, else `null`). Further fields, camelCase, `null` when not learned; times are UTC ISO 8601; addresses carry no credentials; memory text appears only in `review`, with the same sanitising and caps as its text output:
+
+| command | fields |
+|---|---|
+| `init`, `join` | `account`, `repository` {`address`, `owner`, `name`, `created`, `visibility`, `empty`, `manifest` {`present`, `format`}, `lastCommit`}, `branch`, `machineId`, `warnings`, `firstSync` (`null` with `--no-sync` or a refusal; else `status`, `message` and the fields of `now`) |
+| `now` | `counts`, `cloned`, `nothingNew`, `push` (`pushed`, `nothing`, `not-run`), `pushedCommit`, `guardTripped`, `historyProven`, `mayBePublished`, `clonedAgain`, `waiting` {`pins`, `conflicts`, `heldDeletions`} |
+| `status` | `mode`, `git`, `configuredRemote`, `configuredBranch`, `recordedRemote`, `repositoryId`, `machineId`, `hostCheck`, `joinState`, `clone`, `blocked` {`count`, `items`}, `sync`; an unreadable fact is {`unknown`: reason} |
+| `leave` | `changed` |
+| `unblock` | `id`, `secretsFound`, `warnings` |
+| `review list`, `review show` | `items` |
+| `review approve`, `decline`, `keep`, `swap`, `merge`, `accept`, `restore` | `id`, `kind`, `outcome` (`applied` or `already-done`), `warnings` |
+| `review accept-deletions`, `restore-deletions` `--all` | `items` [{`id`, `status`, `message`}]; they need a terminal on standard input and output, so with standard output captured the answer is a `usage` object |
+| `doctor` | `git` {`found`, `version`}, `gh` {`found`, `signedIn`, `account`, `protocol`}, `mode`, `join`, `host`, `repository` {`address`, `source` (`name`, `configured`, `default`), `exists`, `visibility`, `empty`, `manifest` {`present`, `format`}}, `auth` (`ok`, `needs-auth`, `unreachable`, `not run`), `lock` (`free`, `held`), `clone` (`absent`, `present`); an unknown one is {`unknown`: reason} |
+
+`sync status` has a `status` of its own: the first of `no-git`, `git-too-old`, `wrong-mode`, `host-unverified`, `not-joined`, `format-too-new` that holds, else `ok`, with no network use.
+
+### Exit codes
+
+| status | exit code |
+|---|---|
+| `ok` | 0 |
+| any refusal not listed below | 1 |
+| `usage` | 2 |
+| `deletions-held` | 3 |
+| `format-too-new` | 4 |
+| `not-joined` | 5 |
+| `repo-exists` | 6 |
+| `needs-auth` | 7 |
+| `public-repo` | 8 |
+| `no-git`, `git-too-old` | 9 |
+
+`doctor` and `status` are reports: they exit 0 whenever they could report (the finding is in `status`), 2 for a usage error and 1 when they could not report.
+
+Changes for scripts: the statuses above with their own code used to exit 1 (for example `sync join` on a public repository now exits 8). `sync now` and the first sync say `refused: needs-auth:` or `refused: unreachable:` where a clone, fetch or push used to fail as `failed`; a repository that is not found and a call that timed out are `unreachable`. A cancelled `init` or `join` says `refused: cancelled:` instead of `refused: failed:`.
 
 ## Transcript archive commands
 

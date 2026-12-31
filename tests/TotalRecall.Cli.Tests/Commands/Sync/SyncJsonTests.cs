@@ -66,6 +66,7 @@ public sealed class SyncJsonTests : SyncCommandRig
         "unblock" => ["id", "secretsFound", "warnings"],
         "review list" or "review show" or "review accept-deletions" or "review restore-deletions" => ["items"],
         "review" => [],
+        "doctor" => ["git", "gh", "mode", "join", "host", "repository", "auth", "lock", "clone"],
         _ => ["id", "kind", "outcome", "warnings"],
     };
 
@@ -166,6 +167,8 @@ public sealed class SyncJsonTests : SyncCommandRig
     [InlineData("unblock", "unblock")]
     [InlineData("unblock", "unblock", "a", "SECRET")]
     [InlineData("review", "review")]
+    [InlineData("doctor", "doctor", "--name")]
+    [InlineData("doctor", "doctor", "SECRET")]
     [InlineData("review", "review", "SECRET")]
     [InlineData("review list", "review", "list", "SECRET")]
     [InlineData("review show", "review", "show")]
