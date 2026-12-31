@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using TotalRecall.Core;
+using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.GitSync;
 
@@ -45,14 +46,31 @@ internal sealed class SyncOutput
         {
             return await run(output, rest).ConfigureAwait(false);
         }
+        catch (SqliteDbPathException ex)
+        {
+            Console.Error.WriteLine($"total-recall: {ex.Message}"); // the line `CliApp` writes without --json
+            return output.Failed(ex.Message);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain(Console.Error, "sync " + output.Command, ex);
-            var failed = SyncSetup.refusalName(SyncSetup.Refusal.Failed);
-            return output.Write(
-                SyncJson.Empty(output.Command) with { Status = failed, Message = ex.Message },
-                SyncOutcome.exitCodeOf(failed));
+            return output.Failed(ex.Message);
         }
+    }
+
+    /// <summary><c>sync --json</c> with no command, or one that does not exist: a usage object and no help.</summary>
+    public static int NoCommand(string error, string message)
+    {
+        Console.Error.WriteLine(error);
+        var exitCode = SyncOutcome.exitCodeOf(SyncOutcome.StatusUsage);
+        var output = new SyncOutput("sync", "", json: true);
+        return output.Write(SyncJson.Empty("sync") with { Status = SyncOutcome.StatusUsage, Message = message }, exitCode);
+    }
+
+    private int Failed(string message)
+    {
+        var failed = SyncSetup.refusalName(SyncSetup.Refusal.Failed);
+        return Write(SyncJson.Empty(Command) with { Status = failed, Message = message }, SyncOutcome.exitCodeOf(failed));
     }
 
     /// <summary>A line of the text output; dropped with <c>--json</c>.</summary>

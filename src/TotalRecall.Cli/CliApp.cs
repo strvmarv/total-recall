@@ -19,6 +19,7 @@
 //     us a real AOT smoke test of the rendering dependency from Main.
 
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -145,15 +146,27 @@ public static class CliApp
         // Group dispatch: "eval report --flag" -> look up (group="eval", name="report").
         if (IsKnownGroup(registry, head))
         {
+            // `--json` may stand ahead of the sync verb (#401): it moves behind it, and with it a missing or
+            // unknown verb is a usage object instead of help on standard output
+            if (head == "sync" && args.Contains("--json"))
+            {
+                string[] rest1 = [.. args.Skip(1).SkipWhile(a => a == "--json")];
+                var verb = rest1.Length > 0 ? rest1[0] : null;
+                if (verb is "--help" or "-h")
+                    args = [head, .. rest1];
+                else if (verb is null)
+                    return Commands.Sync.SyncOutput.NoCommand("sync: a command is required", "a command is required");
+                else if (FindCommand(registry, head, verb) is null)
+                    return Commands.Sync.SyncOutput.NoCommand($"{AppName}: unknown command '{head} {verb}'", "unknown command");
+                else if (args[1] == "--json")
+                    args = [head, verb, "--json", .. rest1[1..]];
+            }
+
             if (args.Length < 2 || args[1] == "--help" || args[1] == "-h")
             {
                 PrintGroupHelp(registry, head);
                 return ExitOk;
             }
-
-            // `sync --json <command>` is `sync <command> --json` (#401)
-            if (head == "sync" && args[1] == "--json" && args.Length > 2)
-                args = [head, args[2], "--json", .. args[3..]];
 
             var groupVerb = args[1];
             var groupCmd = FindCommand(registry, head, groupVerb);

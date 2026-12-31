@@ -60,9 +60,11 @@ public sealed class UnblockCommand : SyncCommandBase
         return new SetupArgs(id, shown);
     }
 
-    // a refusal has no facts, and still says which memory it was about (as an address is shown, should one be pasted)
+    // a refusal has no facts, and still says which memory it was about; anything that is no id may be a pasted secret
     private protected override SyncJson? Body(SetupArgs args, SetupResult result) =>
-        result.Facts is null ? new UnblockJson { Id = SyncSetup.displayRemote(args.Address!) } : null;
+        result.Facts is null
+            ? new UnblockJson { Id = SyncValidation.isEligibleId(args.Address!) ? args.Address : null }
+            : null;
 
     protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args) =>
         service.UnblockAsync(args.Address!, args.Branch);

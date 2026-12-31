@@ -541,6 +541,100 @@ public sealed class SyncJsonTests : SyncCommandRig
         Assert.Contains("sync", Out);
     }
 
+    [Theory]
+    [InlineData("sync", "--json", "--help")]
+    [InlineData("sync", "--json", "--json", "-h")]
+    public async Task HelpForTheGroup_AfterJson_PrintsText(params string[] args)
+    {
+        Assert.Equal(0, await CliApp.RunAsync(args));
+        Assert.Contains("sync", Out);
+        Assert.DoesNotContain("{\"", Out);
+        Assert.Equal("", Err);
+    }
+
+    [Fact]
+    public async Task JsonTwice_BeforeTheVerb_IsAccepted()
+    {
+        WriteConfig("[storage]\nmode = \"cortex\"\n");
+
+        Assert.Equal(1, await CliApp.RunAsync(["sync", "--json", "--json", "init"]));
+
+        var json = JsonOf();
+        Assert.Equal("init", Text(json, "command"));
+        Assert.Equal("wrong-mode", Text(json, "status"));
+    }
+
+    [Theory]
+    [InlineData("sync", "--json")]
+    [InlineData("sync", "--json", "--json")]
+    [InlineData("sync", "--json", "SECRET")]
+    [InlineData("sync", "SECRET", "--json")]
+    [InlineData("sync", "--json", "SECRET", "--help")]
+    public async Task AMissingOrUnknownVerb_WithJson_WritesOneUsageObject(params string[] args)
+    {
+        var code = await CliApp.RunAsync(args);
+
+        Assert.Equal(2, code);
+        var json = JsonOf();
+        AssertFields(json);
+        Assert.Equal("usage", Text(json, "status"));
+        Assert.Equal("sync", Text(json, "command"));
+        AssertNull(json, "next");
+        Assert.DoesNotContain("SECRET", Out);
+        Assert.NotEqual("", Err);
+    }
+
+    [Theory]
+    [InlineData("tokenSECRET")]
+    [InlineData("https://user:pwSECRET@host/o/r")]
+    public async Task ARefusedUnblock_DoesNotEchoAnArgumentThatIsNoId(string argument)
+    {
+        Assert.Equal(1, await Run("unblock", argument, "--json"));
+
+        AssertNull(JsonOf(), "id");
+        Assert.DoesNotContain("SECRET", Out);
+    }
+
+    [Fact]
+    public async Task ADatabasePathFailure_PrintsTheSameLineAsWithoutJson_ThenTheFailedObject()
+    {
+        static Task<int> Throw(SyncOutput output, string[] args) => throw new SqliteDbPathException("names two places");
+
+        var code = await SyncOutput.RunAsync("now", "usage", ["--json"], Throw);
+
+        Assert.Equal(1, code);
+        Assert.Equal("total-recall: names two places" + Environment.NewLine, Err);
+        var json = JsonOf();
+        Assert.Equal("failed", Text(json, "status"));
+        Assert.Equal("names two places", Text(json, "message"));
+    }
+
+    [GitAvailableFact]
+    public async Task Join_WhoseFirstSyncLeavesItemsWaiting_NamesTheReviewList()
+    {
+        UseSetup();
+        var remote = MakeBareRepository();
+        StoreAMemory();
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false))
+        {
+            var store = new SqliteStore(conn);
+            var id = Assert.Single(store.List(Tier.Warm, ContentType.Memory)).Id;
+            store.Move(Tier.Warm, ContentType.Memory, Tier.Hot, ContentType.Memory, id);
+            store.SetSticky(ContentType.Memory, id, true);
+        }
+        MsSqliteConnection.ClearAllPools();
+        Assert.Equal(0, await Run("init", "--url", remote));
+        // a second machine: its own data directory, where the pin from the first one waits for review
+        Environment.SetEnvironmentVariable("TOTAL_RECALL_HOME", Path.Combine(Root, "second"));
+
+        Assert.Equal(0, await Run("join", remote, "--json"));
+
+        var json = JsonOf();
+        Assert.Equal("ok", Text(json, "status"));
+        Assert.Equal(1, json.GetProperty("firstSync").GetProperty("waiting").GetProperty("pins").GetInt32());
+        Assert.Equal(SyncOutcome.ReviewList, Text(json, "next"));
+    }
+
     // ---- the fields -----------------------------------------------------------------------------------------------
 
     private static void AssertNowFields(JsonElement now)
