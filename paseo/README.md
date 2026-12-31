@@ -2,7 +2,7 @@
 
 A [Paseo](https://paseo.sh) panel that shows what the focused agent recalls and stores, and the state of your
 total-recall memory store, and lists your repository's open pull requests and issues. You can also search, add, edit,
-pin and forget memories from it. It starts no total-recall server and downloads nothing.
+pin and forget memories from it, and run git sync and answer what it holds for you. It starts no total-recall server and downloads nothing.
 
 It is not published yet. It is installed from this folder.
 
@@ -24,6 +24,11 @@ The panel follows the agent whose chat has focus, and keeps the last one while a
   the knowledge base (press enter; knowledge can be read, not changed), `Add` (for this project or everywhere), and
   `Find duplicates`, which lists near-duplicates so that you can forget the spare ones. Each search and change loads
   the model once, so it takes a moment.
+- **Sync**: whether [git sync](../docs/configuration.md) works, `Sync now`, and what waits for you: new pins, edits
+  of pinned memories, conflicts, held deletions and memories held back. Open a row to read it in full and answer it,
+  with the same buttons, second presses and refusals as the
+  [Claude Code panel](../docs/panel.md#answering-what-waits). Joining, starting and leaving sync stay in a terminal.
+  `Sync now` goes on when the tab is closed.
 
 Above the agent's message box a pill reads `tr`, with `· 3/6 tasks` when the agent has tasks. Press it to open the
 panel.
@@ -34,8 +39,8 @@ panel.
 - Paseo 0.22.4 or newer, with plugins turned on.
 - total-recall installed on the machine that runs the Paseo daemon: see [INSTALL.md](../INSTALL.md). `Agent` works
   with any version that has `total-recall panel status`. The pinned list and the text of a memory need a version with
-  `panel pins` and `panel show`, and search and changes need one with `panel act`; the panel says so when yours is
-  older. Changes work on `sqlite`, `git` (the next sync carries them) and `cortex` (queued until a server next syncs),
+  `panel pins` and `panel show`, and search, changes, `Sync now` and the answers on `Sync` need one with `panel act`;
+  the panel says so when yours is older. Changes work on `sqlite`, `git` (the next sync carries them) and `cortex` (queued until a server next syncs),
   not on `postgres`, and not while the configured store could not be opened.
 
 ## Install
@@ -74,6 +79,9 @@ In Paseo's settings, under Plugins. The folders and templates are empty by defau
 - Searches and changes go through `total-recall panel act`, one run each, with the request on its standard input. It
   never creates or upgrades a database, and refuses one of another total-recall version or embedding model. A search
   from the panel is not recorded and counts as no access.
+- `Sync` reads `panel sync` and `panel review`, which only read. `Sync now` and an answer run `sync now`,
+  `sync review` or `sync unblock`, as you would type them, and only after `panel act` has said that the database is of
+  the engine's version, because these commands would upgrade an older one.
 
 - The open pull requests and issues, through your `gh`, only while `Work` is open. This is the one thing sent to a third
   party: the repository's name, to github.com, under your account. See [PRIVACY.md](../PRIVACY.md).
