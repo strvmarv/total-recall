@@ -242,6 +242,9 @@ public static class MigrationRunner
         Migration19_EntryTypeRepair,
     };
 
+    /// <summary>The schema version a migrated database has.</summary>
+    public static int LatestVersion => Migrations.Length;
+
     /// <summary>
     /// Apply any pending migrations to <paramref name="conn"/>. Idempotent:
     /// safe to call repeatedly on an already-migrated database.
