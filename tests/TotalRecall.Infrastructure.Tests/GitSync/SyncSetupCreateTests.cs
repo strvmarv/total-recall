@@ -578,7 +578,7 @@ public sealed class SyncSetupCreateTests
 
         var result = await rig.Service().InitCreateAsync(null, false, null, ct: cancel.Token);
 
-        AssertRefused(result, SyncSetup.Refusal.Failed);
+        AssertRefused(result, SyncSetup.Refusal.Cancelled);
         Assert.Equal("cancelled", result.RefusalText);
         Assert.Equal([MayExistNote], result.Notes);
         AssertNoRepositoryTouched(rig);
@@ -600,7 +600,7 @@ public sealed class SyncSetupCreateTests
 
         var result = await rig.Service().InitCreateAsync(null, false, null, ct: cancel.Token);
 
-        AssertRefused(result, SyncSetup.Refusal.Failed);
+        AssertRefused(result, SyncSetup.Refusal.Cancelled);
         Assert.Equal(0, Creates(gh));
     }
 
@@ -716,7 +716,7 @@ public sealed class SyncSetupCreateTests
                 throw new OperationCanceledException(cancel.Token);
             });
             var result = await rig.Service().InitCreateAsync(null, false, null, ct: cancel.Token);
-            AssertRefused(result, SyncSetup.Refusal.Failed);
+            AssertRefused(result, SyncSetup.Refusal.Cancelled);
             Assert.Equal("cancelled", result.RefusalText);
             Assert.Equal([ExistsNote, UseExistingNote], result.Notes);
         }

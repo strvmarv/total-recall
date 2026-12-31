@@ -4,7 +4,7 @@
 // `| ` so no line of it can end the block; `show` prints one id's items the same way with no text cut (D10 of sync now); `accept` and `restore` answer the held deletion of an id, `approve` and
 // `decline` its pin item, `keep`, `swap` and `merge` its conflict item (these need the shown hash); the bulk forms loop
 // over the held deletions only and run only on an interactive terminal. Results and refusals follow SyncCommandBase.Print
-// (exit 0 or 1); a usage error exits 2.
+// (a refusal exits with its code from SyncOutcome); a usage error exits 2.
 
 using System;
 using System.Collections.Generic;

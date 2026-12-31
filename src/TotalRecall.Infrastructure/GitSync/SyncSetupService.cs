@@ -54,6 +54,21 @@ public sealed record SetupResult(
 
     public static SetupResult Refused(SyncSetup.Refusal refusal, string text, IReadOnlyList<string>? notes = null) =>
         new(SyncOutcome.refusalExitCode(refusal), refusal, text, [], notes ?? []);
+
+    /// <summary>The same as fields, when the command has any.</summary>
+    public SyncFacts? Facts { get; init; }
+
+    /// <summary>The command or the sentence that goes on from here; null when there is none to name.</summary>
+    public string? Next { get; init; }
+
+    /// <summary>A report's status (<c>sync status</c>, <c>sync doctor</c>); null elsewhere.</summary>
+    public string? Finding { get; init; }
+
+    public string Status =>
+        Finding
+        ?? (Refusal is not null ? SyncSetup.refusalName(Refusal)
+            : ExitCode == SyncOutcome.exitCodeOf(SyncOutcome.StatusDeletionsHeld) ? SyncOutcome.StatusDeletionsHeld
+            : SyncOutcome.StatusOk);
 }
 
 internal enum RecordKind { Init, JoinDifferent, JoinSame }
@@ -122,6 +137,48 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
     /// <summary>The <c>note:</c> lines a refusal prints: what this run left behind (decision 11).</summary>
     private readonly List<string> _notes = [];
 
+    /// <summary>What <c>init</c> and <c>join</c> have learned so far; every step fills in its part.</summary>
+    private SetupFacts _facts = new(null, null, null, null, []);
+
+    private void Repository(Func<RepositoryFacts, RepositoryFacts> change) =>
+        _facts = _facts with
+        {
+            Repository = change(_facts.Repository ?? new RepositoryFacts(null, null, null, null, null, null, null, null)),
+        };
+
+    /// <summary>The <c>--branch</c> a suggested command names: given, or not <c>main</c>.</summary>
+    private static FSharpOption<string> BranchArgument(string? givenBranch, string branch) =>
+        givenBranch is not null || branch != "main" ? FSharpOption<string>.Some(branch) : FSharpOption<string>.None;
+
+    private static FSharpOption<string> Given(string? value) =>
+        value is null ? FSharpOption<string>.None : FSharpOption<string>.Some(value);
+
+    /// <summary>The warnings of a success: its note and warning lines, and the advice to sync.</summary>
+    private static IReadOnlyList<string> Warnings(IEnumerable<string> lines) =>
+    [
+        .. lines.Where(l => l.StartsWith("warning:", StringComparison.Ordinal)
+                            || l.StartsWith("note:", StringComparison.Ordinal)
+                            || l == SetUpLine(syncFollows: false)),
+    ];
+
+    /// <summary>
+    /// A Ctrl-C can end a step with another refusal (git reports what it was doing): after one, a refusal is
+    /// <c>cancelled</c>. It keeps its text, notes and facts, and names no next step. A success stays a success.
+    /// </summary>
+    private static SetupResult CancelledIfAsked(SetupResult result, CancellationToken ct) =>
+        result.Refusal is null || !ct.IsCancellationRequested
+            ? result
+            : result with
+            {
+                ExitCode = SyncOutcome.refusalExitCode(SyncSetup.Refusal.Cancelled),
+                Refusal = SyncSetup.Refusal.Cancelled,
+                Next = null,
+            };
+
+    /// <summary>The last step of <c>init</c> and <c>join</c>.</summary>
+    private SetupResult Finished(SetupResult result, CancellationToken ct) =>
+        CancelledIfAsked(result with { Facts = _facts }, ct);
+
     /// <summary>
     /// The notes of a successful run that the record step did not produce: where a clone that was moved aside went. The
     /// clone now in use is not "kept" (it is the one the machine uses), so that note is left out.
@@ -137,6 +194,12 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
 
     private static SetupResult Refuse(SyncSetup.Refusal refusal, string text, params string[] notes) =>
         SetupResult.Refused(refusal, text, notes);
+
+    private static SetupResult NoGit(string text) =>
+        Refuse(SyncSetup.Refusal.NoGit, text) with { Next = SyncOutcome.installGit };
+
+    private static SetupResult Cancelled(params string[] notes) =>
+        SetupResult.Refused(SyncSetup.Refusal.Cancelled, "cancelled", notes);
 
     private static SetupResult Failed(string text, params string[] notes) =>
         SetupResult.Refused(SyncSetup.Refusal.Failed, text, notes);
@@ -214,6 +277,8 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
     private async Task<(Prepared? Prepared, SetupResult? Refusal)> PrepareAsync(
         string address, string? branchOverride, CancellationToken ct)
     {
+        if (CheckAddress(address, branchOverride, env.Settings, OperatingSystem.IsWindows(), out _, out _) is null)
+            Repository(r => r with { Address = SyncSetup.displayRemote(address) });
         var (local, localRefusal) = await PrepareLocalAsync(address, branchOverride, ct).ConfigureAwait(false);
         if (local is null)
             return (null, localRefusal);
@@ -247,6 +312,7 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         var addressRefusal = CheckAddress(address, branchOverride, env.Settings, OperatingSystem.IsWindows(), out var addressText, out var branch);
         if (addressRefusal is not null)
             return (null, Refuse(addressRefusal, addressText));
+        _facts = _facts with { Branch = branch };
         _phase = "rendering the config";
         env.Config.Render(ConfigKeys(address, branch)); // a value the TOML writer cannot write fails now, before any network call
 
@@ -260,7 +326,7 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         _phase = "looking for git";
         var executable = GitExecutable.TryFind(env.PathVariable);
         if (executable is null)
-            return (null, Refuse(SyncSetup.Refusal.NoGit, "git was not found on the PATH: install git 2.28 or newer"));
+            return (null, NoGit("git was not found on the PATH: install git 2.28 or newer"));
         var paths = GitSyncPaths.For(env.DatabasePath, address, env.CaseInsensitive);
         var client = new GitClient(env.Process, executable, paths, env.GitOptions);
         var version = await client.VersionAsync(ct).ConfigureAwait(false);
@@ -269,9 +335,9 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
             ct.ThrowIfCancellationRequested(); // a cancelled check says nothing about git
             var kind = version.Failure.Failure;
             if (kind is { IsGitTooOld: true })
-                return (null, Refuse(SyncSetup.Refusal.GitTooOld, "git is older than 2.28: update git"));
+                return (null, Refuse(SyncSetup.Refusal.GitTooOld, "git is older than 2.28: update git") with { Next = SyncOutcome.updateGit });
             if (kind is { IsNoGit: true })
-                return (null, Refuse(SyncSetup.Refusal.NoGit, "git could not be started: install git 2.28 or newer"));
+                return (null, NoGit("git could not be started: install git 2.28 or newer"));
             return (null, Failed("git did not report a usable version"));
         }
 
@@ -334,6 +400,8 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         var paths = GitSyncPaths.For(env.DatabasePath, address, env.CaseInsensitive);
         var client = new GitClient(env.Process, local.Executable, paths, env.GitOptions);
 
+        Repository(r => r with { Address = SyncSetup.displayRemote(address) });
+
         // 4.6 the public check, on a guard for the address being set up
         _phase = "checking whether the repository is public";
         var guardSettings = new Core.Config.GitSyncConfig(
@@ -353,7 +421,10 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         if (pub.Notice is not null)
             env.Report(pub.Notice);
         if (pub.Verdict.IsPublic)
+        {
+            Repository(r => r with { Visibility = "public" });
             return (null, Refuse(SyncSetup.Refusal.PublicRepo, PublicText));
+        }
 
         return (new Prepared(local) { Address = address, Paths = paths, Client = client, Guard = guard }, null);
     }

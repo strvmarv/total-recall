@@ -44,3 +44,53 @@ let outcomeTests =
                 | Some(_, code) -> Expect.equal (SyncOutcome.refusalExitCode r) code name
                 | None -> ()
     ]
+
+let private isSentenceWithout (address: string) (next: string) =
+    Expect.isFalse (next.Contains address) ("holds the address: " + next)
+    Expect.isFalse (next.Contains "***") ("holds ***: " + next)
+    Expect.isFalse (next.Contains "\n") "one line"
+
+let private unprintable =
+    [ "https://user:pw@example.com/r"; "/tmp/a b/repo.git"; "-oProxyCommand=x"; "/tmp/a'b"; "/tmp/a;b"; "" ]
+
+[<Tests>]
+let nextTests =
+    testList "SyncOutcome next" [
+        testCase "printableArgument" <| fun () ->
+            for a in [ "git@host:o/r.git"; "https://github.com/o/r.git"; "C:\\repos\\r.git"; "file:///tmp/r"; "~/r" ] do
+                Expect.isTrue (SyncOutcome.printableArgument a) a
+            for a in unprintable do
+                Expect.isFalse (SyncOutcome.printableArgument a) a
+        testCase "joinNext and initUrlNext are commands for a printable address" <| fun () ->
+            Expect.equal (SyncOutcome.joinNext "git@host:o/r.git" None) "total-recall sync join git@host:o/r.git" ""
+            Expect.equal (SyncOutcome.joinNext "git@host:o/r.git" (Some "dev")) "total-recall sync join git@host:o/r.git --branch dev" ""
+            Expect.equal (SyncOutcome.initUrlNext "git@host:o/r.git" None) "total-recall sync init --url git@host:o/r.git" ""
+            Expect.equal
+                (SyncOutcome.initUrlNext "git@host:o/r.git" (Some "dev"))
+                "total-recall sync init --url git@host:o/r.git --branch dev" ""
+        testCase "an unprintable address gives a sentence without it" <| fun () ->
+            for a in unprintable do
+                if a <> "" then
+                    for next in [ SyncOutcome.joinNext a (Some "dev"); SyncOutcome.initUrlNext a (Some "dev") ] do
+                        isSentenceWithout a next
+                        Expect.stringContains next "--branch dev" next
+        testCase "noGhNext and ghSignInNext repeat the name, the branch and --use-existing" <| fun () ->
+            for next in [ SyncOutcome.noGhNext (Some "notes") (Some "dev") true; SyncOutcome.ghSignInNext (Some "notes") (Some "dev") true ] do
+                Expect.stringContains next "`total-recall sync init --use-existing --name notes --branch dev`" next
+                Expect.stringContains next "`total-recall sync init --url <repository> --branch dev`" next
+            for next in [ SyncOutcome.noGhNext None None false; SyncOutcome.ghSignInNext None None false ] do
+                Expect.stringContains next "`total-recall sync init`" next
+                Expect.stringContains next "`total-recall sync init --url <repository>`" next
+                for option in [ "--name"; "--branch"; "--use-existing" ] do
+                    Expect.isFalse (next.Contains option) next
+            Expect.stringContains (SyncOutcome.ghSignInNext None None false) "gh auth login" ""
+            Expect.stringContains (SyncOutcome.noGhNext None None false) "install gh" ""
+        testCase "the constants" <| fun () ->
+            Expect.equal SyncOutcome.SyncNow "total-recall sync now" ""
+            Expect.equal SyncOutcome.ReviewList "total-recall sync review list" ""
+            Expect.stringContains SyncOutcome.gitAuth "gh auth setup-git" ""
+            Expect.stringContains SyncOutcome.gitAuth "ssh key" ""
+            Expect.stringContains SyncOutcome.updateTotalRecall "update total-recall" ""
+            Expect.stringContains SyncOutcome.installGit "install git" ""
+            Expect.stringContains SyncOutcome.updateGit "update git" ""
+    ]

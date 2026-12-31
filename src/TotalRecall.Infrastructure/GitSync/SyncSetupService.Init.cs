@@ -48,7 +48,8 @@ public sealed partial class SyncSetupService
         notes ??= [];
         var kind = result.Failure;
         if (kind is { IsAuth: true })
-            return SetupResult.Refused(SyncSetup.Refusal.NeedsAuth, "git needs credentials this machine does not have: set up an ssh key or a git credential helper, then run this again", notes);
+            return SetupResult.Refused(SyncSetup.Refusal.NeedsAuth, "git needs credentials this machine does not have: set up an ssh key or a git credential helper, then run this again", notes)
+                with { Next = SyncOutcome.gitAuth };
         if (kind is { IsNetwork: true } or { IsTimedOut: true })
         {
             var text = step == Step.Push
@@ -67,14 +68,17 @@ public sealed partial class SyncSetupService
             var text = step == Step.Push
                 ? "cancelled; the push may have completed" + PushRetryAdvice
                 : "cancelled";
-            return SetupResult.Refused(SyncSetup.Refusal.Failed, text, notes);
+            return SetupResult.Refused(SyncSetup.Refusal.Cancelled, text, notes);
         }
         return SetupResult.Refused(SyncSetup.Refusal.Failed, GitText(result), notes);
     }
 
     /// <summary>Starts a sync repository at an empty remote (decision 5).</summary>
     /// <param name="syncFollows">True when the caller runs the first sync itself: the advice to run it is left out.</param>
-    public async Task<SetupResult> InitAsync(string address, string? branch, bool syncFollows = false, CancellationToken ct = default)
+    public async Task<SetupResult> InitAsync(string address, string? branch, bool syncFollows = false, CancellationToken ct = default) =>
+        Finished(await InitAddressAsync(address, branch, syncFollows, ct).ConfigureAwait(false), ct);
+
+    private async Task<SetupResult> InitAddressAsync(string address, string? branch, bool syncFollows, CancellationToken ct)
     {
         try
         {
@@ -86,13 +90,23 @@ public sealed partial class SyncSetupService
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return WithNotes(Failed("cancelled"));
+            return WithNotes(Cancelled());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return WithNotes(FailedFrom("init", ex));
         }
     }
+
+    /// <summary>The next step of a refusal about what the repository holds, for <c>init</c> of an address.</summary>
+    private static SetupResult WithRemedy(SetupResult result, Prepared p, string? givenBranch) => result.Refusal switch
+    {
+        { IsRepoExists: true } => result with { Next = SyncOutcome.joinNext(p.Address, BranchArgument(givenBranch, p.Branch)) },
+        { IsNotEmpty: true } => result with { Next = UseEmptyNext },
+        _ => result,
+    };
+
+    private const string UseEmptyNext = "use an empty repository with --url";
 
     private async Task<SetupResult> InitCoreAsync(Prepared p, string? givenBranch, bool syncFollows, CancellationToken ct)
     {
@@ -102,19 +116,20 @@ public sealed partial class SyncSetupService
         _phase = "looking at the repository";
         var refs = await client.LsRemoteRefsAsync(p.Address, onStderr: Progress, cancellationToken: ct).ConfigureAwait(false);
         if (!refs.IsOk)
-            return ClassifyFailure(refs.Failure, Step.Look, forInit: true);
+            return WithRemedy(ClassifyFailure(refs.Failure, Step.Look, forInit: true), p, givenBranch);
         var shape = SyncSetup.classifyRefs(ListModule.OfSeq(refs.Value), p.Branch);
+        Repository(r => r with { Empty = !shape.IsBranchPresent && !shape.IsOtherRefs });
         if (shape.IsBranchPresent)
         {
-            return Refuse(
+            return WithRemedy(Refuse(
                 SyncSetup.Refusal.RepoExists,
-                $"this repository already has a '{p.Branch}' branch; if it is your sync repository, run `sync join` instead");
+                $"this repository already has a '{p.Branch}' branch; if it is your sync repository, run `sync join` instead"), p, givenBranch);
         }
         if (shape.IsOtherRefs)
         {
-            return Refuse(
+            return WithRemedy(Refuse(
                 SyncSetup.Refusal.NotEmpty,
-                "this repository is not empty (it has other branches, tags or refs): sync needs an empty repository, so create a new one");
+                "this repository is not empty (it has other branches, tags or refs): sync needs an empty repository, so create a new one"), p, givenBranch);
         }
 
         // 5.3: the first commit, built locally
@@ -155,7 +170,7 @@ public sealed partial class SyncSetupService
         _firstCommit = FirstCommit.Pushing;
         var push = await client.PushAsync(p.Branch, onStderr: Progress, cancellationToken: ct).ConfigureAwait(false);
         if (!push.IsOk)
-            return ClassifyFailure(push.Failure, Step.Push, forInit: true, kept);
+            return WithRemedy(ClassifyFailure(push.Failure, Step.Push, forInit: true, kept), p, givenBranch);
         _firstCommit = FirstCommit.Pushed;
 
         // 5.5, 5.6: record
@@ -179,6 +194,7 @@ public sealed partial class SyncSetupService
         };
         lines.AddRange(notes);
         lines.AddRange(SidelineNotes(lines));
+        _facts = _facts with { Warnings = Warnings(lines) };
         return SetupResult.Done([.. lines]);
     }
 }

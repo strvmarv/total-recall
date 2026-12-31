@@ -377,7 +377,7 @@ public sealed class SyncSetupJoinTests
             (SyncGit.FailureKind.RemoteBranchMissing, SyncSetup.Refusal.NothingToJoin),
             (SyncGit.FailureKind.OutputTooLarge, SyncSetup.Refusal.Failed),
             (SyncGit.FailureKind.NonFastForward, SyncSetup.Refusal.Failed),
-            (SyncGit.FailureKind.Cancelled, SyncSetup.Refusal.Failed),
+            (SyncGit.FailureKind.Cancelled, SyncSetup.Refusal.Cancelled), // the failed fetch is classified
         };
         using var rig = new SetupRig();
         Assert.Equal(0, (await rig.Service().JoinAsync(remote.Url, null)).ExitCode);
@@ -517,6 +517,60 @@ public sealed class SyncSetupJoinTests
         Assert.Equal(1, result.ExitCode);
         Assert.Empty(Siblings(clone, "repo.broken-*"));
         Assert.True(Directory.Exists(Path.Combine(clone, ".git")), "the healthy clone was moved aside");
+    }
+
+    [GitFact]
+    public async Task Join_CancelledAtTheResetStep_IsCancelled_AndKeepsTheClone()
+    {
+        var (remote, _) = await NewSyncRepository();
+        using var _ = remote;
+        using var rig = new SetupRig();
+        Assert.Equal(0, (await rig.Service().JoinAsync(remote.Url, null)).ExitCode);
+        var clone = Clone(rig, remote.Url);
+        using var cancel = new CancellationTokenSource();
+        rig.Fault = c =>
+        {
+            if (!c.IsResetHard)
+                return null;
+            cancel.Cancel();
+            return FaultingGitProcess.Failure(SyncGit.FailureKind.Cancelled);
+        };
+
+        var result = await rig.Service().JoinAsync(remote.Url, null, ct: cancel.Token);
+
+        Assert.Equal(SyncSetup.Refusal.Cancelled, result.Refusal);
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith("the clone could not be brought level", result.RefusalText);
+        Assert.Contains($"note: a clone was kept at {clone}", result.Notes);
+        Assert.Null(result.Next);
+        Assert.True(Directory.Exists(Path.Combine(clone, ".git")));
+        Assert.Empty(Siblings(clone, "repo.broken-*"));
+    }
+
+    [GitFact]
+    public async Task Join_CancelledWhileReadingTheManifest_IsCancelled()
+    {
+        var (remote, _) = await NewSyncRepository();
+        using var _ = remote;
+        using var rig = new SetupRig();
+        using var cancel = new CancellationTokenSource();
+        var cloned = false;
+        rig.Fault = c =>
+        {
+            cloned |= c.IsClone;
+            if (!cloned || c.IsClone)
+                return null;
+            cancel.Cancel(); // the first git call after the clone reads the manifest
+            return FaultingGitProcess.Failure(SyncGit.FailureKind.Cancelled);
+        };
+
+        var result = await rig.Service().JoinAsync(remote.Url, null, ct: cancel.Token);
+
+        Assert.Equal(SyncSetup.Refusal.Cancelled, result.Refusal);
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith("the repository's manifest.json is not usable", result.RefusalText);
+        Assert.Contains($"note: a clone was kept at {Clone(rig, remote.Url)}", result.Notes);
+        Assert.Null(result.Next);
     }
 
     // ---- the record, after a fault ------------------------------------------------------------------------------
@@ -713,7 +767,7 @@ public sealed class SyncSetupJoinTests
 
         var result = await rig.Service().JoinAsync("acct/notes", null, ct: cancel.Token);
 
-        Assert.Equal(SyncSetup.Refusal.Failed, result.Refusal);
+        Assert.Equal(SyncSetup.Refusal.Cancelled, result.Refusal);
         Assert.Equal("cancelled", result.RefusalText);
         rig.AssertNothingCreated();
     }
@@ -736,6 +790,7 @@ public sealed class SyncSetupJoinTests
                 ? await rig.Service().InitAsync(address, null, ct: cancel.Token)
                 : await rig.Service().JoinAsync(address, null, ct: cancel.Token);
 
+            Assert.Equal(SyncSetup.Refusal.Cancelled, result.Refusal);
             Assert.Equal("cancelled", result.RefusalText);
         }
     }
@@ -753,6 +808,7 @@ public sealed class SyncSetupJoinTests
         var create = await rig.Service().InitCreateAsync(null, false, null, ct: cancel.Token);
 
         Assert.Equal(["cancelled", "cancelled", "cancelled"], new[] { join.RefusalText, init.RefusalText, create.RefusalText });
+        Assert.All(new[] { join, init, create }, r => Assert.Equal(SyncSetup.Refusal.Cancelled, r.Refusal));
     }
 
     [Fact]

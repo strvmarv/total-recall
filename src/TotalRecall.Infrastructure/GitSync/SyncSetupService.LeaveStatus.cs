@@ -25,7 +25,7 @@ public sealed partial class SyncSetupService
             if (env.LoadError is not null)
                 return Failed(env.LoadError);
             if (env.EffectiveMode != "git")
-                return SetupResult.Done("this machine is not in git mode; nothing changed");
+                return SetupResult.Done("this machine is not in git mode; nothing changed") with { Facts = new LeaveFacts(false) };
 
             _phase = "taking the sync lock";
             var paths = GitSyncPaths.ForDatabase(env.DatabasePath, env.CaseInsensitive);
@@ -38,7 +38,7 @@ public sealed partial class SyncSetupService
             return SetupResult.Done(
                 "storage.mode is now \"local\"",
                 "your memories, this machine's sync state and the repository are untouched; [git_sync] is kept,",
-                "so `sync join <address>` later restores git mode");
+                "so `sync join <address>` later restores git mode") with { Facts = new LeaveFacts(true) };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
