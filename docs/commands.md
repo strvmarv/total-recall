@@ -43,6 +43,28 @@ Benchmark candidates captured from retrieval misses are reviewed (accepted or re
 
 `/total-recall-panel sidebar | line | off | status` chooses how the [panel](panel.md) shows, or turns it off. The panel reads its values with `total-recall panel status [--json] [--project-dir <dir>]`, which you can also run yourself; it changes nothing.
 
+## Git sync commands
+
+[Git sync](configuration.md) is set up with the `total-recall sync` command line. `init` and `join` set a machine up:
+
+```
+total-recall sync init [--name <repo>] [--use-existing] [--branch <name>] [--no-sync]
+total-recall sync init --url <repository> [--branch <name>] [--no-sync]
+total-recall sync join <repository | owner/name> [--branch <name>] [--no-sync]
+```
+
+**`sync init`** without `--url` needs `git` and [`gh`](https://cli.github.com), signed in with `gh auth login`. After checking this machine, it runs `gh`, which contacts GitHub as the signed-in account, names that account and looks for `<account>/total-recall-sync` (`--name` chooses another name). If there is none, it creates a private repository. If there is one, it stops with `repo-exists`, says whether it is private or public, empty or not, whether it has a total-recall manifest (format, date of the last commit; `unknown` for what could not be read) and which command fits, and writes nothing. `--use-existing` goes on only with a repository that `gh` says is private and that has no branches, tags or other refs; with a name that does not exist it creates it. A repository `gh` says is public is refused. `--url` takes an empty repository that you made yourself and does not use `gh`; it cannot be combined with `--name` or `--use-existing`.
+
+**`sync join`** takes a repository address or `owner/name`. `owner/name` always means that github.com repository, also when a folder of that name exists; a local repository needs an absolute path. It works without `gh`: the address uses ssh or https as `gh config get git_protocol` says, and https when there is no `gh`.
+
+Known limit: an owner that contains `_` (Enterprise Managed User logins) is not accepted. For such an account, `sync init` without `--url` fails because it cannot read the account name, and `sync join` does not read `owner/name` as a GitHub repository. Use `sync init --url` and `sync join` with the full address.
+
+**The first sync.** After `init` or `join` has set the machine up, it runs one sync as `total-recall sync now` does and prints its report; `--no-sync` leaves it out. The setup stands and the exit code is 0 whatever that sync does: if it does not finish cleanly or is cancelled, a `note:` says to run `total-recall sync now`, and held deletions are listed by the report with what to do about them.
+
+**Refusals** exit with 1 and print `refused: <name>: <text>`; a usage error exits with 2. `already-set-up` means `init` without `--url` ran on a machine already in git mode (run `total-recall sync leave` first), `no-gh` that `gh` is not on the PATH, and `needs-auth` that `gh` is not signed in or git has no usable credentials for the repository (set up an ssh key, or run `gh auth setup-git`). A refusal after the repository was created or found keeps it, and the `note:` lines say how to go on; a creation that got no answer may still have created it, and the note then names `sync init --use-existing`. total-recall does not read or store the `gh` token.
+
+The other verbs are `sync now`, `status`, `review`, `unblock` and `leave`; see [Configuration](configuration.md).
+
 ## Transcript archive commands
 
 The opt-in [transcript archive](transcripts.md) is managed with the `total-recall transcripts` command line (not the `/total-recall:commands` skill). Once enabled it archives your interactive Claude Code and pi sessions in the background (automated sessions, such as subagent runs and `claude -p`, are skipped unless `[transcripts] automated = "keep"`) at each session start, embeds them on your machine and can be searched by the assistant with `transcript_search`, read with `transcript_get` and browsed with `transcript_sessions`; these commands enable it, fill and embed it on demand, inspect, prune, repair and empty it.
