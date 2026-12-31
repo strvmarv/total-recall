@@ -24,13 +24,12 @@ npm install -g --ignore-scripts @strvmarv/total-recall
 
 Then each step below is its own choice for the user; the agent takes the ones the user accepts. The installed package is located with `npm root -g` (the package is `<npm root -g>/@strvmarv/total-recall`; not run).
 
-1. **Ask first**: add the MCP entry to `mcpServers` in `~/.kiro/settings/mcp.json`, creating the file if it is missing. The `cwd` and `env` are part of the shape the install script writes (`TOTAL_RECALL_HOST` tells total-recall the host is Kiro, which has no session-end event, so `session_end` does not wait for git sync):
+1. **Ask first**: add the MCP entry to `mcpServers` in `~/.kiro/settings/mcp.json`, creating the file if it is missing. The `env` is part of the shape the install script writes (`TOTAL_RECALL_HOST` tells total-recall the host is Kiro, which has no session-end event, so `session_end` does not wait for git sync). Do not add a `cwd` of `${workspaceFolder}`: Kiro does not expand it here, and the server then fails to start with `spawn total-recall ENOENT`. Kiro starts the server in the workspace folder without one:
 ```json
 {
   "mcpServers": {
     "total-recall": {
       "command": "total-recall",
-      "cwd": "${workspaceFolder}",
       "env": { "TOTAL_RECALL_HOST": "kiro" }
     }
   }
@@ -70,3 +69,5 @@ In the next session, the user pastes the check prompt from `INSTALL.md`, Step 4.
 The install steps are read from `scripts/install-kiro-hooks.js`, `.kiro/` and `AGENTS.md`; the install script was not run on Kiro. The header comment of `scripts/install-kiro-hooks.js` states that hooks are not copied.
 
 Observed on Kiro (Windows, total-recall 4.13.0, 2026-12-21), with workspace hooks of the same shape as `.kiro/hooks/`: the `total-recall pinned-floor --host kiro` command hook exits 0 and its plain-text output (the pinned block, or the compaction nudge) reaches the model on the following prompts; the `Stop` agent hook's `memory_feedback` and `session_end` calls run after each turn, and `memory_search`, `kb_search` and `memory_store` keep working in the same session after `session_end`.
+
+Observed on Kiro IDE (Linux, Kiro 1.7.115, total-recall 4.33.0, 2026-12-31): with `"cwd": "${workspaceFolder}"` in `~/.kiro/settings/mcp.json` the server does not start, and the MCP log shows `Failed to connect: spawn total-recall ENOENT`; Node reports a missing working directory that way, and `spawn('total-recall', [], { cwd: '${workspaceFolder}' })` gives the same error. Without a `cwd` the server connects, and its working directory is the open workspace folder.
