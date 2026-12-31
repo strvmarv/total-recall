@@ -405,6 +405,35 @@ jobs:
         # tagged SHA.
         run: |
           VERSION=$(node -p "require('./package.json').version")
+          # A re-run after a partial release: npm refuses a version it already has.
+          if [ "$(npm view "@strvmarv/total-recall@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "@strvmarv/total-recall@$VERSION is already on npm"
+            exit 0
+          fi
+          case "$VERSION" in
+            *-*)
+              PRERELEASE_TAG="${VERSION##*-}"
+              PRERELEASE_TAG="${PRERELEASE_TAG%%.*}"
+              echo "Publishing $VERSION under dist-tag $PRERELEASE_TAG"
+              npm publish --provenance --tag "$PRERELEASE_TAG"
+              ;;
+            *)
+              echo "Publishing $VERSION under dist-tag latest"
+              npm publish --provenance
+              ;;
+          esac
+
+      # The Paseo plugin (paseo/) is a package of its own, released at the same version. It needs its
+      # own Trusted Publisher on npmjs.com, pointing at this repository and release.yml. It has no
+      # build and no runtime dependencies, so nothing is installed before it is packed.
+      - name: npm publish the Paseo plugin
+        working-directory: paseo
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$(npm view "@strvmarv/paseo-total-recall@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "@strvmarv/paseo-total-recall@$VERSION is already on npm"
+            exit 0
+          fi
           case "$VERSION" in
             *-*)
               PRERELEASE_TAG="${VERSION##*-}"

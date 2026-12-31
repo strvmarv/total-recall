@@ -684,3 +684,45 @@ test('mutation: a write command whose failure is ignored in shell is caught', ()
   const twice = mutate('            --notes-out binaries/linux-x64/release-notes.json \\\n', '            --notes-out binaries/linux-x64/release-notes.json \\\n            --notes-out binaries/linux-x64/release-notes.json \\\n');
   assert.ok(checkReleaseNotesAreWritten(twice).length > 0);
 });
+
+// ---- The Paseo plugin is published with the main package, and a re-run can finish ----
+
+const PASEO_STEP = 'npm publish the Paseo plugin';
+
+function checkNpmPublishing(text) {
+  const problems = [];
+  const steps = publishSteps(text);
+  const at = (name) => steps.findIndex((s) => s.name === name);
+  const main = steps[at('npm publish')];
+  const paseo = steps[at(PASEO_STEP)];
+  if (!main) return ['no "npm publish" step'];
+  if (!paseo) return [`no "${PASEO_STEP}" step`];
+  if (at(PASEO_STEP) < at('npm publish')) problems.push('the plugin is published before the main package');
+  const attest = steps.findIndex((s) => /uses: actions\/attest@v4\b/.test(s.text));
+  if (at(PASEO_STEP) > attest) problems.push('the plugin is published after the attestation');
+  if (!/^        working-directory: paseo$/m.test(paseo.text)) problems.push('the plugin step does not run in paseo/');
+  if (/^        (if|continue-on-error):/m.test(paseo.text)) problems.push('the plugin step can be skipped or can fail quietly');
+  for (const [step, name] of [[main, '@strvmarv/total-recall'], [paseo, '@strvmarv/paseo-total-recall']]) {
+    if (!step.text.includes('npm publish --provenance --tag "$PRERELEASE_TAG"')) problems.push(`${name}: a prerelease is not published under its own dist-tag`);
+    const skip = `if [ "$(npm view "${name}@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then`;
+    const i = step.text.indexOf(skip);
+    if (i < 0 || i > step.text.indexOf('npm publish --provenance')) problems.push(`${name}: a version npm already has is not skipped`);
+  }
+  return problems;
+}
+
+test('release.yml: publishes both packages, and skips a version npm already has', () => {
+  assert.deepEqual(checkNpmPublishing(REAL), []);
+});
+
+test('mutation: a missing skip, a conditional plugin step or a lost working directory is caught', () => {
+  for (const [from, to, expected] of [
+    [/if \[ "\$\(npm view "@strvmarv\/total-recall@/, 'if [ "$(echo "', /total-recall: a version npm already has/],
+    [/        working-directory: paseo\n/, '', /does not run in paseo/],
+    [/(      - name: npm publish the Paseo plugin\n)/, "$1        if: github.ref_name != ''\n", /can be skipped/],
+  ]) {
+    const mutated = REAL.replace(from, to);
+    assert.notEqual(mutated, REAL);
+    assert.ok(checkNpmPublishing(mutated).some((p) => expected.test(p)), String(expected));
+  }
+});
