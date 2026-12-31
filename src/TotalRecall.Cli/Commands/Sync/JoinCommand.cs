@@ -1,15 +1,31 @@
+using System;
+using System.Threading;
 using System.Threading.Tasks;
+using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
 
 namespace TotalRecall.Cli.Commands.Sync;
 
-/// <summary><c>total-recall sync join &lt;repository&gt; [--branch &lt;name&gt;]</c>: adopts an existing sync repository.</summary>
-public sealed class JoinCommand : SyncCommandBase
+/// <summary><c>total-recall sync join</c>: adopts an existing sync repository and runs the first sync.</summary>
+public sealed class JoinCommand : SetupCommandBase
 {
+    /// <summary>The production command: the embedder from the configuration, Ctrl-C through <see cref="CancelKeyScope"/>.</summary>
+    public JoinCommand()
+        : this(null, null)
+    {
+    }
+
+    /// <summary>The command with the embedder factory and the cancellation token injected.</summary>
+    public JoinCommand(Func<IEmbedder>? embedder, CancellationToken? cancellation)
+        : base(embedder, cancellation)
+    {
+    }
+
     public override string Name => "join";
-    public override string Description => "Join an existing git sync repository: sync join <repository> [--branch <name>]";
-    protected override string Usage => "Usage: total-recall sync join <repository> [--branch <name>]";
-    protected override (string? Address, string? Branch)? Parse(string[] args) => ParseAddressAndBranch(args, addressIsUrlFlag: false);
-    protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, string? address, string? branch) =>
-        service.JoinAsync(address!, branch);
+    public override string Description =>
+        "Join an existing git sync repository, then sync: sync join <repository | owner/name> [--branch <name>] [--no-sync]";
+    protected override string Usage => "Usage: total-recall sync join <repository | owner/name> [--branch <name>] [--no-sync]";
+    protected override SetupArgs? Parse(string[] args) => ParseSetup(args, isInit: false);
+    protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args) =>
+        Cancellable(ct => service.JoinAsync(args.Address!, args.Branch, syncFollows: !args.NoSync, ct));
 }

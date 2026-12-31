@@ -100,15 +100,22 @@ public sealed class SyncCommandTests : IDisposable
     {
         var path = Path.Combine(_root, "remote.git");
         Directory.CreateDirectory(path);
+        Git("init", "--bare", "-b", "main", path);
+        return path;
+    }
+
+    private static string Git(params string[] args)
+    {
         var info = new ProcessStartInfo(GitExecutable.TryFind()!) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var a in new[] { "init", "--bare", "-b", "main", path })
+        foreach (var a in args)
             info.ArgumentList.Add(a);
         foreach (var name in info.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) && k != "GIT_CONFIG_GLOBAL" && k != "GIT_CONFIG_NOSYSTEM").ToList())
             info.Environment.Remove(name);
         using var p = Process.Start(info)!;
+        var output = p.StandardOutput.ReadToEnd();
         p.WaitForExit();
         Assert.Equal(0, p.ExitCode);
-        return path;
+        return output;
     }
 
     private string Fact(string label) =>
@@ -117,8 +124,22 @@ public sealed class SyncCommandTests : IDisposable
     // ---- usage --------------------------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("init")]
     [InlineData("init", "--url")]
+    [InlineData("init", "--url", "x", "--name", "notes")]
+    [InlineData("init", "--url", "x", "--use-existing")]
+    [InlineData("init", "--name")]
+    [InlineData("init", "--name", "--use-existing")]
+    [InlineData("init", "--name", "a/b")]
+    [InlineData("init", "--name", "..")]
+    [InlineData("init", "--name", "a", "--name", "b")]
+    [InlineData("init", "--use-existing", "--use-existing")]
+    [InlineData("init", "--no-sync", "--no-sync")]
+    [InlineData("init", "--url", "x", "--url", "y")]
+    [InlineData("init", "--branch", "a", "--branch", "b")]
+    [InlineData("join", "a", "--no-sync", "--no-sync")]
+    [InlineData("join", "a", "--use-existing")]
+    [InlineData("join", "a", "--name", "b")]
+    [InlineData("leave", "--no-sync")]
     [InlineData("init", "--nope")]
     [InlineData("init", "git@h:o/r")]
     [InlineData("join")]
@@ -172,6 +193,9 @@ public sealed class SyncCommandTests : IDisposable
 
     [Theory]
     [InlineData("init", "https://tokenSECRET@host/o/r")]
+    [InlineData("init", "--name", "https://tokenSECRET@host/o/r")]
+    [InlineData("init", "--name", "tokenSECRET/x")]
+    [InlineData("init", "--url", "https://tokenSECRET@host/o/r", "--name", "x")]
     [InlineData("init", "--url=https://user:pwSECRET@host/o/r")]
     [InlineData("join", "https://tokenSECRET@host/o/r", "https://other:pwSECRET@host/o/r")]
     [InlineData("leave", "https://tokenSECRET@host/o/r")]
@@ -1842,7 +1866,7 @@ public sealed class SyncCommandTests : IDisposable
     {
         var remote = MakeBareRepository();
 
-        Assert.Equal(0, await Run("init", "--url", remote));
+        Assert.Equal(0, await Run("init", "--url", remote, "--no-sync"));
         Assert.Contains("initialised a new sync repository", Out);
         Assert.Contains("mode = \"git\"", File.ReadAllText(ConfigPath));
 
@@ -1856,7 +1880,7 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Contains("mode = \"local\"", File.ReadAllText(ConfigPath));
         Assert.Contains("remote = ", File.ReadAllText(ConfigPath)); // [git_sync] is kept
 
-        Assert.Equal(0, await Run("join", remote));
+        Assert.Equal(0, await Run("join", remote, "--no-sync"));
         Assert.Contains("joined the sync repository", Out);
         Assert.Contains("mode = \"git\"", File.ReadAllText(ConfigPath));
 
@@ -1884,7 +1908,7 @@ public sealed class SyncCommandTests : IDisposable
     {
         UseNowWithFakeEmbedder();
         var remote = MakeBareRepository();
-        Assert.Equal(0, await Run("init", "--url", remote));
+        Assert.Equal(0, await Run("init", "--url", remote, "--no-sync"));
         Assert.Contains("run `total-recall sync now` to sync your memories", Out);
 
         using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false))
@@ -1903,6 +1927,131 @@ public sealed class SyncCommandTests : IDisposable
 
         Assert.Equal(0, await Run("status"));
         Assert.Matches(@"^last sync: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(", Fact("last sync"));
+    }
+
+    // ---- the first sync after init and join (#400) ----------------------------------------------------------------
+
+    /// <summary>The production registry with <c>sync init</c> and <c>sync join</c> given an embedder and a token (no Ctrl-C scope).</summary>
+    private static void UseSetupWithEmbedder(Func<TotalRecall.Infrastructure.Embedding.IEmbedder> embedder)
+    {
+        var none = System.Threading.CancellationToken.None;
+        var registry = CliApp.GetRegistryForTestsInternal()
+            .Select(c => c switch
+            {
+                TotalRecall.Cli.Commands.Sync.InitCommand => new TotalRecall.Cli.Commands.Sync.InitCommand(embedder, none),
+                TotalRecall.Cli.Commands.Sync.JoinCommand => new TotalRecall.Cli.Commands.Sync.JoinCommand(embedder, none),
+                _ => c,
+            })
+            .ToList();
+        CliApp.SetRegistryForTestsInternal(registry);
+    }
+
+    private static void UseSetupWithFakeEmbedder() =>
+        UseSetupWithEmbedder(() => new TotalRecall.Cli.Tests.Commands.Transcripts.FakeEmbedder());
+
+    private static void StoreAMemory()
+    {
+        var dbPath = ConfigLoader.GetDbPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
+        {
+            MigrationRunner.RunMigrations(conn);
+            new SqliteStore(conn).Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: "the build runs on dotnet 10"));
+        }
+        MsSqliteConnection.ClearAllPools();
+    }
+
+    private static int Commits(string remote) =>
+        int.Parse(Git("--git-dir", remote, "rev-list", "--count", "main").Trim(), System.Globalization.CultureInfo.InvariantCulture);
+
+    [GitAvailableFact]
+    public async Task Init_RunsTheFirstSync_AfterTheSetupLines()
+    {
+        UseSetupWithFakeEmbedder();
+        var remote = MakeBareRepository();
+        StoreAMemory();
+
+        var code = await Run("init", "--url", remote);
+
+        Assert.True(code == 0, $"exit {code}; out: {Out}; err: {Err}");
+        var lines = OutLines;
+        var setUp = Array.IndexOf(lines, "this machine is set up for git sync (storage.mode = \"git\")");
+        var pushed = Array.FindIndex(lines, l => l.StartsWith("pushed ", StringComparison.Ordinal));
+        Assert.True(setUp >= 0 && pushed > setUp, Out);
+        Assert.Contains("this machine: 1 new", Out);
+        Assert.DoesNotContain("sync now", Out + Err);
+        Assert.Equal(2, Commits(remote));
+    }
+
+    [GitAvailableFact]
+    public async Task Init_WithNoSync_AdvisesSyncNow_AndDoesNotSync()
+    {
+        UseSetupWithFakeEmbedder();
+        var remote = MakeBareRepository();
+        StoreAMemory();
+
+        Assert.Equal(0, await Run("init", "--url", remote, "--no-sync"));
+
+        Assert.Contains("run `total-recall sync now` to sync your memories", Out);
+        Assert.DoesNotContain("this machine: ", Out);
+        Assert.Equal(1, Commits(remote));
+    }
+
+    [GitAvailableFact]
+    public async Task Join_RunsTheFirstSync_UnlessNoSync()
+    {
+        UseSetupWithFakeEmbedder();
+        var remote = MakeBareRepository();
+        Assert.Equal(0, await Run("init", "--url", remote, "--no-sync"));
+        Assert.Equal(0, await Run("leave"));
+
+        Assert.Equal(0, await Run("join", remote, "--no-sync"));
+        Assert.Contains("run `total-recall sync now` to sync your memories", Out);
+        Assert.DoesNotContain("this machine: ", Out);
+        Assert.Equal(0, await Run("leave"));
+        StoreAMemory();
+
+        var code = await Run("join", remote);
+
+        Assert.True(code == 0, $"exit {code}; out: {Out}; err: {Err}");
+        Assert.Contains("joined the sync repository", Out);
+        Assert.Contains("this machine: 1 new", Out);
+        Assert.DoesNotContain("sync now", Out + Err);
+        Assert.Equal(2, Commits(remote));
+    }
+
+    [GitAvailableFact]
+    public async Task AFirstSyncThatCannotRun_ExitsZero_WithTheNote_AndTheMachineStaysSetUp()
+    {
+        UseSetupWithEmbedder(() => throw new InvalidOperationException("no model here"));
+        var remote = MakeBareRepository();
+        StoreAMemory();
+
+        var code = await Run("init", "--url", remote);
+
+        Assert.True(code == 0, $"exit {code}; out: {Out}; err: {Err}");
+        var note = Err.Replace("\r\n", "\n").Split('\n').Single(l => l.StartsWith("note: the first sync did not finish cleanly", StringComparison.Ordinal));
+        Assert.Contains("no model here", note);
+        Assert.EndsWith("): run `total-recall sync now`", note);
+        Assert.DoesNotContain("refused:", Err);
+        Assert.Contains("mode = \"git\"", File.ReadAllText(ConfigPath));
+    }
+
+    [Theory]
+    [InlineData("init")]
+    [InlineData("init", "--name", "notes.git", "--use-existing", "--branch", "dev", "--no-sync")]
+    [InlineData("join", "owner/name", "--no-sync")]
+    public async Task TheNewForms_Parse_AndARefusedSetupRunsNoSync(params string[] args)
+    {
+        Directory.CreateDirectory(DataDir);
+        // cortex mode: every form is refused at the local checks, so no gh is asked and nothing is synced
+        File.WriteAllText(ConfigPath, "[storage]\nmode = \"cortex\"\n");
+
+        var code = await Run(args);
+
+        Assert.Equal(1, code);
+        Assert.Contains("refused: wrong-mode:", Err);
+        Assert.DoesNotContain("first sync", Err);
     }
 
     [Fact]
