@@ -32,6 +32,8 @@ An older total-recall shows less, and the panel says so where it does.
   you set up.
 - **GitHub**: only while `Work` is open, your `gh` asks github.com for the repository's open pull requests and issues,
   under your account. This sends the repository's name. Both lists can be turned off in the settings.
+- **Sync**: where total-recall is set up with git sync or Cortex, what you change here is synced too, by total-recall
+  in the background. With Cortex, a `Knowledge` search on `Memory` sends your words to it.
 - **A remote embedding provider**, if you configured one in total-recall: it receives the words you search for, the
   text you add or edit, and the texts `Find duplicates` checks.
 - **Your own devices**: memory text shown in the panel travels over Paseo's connection to each device you use it on.

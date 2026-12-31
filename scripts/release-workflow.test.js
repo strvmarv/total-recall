@@ -92,7 +92,10 @@ function checkAttestOrdering(text) {
 /** A copy of the workflow with the attest step moved to the end of the (last) publish job. */
 function moveAttestToEnd(text) {
   const step = publishSteps(text).find((s) => /uses: actions\/attest@v4\b/.test(s.text)).text;
-  return text.replace(step, '').replace(/\n*$/, '\n\n') + step;
+  const without = text.replace(step, '');
+  // the end of the publish job, which is not the end of the file
+  const job = jobBlock(without, 'publish');
+  return without.replace(job, () => `${job.replace(/\n*$/, '\n\n')}${step.replace(/\n*$/, '\n')}\n`);
 }
 
 /** A copy of the workflow with `line` added to the attest step's `with:` neighbour (right under its `uses:`). */
@@ -691,17 +694,20 @@ const PASEO_STEP = 'npm publish the Paseo plugin';
 
 function checkNpmPublishing(text) {
   const problems = [];
-  const steps = publishSteps(text);
-  const at = (name) => steps.findIndex((s) => s.name === name);
-  const main = steps[at('npm publish')];
-  const paseo = steps[at(PASEO_STEP)];
+  const main = publishSteps(text).find((s) => s.name === 'npm publish');
   if (!main) return ['no "npm publish" step'];
+  // A job of its own: the plugin is optional, so its failure must not stop the release assets, and
+  // it must be re-runnable alone (a second upload to an immutable release is refused).
+  const job = jobBlock(text, 'publish-paseo');
+  if (!job) return ['no publish-paseo job'];
+  const paseo = publishSteps(text, 'publish-paseo').find((s) => s.name === PASEO_STEP);
   if (!paseo) return [`no "${PASEO_STEP}" step`];
-  if (at(PASEO_STEP) < at('npm publish')) problems.push('the plugin is published before the main package');
-  const attest = steps.findIndex((s) => /uses: actions\/attest@v4\b/.test(s.text));
-  if (at(PASEO_STEP) > attest) problems.push('the plugin is published after the attestation');
+  if (!/^    needs: publish$/m.test(job)) problems.push('publish-paseo does not wait for publish');
+  if (!jobPermissions(job).includes('id-token: write')) problems.push('publish-paseo cannot use trusted publishing');
+  if (!/npm install -g npm@11\b/.test(job)) problems.push('publish-paseo has no npm that can use trusted publishing');
+  if (/registry-url:/.test(job)) problems.push('publish-paseo sets registry-url, which switches trusted publishing off');
   if (!/^        working-directory: paseo$/m.test(paseo.text)) problems.push('the plugin step does not run in paseo/');
-  if (/^        (if|continue-on-error):/m.test(paseo.text)) problems.push('the plugin step can be skipped or can fail quietly');
+  if (/^ {4}(if|continue-on-error):|^ {8}(if|continue-on-error):/m.test(job)) problems.push('the plugin publish can be skipped or can fail quietly');
   for (const [step, name] of [[main, '@strvmarv/total-recall'], [paseo, '@strvmarv/paseo-total-recall']]) {
     if (!step.text.includes('npm publish --provenance --tag "$PRERELEASE_TAG"')) problems.push(`${name}: a prerelease is not published under its own dist-tag`);
     const skip = `if [ "$(npm view "${name}@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then`;
@@ -720,6 +726,7 @@ test('mutation: a missing skip, a conditional plugin step or a lost working dire
     [/if \[ "\$\(npm view "@strvmarv\/total-recall@/, 'if [ "$(echo "', /total-recall: a version npm already has/],
     [/        working-directory: paseo\n/, '', /does not run in paseo/],
     [/(      - name: npm publish the Paseo plugin\n)/, "$1        if: github.ref_name != ''\n", /can be skipped/],
+    [/    needs: publish\n/, '    needs: build\n', /does not wait for publish/],
   ]) {
     const mutated = REAL.replace(from, to);
     assert.notEqual(mutated, REAL);

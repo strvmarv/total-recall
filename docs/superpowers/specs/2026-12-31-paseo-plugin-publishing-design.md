@@ -39,11 +39,12 @@ merging the branch releases it.
 
 - `paseo/package.json` and both version fields of `paseo/package-lock.json` join `VERSION_FILES` in
   `scripts/sync-version.js` and `release-please-config.json`. The branch sets them to the version `main` has.
-- `release.yml` publishes the plugin from `paseo/` straight after the main package, with `--provenance` and the same
-  dist-tag rule, so a beta never becomes `latest`.
-- If that step fails, the main package is already out and the job fails there, before the GitHub release assets are
-  attached. A re-run of the job would then stop at the main package, which is already published. So both publish steps
-  skip a version npm already has. (Builder's call.)
+- `release.yml` publishes the plugin from `paseo/` in a job of its own after the `publish` job, with `--provenance` and
+  the same dist-tag rule, so a beta never becomes `latest`.
+- A job of its own, because the plugin is optional: its failure leaves the release complete, and it can be re-run
+  alone. A step inside `publish` would either hold back the release assets or, at its end, not be re-runnable, since
+  immutable releases refuse a second upload.
+- Both publish steps skip a version npm already has, so a re-run after a partial release can finish. (Builder's call.)
 - Tests in `test:shim` check the package fields, that no test file is listed for packing, and the workflow step.
 
 ## The listing

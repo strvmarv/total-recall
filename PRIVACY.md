@@ -83,7 +83,7 @@ The [Paseo plugin](paseo/README.md)'s `Work` tab lists the open pull requests an
 
 The answer is shown to you and is not written to disk. Turn the lists off in the plugin's settings (`List pull requests`, `List issues`); `TOTAL_RECALL_NO_UPDATE_CHECK` and `updates.check` do not apply to them. Pressing a card puts the number and address of that item, and its title if your prompt template asks for `{title}`, into Paseo's New workspace screen; nothing is sent to a model until you send it.
 
-The plugin sends nothing else itself. What its panel shows, memory and task text included, travels over Paseo's own connection from the daemon's machine to each device you use Paseo on.
+With Cortex, a `Knowledge` search on the plugin's `Memory` tab sends the query to your Cortex instance. The plugin sends nothing else itself. What its panel shows, memory and task text included, travels over Paseo's own connection from the daemon's machine to each device you use Paseo on.
 
 ### 8. Nothing else
 

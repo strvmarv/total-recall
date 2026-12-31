@@ -39,6 +39,12 @@ test('the overview holds no install command', () => {
   assert.doesNotMatch(read('paseo/OVERVIEW.md'), /paseo plugin add|npm install|npm i\b/);
 });
 
+test('the overview says where changes and searches can go', () => {
+  const overview = read('paseo/OVERVIEW.md');
+  assert.match(overview, /Cortex/);
+  assert.match(overview, /background/);
+});
+
 test('the packed files are the plugin and nothing else', { skip }, () => {
   for (const f of ['paseo-plugin.json', 'index.client.tsx', 'index.server.ts', 'OVERVIEW.md', 'README.md', 'LICENSE']) {
     assert.ok(files.includes(f), f);
