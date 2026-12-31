@@ -48,6 +48,7 @@ public sealed class SyncReportFactsTests
     [InlineData("git-too-old", "git-too-old")]
     [InlineData("wrong-mode", "wrong-mode")]
     [InlineData("unreachable", "unreachable")]
+    [InlineData("public-repo", "public-repo")]
     public async Task Now_EachStatus_HasItsNext(string name, string status)
     {
         using var now = new NowRig();
@@ -99,6 +100,14 @@ public sealed class SyncReportFactsTests
                 break;
             case "unreachable":
                 now.MoveRemoteAway();
+                break;
+            case "public-repo":
+                // only a github.com remote is asked about, and the stub answers for it: no network
+                const string gitHub = "https://github.com/owner/repo.git";
+                now.SeedJoinedIdentity(gitHub);
+                now.Rig.Settings = GuardSettings.For(gitHub);
+                GitSyncPaths.For(now.DbPath, gitHub, false).EnsureCreated();
+                now.Rig.Probe = new StubProbe(() => 200);
                 break;
         }
 
@@ -248,8 +257,13 @@ public sealed class SyncReportFactsTests
         SeedIdentity(rig, "https://user:secretBBB@host/r");
         MsSqliteConnection.ClearAllPools();
 
-        var facts = Assert.IsType<StatusSyncFacts>((await rig.Service().StatusAsync()).Facts);
+        var result = await rig.Service().StatusAsync();
+        var facts = Assert.IsType<StatusSyncFacts>(result.Facts);
 
+        Assert.Equal("not-joined", result.Status);
+        Assert.NotNull(result.Next);
+        Assert.DoesNotContain("secretAAA", result.Next);
+        Assert.DoesNotContain("secretBBB", result.Next);
         var shown = SyncSetup.Fact.NewKnown("https://***@host/r");
         Assert.Equal(shown, facts.Status.ConfiguredRemote);
         Assert.Equal(shown, facts.Status.StoredRemote);

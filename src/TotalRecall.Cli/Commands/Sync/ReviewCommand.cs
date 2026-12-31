@@ -30,7 +30,7 @@ public sealed class ReviewCommand : ICliCommand
         "Usage: total-recall sync review list | show <id> [--loser <n>] | accept <id> [--shown <hash>] | restore <id> [--shown <hash>] | "
         + "approve <id> --shown <hash> | decline <id> --shown <hash> | "
         + "keep <id> --shown <hash> | swap <id> --shown <hash> [--loser <n>] | merge <id> --shown <hash> --text-file <path|-> | "
-        + "accept-deletions --all | restore-deletions --all";
+        + "accept-deletions --all | restore-deletions --all (every form takes [--json])";
 
     /// <summary>The most bytes <c>merge --text-file</c> reads (the service's own cap on a merged text).</summary>
     private const int MaxTextFileBytes = 262144;
@@ -71,79 +71,87 @@ public sealed class ReviewCommand : ICliCommand
         "Answer what git sync holds back for review: sync review list | show <id> [--loser <n>] | accept <id> | restore <id> | "
         + "approve <id> --shown <hash> | decline <id> --shown <hash> | keep <id> --shown <hash> | "
         + "swap <id> --shown <hash> [--loser <n>] | merge <id> --shown <hash> --text-file <path|-> | "
-        + "accept-deletions --all | restore-deletions --all";
+        + "accept-deletions --all | restore-deletions --all (every form takes [--json])";
 
-    public async Task<int> RunAsync(string[] args)
+    public Task<int> RunAsync(string[] args) => SyncOutput.RunAsync(Name, Usage, args, ExecuteAsync);
+
+    private async Task<int> ExecuteAsync(SyncOutput output, string[] args)
     {
         if (args.Length == 0)
-            return UsageError("a subcommand is required");
+            return output.Usage("a subcommand is required");
         var rest = args[1..];
+        // the value is never echoed, so only a known one becomes part of the command's name
+        if (args[0] is "list" or "show" or "accept" or "restore" or "approve" or "decline" or "keep" or "swap" or "merge"
+            or "accept-deletions" or "restore-deletions")
+        {
+            output.Command = "review " + args[0];
+        }
         switch (args[0])
         {
             case "list":
                 if (rest.Length > 0)
-                    return UsageError("unexpected extra argument");
-                return RunWithService(List);
+                    return output.Usage("unexpected extra argument");
+                return RunWithService(service => List(output, service));
 
             case "show":
             {
-                var parsed = ParseShow(rest);
+                var parsed = ParseShow(output, rest);
                 if (parsed is null)
                     return 2;
                 var (id, loser) = parsed.Value;
-                return RunWithService(service => Show(service, id, loser));
+                return RunWithService(service => Show(output, service, id, loser));
             }
 
             case "accept":
             case "restore":
             {
                 var accept = args[0] == "accept";
-                var parsed = ParseOne(rest);
+                var parsed = ParseOne(output, rest);
                 if (parsed is null)
                     return 2;
                 var (id, shown) = parsed.Value;
-                return await RunWithServiceAsync(service => AnswerOneAsync(service, accept, id, shown)).ConfigureAwait(false);
+                return await RunWithServiceAsync(service => AnswerOneAsync(output, service, accept, id, shown)).ConfigureAwait(false);
             }
 
             case "approve":
             case "decline":
             {
                 var approve = args[0] == "approve";
-                var parsed = ParseOne(rest);
+                var parsed = ParseOne(output, rest);
                 if (parsed is null)
                     return 2;
                 var (id, shown) = parsed.Value;
                 if (shown is null)
-                    return UsageError("--shown is required");
-                return await RunWithServiceAsync(service => AnswerPinAsync(service, approve, id, shown)).ConfigureAwait(false);
+                    return output.Usage("--shown is required");
+                return await RunWithServiceAsync(service => AnswerPinAsync(output, service, approve, id, shown)).ConfigureAwait(false);
             }
 
             case "keep":
             case "swap":
             case "merge":
             {
-                var parsed = ParseConflict(args[0], rest);
+                var parsed = ParseConflict(output, args[0], rest);
                 if (parsed is null)
                     return 2;
-                return await RunWithServiceAsync(service => AnswerConflictAsync(service, args[0], parsed)).ConfigureAwait(false);
+                return await RunWithServiceAsync(service => AnswerConflictAsync(output, service, args[0], parsed)).ConfigureAwait(false);
             }
 
             case "accept-deletions":
             case "restore-deletions":
             {
                 if (rest.Length == 0 || rest[0] != "--all")
-                    return UsageError("--all is required");
+                    return output.Usage("--all is required");
                 if (rest.Length > 1)
-                    return UsageError("unexpected extra argument");
+                    return output.Usage("unexpected extra argument");
                 if (!_isTerminal())
-                    return UsageError(NeedsATerminal);
+                    return output.Usage(NeedsATerminal);
                 var accept = args[0] == "accept-deletions";
-                return await RunWithServiceAsync(service => AnswerAllAsync(service, accept)).ConfigureAwait(false);
+                return await RunWithServiceAsync(service => AnswerAllAsync(output, service, accept)).ConfigureAwait(false);
             }
 
             default:
                 // never echo the value: it may be something pasted by mistake
-                return UsageError("unknown subcommand");
+                return output.Usage("unknown subcommand");
         }
     }
 
@@ -165,23 +173,30 @@ public sealed class ReviewCommand : ICliCommand
 
     // ---- list -----------------------------------------------------------------------------------------------------
 
-    private static int List(ReviewService service)
+    private static int List(SyncOutput output, ReviewService service)
     {
         var listing = service.List();
         if (listing.Failed is not null)
-            return PrintFailed(listing.Failed);
+            return PrintFailed(output, listing.Failed);
         if (listing.Items.Count == 0)
         {
-            WriteOut("nothing to review");
-            return 0;
+            output.Line("nothing to review");
         }
-        foreach (var item in listing.Items)
+        else
         {
-            foreach (var line in ItemLines(item))
-                WriteOut(line);
+            foreach (var item in listing.Items)
+            {
+                foreach (var line in ItemLines(item))
+                    output.Line(line);
+            }
         }
-        return 0;
+        return WriteItems(output, listing.Items);
     }
+
+    /// <summary>The end of <c>list</c> and <c>show</c>.</summary>
+    private static int WriteItems(SyncOutput output, IReadOnlyList<ReviewItem> items) =>
+        output.Write(
+            new ReviewItemsJson { Status = SyncOutcome.StatusOk, Items = [.. items.Select(ReviewItemJson.Of)] }, 0);
 
     /// <summary>
     /// The lines of one item (D7, D8): a header that names the kind, then the text between a delimiter that names its source
@@ -277,7 +292,7 @@ public sealed class ReviewCommand : ICliCommand
     /// Reads <c>&lt;id&gt; [--loser &lt;n&gt;]</c> (D10): <c>--loser</c> a whole number of 1 or more. Null (after printing
     /// usage) on a missing id, a missing or bad loser number, an unknown option or an extra argument; no value is echoed.
     /// </summary>
-    private static (string Id, int? Loser)? ParseShow(string[] args)
+    private static (string Id, int? Loser)? ParseShow(SyncOutput output, string[] args)
     {
         string? id = null;
         string? loserText = null;
@@ -286,13 +301,13 @@ public sealed class ReviewCommand : ICliCommand
             var a = args[i];
             if (a == "--loser")
             {
-                if (i + 1 >= args.Length || loserText is not null) { UsageError("--loser needs one value"); return null; }
+                if (i + 1 >= args.Length || loserText is not null) { output.Usage("--loser needs one value"); return null; }
                 loserText = args[++i];
             }
             else if (a.StartsWith('-') && a.Length > 1)
             {
                 var eq = a.IndexOf('=');
-                UsageError($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
+                output.Usage($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
                 return null;
             }
             else if (id is null)
@@ -302,17 +317,17 @@ public sealed class ReviewCommand : ICliCommand
             else
             {
                 // never echo the value: it may be something pasted by mistake
-                UsageError("unexpected extra argument");
+                output.Usage("unexpected extra argument");
                 return null;
             }
         }
-        if (id is null) { UsageError("a memory id is required"); return null; }
+        if (id is null) { output.Usage("a memory id is required"); return null; }
         int? loser = null;
         if (loserText is not null)
         {
             if (!int.TryParse(loserText, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1)
             {
-                UsageError("--loser needs a positive whole number");
+                output.Usage("--loser needs a positive whole number");
                 return null;
             }
             loser = n;
@@ -325,41 +340,41 @@ public sealed class ReviewCommand : ICliCommand
     /// <paramref name="loser"/>: the conflict header and only that loser's line and block; no conflict item is
     /// <c>no-conflict-item</c>, a number over the loser count <c>unknown-loser</c> (exit 1). Read-only like <c>list</c>.
     /// </summary>
-    private static int Show(ReviewService service, string id, int? loser)
+    private static int Show(SyncOutput output, ReviewService service, string id, int? loser)
     {
         var listing = service.Show(id);
         if (listing.Failed is not null)
-            return PrintFailed(listing.Failed);
+            return PrintFailed(output, listing.Failed);
         if (listing.Items.Count == 0)
         {
-            WriteOut("nothing to review for this id");
-            return 0;
+            output.Line("nothing to review for this id");
+            return WriteItems(output, listing.Items);
         }
         if (loser is null)
         {
             foreach (var item in listing.Items)
             {
                 foreach (var line in ItemLines(item))
-                    WriteOut(line);
+                    output.Line(line);
             }
-            return 0;
+            return WriteItems(output, listing.Items);
         }
         var conflict = listing.Items.FirstOrDefault(i => i.Kind == "conflict");
         if (conflict is null)
-            return PrintRefused(SyncSetup.Refusal.NoConflictItem, ReviewService.NoConflictItemText);
+            return output.Refused(SyncSetup.Refusal.NoConflictItem, ReviewService.NoConflictItemText);
         var n = loser.Value;
         if (n > conflict.Losers.Count)
         {
-            return PrintRefused(
+            return output.Refused(
                 SyncSetup.Refusal.UnknownLoser,
                 $"loser {n} does not exist: this review has {conflict.Losers.Count} (1 is the newest)");
         }
         var chosen = conflict.Losers[n - 1];
-        WriteOut(ConflictLines(conflict).First());
-        WriteOut(LoserHeader(n, chosen));
+        output.Line(ConflictLines(conflict).First());
+        output.Line(LoserHeader(n, chosen));
         foreach (var line in TextBlock($"loser {n}", chosen.Text, chosen.TextCut))
-            WriteOut(line);
-        return 0;
+            output.Line(line);
+        return WriteItems(output, [conflict with { Losers = [chosen] }]);
     }
 
     // ---- one item -------------------------------------------------------------------------------------------------
@@ -368,7 +383,7 @@ public sealed class ReviewCommand : ICliCommand
     /// Reads <c>&lt;id&gt; [--shown &lt;hash&gt;]</c>: the hash lower-cased must be at least 8 hex digits. Null (after
     /// printing usage) on a missing id, a missing or malformed hash, an unknown option or an extra argument.
     /// </summary>
-    private static (string Id, string? Shown)? ParseOne(string[] args)
+    private static (string Id, string? Shown)? ParseOne(SyncOutput output, string[] args)
     {
         string? id = null;
         string? shown = null;
@@ -377,15 +392,15 @@ public sealed class ReviewCommand : ICliCommand
             var a = args[i];
             if (a == "--shown")
             {
-                if (i + 1 >= args.Length || shown is not null) { UsageError("--shown needs one value"); return null; }
+                if (i + 1 >= args.Length || shown is not null) { output.Usage("--shown needs one value"); return null; }
                 shown = args[++i].ToLowerInvariant();
-                if (!IsHexHash(shown)) { UsageError("--shown needs a hash of at least 8 hex digits"); return null; }
+                if (!IsHexHash(shown)) { output.Usage("--shown needs a hash of at least 8 hex digits"); return null; }
             }
             else if (a.StartsWith('-') && a.Length > 1)
             {
                 // the text before an `=` only, as the other sync commands print an unknown option
                 var eq = a.IndexOf('=');
-                UsageError($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
+                output.Usage($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
                 return null;
             }
             else if (id is null)
@@ -395,13 +410,13 @@ public sealed class ReviewCommand : ICliCommand
             else
             {
                 // never echo the value: it may be something pasted by mistake
-                UsageError("unexpected extra argument");
+                output.Usage("unexpected extra argument");
                 return null;
             }
         }
         if (id is null)
         {
-            UsageError("a memory id is required");
+            output.Usage("a memory id is required");
             return null;
         }
         return (id, shown);
@@ -414,11 +429,11 @@ public sealed class ReviewCommand : ICliCommand
     /// <paramref name="shown"/> as given; without <paramref name="shown"/> the item's current hash (null for a remote hold or
     /// an unknown id), and a listing that failed is <c>failed</c> without calling the service.
     /// </summary>
-    private static async Task<int> AnswerOneAsync(ReviewService service, bool accept, string id, string? shown)
+    private static async Task<int> AnswerOneAsync(SyncOutput output, ReviewService service, bool accept, string id, string? shown)
     {
         var listing = service.List();
         if (listing.Failed is not null && shown is null)
-            return PrintFailed(listing.Failed);
+            return PrintFailed(output, listing.Failed);
         var current = Held(listing).FirstOrDefault(item => item.EntryId == id)?.ShownHash;
         var hash = shown is null
             ? current
@@ -426,8 +441,7 @@ public sealed class ReviewCommand : ICliCommand
         var result = accept
             ? await service.AcceptAsync(id, hash).ConfigureAwait(false)
             : await service.RestoreAsync(id, hash).ConfigureAwait(false);
-        SyncCommandBase.Print(result);
-        return result.ExitCode;
+        return output.Finish(result);
     }
 
     /// <summary>
@@ -437,26 +451,25 @@ public sealed class ReviewCommand : ICliCommand
     /// as given (the service refuses it as stale). A listing that failed is <c>failed</c>. Declining a <c>pin-edit</c> first
     /// prints the revert warning, and the answer's own line of it is not printed again.
     /// </summary>
-    private static async Task<int> AnswerPinAsync(ReviewService service, bool approve, string id, string shown)
+    private static async Task<int> AnswerPinAsync(SyncOutput output, ReviewService service, bool approve, string id, string shown)
     {
         var listing = service.List();
         if (listing.Failed is not null)
-            return PrintFailed(listing.Failed);
+            return PrintFailed(output, listing.Failed);
         var items = listing.Items.Where(item => item.EntryId == id && item.Kind is "new-pin" or "pin-edit").ToList();
         if (items.Count == 0)
-            return PrintRefused(SyncSetup.Refusal.NoPinItem, ReviewService.NoPinItemText);
+            return output.Refused(SyncSetup.Refusal.NoPinItem, ReviewService.NoPinItemText);
         if (items.Count > 1)
-            return PrintRefused(SyncSetup.Refusal.StaleItem, "this memory has two pin reviews; run a sync first");
+            return output.Refused(SyncSetup.Refusal.StaleItem, "this memory has two pin reviews; run a sync first");
         var item = items[0];
         var hash = item.ShownHash is not null && item.ShownHash.StartsWith(shown, StringComparison.Ordinal) ? item.ShownHash : shown;
         var warn = !approve && item.Kind == "pin-edit";
         if (warn)
-            WriteOut($"warning: {ReviewService.RevertWarning}");
+            output.Line($"warning: {ReviewService.RevertWarning}");
         var result = approve
             ? await service.ApproveAsync(id, item.Kind, hash).ConfigureAwait(false)
             : await service.DeclineAsync(id, item.Kind, hash).ConfigureAwait(false);
-        SyncCommandBase.Print(warn ? result with { Lines = result.Lines.Where(line => line != ReviewService.RevertWarning).ToList() } : result);
-        return result.ExitCode;
+        return output.Finish(warn ? result with { Lines = result.Lines.Where(line => line != ReviewService.RevertWarning).ToList() } : result);
     }
 
     // ---- conflict verbs -------------------------------------------------------------------------------------------
@@ -470,7 +483,7 @@ public sealed class ReviewCommand : ICliCommand
     /// <c>--text-file</c> only, and always, for <c>merge</c>; a text file that cannot be read whole, as UTF-8, within the cap is
     /// a usage error, so nothing is changed. Null (after printing usage) on any of these, an unknown option or an extra argument.
     /// </summary>
-    private ConflictArgs? ParseConflict(string verb, string[] args)
+    private ConflictArgs? ParseConflict(SyncOutput output, string verb, string[] args)
     {
         string? id = null;
         string? shown = null;
@@ -482,9 +495,9 @@ public sealed class ReviewCommand : ICliCommand
             if (a is "--shown" or "--loser" or "--text-file")
             {
                 var allowed = a == "--shown" || (a == "--loser" && verb == "swap") || (a == "--text-file" && verb == "merge");
-                if (!allowed) { UsageError($"{a} is not an option of {verb}"); return null; }
+                if (!allowed) { output.Usage($"{a} is not an option of {verb}"); return null; }
                 var seen = a == "--shown" ? shown : a == "--loser" ? loserText : file;
-                if (i + 1 >= args.Length || seen is not null) { UsageError($"{a} needs one value"); return null; }
+                if (i + 1 >= args.Length || seen is not null) { output.Usage($"{a} needs one value"); return null; }
                 var value = args[++i];
                 if (a == "--shown") shown = value.ToLowerInvariant();
                 else if (a == "--loser") loserText = value;
@@ -493,7 +506,7 @@ public sealed class ReviewCommand : ICliCommand
             else if (a.StartsWith('-') && a.Length > 1)
             {
                 var eq = a.IndexOf('=');
-                UsageError($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
+                output.Usage($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
                 return null;
             }
             else if (id is null)
@@ -503,19 +516,19 @@ public sealed class ReviewCommand : ICliCommand
             else
             {
                 // never echo the value: it may be something pasted by mistake
-                UsageError("unexpected extra argument");
+                output.Usage("unexpected extra argument");
                 return null;
             }
         }
-        if (id is null) { UsageError("a memory id is required"); return null; }
-        if (shown is null) { UsageError("--shown is required"); return null; }
-        if (!IsHexHash(shown)) { UsageError("--shown needs a hash of at least 8 hex digits"); return null; }
+        if (id is null) { output.Usage("a memory id is required"); return null; }
+        if (shown is null) { output.Usage("--shown is required"); return null; }
+        if (!IsHexHash(shown)) { output.Usage("--shown needs a hash of at least 8 hex digits"); return null; }
         int? loser = null;
         if (loserText is not null)
         {
             if (!int.TryParse(loserText, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1)
             {
-                UsageError("--loser needs a positive whole number");
+                output.Usage("--loser needs a positive whole number");
                 return null;
             }
             loser = n;
@@ -523,8 +536,8 @@ public sealed class ReviewCommand : ICliCommand
         string? text = null;
         if (verb == "merge")
         {
-            if (file is null) { UsageError("--text-file is required"); return null; }
-            text = ReadTextFile(file);
+            if (file is null) { output.Usage("--text-file is required"); return null; }
+            text = ReadTextFile(output, file);
             if (text is null) return null;
         }
         return new ConflictArgs(id, shown, loser, text);
@@ -536,7 +549,7 @@ public sealed class ReviewCommand : ICliCommand
     /// not valid UTF-8 or is larger (neither the path nor the content is echoed). The text is passed exactly as read, with no
     /// trimming, so <c>echo text | ... --text-file -</c> stores the text with its trailing newline.
     /// </summary>
-    private string? ReadTextFile(string file)
+    private string? ReadTextFile(SyncOutput output, string file)
     {
         try
         {
@@ -551,7 +564,7 @@ public sealed class ReviewCommand : ICliCommand
                 buffer.Write(chunk, 0, read);
                 if (buffer.Length > MaxTextFileBytes)
                 {
-                    UsageError($"--text-file is larger than {MaxTextFileBytes} bytes");
+                    output.Usage($"--text-file is larger than {MaxTextFileBytes} bytes");
                     return null;
                 }
             }
@@ -560,13 +573,13 @@ public sealed class ReviewCommand : ICliCommand
         }
         catch (System.Text.DecoderFallbackException)
         {
-            UsageError("--text-file is not valid UTF-8");
+            output.Usage("--text-file is not valid UTF-8");
             return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
             or System.Security.SecurityException)
         {
-            UsageError("--text-file cannot be read");
+            output.Usage("--text-file cannot be read");
             return null;
         }
     }
@@ -577,14 +590,14 @@ public sealed class ReviewCommand : ICliCommand
     /// in either case). The hash passed is the item's full hash when the given one prefixes it, else the given one (the
     /// service refuses it as stale).
     /// </summary>
-    private static async Task<int> AnswerConflictAsync(ReviewService service, string verb, ConflictArgs args)
+    private static async Task<int> AnswerConflictAsync(SyncOutput output, ReviewService service, string verb, ConflictArgs args)
     {
         var listing = service.List();
         if (listing.Failed is not null)
-            return PrintFailed(listing.Failed);
+            return PrintFailed(output, listing.Failed);
         var item = listing.Items.FirstOrDefault(i => i.EntryId == args.Id && i.Kind == "conflict");
         if (item is null)
-            return PrintRefused(SyncSetup.Refusal.NoConflictItem, ReviewService.NoConflictItemText);
+            return output.Refused(SyncSetup.Refusal.NoConflictItem, ReviewService.NoConflictItemText);
         var hash = item.ShownHash is not null && item.ShownHash.StartsWith(args.Shown, StringComparison.Ordinal) ? item.ShownHash : args.Shown;
         var result = verb switch
         {
@@ -592,40 +605,45 @@ public sealed class ReviewCommand : ICliCommand
             "swap" => await service.SwapAsync(args.Id, hash, args.Loser).ConfigureAwait(false),
             _ => await service.MergeAsync(args.Id, hash, args.Text).ConfigureAwait(false),
         };
-        SyncCommandBase.Print(result);
-        return result.ExitCode;
+        return output.Finish(result);
     }
 
     // ---- the bulk forms -------------------------------------------------------------------------------------------
 
     /// <summary>
     /// D8: answers every open item (and, for restore, every approved one) in id order with its current hash, one line per
-    /// item and then the count; exit 0 when every item was answered, else 1. A refusal does not stop the others.
+    /// item and then the count; a refusal does not stop the others. The status is <c>ok</c>, or that of the first item
+    /// refused, and the exit code is that status'.
     /// </summary>
-    private static async Task<int> AnswerAllAsync(ReviewService service, bool accept)
+    private static async Task<int> AnswerAllAsync(SyncOutput output, ReviewService service, bool accept)
     {
         var listing = service.List();
         if (listing.Failed is not null)
-            return PrintFailed(listing.Failed);
+            return PrintFailed(output, listing.Failed);
         var items = Held(listing).Where(item => item.State == "open" || (!accept && item.State == "approved")).ToList();
-        var answered = 0;
+        var answers = new List<ReviewBulkItemJson>();
+        SetupResult? firstFailed = null;
         foreach (var item in items)
         {
             var result = accept
                 ? await service.AcceptAsync(item.EntryId, item.ShownHash).ConfigureAwait(false)
                 : await service.RestoreAsync(item.EntryId, item.ShownHash).ConfigureAwait(false);
+            answers.Add(new ReviewBulkItemJson(item.EntryId, result.Status, result.RefusalText));
             if (result.Refusal is null)
             {
-                answered++;
-                WriteOut($"{item.EntryId}: {string.Join("; ", result.Lines)}");
+                output.Line($"{item.EntryId}: {string.Join("; ", result.Lines)}");
             }
             else
             {
-                WriteOut($"{item.EntryId}: refused: {SyncSetup.refusalName(result.Refusal)}: {result.RefusalText}");
+                firstFailed ??= result;
+                output.Line($"{item.EntryId}: refused: {result.Status}: {result.RefusalText}");
             }
         }
-        WriteOut($"answered {answered} of {items.Count}");
-        return answered == items.Count ? 0 : 1;
+        output.Line($"answered {answers.Count(a => a.Status == SyncOutcome.StatusOk)} of {items.Count}");
+        var status = firstFailed?.Status ?? SyncOutcome.StatusOk;
+        return output.Write(
+            new ReviewBulkJson { Status = status, Next = firstFailed?.Next, Message = firstFailed?.RefusalText, Items = answers },
+            SyncOutcome.exitCodeOf(status));
     }
 
     /// <summary>The listing's held deletions (the pin items the service also lists are answered by other verbs).</summary>
@@ -634,31 +652,5 @@ public sealed class ReviewCommand : ICliCommand
 
     // ---- output ---------------------------------------------------------------------------------------------------
 
-    private static int PrintFailed(string reason) => PrintRefused(SyncSetup.Refusal.Failed, reason);
-
-    private static int PrintRefused(SyncSetup.Refusal refusal, string text)
-    {
-        var result = SetupResult.Refused(refusal, text);
-        SyncCommandBase.Print(result);
-        return result.ExitCode;
-    }
-
-    private static void WriteOut(string line)
-    {
-        try
-        {
-            Console.Out.WriteLine(line);
-        }
-        catch (IOException)
-        {
-            // a closed pipe: the operation is done, whatever the reader saw
-        }
-    }
-
-    private static int UsageError(string message)
-    {
-        Console.Error.WriteLine($"sync review: {message}");
-        Console.Error.WriteLine(Usage);
-        return 2;
-    }
+    private static int PrintFailed(SyncOutput output, string reason) => output.Refused(SyncSetup.Refusal.Failed, reason);
 }

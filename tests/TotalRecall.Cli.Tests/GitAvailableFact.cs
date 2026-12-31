@@ -12,3 +12,13 @@ internal sealed class GitAvailableFactAttribute : FactAttribute
             Skip = "git is not on the PATH";
     }
 }
+
+/// <summary><see cref="GitAvailableFactAttribute"/> for a theory.</summary>
+internal sealed class GitAvailableTheoryAttribute : TheoryAttribute
+{
+    public GitAvailableTheoryAttribute()
+    {
+        if (GitExecutable.TryFind() is null)
+            Skip = "git is not on the PATH";
+    }
+}

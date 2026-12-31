@@ -151,6 +151,10 @@ public static class CliApp
                 return ExitOk;
             }
 
+            // `sync --json <command>` is `sync <command> --json` (#401)
+            if (head == "sync" && args[1] == "--json" && args.Length > 2)
+                args = [head, args[2], "--json", .. args[3..]];
+
             var groupVerb = args[1];
             var groupCmd = FindCommand(registry, head, groupVerb);
             if (groupCmd is null)

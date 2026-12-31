@@ -16,7 +16,8 @@ internal static class FirstSync
     private const string NoteStart = "note: the first sync did not finish cleanly";
     private const string NoteEnd = ": run `total-recall sync now`";
 
-    public static async Task RunAsync(Func<IEmbedder>? embedder, CancellationToken? cancellation)
+    /// <returns>The sync's result, its refusal kept; <c>failed</c> when the run threw.</returns>
+    public static async Task<SetupResult> RunAsync(SyncOutput output, Func<IEmbedder>? embedder, CancellationToken? cancellation)
     {
         try
         {
@@ -31,18 +32,20 @@ internal static class FirstSync
                     : await CancelKeyScope.RunAsync(service.RunAsync).ConfigureAwait(false);
 
                 // no `refused:` line: the command succeeded. Held deletions (exit 3) have the report's own advice.
-                SyncCommandBase.Print(result with { Refusal = null });
+                output.Report(result with { Refusal = null });
                 if (result.ExitCode is not (0 or 3))
                 {
                     var reason = result.Refusal is { } refusal ? $" ({SyncSetup.refusalName(refusal)}: {result.RefusalText})" : "";
                     Console.Error.WriteLine(NoteStart + reason + NoteEnd);
                 }
+                return result;
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain(Console.Error, "sync first sync", ex);
             Console.Error.WriteLine($"{NoteStart} (failed: {ex.Message}){NoteEnd}");
+            return SetupResult.Refused(SyncSetup.Refusal.Failed, ex.Message);
         }
     }
 }

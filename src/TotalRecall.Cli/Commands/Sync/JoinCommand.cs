@@ -23,9 +23,9 @@ public sealed class JoinCommand : SetupCommandBase
 
     public override string Name => "join";
     public override string Description =>
-        "Join an existing git sync repository, then sync: sync join <repository | owner/name> [--branch <name>] [--no-sync]";
-    protected override string Usage => "Usage: total-recall sync join <repository | owner/name> [--branch <name>] [--no-sync]";
-    protected override SetupArgs? Parse(string[] args) => ParseSetup(args, isInit: false);
+        "Join an existing git sync repository, then sync: sync join <repository | owner/name> [--branch <name>] [--no-sync] [--json]";
+    protected override string Usage => "Usage: total-recall sync join <repository | owner/name> [--branch <name>] [--no-sync] [--json]";
+    private protected override SetupArgs? Parse(SyncOutput output, string[] args) => ParseSetup(output, args, isInit: false);
     protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args) =>
         Cancellable(ct => service.JoinAsync(args.Address!, args.Branch, syncFollows: !args.NoSync, ct));
 }

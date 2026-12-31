@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
+using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 
 namespace TotalRecall.Cli.Commands.Sync;
@@ -13,10 +14,10 @@ namespace TotalRecall.Cli.Commands.Sync;
 public sealed class UnblockCommand : SyncCommandBase
 {
     public override string Name => "unblock";
-    public override string Description => "Allow a memory held back because a secret was found in it: sync unblock <id> [--shown <hash>]";
-    protected override string Usage => "Usage: total-recall sync unblock <id> [--shown <hash>]";
+    public override string Description => "Allow a memory held back because a secret was found in it: sync unblock <id> [--shown <hash>] [--json]";
+    protected override string Usage => "Usage: total-recall sync unblock <id> [--shown <hash>] [--json]";
 
-    protected override SetupArgs? Parse(string[] args)
+    private protected override SetupArgs? Parse(SyncOutput output, string[] args)
     {
         string? id = null;
         string? shown = null;
@@ -25,11 +26,11 @@ public sealed class UnblockCommand : SyncCommandBase
             var a = args[i];
             if (a == "--shown")
             {
-                if (i + 1 >= args.Length || shown is not null) { UsageError("--shown needs one value"); return null; }
+                if (i + 1 >= args.Length || shown is not null) { output.Usage("--shown needs one value"); return null; }
                 shown = args[++i].ToLowerInvariant();
                 if (shown.Length != 64 || !shown.All(char.IsAsciiHexDigitLower))
                 {
-                    UsageError("--shown needs a hash of 64 hex digits");
+                    output.Usage("--shown needs a hash of 64 hex digits");
                     return null;
                 }
             }
@@ -37,7 +38,7 @@ public sealed class UnblockCommand : SyncCommandBase
             {
                 // the text before an `=` only, as the other sync commands print an unknown option
                 var eq = a.IndexOf('=');
-                UsageError($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
+                output.Usage($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
                 return null;
             }
             else if (id is null)
@@ -47,17 +48,21 @@ public sealed class UnblockCommand : SyncCommandBase
             else
             {
                 // never echo the values: one may be something the user pasted by mistake
-                UsageError("unexpected extra argument");
+                output.Usage("unexpected extra argument");
                 return null;
             }
         }
         if (id is null)
         {
-            UsageError("a memory id is required");
+            output.Usage("a memory id is required");
             return null;
         }
         return new SetupArgs(id, shown);
     }
+
+    // a refusal has no facts, and still says which memory it was about (as an address is shown, should one be pasted)
+    private protected override SyncJson? Body(SetupArgs args, SetupResult result) =>
+        result.Facts is null ? new UnblockJson { Id = SyncSetup.displayRemote(args.Address!) } : null;
 
     protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args) =>
         service.UnblockAsync(args.Address!, args.Branch);

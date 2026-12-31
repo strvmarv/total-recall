@@ -26,12 +26,12 @@ public sealed class InitCommand : SetupCommandBase
 
     public override string Name => "init";
     public override string Description =>
-        "Start a git sync repository, then sync: sync init [--name <repo>] [--use-existing] [--branch <name>] [--no-sync], "
-        + "or sync init --url <repository> [--branch <name>] [--no-sync]";
+        "Start a git sync repository, then sync: sync init [--name <repo>] [--use-existing] [--branch <name>] [--no-sync] [--json], "
+        + "or sync init --url <repository> [--branch <name>] [--no-sync] [--json]";
     protected override string Usage =>
-        "Usage: total-recall sync init [--name <repo>] [--use-existing] [--branch <name>] [--no-sync]\n"
-        + "       total-recall sync init --url <repository> [--branch <name>] [--no-sync]";
-    protected override SetupArgs? Parse(string[] args) => ParseSetup(args, isInit: true);
+        "Usage: total-recall sync init [--name <repo>] [--use-existing] [--branch <name>] [--no-sync] [--json]\n"
+        + "       total-recall sync init --url <repository> [--branch <name>] [--no-sync] [--json]";
+    private protected override SetupArgs? Parse(SyncOutput output, string[] args) => ParseSetup(output, args, isInit: true);
     protected override Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args) =>
         Cancellable(ct => args.Address is { } url
             ? service.InitAsync(url, args.Branch, syncFollows: !args.NoSync, ct)
