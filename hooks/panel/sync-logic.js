@@ -265,7 +265,9 @@ export function syncViewModel({
 export function setupArgv(kind, address) {
   const trimmed = address.trim();
   if (trimmed === '') return null;
-  return kind === 'start' ? ['sync', 'init', '--url', trimmed] : ['sync', 'join', trimmed];
+  // The panel runs `sync now` itself after a join or start, so the command leaves out its first sync.
+  const command = kind === 'start' ? ['sync', 'init', '--url', trimmed] : ['sync', 'join', trimmed];
+  return [...command, '--no-sync'];
 }
 
 const linesOf = (text) => (text ?? '').split(/\r?\n/);
