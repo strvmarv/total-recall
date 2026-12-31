@@ -33,6 +33,8 @@ export function useStyles({ theme, layout }: Look) {
       segmentOn: { backgroundColor: colors.surface2 },
       card: { backgroundColor: colors.surface1, borderColor: colors.border, borderWidth: 1, borderRadius: 10, padding: 12, gap: 8 },
       cardHovered: { backgroundColor: colors.surface2 },
+      // reaches the card's edges, so that a closed card can be pressed anywhere
+      cardHead: { margin: -12, padding: 12, borderRadius: 9 },
       cardTitle: { flex: 1, color: colors.foreground, fontSize: base, fontWeight: "600" },
       chip: {
         flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1,
@@ -61,7 +63,7 @@ export type Styles = ReturnType<typeof useStyles>;
 
 type Colors = Look["theme"]["colors"];
 
-export function Card({ styles, theme, icon, title, note, tone, onPress, label, children }: {
+export function Card({ styles, theme, icon, title, note, tone, children }: {
   styles: Styles;
   theme: Look["theme"];
   icon?: string;
@@ -69,31 +71,20 @@ export function Card({ styles, theme, icon, title, note, tone, onPress, label, c
   note?: string | null;
   /** Colours the border. */
   tone?: keyof Colors;
-  onPress?: () => void;
-  /** What a pressable card is called, and whether it is open. */
-  label?: { text: string; isOpen: boolean };
   children: ReactNode;
 }) {
   const edge = tone ? { borderColor: theme.colors[tone] } : null;
-  const head = title ? (
-    <View style={styles.line}>
-      {icon ? <Icon name={icon} size={14} color={theme.colors.foregroundMuted} /> : null}
-      <Text accessibilityRole="header" style={styles.cardTitle}>{title}</Text>
-      {note ? <Text style={styles.muted}>{note}</Text> : null}
-    </View>
-  ) : null;
-  if (!onPress) return <View style={[styles.card, edge]}>{head}{children}</View>;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label?.text}
-      accessibilityState={label ? { expanded: label.isOpen } : undefined}
-      onPress={onPress}
-      style={(state) => [styles.card, (state as { hovered?: boolean }).hovered ? styles.cardHovered : null, edge]}
-    >
-      {head}
+    <View style={[styles.card, edge]}>
+      {title ? (
+        <View style={styles.line}>
+          {icon ? <Icon name={icon} size={14} color={theme.colors.foregroundMuted} /> : null}
+          <Text accessibilityRole="header" style={styles.cardTitle}>{title}</Text>
+          {note ? <Text style={styles.muted}>{note}</Text> : null}
+        </View>
+      ) : null}
       {children}
-    </Pressable>
+    </View>
   );
 }
 

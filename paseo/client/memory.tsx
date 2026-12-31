@@ -1,7 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { type Row, memoryGet, memoryPins } from "../shared/contracts";
 import { entryNotice, pinsNotice } from "../shared/view.js";
 import { type SessionState, Unread, sinceText } from "./agent";
@@ -117,18 +117,20 @@ function Rows({ styles, theme, name, rows, open }: {
     const key = `${name}/${row.id}`;
     const isOpen = open.openKey === key;
     return (
-      <Card
-        key={key}
-        styles={styles}
-        theme={theme}
-        tone={isOpen ? "accent" : undefined}
-        label={{ text: row.preview, isOpen }}
-        onPress={() => open.setOpenKey(isOpen ? null : key)}
-      >
-        <View style={styles.line}>
-          <Text style={styles.muted}>{isOpen ? "▾" : "▸"}</Text>
-          <Text numberOfLines={isOpen ? 1 : 2} style={[styles.text, styles.grow]}>{row.preview}</Text>
-        </View>
+      <Card key={key} styles={styles} theme={theme} tone={isOpen ? "accent" : undefined}>
+        {/* the header alone takes the press, so that the open text can be selected */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={row.preview}
+          accessibilityState={{ expanded: isOpen }}
+          onPress={() => open.setOpenKey(isOpen ? null : key)}
+          style={(state) => [styles.cardHead, (state as { hovered?: boolean }).hovered ? styles.cardHovered : null]}
+        >
+          <View style={styles.line}>
+            <Text style={styles.muted}>{isOpen ? "▾" : "▸"}</Text>
+            <Text numberOfLines={isOpen ? 1 : 2} style={[styles.text, styles.grow]}>{row.preview}</Text>
+          </View>
+        </Pressable>
         {isOpen ? (
           <View style={styles.entry}>
             {row.isRemote ? (
