@@ -57,7 +57,8 @@ In this order; nothing remote is created before step 3.
 4. **Look up `<account>/<name>`** (`<name>` is `total-recall-sync` unless `--name` is given).
    - **Absent:** create it private with `gh`. Nothing is pushed unless `gh` says it is private: an answer that says otherwise is
      `public-repo`, and no usable answer is `unreachable` or `failed`. A
-     creation refused because the name exists is `repo-exists` (the text says to run the command again to see what it holds).
+     creation refused because the name exists is `repo-exists`: the one text says to run the command again to see what it
+     holds and, if the name still looks absent, to check `gh`'s access or choose another `--name`.
    - **The lookup answers with another owner or name** (GitHub redirects a renamed or moved repository; letter case is
      ignored): refused `repo-exists`, saying so and to choose another name. Nothing is written.
    - **Present, without `--use-existing`:** refused `repo-exists`, with the facts and the command below. Nothing is written.
@@ -79,8 +80,9 @@ a number or a date it parsed, never as text copied from the repository. The comm
 | a newer manifest format, private | update total-recall, then `sync join <owner>/<name>` |
 | anything else, or public, or unknown | choose another name with `--name` |
 
-Every command suggested here or below repeats this run's `--name` and `--branch` when they were given (`--branch` for
-`join` also when the branch is not the default `main`), so that following it cannot reach another repository.
+Every command suggested here or below is one that reaches the same repository and branch: a `sync init` suggestion repeats
+this run's `--name` and `--branch` when they were given; a `sync join` suggestion carries the name inside `<owner>/<name>`
+and takes `--branch` when the branch was given or is not `main`.
 
 `init --url` is unchanged apart from the first sync: it still needs an empty repository and does not use `gh`.
 
@@ -99,8 +101,7 @@ check gets no answer; `gh` saying private never overrides it (decision 3).
 ## After a repository was created
 
 A creation call that times out, is cancelled or gets no answer may still have created the repository: its refusal says so and
-names `sync init --use-existing`. A name that was absent and then "already exists" may also be a repository this `gh` login
-cannot see: that text suggests checking `gh`'s access or another `--name`.
+names `sync init --use-existing`.
 
 `join owner/name` that git answers with "repository not found" stays `unreachable`, and the text adds both remedies of
 decision 5.
