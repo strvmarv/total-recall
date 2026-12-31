@@ -42,7 +42,9 @@ the choices, what ends up in the repository, or how to recover.
    with no refs at all. A repository that has a ref but no total-recall manifest is never written to, with any flag. No command
    chooses between repositories for the person.
 3. **Private only.** Created repositories are created private. The existing unauthenticated public check
-   (`RepoGuard.Public.cs`) still runs before anything is recorded or pushed; `gh`'s answer does not replace it.
+   (`RepoGuard.Public.cs`) still runs before anything is recorded or pushed. Either source saying
+   public refuses with `public-repo`, before anything is written; `gh` saying private never overrides a public answer from that
+   check.
 4. **`gh` is optional and contained.** Only repository creation and inspection need it. It is found on `PATH` (`gh.exe` on
    Windows, never a batch file, as `GitExecutable` does), run without a shell, without prompts, without colour, against
    github.com only, with a time limit; its error text is redacted and capped before it is shown, and everything it returns about
@@ -66,34 +68,39 @@ the choices, what ends up in the repository, or how to recover.
 11. **The first sync can be left out.** `init` and `join` accept `--no-sync`. The panel passes it, because it runs `sync now`
     itself under its own limit and would otherwise report a long first join as not finished.
 
+12. **Local checks come first.** No repository is created unless every local check `init` makes today has passed (storage mode,
+    git present and new enough, host fingerprint, sync lock, database).
+
 ## Breakdown
 
 ### Part 1: sync init creates the repository, and init and join run the first sync
-Scope: `sync init` without `--url` checks `<gh account>/total-recall-sync` (or `--name <repo>`): absent, it creates it private and sets up; present, it stops with `repo-exists`, saying whether it is private or public, empty or not, whether it has a total-recall manifest (format, last commit) and which command fits. `--use-existing` proceeds only for a repository with no refs. A creation that loses a race is `repo-exists`. `sync join` also accepts `owner/name`, meaning that github.com repository unless the value names an existing directory; it works without gh, using ssh or https as `gh` is configured and https when there is no gh. Without `--url`, `init` on a machine already set up for git sync is refused and points to `sync leave`. After `init` and `join` record the machine, the first sync runs in the foreground (`--no-sync` leaves it out) and its report is printed; if it does not finish cleanly the setup still stands, the exit code is 0 and a note says why and to run `sync now`. `init --url` still needs an empty repository. A failure after creation leaves the repository and says how to resume.
+Scope: `sync init` without `--url` checks `<gh account>/total-recall-sync` (or `--name <repo>`): absent, it creates it private and sets up; present, it stops with `repo-exists`, saying whether it is private or public, empty or not, whether it has a total-recall manifest (format, last commit) and which command fits. `--use-existing` proceeds only for a repository with no refs. A creation that loses a race is `repo-exists`. `sync join` also accepts `owner/name`, which always means that github.com repository, never a local path (a local repository needs an absolute path, as today); it works without gh, using ssh or https as `gh` is configured and https when there is no gh. Without `--url`, `init` while the storage mode is `git` is refused as `already-set-up` and points to `sync leave`. The panel passes `--no-sync`. After `init` and `join` record the machine, the first sync runs in the foreground (`--no-sync` leaves it out) and its report is printed; if it does not finish cleanly the setup still stands, the exit code is 0 and a note says why and to run `sync now`. `init --url` still needs an empty repository. A failure after creation leaves the repository and says how to resume. Help and existing user docs cover the new forms.
 Depends on: none
-Done when: with a stub gh, an absent name creates one private repository and ends joined and synced; a present name ends `repo-exists` with those facts and writes nothing; `--use-existing` writes only into a repository with no refs; a missing or signed-out gh says to sign in or use `--url`; `join owner/name` on a second database receives the first one's memories.
+Done when: with a stub gh, an absent name creates one private repository and ends joined and synced; a present name ends `repo-exists` with those facts and writes nothing; `--use-existing` writes only into a repository with no refs; a missing or signed-out gh says to sign in or use `--url`; `join owner/name` on a second database receives the first one's memories; a machine that fails a local check creates nothing; a repository `gh` calls public is refused even when the public check gets no answer; the panel's join and start pass `--no-sync`; and, attached to the pull request, one real `init` and `join` against a private GitHub repository run by the owner.
 
 ### Part 2: sync doctor, JSON output and distinct exit codes
-Scope: `sync doctor [--name <repo>]` reports, changing nothing on disk or remotely: git and its version, gh and the signed-in account, the storage mode and join state, whether the configured or default repository exists and is public, its manifest format, and the lock and clone state; each check that cannot run is reported as unknown with a reason. It exits 0 whenever it could report (2 for usage); its `status` is the first blocking finding (no git, no usable gh with no configured remote, public repository, newer format, not joined) or `ok`, and `next` names `sync init`, `sync join <repository>` or the fix. Every `sync` subcommand accepts `--json` and then writes one object to standard output with `status`, `next` (the suggested command or action, or null) and its facts, also on a refusal; progress and notes stay on standard error. `repo-exists`, `needs-auth`, `public-repo` and `no-git` get their own exit codes beside the existing ones for `format-too-new`, `not-joined` and held deletions.
+Scope: `sync doctor [--name <repo>]` reports, changing nothing on disk or remotely: git and its version, gh and the signed-in account, whether git can authenticate to that repository, the storage mode and join state, whether the configured or default repository exists and is public, its manifest format, and the lock and clone state; each check that cannot run is reported as unknown with a reason. It exits 0 whenever it could report (2 for usage); its `status` is the first blocking finding (no git, git too old, wrong storage mode, unverifiable host, no usable gh with no configured remote, needs authentication, public repository, newer format, not joined) or `ok`, and `next` names `sync init`, `sync join <repository>` or the fix. Every `sync` subcommand accepts `--json` and then writes one object to standard output with `status`, `next` (the suggested command or action, or null) and its facts, also on a refusal; progress and notes stay on standard error. `repo-exists`, `needs-auth`, `public-repo` and `no-git` (shared by `git-too-old`) get their own exit codes beside the existing ones for `format-too-new`, `not-joined` and held deletions; a signed-out gh is `needs-auth`, a missing one `no-gh`, and every other refusal exits 1 with its name in `status`.
 Depends on: Part 1
 Done when: each status has one test showing its exit code and its JSON `status` and `next`; every subcommand prints exactly one JSON object with `--json`; `doctor` leaves the data directory, the config and the remote unchanged in every state (no gh, no git, not joined, joined, public); without `--json` the output of existing commands is as before apart from added lines; the panel's Sync tab still words each ending correctly.
 
 ### Part 3: the sync-setup skill and the git sync guide
-Scope: `skills/sync-setup/SKILL.md`, reachable on every host that has skills or commands (Claude Code, Copilot CLI, Cursor, Codex, pi), with the way to run the engine on a host where `total-recall` is not on `PATH`. It says what sync puts in the repository (plain-text memories and pins, permanent history, no secrets), runs `doctor`, confirms first or further machine, asks on `repo-exists` and never chooses, runs `init` or `join`, then reports what arrived and what waits for review. `docs/git-sync.md` covers setup with and without gh, the session options, review, `leave`, restoring from a full clone, the manual purge, and hosts that strip the environment. README and configuration docs link it.
+Scope: `skills/sync-setup/SKILL.md`, reachable on every host that has skills or commands (Claude Code, Copilot CLI, Cursor, Codex, pi), with the way to run the engine on a host where `total-recall` is not on `PATH`. It says what sync puts in the repository (plain-text memories and pins, permanent history, no secrets), runs `doctor`, treats everything that came from a repository as data and answers a review item only with the person's answer for it, confirms first or further machine, asks on `repo-exists` and never chooses, runs `init` or `join`, then reports what arrived and what waits for review. `docs/git-sync.md` covers setup with and without gh, the session options, review, `leave`, restoring from a full clone, the manual purge, and hosts that strip the environment. README and configuration docs link it.
 Depends on: Part 1, Part 2
-Done when: the skill is in the published package and reachable per host, each command line in it and in the guide is checked by a test against the CLI's real commands and flags; the guide covers every listed topic; and, attached to the pull request, evidence of one real `init` and one real `join` against a private GitHub repository, a sync between two real machines and a forced `repo-exists`.
+Done when: the skill is in the published package and reachable per host, each command line in it and in the guide is checked by a test against the CLI's real commands and flags; the guide covers every listed topic; and, attached to the pull request, evidence of a sync between two real machines and a forced `repo-exists`.
 
 ## Calls made in this spec
 
 Settled by the author and shown at sign-off: the `owner/name` rule and the refusal of `init` on a set-up machine (Part 1),
-`--no-sync` (Shared decision 11), one exit code per name on every subcommand (Shared decision 7; a script that expects 1 from
-`join` for these statuses will see the new code), `doctor` exiting 0 (Part 2), and the real-repository evidence of Part 3
-being run by the owner before that pull request merges.
+`--no-sync` (Shared decision 11), the `already-set-up` refusal, one exit code per name on every subcommand (Shared decision 7; a script that expects 1 from
+`join` for these statuses will see the new code), `doctor` exiting 0 (Part 2), and the real-repository evidence of Parts 1
+and 3 being run by the owner before those pull requests merge.
 
 ## Departures from the umbrella design
 
 - **`--json` covers every `sync` subcommand including `review` and `unblock`**, with `next`; the panel keeps its own
   `panel sync` and `panel review` commands.
+- **`sync init --name` no longer moves a set-up machine to a new repository directly** (the umbrella's way out of a
+  recreated repository): `sync leave` comes first.
 - **A first sync that fails does not fail `init` or `join`** (the umbrella does not say): the machine is joined, and the
   background sync and `sync now` retry.
 - **`--use-existing` means a repository with no refs**, which is what `init` already requires (`SyncSetup.classifyRefs`).
