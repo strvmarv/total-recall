@@ -10,7 +10,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
-const NAMES = ['logic.js', 'now-logic.js', 'search-logic.js', 'stats-logic.js'];
+const NAMES = ['logic.js', 'now-logic.js', 'search-logic.js', 'stats-logic.js', 'archive-logic.js', 'sync-logic.js', 'review-logic.js'];
 
 function main(argv) {
   const { values } = parseArgs({

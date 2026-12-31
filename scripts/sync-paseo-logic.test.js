@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sync-paseo-logic.js');
-const NAMES = ['logic.js', 'now-logic.js', 'search-logic.js', 'stats-logic.js'];
+const NAMES = ['logic.js', 'now-logic.js', 'search-logic.js', 'stats-logic.js', 'archive-logic.js', 'sync-logic.js', 'review-logic.js'];
 const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
 
 function makeRoot(t) {
