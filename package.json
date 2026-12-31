@@ -28,6 +28,7 @@
     "codex/",
     "copilot/",
     "cursor/",
+    "kiro/",
     "hermes-plugin/",
     ".claude-plugin/",
     ".github/plugin/",

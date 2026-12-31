@@ -201,6 +201,7 @@ function makePackage({ version = VERSION, underNodeModules = true } = {}) {
   fs.writeFileSync(path.join(pkg, 'scripts', 'fetch-binary.js'), STUB_FETCH);
   fs.cpSync(path.join(REPO, 'hermes-plugin'), path.join(pkg, 'hermes-plugin'), { recursive: true });
   fs.cpSync(path.join(REPO, '.kiro', 'steering'), path.join(pkg, '.kiro', 'steering'), { recursive: true });
+  fs.cpSync(path.join(REPO, 'kiro', 'hooks'), path.join(pkg, 'kiro', 'hooks'), { recursive: true });
   const manifest = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
   if (version === null) delete manifest.version; else manifest.version = version;
   fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify(manifest, null, 2));
@@ -272,6 +273,7 @@ function lines(r) {
 const ENTRY = { command: 'npx', args: ['--yes', `${NAME}@${VERSION}`] }; // what the script writes now
 const ENTRY_BARE = { command: 'npx', args: ['--yes', NAME] }; // what it wrote before
 const KIRO_ENTRY = { ...ENTRY, env: { TOTAL_RECALL_HOST: 'kiro' } }; // no cwd: Kiro does not expand ${workspaceFolder}
+const KIRO_HOOKS = ['total-recall-capture.json', 'total-recall-pinned-floor.json', 'total-recall-retrieve.json', 'total-recall-session-start.json'];
 
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -360,7 +362,11 @@ const STEERING_BODY = STEERING.startsWith('---\n') ? STEERING.slice(STEERING.ind
 test('Kiro: the steering file is added, or overwrote when it was already there', () => {
   let kiro;
   const r = runPostinstall(({ home }) => { kiro = path.join(home, 'kiro'); fs.mkdirSync(kiro); return { KIRO_HOME: kiro }; });
-  assert.deepEqual(lines(r), [`Kiro: added ${path.join(kiro, 'settings', 'mcp.json')}`, `Kiro: added ${path.join(kiro, 'steering', 'total-recall.md')}`]);
+  assert.deepEqual(lines(r), [
+    `Kiro: added ${path.join(kiro, 'settings', 'mcp.json')}`,
+    `Kiro: added ${path.join(kiro, 'steering', 'total-recall.md')}`,
+    ...KIRO_HOOKS.map((n) => `Kiro: added ${path.join(kiro, 'hooks', n)}`),
+  ]);
   assert.equal(fs.readFileSync(path.join(kiro, 'steering', 'total-recall.md'), 'utf8'), STEERING);
 
   const r2 = runPostinstall(({ home }) => {
@@ -370,6 +376,51 @@ test('Kiro: the steering file is added, or overwrote when it was already there',
     return { KIRO_HOME: kiro };
   });
   assert.ok(lines(r2).includes(`Kiro: overwrote ${path.join(kiro, 'steering', 'total-recall.md')}`), r2.stderr);
+});
+
+// --- Kiro hooks: copied to <kiro home>/hooks, one hook per file, the retired file removed ---
+
+test('the package ships one Kiro hook per file, each under its own name', () => {
+  assert.deepEqual(fs.readdirSync(path.join(REPO, 'kiro', 'hooks')).sort(), KIRO_HOOKS);
+  const triggers = {};
+  for (const n of KIRO_HOOKS) {
+    const j = JSON.parse(fs.readFileSync(path.join(REPO, 'kiro', 'hooks', n), 'utf8'));
+    assert.equal(j.version, 'v1', n);
+    assert.equal(j.hooks.length, 1, `${n} holds one hook`);
+    triggers[n] = j.hooks[0].trigger;
+  }
+  assert.deepEqual(triggers, {
+    'total-recall-capture.json': 'Stop',
+    'total-recall-pinned-floor.json': 'UserPromptSubmit',
+    'total-recall-retrieve.json': 'UserPromptSubmit',
+    'total-recall-session-start.json': 'SessionStart',
+  });
+});
+
+test('the repository has no workspace Kiro hooks, so the user-level copy does not run twice here', () => {
+  assert.ok(!fs.existsSync(path.join(REPO, '.kiro', 'hooks')));
+});
+
+test('Kiro: the hooks are copied whole, overwrite older copies, leave other hooks alone and remove the retired file', () => {
+  let hooks;
+  const r = runPostinstall(({ home }) => {
+    hooks = path.join(home, 'kiro', 'hooks');
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.writeFileSync(path.join(hooks, 'total-recall-capture.json'), 'old');
+    fs.writeFileSync(path.join(hooks, 'total-recall-prompt-submit.json'), 'old');
+    fs.writeFileSync(path.join(hooks, 'atuin.json'), 'mine');
+    return { KIRO_HOME: path.dirname(hooks) };
+  });
+  assert.equal(r.status, 0, r.stderr);
+  for (const n of KIRO_HOOKS) {
+    assert.equal(fs.readFileSync(path.join(hooks, n), 'utf8'), fs.readFileSync(path.join(REPO, 'kiro', 'hooks', n), 'utf8'), n);
+  }
+  assert.deepEqual(fs.readdirSync(hooks).sort(), ['atuin.json', ...KIRO_HOOKS]);
+  const got = lines(r);
+  assert.ok(got.includes(`Kiro: overwrote ${path.join(hooks, 'total-recall-capture.json')}`), got.join('\n'));
+  assert.ok(got.includes(`Kiro: added ${path.join(hooks, 'total-recall-retrieve.json')}`), got.join('\n'));
+  assert.ok(got.includes(`Kiro: removed ${path.join(hooks, 'total-recall-prompt-submit.json')}`), got.join('\n'));
+  assert.ok(!got.some((l) => l.includes('atuin.json')), got.join('\n'));
 });
 
 test('Windsurf: the rules file is added, or overwrote, and holds the steering text without its front matter', () => {

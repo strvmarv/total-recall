@@ -45,13 +45,13 @@ After using retrieved memories, call `memory_feedback` with the `retrievalId` fr
 - Used it → `memory_feedback({ retrievalId, used: true })`
 - Nothing relevant → `memory_feedback({ retrievalId, used: false })`
 
-With the workspace hooks installed, the `Stop` hook sends this feedback after each turn; keep the `retrievalId` in context until then. A retrieval with no feedback counts as a miss.
+With the total-recall hooks installed, the `Stop` hook sends this feedback after each turn; keep the `retrievalId` in context until then. A retrieval with no feedback counts as a miss.
 
 ### Sticky directives
 Sticky directives are re-asserted automatically at each turn by the `UserPromptSubmit` hook (a command-type hook that shells out to `total-recall pinned-floor --host kiro`). When the user makes a significant task switch, call `session_refresh` once to re-prepend the sticky block.
 
 ### Session end
-Kiro has no session-end event. The workspace `Stop` hook (`total-recall-capture.json`) calls `session_end` after every turn, which runs the fast hot-tier sweep. Without that hook, call `session_end` yourself when the user wraps up. Never tell the user to run a `/total-recall:commands ...` slash command: Kiro has none. The CLI equivalent of a compaction is `total-recall compact --run`.
+Kiro has no session-end event. The `Stop` hook (`total-recall-capture.json` in `~/.kiro/hooks/`) calls `session_end` after every turn, which runs the fast hot-tier sweep. Without that hook, call `session_end` yourself when the user wraps up. Never tell the user to run a `/total-recall:commands ...` slash command: Kiro has none. The CLI equivalent of a compaction is `total-recall compact --run`.
 
 ## Key MCP tools
 

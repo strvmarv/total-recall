@@ -1531,13 +1531,13 @@ test('a ### Updating section counts', () => {
 
 test('the announce text tells the model to relay `whatsNew` verbatim', () => {
   const tree = repoTree();
-  for (const p of ['skills/commands/SKILL.md', 'skills/using-total-recall/SKILL.md', '.kiro/steering/total-recall.md', '.kiro/hooks/total-recall-session-start.json']) {
+  for (const p of ['skills/commands/SKILL.md', 'skills/using-total-recall/SKILL.md', '.kiro/steering/total-recall.md', 'kiro/hooks/total-recall-session-start.json']) {
     const text = tree.read(p);
     assert.notEqual(text, null, `${p} is missing`);
     assert.ok(text.includes('whatsNew'), `${p} does not mention whatsNew`);
     assert.ok(text.includes('verbatim'), `${p} does not say verbatim`);
   }
-  const hook = JSON.parse(tree.read('.kiro/hooks/total-recall-session-start.json'));
+  const hook = JSON.parse(tree.read('kiro/hooks/total-recall-session-start.json'));
   assert.match(hook.hooks[0].action.prompt, /whatsNew/);
   assert.equal(skillStatusLine(tree), 'total-recall loaded — 2 pinned, 3 hot, 12 warm, 5 cold, 2 KB collections. Storage: cortex. Last session: 2 hours ago.');
 });

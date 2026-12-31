@@ -2,7 +2,7 @@
 // postinstall.js can print one summary at the end and keep a log of it.
 //
 // recordChange(tool, action, detail)
-//   action — 'added' | 'rewrote' | 'overwrote' | 'switched' | 'failed'
+//   action — 'added' | 'rewrote' | 'overwrote' | 'removed' | 'switched' | 'failed'
 //   detail — the path written (or, for 'switched', what was set; for 'failed', the message)
 //
 // Zero dependencies. appendLog never throws: a log that cannot be written

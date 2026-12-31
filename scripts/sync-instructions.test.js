@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-const HOOK = '.kiro/hooks/total-recall-session-start.json';
+const HOOK = 'kiro/hooks/total-recall-session-start.json';
 const files = [
   'skills/commands/SKILL.md',
   'skills/using-total-recall/SKILL.md',

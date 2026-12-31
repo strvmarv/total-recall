@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "total-recall Pinned Floor",
+      "description": "Re-asserts pinned directives near the live edge on an adaptive throttle",
+      "trigger": "UserPromptSubmit",
+      "action": {
+        "type": "command",
+        "command": "total-recall pinned-floor --host kiro",
+        "timeout": 60
+      }
+    }
+  ]
+}
