@@ -39,7 +39,7 @@ public sealed class GhCli : IGhClient
         GitExecutable.TryFindProgram("gh", pathVariable) is { } executable ? new GhCli(executable, DefaultTimeout) : null;
 
     public async Task<GhResult<string>> LoginAsync(CancellationToken ct) =>
-        Read(await ApiAsync(ct, "user").ConfigureAwait(false), root => Owner(root, "login"));
+        Read(await ApiAsync(ct, "user").ConfigureAwait(false), Login);
 
     public async Task<string?> ProtocolAsync(CancellationToken ct)
     {
@@ -137,6 +137,15 @@ public sealed class GhCli : IGhClient
 
     private static (bool, string) Owner(JsonElement element, string member) =>
         Text(element, member) is { } owner && SyncGitHub.isOwner(owner) ? (true, owner) : (false, "");
+
+    /// <summary>
+    /// The signed-in account's name. It need not be a valid owner (Enterprise Managed Users hold <c>_</c>): the caller
+    /// checks that before it uses the name. Only short printable ASCII without spaces is taken.
+    /// </summary>
+    private static (bool, string) Login(JsonElement element) =>
+        Text(element, "login") is { Length: > 0 and <= 100 } login && login.All(c => c is > ' ' and <= '~')
+            ? (true, login)
+            : (false, "");
 
     private static (bool, GhRepository) Repository(JsonElement root)
     {

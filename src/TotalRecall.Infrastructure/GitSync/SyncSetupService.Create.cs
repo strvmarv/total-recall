@@ -48,11 +48,7 @@ public sealed partial class SyncSetupService
         string? name, bool useExisting, string? branch, bool syncFollows = false, CancellationToken ct = default)
     {
         if (env.EffectiveMode == "git")
-        {
-            return Refuse(
-                SyncSetup.Refusal.AlreadySetUp,
-                "this machine is already set up for git sync: run `total-recall sync now` to sync, or `total-recall sync leave` before setting up another repository");
-        }
+            return AlreadySetUp();
 
         try
         {
@@ -60,7 +56,13 @@ public sealed partial class SyncSetupService
             if (local is null)
                 return refusal!;
             using (local)
+            {
+                // a `sync join` may have recorded a repository while this run waited for the lock
+                _phase = "checking the storage mode";
+                if (env.Config.StorageMode() == "git")
+                    return AlreadySetUp();
                 return await CreateCoreAsync(local, name, useExisting, branch, syncFollows, ct).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -71,6 +73,11 @@ public sealed partial class SyncSetupService
             return FailedFrom("init", ex);
         }
     }
+
+    private static SetupResult AlreadySetUp() =>
+        Refuse(
+            SyncSetup.Refusal.AlreadySetUp,
+            "this machine is already set up for git sync: run `total-recall sync now` to sync, or `total-recall sync leave` before setting up another repository");
 
     private async Task<SetupResult> CreateCoreAsync(
         LocalSetup local, string? name, bool useExisting, string? branch, bool syncFollows, CancellationToken ct)
@@ -91,8 +98,12 @@ public sealed partial class SyncSetupService
         }
         if (!login.IsOk)
             return GhRefusal(login, "gh could not say which account is signed in");
-        if (!SyncGitHub.isOwner(login.Value!))
-            return Failed("gh gave an account name that is not a GitHub account name");
+        if (!SyncGitHub.isOwner(login.Value!)) // checked before the name goes into any path, command or output
+        {
+            return Failed(
+                "the signed-in GitHub account name is not supported here: use `total-recall sync init --url <repository>"
+                + (branch is null ? "" : " --branch " + branch) + "`");
+        }
         env.Report("GitHub account: " + login.Value);
 
         var target = new Target(login.Value!, name ?? SyncGitHub.DefaultRepositoryName, name, branch, local.Branch);
@@ -210,7 +221,7 @@ public sealed partial class SyncSetupService
             var (prepared, refusal) = await BindAsync(local, address, ct).ConfigureAwait(false);
             result = prepared is null
                 ? refusal!
-                : WithNotes(await InitCoreAsync(prepared, syncFollows, ct).ConfigureAwait(false)); // `local` is the caller's to dispose
+                : WithNotes(await InitCoreAsync(prepared, target.GivenBranch, syncFollows, ct).ConfigureAwait(false)); // `local` is the caller's to dispose
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -252,7 +263,8 @@ public sealed partial class SyncSetupService
         {
             case FirstCommit.Pushed:
                 return ["note: run: " + target.Join];
-            case FirstCommit.Pushing:
+            // a push rejected as non-fast-forward is known not to have arrived, and the repository has refs
+            case FirstCommit.Pushing when result.Refusal is not { IsRepoExists: true }:
                 return
                 [
                     "note: if the first commit did not arrive, run: " + target.UseExisting,

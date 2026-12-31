@@ -358,6 +358,66 @@ public sealed class SyncSetupCreateTests
     }
 
     [GitFact]
+    public async Task AnAccountNameThatIsNotSupported_PointsToUrl_WithTheGivenBranch()
+    {
+        foreach (var branch in new[] { null, "dev" })
+        {
+            using var rig = Rig(new FakeGh { Login = FakeGh.Ok("jane_corp") });
+
+            var result = await rig.Service().InitCreateAsync(null, false, branch);
+
+            AssertRefused(result, SyncSetup.Refusal.Failed);
+            Assert.Contains("account name is not supported", result.RefusalText);
+            Assert.Contains(
+                "`total-recall sync init --url <repository>" + (branch is null ? "`" : " --branch dev`"), result.RefusalText);
+            Assert.DoesNotContain("jane_corp", result.RefusalText);
+            Assert.Equal(["login"], rig.Gh!.Calls);
+        }
+    }
+
+    [GitFact]
+    public async Task AFirstPushRejectedAsNonFastForward_GivesTheFactsAndTheCommandThatWorks()
+    {
+        using var remote = BareRemote.Create(0);
+        var gh = new FakeGh();
+        using var rig = Rig(gh, remote);
+        rig.Fault = c =>
+        {
+            if (!c.IsPush)
+                return null;
+            gh.HasRefs = FakeGh.Ok(true); // someone else's sync repository arrived first
+            gh.File = Manifest();
+            return FaultingGitProcess.Failure(SyncGit.FailureKind.NonFastForward);
+        };
+
+        var result = await rig.Service().InitCreateAsync(null, false, "dev");
+
+        AssertRefused(result, SyncSetup.Refusal.RepoExists);
+        Assert.Contains("note: empty: no", result.Notes);
+        Assert.Contains("note: run: total-recall sync join acct/total-recall-sync --branch dev", result.Notes);
+        Assert.DoesNotContain(result.Notes, n => n.Contains("--use-existing") || n.Contains("did not arrive"));
+    }
+
+    [GitFact]
+    public async Task AJoinThatRecordsWhileInitWaitsForTheLock_IsAlreadySetUp_AndNothingIsCreated()
+    {
+        var gh = new FakeGh();
+        using var rig = Rig(gh);
+        // git's version check runs after the first mode check and before the lock
+        rig.Before = c =>
+        {
+            if (c.IsVersion)
+                File.WriteAllText(rig.ConfigPath, "[storage]\nmode = \"git\"\n");
+        };
+
+        var result = await rig.Service().InitCreateAsync(null, false, null);
+
+        AssertRefused(result, SyncSetup.Refusal.AlreadySetUp);
+        Assert.Empty(gh.Calls);
+        Assert.Empty(rig.Config.Writes);
+    }
+
+    [GitFact]
     public async Task ALookupThatFails_NeverCreates()
     {
         foreach (var failure in new[] { GhFailure.Unreachable, GhFailure.Other, GhFailure.NotSignedIn, GhFailure.NameExists })

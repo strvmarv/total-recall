@@ -57,7 +57,7 @@ total-recall sync join <repository | owner/name> [--branch <name>] [--no-sync]
 
 **`sync join`** takes a repository address or `owner/name`. `owner/name` always means that github.com repository, also when a folder of that name exists; a local repository needs an absolute path. It works without `gh`: the address uses ssh or https as `gh config get git_protocol` says, and https when there is no `gh`.
 
-Known limit: an owner that contains `_` (Enterprise Managed User logins) is not accepted. For such an account, `sync init` without `--url` fails because it cannot read the account name, and `sync join` does not read `owner/name` as a GitHub repository. Use `sync init --url` and `sync join` with the full address.
+Known limit: an owner that contains `_` (Enterprise Managed User logins) is not accepted. For such an account, `sync init` without `--url` is refused because the account name is not supported, and `sync join` does not read `owner/name` as a GitHub repository. Use `sync init --url` and `sync join` with the full address.
 
 **The first sync.** After `init` or `join` has set the machine up, it runs one sync as `total-recall sync now` does and prints its report; `--no-sync` leaves it out. The setup stands and the exit code is 0 whatever that sync does: if it does not finish cleanly or is cancelled, a `note:` says to run `total-recall sync now`, and held deletions are listed by the report with what to do about them.
 

@@ -28,6 +28,8 @@ internal sealed class FakeUserConfig(string path) : IUserConfigFile
         return ConfigWriter.RenderUserOverrides(Path, keys);
     }
 
+    public string? StorageMode() => new UserConfigFile(Path).StorageMode();
+
     public void Set(IReadOnlyList<(string Key, object Value)> keys)
     {
         if (WriteFault?.Invoke(Writes.Count + 1) is { } ex)

@@ -78,7 +78,7 @@ public sealed partial class SyncSetupService
             if (refusal is not null)
                 return refusal;
             using (prepared)
-                return WithNotes(await InitCoreAsync(prepared!, syncFollows, ct).ConfigureAwait(false));
+                return WithNotes(await InitCoreAsync(prepared!, branch, syncFollows, ct).ConfigureAwait(false));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -90,7 +90,7 @@ public sealed partial class SyncSetupService
         }
     }
 
-    private async Task<SetupResult> InitCoreAsync(Prepared p, bool syncFollows, CancellationToken ct)
+    private async Task<SetupResult> InitCoreAsync(Prepared p, string? givenBranch, bool syncFollows, CancellationToken ct)
     {
         var client = p.Client;
 
@@ -163,8 +163,9 @@ public sealed partial class SyncSetupService
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             Diagnostics.ExceptionLogger.LogChain(Console.Error, $"sync init ({_phase})", ex);
+            var branchOption = givenBranch is not null || p.Branch != "main" ? " --branch " + p.Branch : "";
             return Failed(
-                $"the repository was initialised but this machine could not record it ({_phase}: {ex.Message}): run `sync join {SyncSetup.displayRemote(p.Address)}`",
+                $"the repository was initialised but this machine could not record it ({_phase}: {ex.Message}): run `sync join {SyncSetup.displayRemote(p.Address)}{branchOption}`",
                 "note: the repository was initialised");
         }
 

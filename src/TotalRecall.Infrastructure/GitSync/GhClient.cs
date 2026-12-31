@@ -18,6 +18,7 @@ public sealed record GhRepository(string Owner, string Name, bool? Private);
 /// </summary>
 public interface IGhClient
 {
+    /// <summary>The signed-in account's name; not necessarily a valid repository owner.</summary>
     Task<GhResult<string>> LoginAsync(CancellationToken ct);
 
     /// <summary><c>ssh</c>, <c>https</c>, or null when <c>gh</c> does not say.</summary>

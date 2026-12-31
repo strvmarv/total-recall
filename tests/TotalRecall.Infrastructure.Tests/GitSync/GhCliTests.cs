@@ -76,6 +76,15 @@ public sealed class GhCliTests : IDisposable
     }
 
     [GitShFact]
+    public async Task Login_reads_a_login_that_is_not_an_owner_name()
+    {
+        var result = await Stub("""{"login":"jane_corp"}""").LoginAsync(None);
+
+        Assert.True(result.IsOk);
+        Assert.Equal("jane_corp", result.Value);
+    }
+
+    [GitShFact]
     public async Task Child_environment_is_contained_and_stdin_is_closed()
     {
         string[] removed = ["GH_HOST", "GH_REPO", "GH_DEBUG", "DEBUG", "GH_FORCE_TTY", "CLICOLOR_FORCE"];
@@ -242,7 +251,7 @@ public sealed class GhCliTests : IDisposable
     [GitShFact]
     public async Task Unexpected_output_is_other()
     {
-        foreach (var output in new[] { "<html>", "", "[]", """{"login":5}""", """{"login":"a b"}""" })
+        foreach (var output in new[] { "<html>", "", "[]", """{"login":5}""", """{"login":"a b"}""", """{"login":""}""", """{"login":"a\u001bb"}""" })
             Assert.Equal(GhFailure.Other, (await Stub(output).LoginAsync(None)).Failure);
         Assert.Equal(GhFailure.Other, (await Stub("<html>").GetAsync("o", "r", None)).Failure);
         Assert.Equal(GhFailure.Other, (await Stub("""{"name":"..","owner":{"login":"o"}}""").GetAsync("o", "r", None)).Failure);
