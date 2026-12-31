@@ -663,6 +663,57 @@ public sealed class SyncSetupJoinTests
         }
     }
 
+    [GitFact]
+    public async Task Join_NeedingCredentials_NamesGhSetupGit_OnlyForOwnerName()
+    {
+        foreach (var (typed, isOwnerName) in new[] { ("acct/notes", true), ("https://github.com/acct/notes.git", false) })
+        {
+            using var rig = new SetupRig();
+            rig.Fault = c => c.IsLsRemote ? FaultingGitProcess.Failure(SyncGit.FailureKind.Auth) : null;
+
+            var result = await rig.Service().JoinAsync(typed, null);
+
+            Assert.Equal(SyncSetup.Refusal.NeedsAuth, result.Refusal);
+            Assert.Equal(isOwnerName, result.RefusalText!.Contains("gh auth setup-git"));
+        }
+    }
+
+    [Fact]
+    public async Task Join_OwnerName_CancelledAtTheProtocolQuestion_IsCancelled()
+    {
+        using var rig = new SetupRig { Gh = new FakeGh() };
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+
+        var result = await rig.Service().JoinAsync("acct/notes", null, ct: cancel.Token);
+
+        Assert.Equal(SyncSetup.Refusal.Failed, result.Refusal);
+        Assert.Equal("cancelled", result.RefusalText);
+        rig.AssertNothingCreated();
+    }
+
+    [GitFact]
+    public async Task InitAndJoinOfAnAddress_CancelledMidway_AreCancelled()
+    {
+        const string address = "https://github.com/acct/notes.git";
+        foreach (var init in new[] { false, true })
+        {
+            using var cancel = new CancellationTokenSource();
+            using var rig = new SetupRig();
+            rig.Probe = new StubProbe(() =>
+            {
+                cancel.Cancel();
+                throw new OperationCanceledException(cancel.Token);
+            });
+
+            var result = init
+                ? await rig.Service().InitAsync(address, null, ct: cancel.Token)
+                : await rig.Service().JoinAsync(address, null, ct: cancel.Token);
+
+            Assert.Equal("cancelled", result.RefusalText);
+        }
+    }
+
     [Fact]
     public async Task Join_ARelativePath_IsStillABadRemote_AndAsksGhNothing()
     {

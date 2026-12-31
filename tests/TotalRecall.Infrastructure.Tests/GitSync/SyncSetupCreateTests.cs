@@ -463,9 +463,21 @@ public sealed class SyncSetupCreateTests
     [GitFact]
     public async Task ACreationThatAnswersWithAnotherRepository_IsRepoExists()
     {
-        using var rig = Rig(new FakeGh { Create = _ => FakeGh.Ok(new GhRepository("someone", "total-recall-sync", true)) });
-        AssertRefused(await rig.Service().InitCreateAsync(null, false, null), SyncSetup.Refusal.RepoExists);
-        AssertNoRepositoryTouched(rig);
+        using (var rig = Rig(new FakeGh { Create = _ => FakeGh.Ok(new GhRepository("someone", "other.git", true)) }))
+        {
+            var result = await rig.Service().InitCreateAsync(null, false, null);
+            AssertRefused(result, SyncSetup.Refusal.RepoExists);
+            Assert.Equal(["note: a repository someone/other was created on GitHub"], result.Notes);
+            AssertNoRepositoryTouched(rig);
+        }
+
+        // what is not a repository name is never printed
+        using (var rig = Rig(new FakeGh { Create = _ => FakeGh.Ok(new GhRepository("some one", "run: rm", true)) }))
+        {
+            var result = await rig.Service().InitCreateAsync(null, false, null);
+            AssertRefused(result, SyncSetup.Refusal.RepoExists);
+            Assert.Equal(["note: a repository of another name was created on GitHub"], result.Notes);
+        }
     }
 
     [GitFact]
@@ -554,6 +566,26 @@ public sealed class SyncSetupCreateTests
         var again = await rig.Service().InitCreateAsync("notes", true, "dev");
         Assert.True(again.ExitCode == 0, again.RefusalText);
         Assert.StartsWith("refs/heads/dev ", Refs(remote));
+    }
+
+    [GitFact]
+    public async Task AFailureAtThePush_DoesNotTellToJoinInTheRefusalText()
+    {
+        using var remote = BareRemote.Create(0);
+        foreach (var (kind, text) in new[]
+                 {
+                     (SyncGit.FailureKind.Network, "the repository could not be reached; the push may have completed"),
+                     (SyncGit.FailureKind.Cancelled, "cancelled; the push may have completed"),
+                 })
+        {
+            using var rig = Rig(new FakeGh(), remote);
+            rig.Fault = c => c.IsPush ? FaultingGitProcess.Failure(kind) : null;
+
+            var result = await rig.Service().InitCreateAsync(null, false, null);
+
+            Assert.Equal(text, result.RefusalText);
+            Assert.Equal("note: if it did, run: total-recall sync join acct/total-recall-sync", result.Notes[^1]);
+        }
     }
 
     [GitFact]

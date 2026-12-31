@@ -128,6 +128,15 @@ public sealed partial class SyncSetupService
             SyncSetup.Refusal.RepoExists,
             $"GitHub answers for {target.Display} with a repository of another owner or name (it was renamed or moved): choose another name with --name");
 
+    /// <summary>A creation answered with another owner or name: that repository exists now. Only valid names are printed.</summary>
+    private static string CreatedElsewhereNote(GhRepository repository)
+    {
+        var name = SyncGitHub.normalizeName(repository.Name);
+        return SyncGitHub.isOwner(repository.Owner) && FSharpOption<string>.get_IsSome(name)
+            ? $"note: a repository {repository.Owner}/{name.Value} was created on GitHub"
+            : "note: a repository of another name was created on GitHub";
+    }
+
     /// <summary>Null when the present repository may be used; its refs are for git to look at.</summary>
     private static async Task<SetupResult?> CheckPresentAsync(
         IGhClient gh, Target target, GhRepository repository, bool useExisting, CancellationToken ct)
@@ -176,7 +185,7 @@ public sealed partial class SyncSetupService
         if (!made.IsOk)
             return GhRefusal(made, $"gh did not confirm that it created {target.Display}", target.MayExistNote);
         if (!target.Is(made.Value!))
-            return Redirected(target);
+            return Redirected(target) with { Notes = [CreatedElsewhereNote(made.Value!)] };
         return made.Value!.Private switch
         {
             true => null,
@@ -211,6 +220,10 @@ public sealed partial class SyncSetupService
         {
             result = WithNotes(FailedFrom("init", ex));
         }
+
+        // the notes below say precisely how to go on, so the push refusal's own advice is left out
+        if (_firstCommit == FirstCommit.Pushing && result.RefusalText is { } pushText)
+            result = result with { RefusalText = pushText.Replace(PushRetryAdvice, "", StringComparison.Ordinal) };
 
         if (result.ExitCode == 0)
         {

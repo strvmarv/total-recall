@@ -14,6 +14,9 @@ public sealed partial class SyncSetupService
 
     private const string NotFoundText = "the repository was not found or is not readable";
 
+    /// <summary>Ends a push refusal of <c>init --url</c>; the create path replaces it with its own notes.</summary>
+    private const string PushRetryAdvice = ": if running this again says the repository already exists, run `sync join`";
+
     private FirstCommit _firstCommit = FirstCommit.NotPushed;
 
     private void Progress(string line) => env.Report("  " + line);
@@ -45,7 +48,7 @@ public sealed partial class SyncSetupService
         if (kind is { IsNetwork: true } or { IsTimedOut: true })
         {
             var text = step == Step.Push
-                ? "the repository could not be reached; the push may have completed: if running this again says the repository already exists, run `sync join`"
+                ? "the repository could not be reached; the push may have completed" + PushRetryAdvice
                 : "the repository could not be reached: check the address and the network";
             return SetupResult.Refused(SyncSetup.Refusal.Unreachable, text, notes);
         }
@@ -58,7 +61,7 @@ public sealed partial class SyncSetupService
         if (kind is { IsCancelled: true })
         {
             var text = step == Step.Push
-                ? "cancelled; the push may have completed: if running this again says the repository already exists, run `sync join`"
+                ? "cancelled; the push may have completed" + PushRetryAdvice
                 : "cancelled";
             return SetupResult.Refused(SyncSetup.Refusal.Failed, text, notes);
         }
@@ -76,6 +79,10 @@ public sealed partial class SyncSetupService
                 return refusal;
             using (prepared)
                 return WithNotes(await InitCoreAsync(prepared!, syncFollows, ct).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return WithNotes(Failed("cancelled"));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

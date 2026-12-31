@@ -30,17 +30,25 @@ public sealed partial class SyncSetupService
             var protocol = env.Gh?.Invoke() is { } gh ? await gh.ProtocolAsync(ct).ConfigureAwait(false) : null;
             address = SyncGitHub.address(protocol ?? "https", ownerName.Value.Item1, ownerName.Value.Item2);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return Failed("cancelled");
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return FailedFrom("join", ex);
         }
         var result = await JoinAddressAsync(address, branch, syncFollows, ct).ConfigureAwait(false);
-        return IsNotFound(result)
-            ? result with
+        if (IsNotFound(result))
+        {
+            return result with
             {
                 RefusalText = NotFoundText
                     + "; check that your ssh key or git credentials are for an account that can read it (`gh auth setup-git`)",
-            }
+            };
+        }
+        return result.Refusal is { IsNeedsAuth: true }
+            ? result with { RefusalText = result.RefusalText + " (`gh auth setup-git` sets up the helper from gh)" }
             : result;
     }
 
@@ -56,6 +64,10 @@ public sealed partial class SyncSetupService
                 return refusal;
             using (prepared)
                 return WithNotes(await JoinCoreAsync(prepared!, syncFollows, ct).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return WithNotes(Failed("cancelled"));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
