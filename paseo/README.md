@@ -15,6 +15,10 @@ The panel follows the agent whose chat has focus, and keeps the last one while a
   used. The last lines name the data folder and the engine version, so that a wrong store is easy to notice.
 - **Work**: the open pull requests and issues of the workspace's github.com repository, up to 50 of each, updated last
   first, with a filter and `Mine` (written by you or assigned to you). It reads only while the tab is open.
+  Press a card to start work on it: Paseo's New workspace screen opens with the prompt filled, and for a pull request
+  from the same repository with its branch as the base. You check host, isolation and base and press enter; nothing is
+  sent for you. The sidebar switches briefly to the plugin's own view and back to Paseo's default one. If the screen
+  does not open, press New workspace within a minute.
 - **Memory**: what this agent recalled and stored, and every pinned memory. Press a row for the whole text.
 
 Above the agent's message box a pill reads `tr`, with `· 3/6 tasks` when the agent has tasks. Press it to open the

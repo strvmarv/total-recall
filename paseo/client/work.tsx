@@ -1,11 +1,14 @@
-import { openExternalUrl, useRpc, useWorkspace } from "@getpaseo/plugin/client";
+import { openExternalUrl, useRpc, useSettings, useWorkspace } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type WorkList, type WorkRow, workLists } from "../shared/contracts";
+import { storeSettings } from "../shared/settings";
 import { workNotice } from "../shared/view.js";
-import { ageText, filterRows } from "../shared/work.js";
+import { DEFAULT_TEMPLATES, ageText, fillTemplate, filterRows } from "../shared/work.js";
 import { Button, Heading, type Look, Notice, Segments, type Styles } from "./parts";
+import type { Starting } from "./start-work";
 
 const EVERY = 5 * 60_000;
 const WHOSE = ["All", "Mine"] as const;
@@ -13,16 +16,25 @@ const WHOSE = ["All", "Mine"] as const;
 export type WorkAsk = { mine: boolean; filter: string };
 
 /** Mounted only while its tab is on show, so that nothing is read otherwise. */
-export function Work({ styles, theme, workspaceId, now, ask, setAsk, onStart }: {
+export function Work({ styles, theme, workspaceId, now, ask, setAsk, starting }: {
   styles: Styles;
   theme: Look["theme"];
   workspaceId: string;
   now: number;
   ask: WorkAsk;
   setAsk(ask: WorkAsk): void;
-  onStart(row: WorkRow): void;
+  starting: Starting;
 }) {
   const directory = useWorkspace(workspaceId, (workspace) => workspace.directory);
+  const project = useWorkspace(workspaceId, (workspace) => workspace.project);
+  const settings = useSettings(storeSettings);
+  const startStatus = useSyncExternalStore(starting.subscribe, starting.status);
+  const onStart = (row: WorkRow) => {
+    const values = settings.status === "ready" ? settings.values : null;
+    const own = row.kind === "pull" ? values?.pullTemplate : values?.issueTemplate;
+    const prompt = fillTemplate(own || DEFAULT_TEMPLATES[row.kind], row);
+    starting.start({ prompt, project, branch: row.branch });
+  };
   const read = useRpc(workLists);
   const lists = useQuery({
     // by folder, so that another repository's rows are never shown
@@ -65,6 +77,9 @@ export function Work({ styles, theme, workspaceId, now, ask, setAsk, onStart }: 
         <Button styles={styles} label={lists.isFetching ? "reading…" : "Refresh"} onPress={() => void lists.refetch()} />
       </View>
       {lists.isPending ? <Text style={styles.muted}>reading…</Text> : null}
+      {startStatus === "failed" ? (
+        <Notice styles={styles} text="Press New workspace: the prompt will be filled in there" />
+      ) : null}
       {notice ? <Notice styles={styles} text={notice} /> : null}
       {data?.pulls ? <Listed {...shown} icon="GitPullRequest" title="PULL REQUESTS" list={data.pulls} /> : null}
       {data?.issues ? <Listed {...shown} icon="CircleDot" title="ISSUES" list={data.issues} /> : null}

@@ -9,6 +9,7 @@ import { isDenied } from "../shared/view.js";
 import { Agent } from "./agent";
 import { Memory, useWhenRaised } from "./memory";
 import { type Look, Segments, useStyles } from "./parts";
+import type { Starting } from "./start-work";
 import { type ShownAgent, useShownAgent } from "./use-shown-agent";
 import { type WorkAsk, Work } from "./work";
 
@@ -22,7 +23,7 @@ const tabState = z.object({ view: z.enum(VIEWS).catch("Agent"), agentId: z.strin
 const FIRST_STATE: z.infer<typeof tabState> = { view: "Agent", agentId: null };
 
 /** `openSettings` belongs to the client context, which a component is not given. */
-export function createPanel(openSettings: () => void) {
+export function createPanel(openSettings: () => void, starting: Starting) {
   return function TotalRecallPanel({ theme, layout, workspaceId, tab }: PluginWorkspacePanelProps) {
     const [state, setState] = useTabState(tab, tabState, FIRST_STATE);
     const agent = useShownAgent(workspaceId, state.agentId);
@@ -44,13 +45,14 @@ export function createPanel(openSettings: () => void) {
         view={state.view}
         setView={(view) => setState({ ...state, view })}
         openSettings={openSettings}
+        starting={starting}
       />
     );
   };
 }
 
 /** Keyed by agent, so that a switch starts empty and lets the old subscription go. */
-function Body({ theme, layout, agent, workspaceId, work, setWork, view, setView, openSettings }: Look & {
+function Body({ theme, layout, agent, workspaceId, work, setWork, view, setView, openSettings, starting }: Look & {
   agent: ShownAgent | null;
   workspaceId: string;
   work: WorkAsk;
@@ -58,6 +60,7 @@ function Body({ theme, layout, agent, workspaceId, work, setWork, view, setView,
   view: ViewName;
   setView(view: ViewName): void;
   openSettings(): void;
+  starting: Starting;
 }) {
   const styles = useStyles({ theme, layout });
   const now = useNow();
@@ -120,7 +123,7 @@ function Body({ theme, layout, agent, workspaceId, work, setWork, view, setView,
             now={now}
             ask={work}
             setAsk={setWork}
-            onStart={() => {}}
+            starting={starting}
           />
         ) : (
           <Memory styles={styles} theme={theme} storage={session?.server?.storage ?? store?.status?.storage ?? null} agent={shown} />
