@@ -27,8 +27,8 @@ the choices, what ends up in the repository, or how to recover.
 ## Non-goals
 
 - Live MCP progress notifications (milestone 3) and the legacy alias pass (milestone 5).
-- Any change to the panel. Its `Start new` and `Join` keep asking for an address; creating a repository from the panel is a
-  follow-up.
+- Any change to what the panel does. Its `Start new` and `Join` keep asking for an address and keep their own sync afterwards
+  (they only pass the flag of Shared decision 11); creating a repository from the panel is a follow-up.
 - Creating repositories anywhere but github.com, or in an organisation. `sync init --url` covers every other remote.
 - Any change to the record format, the merge rules, the sync cycle, the database schema or the `sync_review` tool.
 - Deleting anything, local or remote; `gh auth login`, `gh auth switch` or storing a token from total-recall.
@@ -55,7 +55,7 @@ the choices, what ends up in the repository, or how to recover.
    `SyncSetupService` never builds a cycle (milestone 2, Shared decision 1).
 7. **One table of names.** A status name is the `refused:` name where one exists (`SyncSetup.refusalName`), and the names and
    exit codes live in one place in `TotalRecall.Core`. Existing names do not change. The exit codes 0, 1, 2, 3, 4 and 5 keep
-   their meaning.
+   their meaning, and they apply to every `sync` subcommand: one name, one code.
 8. **The CLI stays usable without the skill.** Every refusal says what to do next. The text output of existing commands changes
    only by added lines and by the advice to run `sync now` after `init` and `join`.
 9. **Tests use no network and no real GitHub.** A stub `gh` on `PATH` and a local bare repository; tests that start git carry
@@ -63,15 +63,18 @@ the choices, what ends up in the repository, or how to recover.
 10. **Each part is shippable alone**, updates the contributor guides and user documentation it affects, and adds its criteria to
     the acceptance-criteria file under `### 4 part <n>. <title> (#<ticket>)`.
 
+11. **The first sync can be left out.** `init` and `join` accept `--no-sync`. The panel passes it, because it runs `sync now`
+    itself under its own limit and would otherwise report a long first join as not finished.
+
 ## Breakdown
 
 ### Part 1: sync init creates the repository, and init and join run the first sync
-Scope: `sync init` without `--url` checks `<gh account>/total-recall-sync` (or `--name <repo>`): absent, it creates it private and sets up; present, it stops with `repo-exists`, saying whether it is private or public, empty or not, whether it has a total-recall manifest (format, last commit) and which command fits. `--use-existing` proceeds only for a repository with no refs. A creation that loses a race is `repo-exists`. `sync join` also accepts `owner/name`. After `init` and `join` record the machine, the first sync runs in the foreground and its report is printed; if it does not finish cleanly the setup still stands, the exit code is 0 and a note says why and to run `sync now`. `init --url` still needs an empty repository. A failure after creation leaves the repository and says how to resume.
+Scope: `sync init` without `--url` checks `<gh account>/total-recall-sync` (or `--name <repo>`): absent, it creates it private and sets up; present, it stops with `repo-exists`, saying whether it is private or public, empty or not, whether it has a total-recall manifest (format, last commit) and which command fits. `--use-existing` proceeds only for a repository with no refs. A creation that loses a race is `repo-exists`. `sync join` also accepts `owner/name`, meaning that github.com repository unless the value names an existing directory; it works without gh, using ssh or https as `gh` is configured and https when there is no gh. Without `--url`, `init` on a machine already set up for git sync is refused and points to `sync leave`. After `init` and `join` record the machine, the first sync runs in the foreground (`--no-sync` leaves it out) and its report is printed; if it does not finish cleanly the setup still stands, the exit code is 0 and a note says why and to run `sync now`. `init --url` still needs an empty repository. A failure after creation leaves the repository and says how to resume.
 Depends on: none
 Done when: with a stub gh, an absent name creates one private repository and ends joined and synced; a present name ends `repo-exists` with those facts and writes nothing; `--use-existing` writes only into a repository with no refs; a missing or signed-out gh says to sign in or use `--url`; `join owner/name` on a second database receives the first one's memories.
 
 ### Part 2: sync doctor, JSON output and distinct exit codes
-Scope: `sync doctor [--name <repo>]` reports, changing nothing on disk or remotely: git and its version, gh and the signed-in account, the storage mode and join state, whether the configured or default repository exists and is public, its manifest format, and the lock and clone state; each check that cannot run is reported as unknown with a reason. Every `sync` subcommand accepts `--json` and then writes one object to standard output with `status`, `next` (the suggested command or action, or null) and its facts, also on a refusal; progress and notes stay on standard error. `repo-exists`, `needs-auth`, `public-repo` and `no-git` get their own exit codes beside the existing ones for `format-too-new`, `not-joined` and held deletions.
+Scope: `sync doctor [--name <repo>]` reports, changing nothing on disk or remotely: git and its version, gh and the signed-in account, the storage mode and join state, whether the configured or default repository exists and is public, its manifest format, and the lock and clone state; each check that cannot run is reported as unknown with a reason. It exits 0 whenever it could report (2 for usage); its `status` is the first blocking finding (no git, no usable gh with no configured remote, public repository, newer format, not joined) or `ok`, and `next` names `sync init`, `sync join <repository>` or the fix. Every `sync` subcommand accepts `--json` and then writes one object to standard output with `status`, `next` (the suggested command or action, or null) and its facts, also on a refusal; progress and notes stay on standard error. `repo-exists`, `needs-auth`, `public-repo` and `no-git` get their own exit codes beside the existing ones for `format-too-new`, `not-joined` and held deletions.
 Depends on: Part 1
 Done when: each status has one test showing its exit code and its JSON `status` and `next`; every subcommand prints exactly one JSON object with `--json`; `doctor` leaves the data directory, the config and the remote unchanged in every state (no gh, no git, not joined, joined, public); without `--json` the output of existing commands is as before apart from added lines; the panel's Sync tab still words each ending correctly.
 
@@ -79,6 +82,13 @@ Done when: each status has one test showing its exit code and its JSON `status` 
 Scope: `skills/sync-setup/SKILL.md`, reachable on every host that has skills or commands (Claude Code, Copilot CLI, Cursor, Codex, pi), with the way to run the engine on a host where `total-recall` is not on `PATH`. It says what sync puts in the repository (plain-text memories and pins, permanent history, no secrets), runs `doctor`, confirms first or further machine, asks on `repo-exists` and never chooses, runs `init` or `join`, then reports what arrived and what waits for review. `docs/git-sync.md` covers setup with and without gh, the session options, review, `leave`, restoring from a full clone, the manual purge, and hosts that strip the environment. README and configuration docs link it.
 Depends on: Part 1, Part 2
 Done when: the skill is in the published package and reachable per host, each command line in it and in the guide is checked by a test against the CLI's real commands and flags; the guide covers every listed topic; and, attached to the pull request, evidence of one real `init` and one real `join` against a private GitHub repository, a sync between two real machines and a forced `repo-exists`.
+
+## Calls made in this spec
+
+Settled by the author and shown at sign-off: the `owner/name` rule and the refusal of `init` on a set-up machine (Part 1),
+`--no-sync` (Shared decision 11), one exit code per name on every subcommand (Shared decision 7; a script that expects 1 from
+`join` for these statuses will see the new code), `doctor` exiting 0 (Part 2), and the real-repository evidence of Part 3
+being run by the owner before that pull request merges.
 
 ## Departures from the umbrella design
 
