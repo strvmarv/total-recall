@@ -121,6 +121,19 @@ export function pinsNotice(answer, storage) {
   }
 }
 
+const WORK_NOTICES = {
+  noRepo: 'no github.com remote here',
+  noGh: 'the gh command was not found on this host',
+  signedOut: 'gh is not signed in: run gh auth login',
+  failed: 'GitHub could not be read',
+  off: 'both lists are turned off in the settings',
+};
+
+/** What stands in place of the Work lists, or above the ones read before. */
+export function workNotice(answer) {
+  return WORK_NOTICES[answer?.state] ?? null;
+}
+
 /** What stands in place of an entry's text, or null when there is text. */
 export function entryNotice(answer) {
   switch (answer.state) {

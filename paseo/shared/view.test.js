@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentToShow, entryNotice, isDenied, overviewModel, pillLabel, pinsNotice } from './view.js';
+import { agentToShow, entryNotice, isDenied, overviewModel, pillLabel, pinsNotice, workNotice } from './view.js';
 
 const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
@@ -177,4 +177,14 @@ test('chips say what the status line said, and what waits for review', () => {
   assert.deepEqual(model({ engine: 'missing' }).chips, [{ text: 'total-recall was not found on this host', tone: 'warning' }]);
   assert.deepEqual(model(null).chips, [{ text: 'checking', tone: null }]);
   assert.equal(model(store({ storage: 'sqlite (cortex failed)', sync: null })).chips[0].tone, 'warning');
+});
+
+test('what stands in place of the Work lists', () => {
+  assert.equal(workNotice({ state: 'noRepo' }), 'no github.com remote here');
+  assert.equal(workNotice({ state: 'noGh' }), 'the gh command was not found on this host');
+  assert.equal(workNotice({ state: 'signedOut' }), 'gh is not signed in: run gh auth login');
+  assert.equal(workNotice({ state: 'failed' }), 'GitHub could not be read');
+  assert.equal(workNotice({ state: 'off' }), 'both lists are turned off in the settings');
+  assert.equal(workNotice({ state: 'ready' }), null);
+  assert.equal(workNotice(undefined), null);
 });

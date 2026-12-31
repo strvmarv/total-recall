@@ -1,7 +1,8 @@
 # total-recall for Paseo
 
 A [Paseo](https://paseo.sh) panel that shows what the focused agent recalls and stores, and the state of your
-total-recall memory store. It only reads: it starts no total-recall server, changes no memory and downloads nothing.
+total-recall memory store, and lists your repository's open pull requests and issues. It only reads: it starts no
+total-recall server, changes no memory and downloads nothing.
 
 It is not published yet. It is installed from this folder.
 
@@ -12,6 +13,8 @@ The panel follows the agent whose chat has focus, and keeps the last one while a
 - **Agent**: cards for whether total-recall was found and which storage it uses, what needs attention, how full the
   agent's context is, its tasks, its searches, used results and stored memories, the size of the store and the tokens
   used. The last lines name the data folder and the engine version, so that a wrong store is easy to notice.
+- **Work**: the open pull requests and issues of the workspace's github.com repository, up to 50 of each, updated last
+  first, with a filter and `Mine` (written by you or assigned to you). It reads only while the tab is open.
 - **Memory**: what this agent recalled and stored, and every pinned memory. Press a row for the whole text.
 
 Above the agent's message box a pill reads `tr`, with `· 3/6 tasks` when the agent has tasks. Press it to open the
@@ -19,6 +22,7 @@ panel.
 
 ## What it needs
 
+- For `Work`: `git`, and [`gh`](https://cli.github.com) signed in (`gh auth login`), on the daemon's machine.
 - Paseo 0.22.4 or newer, with plugins turned on.
 - total-recall installed on the machine that runs the Paseo daemon: see [INSTALL.md](../INSTALL.md). `Agent` works
   with any version that has `total-recall panel status`. The pinned list and the text of a memory need a version with
@@ -38,11 +42,16 @@ A Paseo plugin is trusted code that runs on the daemon's machine without a sandb
 
 ## Settings
 
-In Paseo's settings, under Plugins. Both are empty by default.
+In Paseo's settings, under Plugins. The folders and templates are empty by default, and both lists are on.
 
 - **Install folder**: the total-recall folder to use. Empty means the newest one found: the one behind `total-recall`
   on the daemon's `PATH`, or the one Claude Code installed.
 - **Data folder**: the folder with the memory store. Empty means the one total-recall uses by itself.
+
+- **List pull requests**, **List issues**: turn a list of `Work` off.
+- **Prompt for an issue**, **Prompt for a pull request**: what a card puts in the message box. Empty means
+  `Work on issue #{number}: {url}` and `Review pull request #{number}: {url}`. `{title}` is also understood; it is other
+  people's text, so it is left out unless you ask for it.
 
 `~` is understood. A path that is not absolute counts as empty.
 
@@ -53,7 +62,10 @@ In Paseo's settings, under Plugins. Both are empty by default.
 - The memory store, through `total-recall panel status`, `panel pins` and `panel show`. These open the database
   read-only.
 
-Nothing leaves the daemon's machine except to your own Paseo apps, and no memory text is written to a log. Only the
+- The open pull requests and issues, through your `gh`, only while `Work` is open. This is the one thing sent to a third
+  party: the repository's name, to github.com, under your account. See [PRIVACY.md](../PRIVACY.md).
+
+Apart from that, nothing leaves the daemon's machine except to your own Paseo apps, and no memory text is written to a log. Only the
 owner of the Paseo host can use the panel.
 
 ## Limits

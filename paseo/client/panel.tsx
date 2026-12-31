@@ -10,11 +10,12 @@ import { Agent } from "./agent";
 import { Memory, useWhenRaised } from "./memory";
 import { type Look, Segments, useStyles } from "./parts";
 import { type ShownAgent, useShownAgent } from "./use-shown-agent";
+import { type WorkAsk, Work } from "./work";
 
 const STATUS_EVERY = 5 * 60_000;
 const CLOCK_EVERY = 60_000;
 
-const VIEWS = ["Agent", "Memory"] as const;
+const VIEWS = ["Agent", "Work", "Memory"] as const;
 type ViewName = (typeof VIEWS)[number];
 // a tab saved by an earlier version names a view that is gone
 const tabState = z.object({ view: z.enum(VIEWS).catch("Agent"), agentId: z.string().nullable() });
@@ -26,6 +27,8 @@ export function createPanel(openSettings: () => void) {
     const [state, setState] = useTabState(tab, tabState, FIRST_STATE);
     const agent = useShownAgent(workspaceId, state.agentId);
     const agentId = agent?.id ?? null;
+    // above the body, which is drawn anew for each agent
+    const [work, setWork] = useState<WorkAsk>({ mine: false, filter: "" });
     useEffect(() => {
       if (agentId && agentId !== state.agentId) setState({ ...state, agentId });
     }, [agentId, state, setState]);
@@ -35,6 +38,9 @@ export function createPanel(openSettings: () => void) {
         theme={theme}
         layout={layout}
         agent={agent}
+        workspaceId={workspaceId}
+        work={work}
+        setWork={setWork}
         view={state.view}
         setView={(view) => setState({ ...state, view })}
         openSettings={openSettings}
@@ -44,8 +50,11 @@ export function createPanel(openSettings: () => void) {
 }
 
 /** Keyed by agent, so that a switch starts empty and lets the old subscription go. */
-function Body({ theme, layout, agent, view, setView, openSettings }: Look & {
+function Body({ theme, layout, agent, workspaceId, work, setWork, view, setView, openSettings }: Look & {
   agent: ShownAgent | null;
+  workspaceId: string;
+  work: WorkAsk;
+  setWork(work: WorkAsk): void;
   view: ViewName;
   setView(view: ViewName): void;
   openSettings(): void;
@@ -102,6 +111,16 @@ function Body({ theme, layout, agent, view, setView, openSettings }: Look & {
             now={now}
             onRetryStore={() => void refetch()}
             openSettings={openSettings}
+          />
+        ) : view === "Work" ? (
+          <Work
+            styles={styles}
+            theme={theme}
+            workspaceId={workspaceId}
+            now={now}
+            ask={work}
+            setAsk={setWork}
+            onStart={() => {}}
           />
         ) : (
           <Memory styles={styles} theme={theme} storage={session?.server?.storage ?? store?.status?.storage ?? null} agent={shown} />

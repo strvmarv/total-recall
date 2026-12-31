@@ -6,7 +6,7 @@
 
 ## Summary
 
-By default, total-recall stores all data **locally on your machine** and sends no memory or usage data to any analytics service or third party. Apart from a periodic version check to `api.github.com`, about once a day (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), and, on Claude Code only, the panel's lists of the open issues and the open pull requests of the repository you work in (item 6 below, which names the repository to GitHub, under your own `gh` login when you have one, and has a switch for each list), the plugin has no network activity except the cases described under "What data leaves your machine" below, including the configurations you can opt in to.
+By default, total-recall stores all data **locally on your machine** and sends no memory or usage data to any analytics service or third party. Apart from a periodic version check to `api.github.com`, about once a day (it sends only the version of total-recall you run, in its User-Agent header, GitHub sees your IP address as for any request, and `updates.check = false` turns it off), and, on Claude Code only, the panel's lists of the open issues and the open pull requests of the repository you work in (item 6 below, which names the repository to GitHub, under your own `gh` login when you have one, and has a switch for each list), and, in the Paseo plugin only, the same two lists on its `Work` tab while that tab is open (item 7), the plugin has no network activity except the cases described under "What data leaves your machine" below, including the configurations you can opt in to.
 
 ---
 
@@ -77,9 +77,15 @@ If that gives nothing usable (`gh` is missing or not signed in, or the query fai
 
 To turn the issues off, set the plugin's `issues` option to false, and to turn the pull requests off, set its `pullRequests` option to false (`claude plugin configure total-recall`; each list has its own option, and turning one off leaves the other). To turn both off, set `TOTAL_RECALL_NO_UPDATE_CHECK` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` to a value that is not empty, `0` or `false` in the environment Claude Code runs in. The `updates.check` setting in `config.toml` does not apply to either, because the engine does not make these requests. Nothing is read either while the panel is set to `line` or `off`, or while the sidebar cannot dock.
 
-### 7. Nothing else
+### 7. The Paseo plugin's Work tab (on by default)
 
-By default there is no telemetry, no crash reporting, no usage analytics, no cloud sync and no account system, and apart from the first-launch download (item 1), the version check (item 5) and, on Claude Code, the panel's issues and pull requests lists (item 6), the plugin contacts nothing on its own.
+The [Paseo plugin](paseo/README.md)'s `Work` tab lists the open pull requests and issues of the workspace's repository. Only while that tab is open in one of your Paseo apps, the plugin runs `git remote get-url origin` in the workspace's folder on the daemon's machine and, when the remote is on github.com, runs `gh api graphql --hostname github.com` there, at most about every 5 minutes, when you press `Refresh`, and when you switch `Mine`. The request names the repository (`owner/name`) and asks for its open pull requests and issues; with `Mine` it asks for those written by or assigned to `@me`. It is made **as you**, with the account `gh` has active. Without `gh`, or signed out, nothing is read: there is no unauthenticated request. Nothing else is sent: no memory, task or usage data, and no text from a session.
+
+The answer is shown to you and is not written to disk. Turn the lists off in the plugin's settings (`List pull requests`, `List issues`); `TOTAL_RECALL_NO_UPDATE_CHECK` and `updates.check` do not apply to them. Pressing a card puts the number and address of that item, and its title if your prompt template asks for `{title}`, into Paseo's New workspace screen; nothing is sent to a model until you send it.
+
+### 8. Nothing else
+
+By default there is no telemetry, no crash reporting, no usage analytics, no cloud sync and no account system, and apart from the first-launch download (item 1), the version check (item 5) on Claude Code, the panel's issues and pull requests lists (item 6) and, in the Paseo plugin, its `Work` tab (item 7), the plugin contacts nothing on its own.
 
 ---
 

@@ -48,6 +48,13 @@ export function useStyles({ theme, layout }: Look) {
       figure: { color: colors.foreground, fontSize: base * 2, fontWeight: "700" },
       done: { color: colors.foregroundMuted, fontSize: base },
       doing: { color: colors.foreground, fontSize: base, fontWeight: "600" },
+      input: {
+        color: colors.foreground, fontSize: base, borderWidth: 1, borderColor: colors.border, borderRadius: 6,
+        paddingVertical: reach, paddingHorizontal: 10,
+      },
+      // the card's press area, up to the icon beside it
+      cardPress: { flex: 1, margin: -12, marginRight: 0, padding: 12, borderRadius: 9, gap: 4 },
+      top: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
       button: {
         alignSelf: "flex-start",
         paddingVertical: reach,
