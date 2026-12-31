@@ -2,6 +2,7 @@
   "id": "total-recall",
   "name": "total-recall",
   "description": "Shows what your agents recall and store, and the state of your memory store",
+  "media": ["assets/agent.png", "assets/memory.png"],
   "requirements": {
     "paseo": ">=0.22.4"
   }

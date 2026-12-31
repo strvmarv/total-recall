@@ -52,6 +52,15 @@ test('the packed files are the plugin and nothing else', { skip }, () => {
   assert.deepEqual(files.filter((f) => /\.test\.js$|fixtures\/|node_modules|package-lock|tsconfig/.test(f)), []);
 });
 
+test('the listing media are images that exist and ship', { skip }, () => {
+  const { media } = JSON.parse(read('paseo/paseo-plugin.json'));
+  assert.ok(Array.isArray(media) && media.length > 0, 'the registry needs at least one image');
+  for (const m of media) {
+    assert.match(m, /^assets\/[\w-]+\.png$/);
+    assert.ok(files.includes(m), `${m} is not packed`);
+  }
+});
+
 // A module imported from outside `files` would only fail on a user's machine.
 test('every relative import of a packed module is packed', { skip }, () => {
   const missing = [];
