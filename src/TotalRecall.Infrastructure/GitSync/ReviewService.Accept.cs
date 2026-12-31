@@ -53,16 +53,19 @@ public sealed partial class ReviewService
 
         var deleted = $"accepted {entryId}: the memory was deleted here";
         return decision.Notes.Contains(SyncMerge.MergeNote.PendingChangesDropped)
-            ? SetupResult.Done(deleted, DroppedNote)
-            : SetupResult.Done(deleted);
+            ? Answered(entryId, HeldDeleteKind, deleted, DroppedNote)
+            : Answered(entryId, HeldDeleteKind, deleted);
     }
 
     /// <summary>D4: sets the item <c>approved</c> (the shown hash was checked); an item already approved changes nothing.</summary>
     private static SetupResult AcceptLocal(SqliteStoreTransaction tx, string entryId, ItemFacts facts)
     {
         if (facts.Item.State == "approved")
-            return SetupResult.Done($"already accepted {entryId}");
+            return SetupResult.Done($"already accepted {entryId}") with
+            {
+                Facts = new ReviewFacts(entryId, HeldDeleteKind, AlreadyDone: true, []),
+            };
         GitSyncReviews.ApproveHeld(tx.Connection, entryId, tx.Transaction);
-        return SetupResult.Done($"accepted {entryId}: the next sync removes its record from the repository");
+        return Answered(entryId, HeldDeleteKind, $"accepted {entryId}: the next sync removes its record from the repository");
     }
 }

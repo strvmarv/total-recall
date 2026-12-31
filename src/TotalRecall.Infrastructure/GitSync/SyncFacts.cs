@@ -32,3 +32,15 @@ public sealed record LeaveFacts(bool Changed) : SyncFacts;
 
 /// <param name="SecretsFound">The detector's categories; null when they could not be checked.</param>
 public sealed record UnblockFacts(string Id, IReadOnlyList<string>? SecretsFound, IReadOnlyList<string> Warnings) : SyncFacts;
+
+/// <summary><c>sync now</c>.</summary>
+public sealed record NowSyncFacts(SyncReport.NowFacts Now) : SyncFacts;
+
+/// <summary><c>sync status</c>: what it printed, and the block its last lines come from.</summary>
+public sealed record StatusSyncFacts(SyncSetup.StatusFacts Status, SyncReport.Block Block) : SyncFacts;
+
+/// <summary>An answered review item.</summary>
+/// <param name="Kind"><c>held-delete</c>, <c>new-pin</c>, <c>pin-edit</c> or <c>conflict</c>.</param>
+/// <param name="AlreadyDone">The answer had been given before; nothing changed.</param>
+/// <param name="Warnings">The result lines after the first.</param>
+public sealed record ReviewFacts(string Id, string Kind, bool AlreadyDone, IReadOnlyList<string> Warnings) : SyncFacts;

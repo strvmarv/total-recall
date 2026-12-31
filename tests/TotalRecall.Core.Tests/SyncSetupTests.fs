@@ -187,16 +187,16 @@ let remoteShapeTests =
 let statusTests =
     testList "SyncSetup.renderStatus" [
         let facts =
-            { Mode = "git"
-              Git = "2.56.1"
+            { Mode = Known "git"
+              Git = GitVersion(2, 56)
               ConfiguredRemote = Known "https://SECRETTOKEN@h/o/r"
               ConfiguredBranch = Known "main"
               StoredRemote = Known "https://u:SECRETTOKEN@h/o/r"
               RepoId = Known "abc"
               MachineId = Known "01234567"
               Host = Matches
-              Join = "joined"
-              Clone = "/d/repo"
+              Join = Joined
+              Clone = Known "/d/repo"
               Blocked = Listed(0, [])
               Sync = [ "last sync: never"; "last error: none" ] }
         testCase "every label is present, in order, and no secret is printed" <| fun _ ->
@@ -227,6 +227,23 @@ let statusTests =
             Expect.contains lines "repository id: unknown (no such table)" "unknown"
             Expect.contains lines "machine id: not recorded" "machine"
             Expect.contains lines "host check: not recorded" "host"
+
+        testCase "the git, join, mode and clone texts" <| fun _ ->
+            for g, w in
+                [ GitVersion(2, 56), "2.56"
+                  GitNotFound, "not found"
+                  GitOld, "found, but older than 2.28"
+                  GitNoVersion, "found, but it did not report a version"
+                  GitUnknown "boom", "unknown (boom)" ] do
+                Expect.contains (renderStatus { facts with Git = g }) ("git: " + w) w
+            for j, w in
+                [ Joined, "joined"
+                  NotJoinedFor SyncIdentity.NeverJoined, "not joined: " + SyncIdentity.reasonText SyncIdentity.NeverJoined
+                  JoinUnknown "boom", "unknown (boom)" ] do
+                Expect.contains (renderStatus { facts with Join = j }) ("join state: " + w) w
+            Expect.contains (renderStatus { facts with Mode = Unknown "bad" }) "storage mode: unknown (bad)" "mode"
+            Expect.contains (renderStatus { facts with Clone = Missing }) "clone: no clone" "no clone"
+            Expect.contains (renderStatus { facts with Clone = Unknown "bad" }) "clone: unknown (bad)" "clone"
 
         testCase "the host check words" <| fun _ ->
             for h, w in [ Matches, "matches"; Differs, "differs"; Unavailable, "unavailable"; NotRecorded, "not recorded"; HostUnknown "no such table", "unknown (no such table)" ] do

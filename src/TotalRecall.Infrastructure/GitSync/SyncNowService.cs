@@ -44,12 +44,17 @@ public sealed class SyncNowService(ReviewEnvironment env, string? machineLabel =
 
         var refusalOption = SyncReport.nowRefusal(facts);
         var some = FSharpOption<Tuple<SyncSetup.Refusal, string>>.get_IsSome(refusalOption);
+        var setup = env.Setup;
         return new SetupResult(
             SyncReport.nowExitCode(facts),
             some ? refusalOption.Value.Item1 : null,
             some ? refusalOption.Value.Item2 : null,
             [.. SyncReport.renderNow(facts)],
-            [.. SyncReport.nowNotes(facts)]);
+            [.. SyncReport.nowNotes(facts)])
+        {
+            Facts = new NowSyncFacts(facts),
+            Next = SyncNext.For(SyncReport.nowStatus(facts), setup, FSharpOption<SyncReport.Block>.get_IsSome(facts.Block) ? facts.Block.Value : null),
+        };
     }
 
     private SyncReport.Block ReadBlock(MsSqliteConnection connection, SyncStatusSource source, string remote, string branch)

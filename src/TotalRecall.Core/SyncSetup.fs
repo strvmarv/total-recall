@@ -307,17 +307,46 @@ type BlockedFact =
     /// The database file does not exist.
     | NoDatabase
 
+/// What `sync status` learned of git.
+type GitFact =
+    | GitVersion of major: int * minor: int
+    | GitNotFound
+    | GitOld
+    | GitNoVersion
+    | GitUnknown of string
+
+/// The join state as `sync status` reads it.
+type JoinFact =
+    | Joined
+    | NotJoinedFor of SyncIdentity.NotJoinedReason
+    | JoinUnknown of string
+
+let gitText (git: GitFact) : string =
+    match git with
+    | GitVersion(major, minor) -> string major + "." + string minor
+    | GitNotFound -> "not found"
+    | GitOld -> "found, but older than 2.28"
+    | GitNoVersion -> "found, but it did not report a version"
+    | GitUnknown r -> "unknown (" + r + ")"
+
+let joinText (join: JoinFact) : string =
+    match join with
+    | Joined -> "joined"
+    | NotJoinedFor reason -> "not joined: " + SyncIdentity.reasonText reason
+    | JoinUnknown r -> "unknown (" + r + ")"
+
 type StatusFacts =
-    { Mode: string
-      Git: string
+    { Mode: Fact
+      Git: GitFact
       ConfiguredRemote: Fact
       ConfiguredBranch: Fact
       StoredRemote: Fact
       RepoId: Fact
       MachineId: Fact
       Host: HostCheck
-      Join: string
-      Clone: string
+      Join: JoinFact
+      /// `Missing`: no clone.
+      Clone: Fact
       Blocked: BlockedFact
       /// The sync block's lines (`SyncReport.renderBlock`, spec D6), printed last, after the `blocked` section.
       Sync: string list }
@@ -349,15 +378,15 @@ let renderStatus (facts: StatusFacts) : string list =
                   yield "  and " + string (total - List.length shown) + " more" ]
         | BlockedUnreadable r -> [ "blocked: unknown (" + r + ")" ]
         | NoDatabase -> [ "blocked: unknown (no database)" ]
-    [ "storage mode: " + facts.Mode
-      "git: " + facts.Git
+    [ "storage mode: " + show "not set" plain facts.Mode
+      "git: " + gitText facts.Git
       "configured remote: " + show "not set" displayRemote facts.ConfiguredRemote
       "configured branch: " + show "not set" plain facts.ConfiguredBranch
       "recorded remote: " + show "not recorded" displayRemote facts.StoredRemote
       "repository id: " + show "not recorded" plain facts.RepoId
       "machine id: " + show "not recorded" plain facts.MachineId
       "host check: " + host
-      "join state: " + facts.Join
-      "clone: " + facts.Clone ]
+      "join state: " + joinText facts.Join
+      "clone: " + show "no clone" plain facts.Clone ]
     @ blocked
     @ facts.Sync

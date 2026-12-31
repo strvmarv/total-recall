@@ -229,7 +229,7 @@ public sealed partial class ReviewService
         GitSyncRows.Write(conn, facts.Row with { LocalSticky = true, LocalTier = Tier.Hot, StickyStamp = null }, dbTx);
         BeforeStep?.Invoke("resolve");
         GitSyncReviews.ResolvePinItem(conn, entryId, NewPinKind, "approved", dbTx);
-        return SetupResult.Done($"approved {entryId}: the memory is pinned here; nothing is pushed");
+        return Answered(entryId, NewPinKind, $"approved {entryId}: the memory is pinned here; nothing is pushed");
     }
 
     /// <summary>
@@ -265,7 +265,7 @@ public sealed partial class ReviewService
         BeforeStep?.Invoke("resolve");
         GitSyncReviews.ResolvePinItem(conn, entryId, PinEditKind, "approved", dbTx);
         var pushed = keptType ? "the next sync pushes its type" : "nothing is pushed";
-        return SetupResult.Done($"approved {entryId}: the held edit is now the pinned text here; {pushed}");
+        return Answered(entryId, PinEditKind, $"approved {entryId}: the held edit is now the pinned text here; {pushed}");
     }
 
     /// <summary>D7, <c>new-pin</c>: only the item changes (<c>declined</c>); the entry stays ordinary, no stamp is issued.</summary>
@@ -273,7 +273,7 @@ public sealed partial class ReviewService
     {
         BeforeStep?.Invoke("resolve");
         GitSyncReviews.ResolvePinItem(tx.Connection, entryId, NewPinKind, "declined", tx.Transaction);
-        return SetupResult.Done($"declined {entryId}: the memory stays an ordinary memory here; the pin stays on the other machines");
+        return Answered(entryId, NewPinKind, $"declined {entryId}: the memory stays an ordinary memory here; the pin stays on the other machines");
     }
 
     /// <summary>
@@ -293,6 +293,6 @@ public sealed partial class ReviewService
         GitSyncRows.Write(conn, facts.Row with { ContentStamp = stamp.Value }, dbTx);
         BeforeStep?.Invoke("resolve");
         GitSyncReviews.ResolvePinItem(conn, entryId, PinEditKind, "declined", dbTx);
-        return SetupResult.Done($"declined {entryId}: the next sync pushes the text pinned here", RevertWarning);
+        return Answered(entryId, PinEditKind, $"declined {entryId}: the next sync pushes the text pinned here", RevertWarning);
     }
 }

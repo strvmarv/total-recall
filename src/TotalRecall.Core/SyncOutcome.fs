@@ -86,3 +86,52 @@ let noGhNext (name: string option) (branch: string option) (useExisting: bool) :
 /// `sync init` without `--url` found `gh` signed out.
 let ghSignInNext (name: string option) (branch: string option) (useExisting: bool) : string =
     ghNext "run `gh auth login`" name branch useExisting
+
+// ---------------------------------------------------------------------------
+// the reports: `sync status`' finding, and the next step of `sync now` and `sync status`
+
+/// The finding of `sync status`: the first of `no-git`, `git-too-old`, `wrong-mode` (a mode other than `local` or
+/// `git`, or one that cannot be read), `host-unverified`, `not-joined` (mode `local`, or the join check says so) and
+/// `format-too-new` that holds, else `ok`. A fact that is unknown is no finding.
+let statusFinding (facts: SyncSetup.StatusFacts) (hostVerified: bool) (formatTooNew: bool) : string =
+    let wrongMode =
+        match facts.Mode with
+        | SyncSetup.Known mode -> mode <> "local" && mode <> "git"
+        | SyncSetup.Missing
+        | SyncSetup.Unknown _ -> true
+    let notJoined =
+        match facts.Mode, facts.Join with
+        | SyncSetup.Known "local", _ -> true
+        | _, SyncSetup.NotJoinedFor _ -> true
+        | _ -> false
+    match facts.Git with
+    | SyncSetup.GitNotFound -> SyncSetup.refusalName SyncSetup.NoGit
+    | SyncSetup.GitOld -> SyncSetup.refusalName SyncSetup.GitTooOld
+    | SyncSetup.GitVersion _
+    | SyncSetup.GitNoVersion
+    | SyncSetup.GitUnknown _ ->
+        if wrongMode then SyncSetup.refusalName SyncSetup.WrongMode
+        elif not hostVerified then SyncSetup.refusalName SyncSetup.HostUnverified
+        elif notJoined then SyncSetup.refusalName SyncSetup.NotJoined
+        elif formatTooNew then SyncSetup.refusalName SyncSetup.FormatTooNew
+        else StatusOk
+
+/// The next step of a machine that has not joined: `sync join` of the configured remote; without one, `sync init` in
+/// `local` mode and `sync leave` in `git` mode. `branch` is given when the command must name it.
+let notJoinedNext (mode: string) (remote: string option) (branch: string option) : string =
+    match remote with
+    | Some address -> joinNext address branch
+    | None -> if mode = "local" then "total-recall sync init" else "total-recall sync leave"
+
+/// `next` of every status `sync now` and `sync status` can end with. `waiting`: pins, conflicts or open held
+/// deletions wait for an answer.
+let reportNext (status: string) (mode: string) (remote: string option) (branch: string option) (waiting: bool) : string option =
+    match status with
+    | StatusOk -> if waiting then Some ReviewList else None
+    | StatusDeletionsHeld -> Some ReviewList
+    | "not-joined" -> Some(notJoinedNext mode remote branch)
+    | "needs-auth" -> Some gitAuth
+    | "format-too-new" -> Some updateTotalRecall
+    | "no-git" -> Some installGit
+    | "git-too-old" -> Some updateGit
+    | _ -> None

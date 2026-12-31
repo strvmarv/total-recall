@@ -94,3 +94,77 @@ let nextTests =
             Expect.stringContains SyncOutcome.installGit "install git" ""
             Expect.stringContains SyncOutcome.updateGit "update git" ""
     ]
+
+
+// ---------------------------------------------------------------------------
+// the finding of `sync status`, and the next step of the reports
+
+let private good: SyncSetup.StatusFacts =
+    { Mode = SyncSetup.Known "git"
+      Git = SyncSetup.GitVersion(2, 50)
+      ConfiguredRemote = SyncSetup.Known "git@host:o/r.git"
+      ConfiguredBranch = SyncSetup.Known "main"
+      StoredRemote = SyncSetup.Missing
+      RepoId = SyncSetup.Missing
+      MachineId = SyncSetup.Missing
+      Host = SyncSetup.Matches
+      Join = SyncSetup.Joined
+      Clone = SyncSetup.Missing
+      Blocked = SyncSetup.Listed(0, [])
+      Sync = [] }
+
+let private notJoined = SyncSetup.NotJoinedFor SyncIdentity.NeverJoined
+
+[<Tests>]
+let findingTests =
+    testList "SyncOutcome.statusFinding" [
+        testCase "one case per status" <| fun () ->
+            let finding facts host newer = SyncOutcome.statusFinding facts host newer
+            Expect.equal (finding good true false) "ok" "ok"
+            Expect.equal (finding { good with Git = SyncSetup.GitNotFound } true false) "no-git" ""
+            Expect.equal (finding { good with Git = SyncSetup.GitOld } true false) "git-too-old" ""
+            Expect.equal (finding { good with Mode = SyncSetup.Known "cortex" } true false) "wrong-mode" ""
+            Expect.equal (finding { good with Mode = SyncSetup.Unknown "bad config" } true false) "wrong-mode" ""
+            Expect.equal (finding good false false) "host-unverified" ""
+            Expect.equal (finding { good with Join = notJoined } true false) "not-joined" ""
+            Expect.equal (finding { good with Mode = SyncSetup.Known "local" } true false) "not-joined" ""
+            Expect.equal (finding good true true) "format-too-new" ""
+        testCase "the earlier of each adjacent pair wins" <| fun () ->
+            let cortex = { good with Mode = SyncSetup.Known "cortex" }
+            Expect.equal (SyncOutcome.statusFinding { cortex with Git = SyncSetup.GitNotFound } true false) "no-git" ""
+            Expect.equal (SyncOutcome.statusFinding { cortex with Git = SyncSetup.GitOld } true false) "git-too-old" ""
+            Expect.equal (SyncOutcome.statusFinding cortex false false) "wrong-mode" ""
+            Expect.equal (SyncOutcome.statusFinding { good with Join = notJoined } false false) "host-unverified" ""
+            Expect.equal (SyncOutcome.statusFinding { good with Join = notJoined } true true) "not-joined" ""
+        testCase "an unknown join state is no finding" <| fun () ->
+            let unknown = { good with Join = SyncSetup.JoinUnknown "x"; Git = SyncSetup.GitUnknown "y" }
+            Expect.equal (SyncOutcome.statusFinding unknown true false) "ok" ""
+    ]
+
+[<Tests>]
+let reportNextTests =
+    let remote = Some "git@host:o/r.git"
+    let next status = SyncOutcome.reportNext status "git" remote None false
+    testList "SyncOutcome.reportNext" [
+        testCase "notJoinedNext" <| fun () ->
+            Expect.equal
+                (SyncOutcome.notJoinedNext "git" remote (Some "dev"))
+                "total-recall sync join git@host:o/r.git --branch dev" "remote"
+            Expect.equal (SyncOutcome.notJoinedNext "local" None None) "total-recall sync init" "local"
+            Expect.equal (SyncOutcome.notJoinedNext "git" None None) "total-recall sync leave" "git"
+        testCase "each row of the table" <| fun () ->
+            Expect.equal (next "ok") None "ok"
+            Expect.equal (SyncOutcome.reportNext "ok" "git" remote None true) (Some SyncOutcome.ReviewList) "waiting"
+            Expect.equal (next "deletions-held") (Some SyncOutcome.ReviewList) ""
+            Expect.equal (next "not-joined") (Some "total-recall sync join git@host:o/r.git") ""
+            Expect.equal (next "needs-auth") (Some SyncOutcome.gitAuth) ""
+            Expect.equal (next "format-too-new") (Some SyncOutcome.updateTotalRecall) ""
+            Expect.equal (next "no-git") (Some SyncOutcome.installGit) ""
+            Expect.equal (next "git-too-old") (Some SyncOutcome.updateGit) ""
+        testCase "every other refusal has none" <| fun () ->
+            let listed = [ "not-joined"; "needs-auth"; "format-too-new"; "no-git"; "git-too-old" ]
+            for r in allRefusals do
+                let name = SyncSetup.refusalName r
+                if not (List.contains name listed) then
+                    Expect.equal (SyncOutcome.reportNext name "git" remote None true) None name
+    ]

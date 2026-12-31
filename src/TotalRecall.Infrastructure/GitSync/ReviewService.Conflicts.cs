@@ -261,7 +261,7 @@ public sealed partial class ReviewService
     {
         BeforeStep?.Invoke("resolve");
         GitSyncReviews.DeleteConflictItem(tx.Connection, entryId, tx.Transaction);
-        return SetupResult.Done(line);
+        return Answered(entryId, ConflictKind, line);
     }
 
     /// <summary>
@@ -321,7 +321,7 @@ public sealed partial class ReviewService
         BeforeStep?.Invoke("resolve");
         GitSyncReviews.DeleteConflictItem(conn, entryId, dbTx);
         var what = op == ReviewOperation.Swap ? "the chosen text" : "the merged text";
-        return SetupResult.Done($"{verb} {entryId}: {what} is now the memory's text here; the next sync pushes it", RevertWarning);
+        return Answered(entryId, ConflictKind, $"{verb} {entryId}: {what} is now the memory's text here; the next sync pushes it", RevertWarning);
     }
 
     /// <summary>A patch failure as the short name the push uses for the same skip (no record or bytes is <c>not-encodable</c> there too).</summary>

@@ -105,7 +105,7 @@ public sealed partial class ReviewService
             },
             dbTx);
         GitSyncReviews.DeleteHeld(conn, entryId, dbTx);
-        return SetupResult.Done($"restored {entryId}: the next sync publishes it again");
+        return Answered(entryId, HeldDeleteKind, $"restored {entryId}: the next sync publishes it again");
     }
 
     /// <summary>
@@ -160,7 +160,7 @@ public sealed partial class ReviewService
 
         var back = $"restored {entryId}: the memory is back on this machine";
         return pinned
-            ? SetupResult.Done(back, "the record is pinned: a new-pin review was opened; the memory is not pinned here")
-            : SetupResult.Done(back);
+            ? Answered(entryId, HeldDeleteKind, back, "the record is pinned: a new-pin review was opened; the memory is not pinned here")
+            : Answered(entryId, HeldDeleteKind, back);
     }
 }
