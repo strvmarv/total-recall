@@ -5,8 +5,10 @@ namespace TotalRecall.Server.Tests;
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using TotalRecall.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.Storage;
@@ -156,5 +158,173 @@ public sealed class PanelActTests : IDisposable
         Seed();
 
         Assert.Equal(Refused("badRequest"), await Run(request));
+    }
+
+    private static string Request(string tool, object arguments, string? projectDir = null) =>
+        JsonSerializer.Serialize(projectDir is null
+            ? new { tool, arguments }
+            : (object)new { tool, arguments, projectDir });
+
+    /// <summary>The tool's own answer, which must be a result and not a refusal.</summary>
+    private async Task<(string Text, bool IsError)> Act(string request, PanelActOptions? options = null)
+    {
+        using var answer = JsonDocument.Parse(await Run(request, options));
+        Assert.Equal("done", answer.RootElement.GetProperty("state").GetString());
+        var result = answer.RootElement.GetProperty("result");
+        return (result.GetProperty("content")[0].GetProperty("text").GetString()!,
+            result.TryGetProperty("isError", out var error) && error.GetBoolean());
+    }
+
+    private async Task<string> Add(string content, PanelActOptions? options = null, string? projectDir = null)
+    {
+        var (text, isError) = await Act(Request("memory_store", new { content }, projectDir), options);
+        Assert.False(isError, text);
+        return JsonDocument.Parse(text).RootElement.GetProperty("id").GetString()!;
+    }
+
+    private T Read<T>(Func<SqliteStore, T> read)
+    {
+        using var conn = SqliteConnection.Open(Db, pooling: false);
+        return read(new SqliteStore(conn));
+    }
+
+    private Entry? Warm(string id) => Read(s => s.Get(Tier.Warm, ContentType.Memory, id));
+    private Entry? Hot(string id) => Read(s => s.Get(Tier.Hot, ContentType.Memory, id));
+
+    [Fact]
+    public async Task Store_AddsTheMemory()
+    {
+        Seed();
+
+        var id = await Add("tabs, not spaces");
+
+        Assert.Equal("tabs, not spaces", Warm(id)!.Content);
+    }
+
+    [Fact]
+    public async Task Update_ChangesTheText()
+    {
+        Seed();
+        var id = await Add("tabs");
+
+        var (_, isError) = await Act(Request("memory_update", new { id, content = "spaces" }));
+
+        Assert.False(isError);
+        Assert.Equal("spaces", Warm(id)!.Content);
+    }
+
+    [Fact]
+    public async Task Delete_Removes()
+    {
+        Seed();
+        var id = await Add("tabs");
+
+        var (text, _) = await Act(Request("memory_delete", new { id }));
+
+        Assert.Contains("\"deleted\":true", text, StringComparison.Ordinal);
+        Assert.Null(Warm(id));
+    }
+
+    [Fact]
+    public async Task PinThenUnpin_MovesItToHotAndReleasesIt()
+    {
+        Seed();
+        var id = await Add("tabs");
+
+        await Act(Request("memory_pin", new { id }));
+        Assert.True(Read(s => s.IsSticky(ContentType.Memory, id)));
+
+        await Act(Request("memory_unpin", new { id }));
+        // released, not moved: it stays in hot as any earned resident does
+        Assert.False(Read(s => s.IsSticky(ContentType.Memory, id)));
+        Assert.NotNull(Hot(id));
+    }
+
+    [Fact]
+    public async Task PinTooLong_IsAnErrorResultNamingTheLimit()
+    {
+        Seed();
+        var id = await Add(new string('x', 1201));
+
+        var (text, isError) = await Act(Request("memory_pin", new { id }));
+
+        Assert.True(isError);
+        Assert.Contains("hot entries are limited to", text, StringComparison.Ordinal);
+        Assert.NotNull(Warm(id));
+    }
+
+    [Fact]
+    public async Task Search_FindsIt()
+    {
+        Seed();
+        var id = await Add("tabs, not spaces");
+
+        var (text, isError) = await Act(Request("panel_search", new { kind = "memory", query = "tabs" }));
+
+        Assert.False(isError, text);
+        Assert.Contains(id, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Insights_AnswersNearDuplicates()
+    {
+        Seed();
+        var first = await Add("tabs, not spaces");
+        var second = await Add("spaces, never tabs");
+
+        var (text, isError) = await Act(Request("insights", new { }));
+
+        Assert.False(isError, text);
+        var group = JsonDocument.Parse(text).RootElement.GetProperty("nearDuplicates")[0];
+        Assert.Equal(
+            new[] { first, second }.Order(),
+            group.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("id").GetString()).Order());
+    }
+
+    [Fact]
+    public async Task Store_WithProjectDir_UsesItsProject()
+    {
+        Seed();
+        var repo = Path.Combine(_root, "repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        File.WriteAllText(Path.Combine(repo, ".git", "config"), "[remote \"origin\"]\n\turl = git@github.com:Some/Thing.git\n");
+
+        var id = await Add("here", projectDir: repo);
+
+        Assert.Equal("some/thing", Warm(id)!.Project.Value);
+    }
+
+    [Fact]
+    public async Task Store_WithAFolderThatIsNoProject_StoresNothing()
+    {
+        Seed();
+
+        var answer = await Run(Request("memory_store", new { content = "x" }, Path.Combine(_root, "none")));
+
+        Assert.Equal(Refused("noProject"), answer);
+        Assert.Equal(0, Read(s => s.Count(Tier.Warm, ContentType.Memory)));
+    }
+
+    [Fact]
+    public async Task Cortex_QueuesTheChange()
+    {
+        Seed();
+        var cortex = Options("[storage]\nmode = \"cortex\"\n[cortex]\nurl = \"http://127.0.0.1:1\"\npat = \"p\"\n");
+
+        await Add("tabs", cortex);
+
+        using var conn = SqliteConnection.Open(Db, pooling: false);
+        using var command = conn.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sync_queue";
+        Assert.Equal(1L, command.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task ADatabaseThatIsNotReady_RunsNoTool()
+    {
+        Seed(stamp: false);
+
+        Assert.Equal(Refused("embedder"), await Run(Request("memory_store", new { content = "x" })));
+        Assert.Equal(0, Read(s => s.Count(Tier.Warm, ContentType.Memory)));
     }
 }

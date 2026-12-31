@@ -94,6 +94,20 @@ internal static class Program
             return await RunUiAsync(args).ConfigureAwait(false);
         }
 
+        if (args is ["panel", "act", ..])
+        {
+            // One memory action for a panel with no server: the request on stdin, so memory text is in no process
+            // list. It runs the server's handlers, which the CLI project cannot name, hence routed here.
+            if (args.Length != 2)
+            {
+                Console.Error.WriteLine("Usage: total-recall panel act  (one JSON request on standard input)");
+                return 2;
+            }
+            Console.InputEncoding = Encoding.UTF8;
+            Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            return await PanelAct.RunAsync(Console.In, Console.Out).ConfigureAwait(false);
+        }
+
         if (args[0] == "dump-catalog")
         {
             // Build/release tool: print the local-mode tools/list catalog to stdout.

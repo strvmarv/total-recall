@@ -9,13 +9,19 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.FSharp.Core;
 using TotalRecall.Infrastructure.Config;
 using TotalRecall.Infrastructure.Diagnostics;
 using TotalRecall.Infrastructure.Embedding;
 using TotalRecall.Infrastructure.GitSync;
+using TotalRecall.Infrastructure.Memory;
+using TotalRecall.Infrastructure.Search;
 using TotalRecall.Infrastructure.Storage;
+using TotalRecall.Infrastructure.Sync;
+using TotalRecall.Infrastructure.Telemetry;
+using TotalRecall.Server.Handlers;
 
 namespace TotalRecall.Server;
 
@@ -44,7 +50,7 @@ public static class PanelAct
         string answer;
         try
         {
-            answer = Answer(await input.ReadToEndAsync().ConfigureAwait(false), options);
+            answer = await AnswerAsync(await input.ReadToEndAsync().ConfigureAwait(false), options).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -55,30 +61,140 @@ public static class PanelAct
         return 0;
     }
 
-    private static string Answer(string text, PanelActOptions options)
+    private static async Task<string> AnswerAsync(string text, PanelActOptions options)
     {
-        if (!IsCheck(text))
+        if (Parse(text) is not { } request)
             return Refused("badRequest");
 
         var cfg = options.LoadConfig();
         if (Gate(cfg, options) is { } reason)
             return Refused(reason);
 
-        return "{\"state\":\"ready\",\"pinMaxChars\":"
-            + cfg.Tiers.Hot.MaxContentChars.ToString(CultureInfo.InvariantCulture) + "}";
+        if (request.Tool is null)
+            return "{\"state\":\"ready\",\"pinMaxChars\":"
+                + cfg.Tiers.Hot.MaxContentChars.ToString(CultureInfo.InvariantCulture) + "}";
+
+        var arguments = request.Arguments;
+        if (request.ProjectDir is { } directory && request.Tool == "memory_store")
+        {
+            // never a silent global: "this project" asked for a folder that names none stores nothing
+            if (new ProjectResolver().Resolve(directory) is not { } project)
+                return Refused("noProject");
+            arguments = WithProject(arguments, project);
+        }
+
+        var result = await CallAsync(request.Tool, arguments, cfg, options).ConfigureAwait(false);
+        return "{\"state\":\"done\",\"result\":"
+            + JsonSerializer.Serialize(result, JsonContext.Default.ToolCallResult) + "}";
     }
 
-    private static bool IsCheck(string text)
+    /// <summary>A check has no tool.</summary>
+    private sealed record Request(string? Tool, JsonElement Arguments, string? ProjectDir);
+
+    private static Request? Parse(string text)
     {
         try
         {
-            using var request = JsonDocument.Parse(text);
-            return request.RootElement.ValueKind == JsonValueKind.Object
-                && !request.RootElement.EnumerateObject().MoveNext();
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+            if (!root.EnumerateObject().MoveNext())
+                return new Request(null, default, null);
+            if (!root.TryGetProperty("tool", out var tool) || tool.ValueKind != JsonValueKind.String
+                || !root.TryGetProperty("arguments", out var arguments) || arguments.ValueKind != JsonValueKind.Object)
+                return null;
+            var name = tool.GetString()!;
+            if (name is not ("memory_store" or "memory_update" or "memory_delete" or "memory_pin"
+                or "memory_unpin" or "panel_search" or "insights"))
+                return null;
+            var directory = root.TryGetProperty("projectDir", out var dir) && dir.ValueKind == JsonValueKind.String
+                ? dir.GetString()
+                : null;
+            return new Request(name, arguments.Clone(), directory);
         }
         catch (JsonException)
         {
-            return false;
+            return null;
+        }
+    }
+
+    private static JsonElement WithProject(JsonElement arguments, string project)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var property in arguments.EnumerateObject())
+            {
+                if (property.Name != "project")
+                    property.WriteTo(writer);
+            }
+            writer.WriteString("project", project);
+            writer.WriteEndObject();
+        }
+        using var document = JsonDocument.Parse(buffer.ToArray());
+        return document.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Runs the server's own handler for the tool, over what <see cref="ServerComposition"/> would give it and no
+    /// more. The gate has passed, so the database is opened for writing and not migrated.
+    /// </summary>
+    private static async Task<ToolCallResult> CallAsync(
+        string tool, JsonElement arguments, Core.Config.TotalRecallConfig cfg, PanelActOptions options)
+    {
+        try
+        {
+            if (tool == "insights")
+            {
+                return await InsightsHandler.ForDatabase(cfg, options.DbPath(), options.CreateEmbedder)
+                    .ExecuteAsync(arguments, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            using var conn = SqliteConnection.Open(options.DbPath());
+            var scope = ScopeDefault.Resolve(ScopeDefault.FromConfig(cfg));
+            var local = new SqliteStore(conn, scope);
+            var vectors = new VectorSearch(conn);
+            var embedder = options.CreateEmbedder(cfg.Embedding);
+            try
+            {
+                IStore store = local;
+                CortexClient? cortex = null;
+                SyncQueue? queue = null;
+                if (ModeOf(cfg) == "cortex")
+                {
+                    // the change is queued here and goes out when a server next syncs
+                    cortex = CortexClient.Create(cfg.Cortex.Value.Url, cfg.Cortex.Value.Pat);
+                    queue = new SyncQueue(conn);
+                    store = new RoutingStore(local, cortex, queue);
+                }
+
+                var pinnedMax = FSharpOption<Core.Config.PinnedTierConfig>.get_IsSome(cfg.Tiers.Pinned)
+                    ? cfg.Tiers.Pinned.Value.MaxContentChars
+                    : PinnedTierLimits.DefaultMaxContentChars;
+                var hotMax = cfg.Tiers.Hot.MaxContentChars;
+                IToolHandler handler = tool switch
+                {
+                    "memory_store" => new MemoryStoreHandler(store, embedder, vectors, scope, pinnedMax, hotMax),
+                    "memory_update" => new MemoryUpdateHandler(store, embedder, vectors),
+                    "memory_delete" => new MemoryDeleteHandler(store, vectors),
+                    "memory_pin" => new MemoryPinHandler(store, vectors, embedder, new CompactionLog(conn), queue, hotMax),
+                    "memory_unpin" => new MemoryUnpinHandler(store, vectors, embedder, new CompactionLog(conn), queue),
+                    _ => new PanelSearchHandler(
+                        embedder, new HybridSearch(vectors, new FtsSearch(conn), local, scope), cortex, scope),
+                };
+                return await handler.ExecuteAsync(arguments, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                (embedder as IDisposable)?.Dispose();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // as the server words a failed tool call
+            return ErrorTranslator.Translate(ex);
         }
     }
 
