@@ -48,7 +48,9 @@ One table in `TotalRecall.Core` maps a status name to its exit code, for every s
 with its own code (for example `sync join` on a public repository: 8).
 
 `sync now` and the first sync report `needs-auth` or `unreachable` when git's fetch or push fails for that reason (today
-`failed`): the cycle's outcome carries the kind of git failure through. Other failures stay `failed`.
+`failed`). `CycleOutcome.Failed.Kind` already carries it; `SyncNowService` stops collapsing it. A repository that is not
+found and a call that timed out are `unreachable`. Other failures stay `failed`. The name in the `refused:` line changes
+with it.
 
 The first sync after `init` and `join` never changes their exit code or status (part 1).
 
@@ -57,8 +59,11 @@ The first sync after `init` and `join` never changes their exit code or status (
 Every `sync` subcommand (`init`, `join`, `leave`, `now`, `status`, `unblock`, `review` and each of its forms, `doctor`)
 accepts `--json`, anywhere among its arguments. With it:
 
-- standard output holds exactly one JSON object and nothing else, on success, refusal, usage error, Ctrl-C and an
-  unexpected failure alike;
+- standard output holds exactly one JSON object and nothing else, on success, refusal, usage error and an unexpected
+  failure alike. `init`, `join` and `now` also write it (status `cancelled`) when a Ctrl-C lets them stop cleanly. A
+  command killed outright writes none: a second interrupt (the npm launcher forwards one on top of the terminal's), or a
+  command with no cancel step. A consumer reads empty output as cancelled;
+- `--json` is taken out of the arguments before options and their values are read, and `--help` still prints text;
 - standard error is as today (progress, notices, `refused:`, `note:`);
 - the exit code is the one without `--json`.
 
@@ -72,14 +77,14 @@ Per command, beside the common fields:
 
 | command | fields |
 |---|---|
-| `init`, `join` | `account` (the gh account, when asked), `repository` {`address`, `owner`, `name`, `created`, `visibility` (`private`, `public`, `unknown`), `empty`, `manifest` {`present`, `format`}, `lastCommit`}, `branch`, `machineId`, `firstSync` (null with `--no-sync` or a refusal; else {`status`, `message`, and the `now` fields}) |
-| `now` | `counts` (one field per count of the text report, zero included), `pushedCommit`, `guardTripped`, `historyProven`, `mayBePublished`, `clonedAgain` (the sidelined path or null), `waiting` {`pins`, `conflicts`, `heldDeletions`} |
+| `init`, `join` | `account` (the gh account, when asked), `repository` {`address`, `owner`, `name`, `created`, `visibility` (`private`, `public`, `unknown`), `empty`, `manifest` {`present`, `format`}, `lastCommit`}, `branch`, `machineId`, `warnings` (the warnings and follow-ups the text prints among its result lines), `firstSync` (null with `--no-sync` or a refusal; else {`status`, `message`, and the `now` fields}) |
+| `now` | `counts` (one field per count of the text report, zero included), `cloned`, `nothingNew`, `push` (`pushed`, `nothing`, `not-run`), `pushedCommit`, `guardTripped`, `historyProven`, `mayBePublished`, `clonedAgain` (the sidelined path or null), `waiting` {`pins`, `conflicts`, `heldDeletions`} |
 | `status` | `mode`, `git`, `configuredRemote`, `configuredBranch`, `recordedRemote`, `repositoryId`, `machineId`, `hostCheck`, `joinState`, `clone`, `blocked` {`count`, `items` [{`id`, `reason`}] (as many as the text shows)}, `sync` (the fields of the text's sync block); each fact that reads `unknown (reason)` is {`unknown`: reason} in place of its value |
 | `leave` | `changed` (boolean) |
-| `unblock` | `id` |
+| `unblock` | `id`, `secretsFound` (the categories, or null when they could not be checked), `warnings` |
 | `review list` | `items` [every field of the list, `shownHash` and `losers` included] |
-| `review show` | `item` (the same, uncut) |
-| `review approve\|decline\|keep\|swap\|merge\|accept\|restore` | `id`, `kind` |
+| `review show` | `items`: every review item of the id, uncut, empty when there is none. With `--loser <n>`, the conflict item alone, its `losers` holding only that one |
+| `review approve\|decline\|keep\|swap\|merge\|accept\|restore` | `id`, `kind`, `outcome` (`applied` or `already-done`), `warnings` |
 | `review accept-deletions\|restore-deletions --all` | `items` [{`id`, `status`, `message`}]; `status` is `ok`, or the first failed item's (exit as today unless the table says otherwise). They still need a terminal on stdin and stdout, so with stdout captured they give the `usage` object |
 | `doctor` | section 3 |
 
@@ -87,7 +92,7 @@ Per command, beside the common fields:
 when it could not be read.
 
 `next` per status, where one exists: after `init`/`join` `ok` with a first sync that did not finish cleanly,
-`total-recall sync now`; `deletions-held` or waiting items, `total-recall sync review list`; `not-joined`, `repo-exists`,
+`total-recall sync now`, and the same after `--no-sync`; `deletions-held` or waiting items, `total-recall sync review list`; `not-joined`, `repo-exists`,
 `already-set-up`, `no-gh`, `needs-auth`, `not-empty`, `nothing-to-join`: the command or remedy the text suggests, with the
 same address, `--name` and `--branch`; `format-too-new`, `no-git`, `git-too-old`: one sentence saying to update; otherwise
 null. `next` is built from the refusal and the settings, not parsed from the text, and a test holds the two together. It
@@ -121,7 +126,8 @@ Checks, each `ok`, a value, or `unknown` with a reason:
 
 `status` is the first of these that holds: `no-git`, `git-too-old`, `wrong-mode` (mode neither `local` nor `git`, or the
 config cannot be read), `host-unverified`, `no-gh` or `needs-auth` (no configured remote and no `--name` address can be
-formed because `gh` is missing or signed out), `needs-auth` (check 5), `public-repo`, `format-too-new`, `not-joined`; else
+formed because `gh` is missing or signed out), `needs-auth` (check 5), `unreachable` (check 5 says so, or the machine is in
+`git` mode and the repository is known to be absent), `public-repo`, `format-too-new`, `not-joined`; else
 `ok`. `failed` is not used for a check that could not run: it is `unknown`.
 
 As in `status`, a machine in `local` mode is `not-joined`.
@@ -131,7 +137,10 @@ As in `status`, a machine in `local` mode is `not-joined`.
 `total-recall sync init` (with `--name` when one was given) for the `default` or `name` source, and one sentence saying to
 create it or check the address for a `configured` one; when empty, `total-recall sync init --use-existing` (with `--name`)
 for a github.com repository under the gh account, else `total-recall sync init --url <repository>`; when it has refs and no
-manifest, one sentence saying to use another name. In `git` mode, `not-joined` gives `total-recall sync join <repository>` or, with no address, `total-recall sync leave`; it never
+manifest, one sentence saying to use another name; when existence is `unknown`, `total-recall sync join <repository>` for a
+`configured` one, else one sentence saying to run `doctor` again when GitHub can be reached. `unreachable`: one sentence
+saying to check the address and the network, naming `total-recall sync leave` when the repository is absent. In `git` mode,
+`not-joined` gives `total-recall sync join <repository>` or, with no address, `total-recall sync leave`; it never
 suggests `sync init` without `--url`. `no-git`, `git-too-old`: install or update git. `no-gh`: install gh, or `total-recall
 sync init --url <repository>`. `needs-auth`: `gh auth login`, or add an ssh key / run `gh auth setup-git`. `wrong-mode`,
 `public-repo`, `format-too-new`, `host-unverified`: one sentence, the one the matching refusal gives today.
@@ -158,9 +167,15 @@ runs `doctor --json` and one other `--json` command on the published binary and 
 ## Documentation
 
 `docs/commands.md` (doctor, `--json`, the exit-code table and the change), command help, the contributor guides, and the
-acceptance-criteria file under `### 4 part 2. sync doctor, JSON output and distinct exit codes (#401)`.
+acceptance-criteria file under `### 4 part 2. sync doctor, JSON output and distinct exit codes (#401)`. `PRIVACY.md`
+says what `doctor` contacts (`gh`, `ls-remote`, the unauthenticated public check).
 
 ## Deviation from the parent design
 
-None. Additions: `command` and `message` as common fields, `--name` overriding a configured remote in `doctor`, and a
-`status` value for `sync status`.
+- `doctor` has one finding the parent's list lacks, `unreachable`, after `needs-auth`.
+- `sync now` and the first sync name `needs-auth` and `unreachable` where they said `failed`, so that `refused:` line
+  changes rather than only gaining lines (Shared decision 8).
+- Ctrl-C does not always give a JSON object (section 2).
+
+Additions: `command` and `message` as common fields, `--name` overriding a configured remote in `doctor`, and a `status`
+value for `sync status`.
