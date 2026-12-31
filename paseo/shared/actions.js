@@ -22,29 +22,61 @@ export function createConfirm() {
       armed = null;
       return true;
     },
+    reset() {
+      armed = null;
+    },
   };
 }
 
 export const canPin = (text, pinMaxChars) => text.length <= pinMaxChars;
 
-/** The lists read before a change still name its memory; `changes` says what to show instead. */
-export function applyChange(changes, change) {
+const previewOf = (text) => rowOf('x', 'memory', text, null)?.preview ?? '';
+
+/**
+ * The lists read before a change still name its memory; `changes` says what to show instead.
+ * `before` is the text an edit replaced.
+ */
+export function applyChange(changes, change, before = '') {
   if (change.do === 'forget') return { ...changes, gone: [...changes.gone, change.id] };
   if (change.do !== 'edit') return changes;
-  const row = rowOf(change.id, 'memory', change.text, null);
-  return row ? { ...changes, edited: { ...changes.edited, [change.id]: row.preview } } : changes;
+  const from = [...(changes.edited[change.id]?.from ?? []), previewOf(before)];
+  return { ...changes, edited: { ...changes.edited, [change.id]: { from, to: previewOf(change.text) } } };
+}
+
+// lists cut their previews at different lengths
+const uncut = (preview) => preview.replace(/(…|\.\.\.)$/, '').trimEnd();
+
+/**
+ * The row with the new preview, but only while it still shows a text the panel replaced: what someone else
+ * wrote since is shown as read.
+ * @template {{ id: string, preview: string }} Row
+ * @param {Row} row
+ * @param {{ edited: Record<string, { from: string[], to: string }> }} changes
+ * @returns {Row}
+ */
+export function shownRow(row, { edited }) {
+  const change = edited[row.id];
+  const isStale = change?.from.some((old) => uncut(old).startsWith(uncut(row.preview)));
+  return isStale ? { ...row, preview: change.to } : row;
+}
+
+/** Why actions are off, or null. A check that fails after it has answered keeps its answer. */
+export function offReason({ isFallback, data, isError }) {
+  if (isFallback) return 'fallback';
+  if (data?.state === 'off') return data.reason;
+  return isError && !data ? 'failed' : null;
 }
 
 /**
  * The groups of a scan made before the changes: a group of one is no duplicate.
  * @template {{ id: string, preview: string }} Row
  * @param {Row[][]} groups
- * @param {{ gone: string[], edited: Record<string, string> }} changes
+ * @param {{ gone: string[], edited: Record<string, { from: string[], to: string }> }} changes
  * @returns {Row[][]}
  */
-export function groupsAfter(groups, { gone, edited }) {
+export function groupsAfter(groups, changes) {
   return groups
-    .map((group) => group.filter((row) => !gone.includes(row.id)).map((row) => (edited[row.id] ? { ...row, preview: edited[row.id] } : row)))
+    .map((group) => group.filter((row) => !changes.gone.includes(row.id)).map((row) => shownRow(row, changes)))
     .filter((group) => group.length > 1);
 }
 

@@ -3,10 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type Found, type Row, memoryGet } from "../shared/contracts";
-import { groupsAfter, offText } from "../shared/actions.js";
+import { groupsAfter, offText, shownRow } from "../shared/actions.js";
 import { entryNotice, pinsNotice } from "../shared/view.js";
 import { type SessionState, Unread, sinceText } from "./agent";
-import { type Acts, AddMemory, CardActions, useActs, usePins } from "./memory-actions";
+import { type Acts, AddMemory, CardActions, EditMemory, useActs, usePins } from "./memory-actions";
 import { Duplicates, useDuplicates } from "./memory-duplicates";
 import { type Search, SearchBox, useSearch } from "./memory-search";
 import { Card, Heading, type Look, Notice, type Styles } from "./parts";
@@ -37,10 +37,11 @@ export function Memory({ styles, theme, storage, agent, projectDir, sync, hasSta
   return (
     <>
       {acts.off ? <Notice styles={styles} text={acts.off} onRetry={acts.retry} /> : null}
+      {acts.isReady ? <SearchBox styles={styles} theme={theme} search={search} /> : null}
+      <AddMemory styles={styles} theme={theme} acts={acts} projectDir={projectDir} />
+      <EditMemory styles={styles} theme={theme} acts={acts} />
       {acts.isReady ? (
         <>
-          <SearchBox styles={styles} theme={theme} search={search} />
-          <AddMemory styles={styles} theme={theme} acts={acts} projectDir={projectDir} />
           <Duplicates styles={styles} theme={theme} duplicates={duplicates} />
           {duplicates.groups === null ? null : groupsAfter(duplicates.groups, acts.changes).map((group, index) => (
             <Fragment key={group[0]!.id}>
@@ -159,9 +160,9 @@ function Rows({ styles, theme, name, rows, open }: {
   rows: Row[];
   open: OpenRow;
 }) {
-  const { gone, edited } = open.acts.changes;
-  return rows.filter((row) => !gone.includes(row.id)).map((one) => {
-    const row: Row & Partial<Found> = edited[one.id] ? { ...one, preview: edited[one.id]! } : one;
+  const { changes } = open.acts;
+  return rows.filter((row) => !changes.gone.includes(row.id)).map((one) => {
+    const row: Row & Partial<Found> = shownRow(one, changes);
     const key = `${name}/${row.id}`;
     const isOpen = open.openKey === key;
     return (

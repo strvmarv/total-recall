@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, groupsAfter, offText } from './actions.js';
+import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, groupsAfter, offReason, offText, shownRow } from './actions.js';
 
 const CARD = { isShown: true, isRemote: false, type: 'memory', isPinned: false, isOff: false, isBusy: false };
 
@@ -29,11 +29,43 @@ test('pin is offered within the limit', () => {
   assert.equal(canPin('abcd', 3), false);
 });
 
-test('a forgotten id is gone, an edited one carries its new preview', () => {
-  let changes = applyChange(NO_CHANGES, { do: 'edit', id: 'a', text: 'new\ntext' });
+test('after reset, the next press is a first press again', () => {
+  const confirm = createConfirm();
+  confirm.press(1000);
+  confirm.reset();
+  assert.equal(confirm.press(60000), false);
+});
+
+const row = (id, preview) => ({ id, preview });
+
+test('a forgotten id is gone, an edited one shows its new text where the old one still is', () => {
+  let changes = applyChange(NO_CHANGES, { do: 'edit', id: 'a', text: 'new\ntext' }, 'old text, a long one');
   changes = applyChange(changes, { do: 'forget', id: 'b' });
-  assert.deepEqual(changes, { gone: ['b'], edited: { a: 'new text' } });
+  assert.deepEqual(changes.gone, ['b']);
+  assert.equal(shownRow(row('a', 'old text, a long one'), changes).preview, 'new text');
+  assert.equal(shownRow(row('a', 'old text, a…'), changes).preview, 'new text'); // a list that cuts shorter
   assert.equal(applyChange(changes, { do: 'pin', id: 'a' }), changes);
+});
+
+test('a text changed by someone else since is shown as read', () => {
+  const changes = applyChange(NO_CHANGES, { do: 'edit', id: 'a', text: 'mine' }, 'old');
+  assert.equal(shownRow(row('a', 'an agent wrote this'), changes).preview, 'an agent wrote this');
+});
+
+test('after two edits a list read before either shows the last', () => {
+  let changes = applyChange(NO_CHANGES, { do: 'edit', id: 'a', text: 'second' }, 'first');
+  changes = applyChange(changes, { do: 'edit', id: 'a', text: 'third' }, 'second');
+  assert.equal(shownRow(row('a', 'first'), changes).preview, 'third');
+  assert.equal(shownRow(row('a', 'second'), changes).preview, 'third');
+});
+
+test('why actions are off; a check that fails after it answered keeps its answer', () => {
+  const ready = { state: 'ready', pinMaxChars: 1 };
+  assert.equal(offReason({ isFallback: true, data: ready, isError: false }), 'fallback');
+  assert.equal(offReason({ isFallback: false, data: { state: 'off', reason: 'locked' }, isError: false }), 'locked');
+  assert.equal(offReason({ isFallback: false, data: undefined, isError: true }), 'failed');
+  assert.equal(offReason({ isFallback: false, data: ready, isError: true }), null);
+  assert.equal(offReason({ isFallback: false, data: undefined, isError: false }), null);
 });
 
 test('one line for each reason the actions are off', () => {
@@ -46,6 +78,6 @@ test('one line for each reason the actions are off', () => {
 test('a forgotten member leaves its group, and a group of one goes', () => {
   const row = (id) => ({ id, preview: id });
   const groups = [[row('a'), row('b'), row('c')], [row('d'), row('e')]];
-  const shown = groupsAfter(groups, { gone: ['a', 'e'], edited: { b: 'new' } });
+  const shown = groupsAfter(groups, { gone: ['a', 'e'], edited: { b: { from: ['b'], to: 'new' } } });
   assert.deepEqual(shown, [[{ id: 'b', preview: 'new' }, row('c')]]);
 });

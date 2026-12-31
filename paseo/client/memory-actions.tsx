@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type Change, memoryChange, memoryCheck, memoryPins } from "../shared/contracts";
-import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, offText } from "../shared/actions.js";
+import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, offReason, offText } from "../shared/actions.js";
 import { confirmLabel, isFallbackStore } from "../shared/panel/now-logic.js";
 import { Button, type Look, Segments, type Styles } from "./parts";
 
@@ -25,6 +25,10 @@ export function usePins() {
 
 export type Acts = ReturnType<typeof useActs>;
 
+type Changes = { gone: string[]; edited: Record<string, { from: string[]; to: string }> };
+/** The memory being edited: the text it had, and what has been typed. */
+type Editing = { id: string; before: string; draft: string; message: string | null };
+
 /** What may be done on this tab, and doing it: one change at a time. */
 export function useActs({ storage, sync, hasStatus }: { storage: string | null; sync: unknown; hasStatus: boolean }) {
   const client = useQueryClient();
@@ -35,19 +39,17 @@ export function useActs({ storage, sync, hasStatus }: { storage: string | null; 
   // kept in the query cache, so that it outlives a switch of views
   const changes = useQuery({
     queryKey: ["memory.changes"],
-    queryFn: () => NO_CHANGES as { gone: string[]; edited: Record<string, string> },
-    initialData: NO_CHANGES as { gone: string[]; edited: Record<string, string> },
+    queryFn: () => NO_CHANGES as Changes,
+    initialData: NO_CHANGES as Changes,
     staleTime: Infinity,
     gcTime: Infinity,
   }).data;
   const busy = useRef(false);
   const [isBusy, setIsBusy] = useState(false);
+  // here and not in the card, which goes when its entry is read again
+  const [editing, setEditing] = useState<Editing | null>(null);
 
-  const reason = isFallbackStore(storage)
-    ? "fallback"
-    : check.data?.state === "off"
-      ? check.data.reason
-      : check.isError ? "failed" : null;
+  const reason = offReason({ isFallback: isFallbackStore(storage), data: check.data, isError: check.isError });
   const pinned = pins.data?.state === "ready" ? new Set(pins.data.rows.map((row) => row.id)) : null;
 
   return {
@@ -57,10 +59,12 @@ export function useActs({ storage, sync, hasStatus }: { storage: string | null; 
     pinMaxChars: check.data?.state === "ready" ? check.data.pinMaxChars : 0,
     isBusy,
     changes,
+    editing,
+    setEditing,
     isPinned: (id: string) => (pinned ? pinned.has(id) : null),
     forgetLabel: confirmLabel({ hasStatus, storage, sync: sync as never }),
     /** Null when done, else what to say. */
-    async run(change: Change): Promise<string | null> {
+    async run(change: Change, before?: string): Promise<string | null> {
       if (busy.current) return "another change is under way";
       busy.current = true;
       setIsBusy(true);
@@ -72,7 +76,7 @@ export function useActs({ storage, sync, hasStatus }: { storage: string | null; 
         }
         if (answer.state === "notDone") return answer.message;
         if (change.do !== "add") {
-          client.setQueryData(["memory.changes"], (before: typeof changes) => applyChange(before, change));
+          client.setQueryData(["memory.changes"], (held: Changes) => applyChange(held, change, before));
         }
         return null;
       } catch {
@@ -100,7 +104,6 @@ export function CardActions({ styles, theme, acts, id, type, text, only }: {
   only?: readonly string[];
 }) {
   const [message, setMessage] = useState<string | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
   const [isArmed, setIsArmed] = useState(false);
   const confirm = useRef(createConfirm()).current;
   const offered = actionsFor({
@@ -113,13 +116,11 @@ export function CardActions({ styles, theme, acts, id, type, text, only }: {
   }).filter((one) => !only || only.includes(one));
   const run = async (change: Change) => {
     setMessage(null);
-    const said = await acts.run(change);
-    setMessage(said);
-    return said === null;
+    setMessage(await acts.run(change));
   };
-  const save = async () => {
-    if (draft === null) return;
-    if (draft === text || (await run({ do: "edit", id, text: draft }))) setDraft(null);
+  const disarm = () => {
+    confirm.reset();
+    setIsArmed(false);
   };
   const forget = () => {
     if (!confirm.press(Date.now())) return setIsArmed(true);
@@ -138,31 +139,46 @@ export function CardActions({ styles, theme, acts, id, type, text, only }: {
             label={one === "edit" ? "Edit" : one === "pin" ? "Pin" : one === "unpin" ? "Unpin" : isArmed ? acts.forgetLabel : "Forget"}
             onPress={() => {
               if (one === "forget") return forget();
-              setIsArmed(false);
+              disarm();
               if (one === "edit") {
                 setMessage(null);
-                setDraft(text);
+                acts.setEditing({ id, before: text, draft: text, message: null });
               } else void run({ do: one, id });
             }}
           />
         ))}
       </View>
-      {message && draft === null ? <Text style={styles.warning}>{message}</Text> : null}
-      <Modal title="Edit memory" open={draft !== null} onOpenChange={(isOpen) => (isOpen ? null : setDraft(null))}>
-        <Modal.Content>
-          <TextInput
-            multiline
-            accessibilityLabel="Memory text"
-            value={draft ?? ""}
-            onChangeText={setDraft}
-            placeholderTextColor={theme.colors.foregroundMuted}
-            style={[styles.input, styles.area]}
-          />
-          {message ? <Text style={styles.warning}>{message}</Text> : null}
-          <Button styles={styles} label="Save" isDisabled={acts.isBusy || !draft?.trim()} onPress={() => void save()} />
-        </Modal.Content>
-      </Modal>
+      {message ? <Text style={styles.warning}>{message}</Text> : null}
     </>
+  );
+}
+
+/** Always drawn, so that nothing typed is lost with the card or the tab's buttons. */
+export function EditMemory({ styles, theme, acts }: { styles: Styles; theme: Look["theme"]; acts: Acts }) {
+  const { editing, setEditing } = acts;
+  const save = async () => {
+    if (!editing) return;
+    if (editing.draft === editing.before) return setEditing(null);
+    setEditing({ ...editing, message: null });
+    const said = await acts.run({ do: "edit", id: editing.id, text: editing.draft }, editing.before);
+    setEditing(said === null ? null : { ...editing, message: said });
+  };
+  return (
+    <Modal title="Edit memory" open={editing !== null} onOpenChange={(isOpen) => (isOpen ? null : setEditing(null))}>
+      <Modal.Content>
+        <TextInput
+          multiline
+          editable={!acts.isBusy}
+          accessibilityLabel="Memory text"
+          value={editing?.draft ?? ""}
+          onChangeText={(draft) => editing && setEditing({ ...editing, draft })}
+          placeholderTextColor={theme.colors.foregroundMuted}
+          style={[styles.input, styles.area]}
+        />
+        {editing?.message ? <Text style={styles.warning}>{editing.message}</Text> : null}
+        <Button styles={styles} label="Save" isDisabled={acts.isBusy || !editing?.draft.trim()} onPress={() => void save()} />
+      </Modal.Content>
+    </Modal>
   );
 }
 
@@ -197,7 +213,8 @@ export function AddMemory({ styles, theme, acts, projectDir }: {
   };
   return (
     <>
-      <Button styles={styles} label="Add" onPress={() => setIsOpen(true)} />
+      {/* the form stays drawn while actions are off, so that nothing typed is lost */}
+      {acts.isReady ? <Button styles={styles} label="Add" onPress={() => setIsOpen(true)} /> : null}
       <Modal title="Add memory" open={isOpen} onOpenChange={setIsOpen}>
         <Modal.Content>
           <TextInput
@@ -223,7 +240,7 @@ export function AddMemory({ styles, theme, acts, projectDir }: {
             </Text>
           </Pressable>
           {message ? <Text style={styles.warning}>{message}</Text> : null}
-          <Button styles={styles} label="Add memory" isDisabled={acts.isBusy || !text.trim()} onPress={() => void add()} />
+          <Button styles={styles} label="Add memory" isDisabled={!acts.isReady || acts.isBusy || !text.trim()} onPress={() => void add()} />
         </Modal.Content>
       </Modal>
     </>
