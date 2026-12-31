@@ -117,3 +117,40 @@ test('an item that changes nothing gives the same fold', () => {
   const before = fold(...TIMELINE);
   for (const item of TIMELINE) assert.equal(foldItem(before, item), before);
 });
+
+const listed = (...tasks) => ({ tasks: tasks.map(([id, subject, status]) => ({ id, subject, status })) });
+
+test('tasks come from total-recall task calls, the latest answer winning', () => {
+  const one = call('task_create', {}, listed(['1', 'a', 'pending']));
+  const two = call('task_update', {}, listed(['1', 'a', 'completed'], ['2', 'b', 'in_progress']));
+  assert.deepEqual(view(one, two).tasks, [
+    { id: '1', subject: 'a', status: 'completed' }, { id: '2', subject: 'b', status: 'in_progress' },
+  ]);
+});
+
+test('a failed or unreadable task call keeps the list', () => {
+  const one = call('task_create', {}, listed(['1', 'a', 'pending']));
+  const bad = call('task_list', {}, 'not json');
+  const failed = call('task_update', {}, listed(), { status: 'failed' });
+  assert.equal(view(one, bad, failed).tasks.length, 1);
+});
+
+test('todo items win over task calls, and the latest one counts', () => {
+  const todo = (...items) => ({ type: 'todo', items });
+  const result = view(
+    call('task_create', {}, listed(['1', 'from a call', 'pending'])),
+    todo({ text: 'old', completed: false }),
+    todo({ text: 'x', completed: true }, { text: 'y', completed: false, status: 'in_progress', id: 'k' }),
+  );
+  assert.deepEqual(result.tasks, [
+    { id: 'todo-1', subject: 'x', status: 'completed' }, { id: 'k', subject: 'y', status: 'in_progress' },
+  ]);
+});
+
+test('Claude Code TodoWrite calls are read', () => {
+  const write = {
+    type: 'tool_call', callId: 'tw', name: 'TodoWrite', status: 'completed',
+    detail: { type: 'unknown', input: { todos: [{ content: 'z', status: 'pending' }] }, output: null },
+  };
+  assert.deepEqual(view(write).tasks, [{ id: 'todo-1', subject: 'z', status: 'pending' }]);
+});

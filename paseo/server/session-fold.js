@@ -1,12 +1,16 @@
 // What an agent's timeline says of total-recall: the Claude Code panel's own rules, over Paseo's items. Pure.
 
-import { TOOL_PREFIXES, countAfter, sessionServer } from '../shared/panel/logic.js';
+import { TOOL_PREFIXES, countAfter, isTaskTool, sessionServer, tasksAfter } from '../shared/panel/logic.js';
 import { EMPTY_NOW, changesPins, recordCall } from '../shared/panel/now-logic.js';
 
 const PREFIX = 'mcp__total-recall__';
 const FINAL = new Set(['completed', 'failed', 'canceled']);
 
-/** @typedef {{ calls: Set<string>, counts: any, now: any, server: any, pinsRevision: number }} Fold */
+/** @typedef {{ id: string, subject: string, status: 'pending' | 'in_progress' | 'completed' }} Task */
+/**
+ * `tasks` is what the task tool calls made, `todo` the latest `todo` item, which wins over them.
+ * @typedef {{ calls: Set<string>, counts: any, now: any, server: any, pinsRevision: number, tasks: Task[], todo: Task[] | null }} Fold
+ */
 
 /** The name the shared rules know a call by, or null when it is not total-recall's. */
 export function toolNameOf(item) {
@@ -31,8 +35,20 @@ export function answerTextOf(detail) {
 
 /** @returns {Fold} */
 export function emptyFold() {
-  return { calls: new Set(), counts: countAfter(null, '', undefined, {}), now: EMPTY_NOW, server: null, pinsRevision: 0 };
+  return { calls: new Set(), counts: countAfter(null, '', undefined, {}), now: EMPTY_NOW, server: null, pinsRevision: 0, tasks: [], todo: null };
 }
+
+const todoOf = (items) => (Array.isArray(items) ? items : []).map((one, index) => ({
+  id: one.id ?? `todo-${index + 1}`,
+  subject: String(one.text ?? ''),
+  status: one.status ?? (one.completed ? 'completed' : 'pending'),
+}));
+
+/** A tool's own answer object, for the rules that read more than its text. */
+const resultOf = (detail) => {
+  const output = detail?.output?.output ?? detail?.output;
+  return typeof output === 'object' && output !== null ? output : undefined;
+};
 
 /**
  * The fold after a timeline item; `fold` itself when the item changed nothing. A call is taken once, when it has ended.
@@ -40,12 +56,20 @@ export function emptyFold() {
  * @returns {Fold}
  */
 export function foldItem(fold, item) {
-  const tool = toolNameOf(item);
+  if (item?.type === 'todo') return { ...fold, todo: todoOf(item.items) };
+  const own = toolNameOf(item);
+  // Claude Code's own task tools are no MCP calls, and count for the tasks alone.
+  const tool = own ?? (item?.type === 'tool_call' && !item.mcp && isTaskTool(item.name) ? item.name : null);
   if (tool === null || !FINAL.has(item.status) || fold.calls.has(item.callId)) return fold;
   const input = item.detail?.input;
-  const ran = { isError: item.status !== 'completed', text: answerTextOf(item.detail) };
+  const ran = { isError: item.status !== 'completed', text: answerTextOf(item.detail), result: resultOf(item.detail) };
+  const calls = new Set(fold.calls).add(item.callId);
+  const tasks = isTaskTool(tool) ? tasksAfter(fold.tasks, { tool, input, ran, isSubagent: false }) : fold.tasks;
+  if (own === null) return { ...fold, calls, tasks };
   return {
-    calls: new Set(fold.calls).add(item.callId),
+    ...fold,
+    calls,
+    tasks,
     counts: countAfter(fold.counts, tool, input, ran),
     now: recordCall(fold.now, tool, input, ran),
     server: sessionServer(tool, ran, false) ?? fold.server,
@@ -54,7 +78,10 @@ export function foldItem(fold, item) {
 }
 
 /** What the panel is sent. */
-export function viewOf({ counts, now, server, pinsRevision }, { since, turnEnds }) {
+export function viewOf({ counts, now, server, pinsRevision, tasks, todo }, { since, turnEnds }) {
   const listOf = ({ rows, older }) => ({ rows, older: older.length });
-  return { counts, recalled: listOf(now.recalled), stored: listOf(now.stored), server, since, turnEnds, pinsRevision };
+  return {
+    counts, recalled: listOf(now.recalled), stored: listOf(now.stored), server, since, turnEnds, pinsRevision,
+    tasks: todo ?? tasks,
+  };
 }

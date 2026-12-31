@@ -27,6 +27,7 @@ const session = z.object({
   since: z.number().nullable(),
   turnEnds: z.number(),
   pinsRevision: z.number(),
+  tasks: z.array(z.object({ id: z.string(), subject: z.string(), status: z.enum(["pending", "in_progress", "completed"]) })),
 });
 export type Session = z.infer<typeof session>;
 
