@@ -209,3 +209,46 @@ test('a refused subscription, a failed read and an error event end the watch onc
     assert.equal(timeline.isReleased, true);
   }
 });
+
+const reads = (...answers) => {
+  let n = 0;
+  return async () => {
+    const answer = answers[Math.min(n++, answers.length - 1)];
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+};
+
+test('the context is sent with the session once read', async (t) => {
+  const { last } = watch(t, fakeTimeline([entry(1)]), { readContext: reads({ used: 10, max: 100 }) });
+  await tick(t);
+  assert.deepEqual(last().context, { used: 10, max: 100 });
+});
+
+test('a context that cannot be read leaves the session', async (t) => {
+  const { pushed, last } = watch(t, fakeTimeline([entry(1)]), { readContext: reads(new Error('gone')) });
+  await tick(t);
+  assert.equal(pushed.at(-1).type, 'session');
+  assert.equal(last().context, null);
+});
+
+test("a turn's end reads the context again", async (t) => {
+  const timeline = fakeTimeline([entry(1)]);
+  const { last } = watch(t, timeline, { readContext: reads({ used: 10, max: 100 }, { used: 30, max: 100 }) });
+  await tick(t);
+  timeline.emit({ event: { type: 'turn_completed' } });
+  await tick(t);
+  assert.deepEqual(last().context, { used: 30, max: 100 });
+});
+
+test('a context read that ends after the stop pushes nothing', async (t) => {
+  let answer;
+  const readContext = () => new Promise((resolve) => { answer = resolve; });
+  const { pushed, stop } = watch(t, fakeTimeline([entry(1)]), { readContext });
+  await tick(t);
+  const before = pushed.length;
+  stop();
+  answer({ used: 1, max: 2 });
+  await tick(t);
+  assert.equal(pushed.length, before);
+});

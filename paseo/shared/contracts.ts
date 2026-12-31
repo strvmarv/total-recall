@@ -26,6 +26,7 @@ const session = z.object({
     .nullable(),
   since: z.number().nullable(),
   turnEnds: z.number(),
+  context: z.object({ used: z.number(), max: z.number() }).nullable(),
   pinsRevision: z.number(),
   tasks: z.array(z.object({ id: z.string(), subject: z.string(), status: z.enum(["pending", "in_progress", "completed"]) })),
 });

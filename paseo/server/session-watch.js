@@ -10,10 +10,13 @@ const RESETS = new Set(['replacement', 'rewind', 'subscription_restored']);
 /**
  * Pushes `{ type: 'session', session }` when something changed, and `{ type: 'unavailable' }` once when the timeline
  * cannot be followed. Returns the function that ends it, as the abort of `signal` does.
- * @param {{ timeline: any, push: (event: any) => void, signal: AbortSignal, maxEntries?: number, pageSize?: number, delayMs?: number }} options
+ * `readContext` gives the agent's context use. It is read after the history, at each turn's end and, at most every
+ * `contextMs`, after a tool call.
+ * @param {{ timeline: any, push: (event: any) => void, signal: AbortSignal, maxEntries?: number, pageSize?: number, delayMs?: number,
+ *   readContext?: () => Promise<{ used: number, max: number } | null>, contextMs?: number }} options
  * @returns {() => void}
  */
-export function watchSession({ timeline, push, signal, maxEntries = 2000, pageSize = 200, delayMs = 250 }) {
+export function watchSession({ timeline, push, signal, maxEntries = 2000, pageSize = 200, delayMs = 250, readContext, contextMs = 5000 }) {
   let generation = 0;
   let fold = emptyFold();
   let since = null;
@@ -22,6 +25,10 @@ export function watchSession({ timeline, push, signal, maxEntries = 2000, pageSi
   let timer = null;
   let isOver = false;
   let unsubscribe = null;
+  let context = null;
+  let contextReadAt = -Infinity;
+  let isReading = false;
+  let isWanted = false; // a turn ended while a read was out
 
   const stop = () => {
     if (isOver) return;
@@ -38,10 +45,35 @@ export function watchSession({ timeline, push, signal, maxEntries = 2000, pageSi
   const send = () => {
     clearTimeout(timer);
     timer = null;
-    push({ type: 'session', session: viewOf(fold, { since, turnEnds }) });
+    push({ type: 'session', session: { ...viewOf(fold, { since, turnEnds }), context } });
   };
   const sendSoon = () => {
     if (held === null) timer ??= setTimeout(send, delayMs);
+  };
+
+  const refreshContext = async (isForced) => {
+    if (!readContext || isOver) return;
+    if (isReading) {
+      isWanted ||= isForced;
+      return;
+    }
+    if (!isForced && Date.now() - contextReadAt < contextMs) return;
+    isReading = true;
+    contextReadAt = Date.now();
+    let next = context;
+    try {
+      next = await readContext();
+    } catch { /* the one read before stays */ }
+    isReading = false;
+    if (isOver) return;
+    if (next?.used !== context?.used || next?.max !== context?.max) {
+      context = next;
+      sendSoon();
+    }
+    if (isWanted) {
+      isWanted = false;
+      void refreshContext(true);
+    }
   };
 
   // The history's items, oldest first, or null when it changed while it was read.
@@ -83,6 +115,7 @@ export function watchSession({ timeline, push, signal, maxEntries = 2000, pageSi
         since = history.since;
         held = null;
         send();
+        void refreshContext(true);
         return;
       }
       giveUp();
@@ -98,6 +131,7 @@ export function watchSession({ timeline, push, signal, maxEntries = 2000, pageSi
         held.push(event.item);
         return;
       }
+      if (event.item?.type === 'tool_call') void refreshContext(false);
       const next = foldItem(fold, event.item);
       if (next === fold) return;
       fold = next;
@@ -105,6 +139,7 @@ export function watchSession({ timeline, push, signal, maxEntries = 2000, pageSi
     } else if (TURN_ENDS.has(event.type)) {
       turnEnds += 1;
       sendSoon();
+      void refreshContext(true);
     } else if (RESETS.has(event.type)) {
       void start();
     } else if (event.type === 'error') {

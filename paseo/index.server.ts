@@ -28,13 +28,19 @@ export default function contribute(server: PluginServerContext) {
   server.handle(storeStatus, ({ projectDir }) => store.status(projectDir));
   server.handle(memoryPins, () => store.pins());
   server.handle(memoryGet, ({ id }) => store.entry(id));
-  server.handle(sessionWatch, ({ agentId }, { paseo, push, signal }) =>
-    watchSession({
-      timeline: paseo.agents.ref(agentId).timeline,
+  server.handle(sessionWatch, ({ agentId }, { paseo, push, signal }) => {
+    const agent = paseo.agents.ref(agentId);
+    return watchSession({
+      timeline: agent.timeline,
+      readContext: async () => {
+        await agent.refresh();
+        const { contextWindowUsedTokens: used, contextWindowMaxTokens: max } = agent.lastUsage ?? {};
+        return typeof used === "number" && typeof max === "number" ? { used, max } : null;
+      },
       // a push that is refused means the subscriber has gone, which `signal` tells as well
       push: (event) => void push(event).catch(() => {}),
       signal,
-    }),
-  );
+    });
+  });
   return () => {};
 }
