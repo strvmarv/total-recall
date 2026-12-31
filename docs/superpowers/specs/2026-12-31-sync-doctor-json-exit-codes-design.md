@@ -47,7 +47,7 @@ One table in `TotalRecall.Core` maps a status name to its exit code, for every s
 `no-gh` (exit 1). Behaviour change to record in the docs: a command that exited 1 for one of the statuses above now exits
 with its own code (for example `sync join` on a public repository: 8).
 
-`sync now` and the first sync report `needs-auth` or `unreachable` when git's fetch or push fails for that reason (today
+`sync now` and the first sync report `needs-auth` or `unreachable` when a network git call of the cycle (clone, fetch or push) fails for that reason (today
 `failed`). `CycleOutcome.Failed.Kind` already carries it; `SyncNowService` stops collapsing it. A repository that is not
 found and a call that timed out are `unreachable`. Other failures stay `failed`. The name in the `refused:` line changes
 with it.
