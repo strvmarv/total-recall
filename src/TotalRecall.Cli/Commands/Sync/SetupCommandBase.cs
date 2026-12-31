@@ -14,11 +14,38 @@ namespace TotalRecall.Cli.Commands.Sync;
 /// <param name="cancellation">An injected token (it skips the Ctrl-C scope); null in production.</param>
 public abstract class SetupCommandBase(Func<IEmbedder>? embedder, CancellationToken? cancellation) : SyncCommandBase
 {
-    private protected Task<SetupResult> Cancellable(Func<CancellationToken, Task<SetupResult>> run) =>
-        cancellation is { } token ? run(token) : CancelKeyScope.RunAsync(run);
+    /// <summary>Set when Ctrl-C arrived during the setup call, whether or not a step was left to notice it.</summary>
+    private bool _setupCancelled;
 
-    protected override Task AfterAsync(SetupArgs args, SetupResult result) =>
-        result.ExitCode == 0 && !args.NoSync ? FirstSync.RunAsync(embedder, cancellation) : Task.CompletedTask;
+    /// <summary>Test seam: replaces how <c>gh</c> is looked for.</summary>
+    internal Func<IGhClient?>? Gh { get; init; }
+
+    private protected override SyncSetupEnvironment Adjust(SyncSetupEnvironment env) => Gh is null ? env : env with { Gh = Gh };
+
+    private protected Task<SetupResult> Cancellable(Func<CancellationToken, Task<SetupResult>> run)
+    {
+        async Task<SetupResult> Observed(CancellationToken ct)
+        {
+            var result = await run(ct).ConfigureAwait(false);
+            _setupCancelled = ct.IsCancellationRequested; // the scope's token is gone once this returns
+            return result;
+        }
+
+        return cancellation is { } token ? Observed(token) : CancelKeyScope.RunAsync(Observed);
+    }
+
+    protected override Task AfterAsync(SetupArgs args, SetupResult result)
+    {
+        if (result.ExitCode != 0 || args.NoSync)
+            return Task.CompletedTask;
+        // a second scope would forget the press that was meant to stop the command
+        if (_setupCancelled || cancellation is { IsCancellationRequested: true })
+        {
+            Console.Error.WriteLine("note: the first sync did not run (cancelled): run `total-recall sync now`");
+            return Task.CompletedTask;
+        }
+        return FirstSync.RunAsync(embedder, cancellation);
+    }
 
     /// <summary>
     /// Reads the options of <c>init</c> (<paramref name="isInit"/>) or <c>join</c>; null (after printing usage) on an

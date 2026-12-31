@@ -266,6 +266,7 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
         var version = await client.VersionAsync(ct).ConfigureAwait(false);
         if (!version.IsOk)
         {
+            ct.ThrowIfCancellationRequested(); // a cancelled check says nothing about git
             var kind = version.Failure.Failure;
             if (kind is { IsGitTooOld: true })
                 return (null, Refuse(SyncSetup.Refusal.GitTooOld, "git is older than 2.28: update git"));

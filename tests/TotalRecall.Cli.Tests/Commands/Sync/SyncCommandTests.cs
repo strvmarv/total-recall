@@ -58,6 +58,8 @@ public sealed class SyncCommandTests : IDisposable
         Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
         Console.SetOut(_out);
         Console.SetError(_err);
+        // no test here may reach the real gh: it would act as whoever is signed in on this machine
+        UseSetupWithEmbedder(() => new TotalRecall.Cli.Tests.Commands.Transcripts.FakeEmbedder());
     }
 
     public void Dispose()
@@ -1932,22 +1934,20 @@ public sealed class SyncCommandTests : IDisposable
     // ---- the first sync after init and join (#400) ----------------------------------------------------------------
 
     /// <summary>The production registry with <c>sync init</c> and <c>sync join</c> given an embedder and a token (no Ctrl-C scope).</summary>
-    private static void UseSetupWithEmbedder(Func<TotalRecall.Infrastructure.Embedding.IEmbedder> embedder)
+    private static void UseSetupWithEmbedder(
+        Func<TotalRecall.Infrastructure.Embedding.IEmbedder> embedder, System.Threading.CancellationToken token = default)
     {
-        var none = System.Threading.CancellationToken.None;
+        Func<IGhClient?> noGh = () => null;
         var registry = CliApp.GetRegistryForTestsInternal()
             .Select(c => c switch
             {
-                TotalRecall.Cli.Commands.Sync.InitCommand => new TotalRecall.Cli.Commands.Sync.InitCommand(embedder, none),
-                TotalRecall.Cli.Commands.Sync.JoinCommand => new TotalRecall.Cli.Commands.Sync.JoinCommand(embedder, none),
+                TotalRecall.Cli.Commands.Sync.InitCommand => new TotalRecall.Cli.Commands.Sync.InitCommand(embedder, token) { Gh = noGh },
+                TotalRecall.Cli.Commands.Sync.JoinCommand => new TotalRecall.Cli.Commands.Sync.JoinCommand(embedder, token) { Gh = noGh },
                 _ => c,
             })
             .ToList();
         CliApp.SetRegistryForTestsInternal(registry);
     }
-
-    private static void UseSetupWithFakeEmbedder() =>
-        UseSetupWithEmbedder(() => new TotalRecall.Cli.Tests.Commands.Transcripts.FakeEmbedder());
 
     private static void StoreAMemory()
     {
@@ -1967,7 +1967,6 @@ public sealed class SyncCommandTests : IDisposable
     [GitAvailableFact]
     public async Task Init_RunsTheFirstSync_AfterTheSetupLines()
     {
-        UseSetupWithFakeEmbedder();
         var remote = MakeBareRepository();
         StoreAMemory();
 
@@ -1986,7 +1985,6 @@ public sealed class SyncCommandTests : IDisposable
     [GitAvailableFact]
     public async Task Init_WithNoSync_AdvisesSyncNow_AndDoesNotSync()
     {
-        UseSetupWithFakeEmbedder();
         var remote = MakeBareRepository();
         StoreAMemory();
 
@@ -2000,7 +1998,6 @@ public sealed class SyncCommandTests : IDisposable
     [GitAvailableFact]
     public async Task Join_RunsTheFirstSync_UnlessNoSync()
     {
-        UseSetupWithFakeEmbedder();
         var remote = MakeBareRepository();
         Assert.Equal(0, await Run("init", "--url", remote, "--no-sync"));
         Assert.Equal(0, await Run("leave"));
@@ -2035,6 +2032,44 @@ public sealed class SyncCommandTests : IDisposable
         Assert.EndsWith("): run `total-recall sync now`", note);
         Assert.DoesNotContain("refused:", Err);
         Assert.Contains("mode = \"git\"", File.ReadAllText(ConfigPath));
+    }
+
+    [GitAvailableFact]
+    public async Task Init_WithoutUrl_InTheseTests_FindsNoGh()
+    {
+        var code = await Run("init");
+
+        Assert.Equal(1, code);
+        Assert.Contains("refused: no-gh:", Err);
+    }
+
+    [GitAvailableFact]
+    public async Task ACancelDuringSetupThatSetupDidNotSee_SkipsTheFirstSync_WithTheNote()
+    {
+        using var cancel = new System.Threading.CancellationTokenSource();
+        UseSetupWithEmbedder(() => new TotalRecall.Cli.Tests.Commands.Transcripts.FakeEmbedder(), cancel.Token);
+        var remote = MakeBareRepository();
+        StoreAMemory();
+        // the setup lines are printed after the last cancellable step: the press lands there
+        Console.SetOut(new CancellingWriter(_out, cancel));
+
+        var code = await Run("init", "--url", remote);
+
+        Assert.Equal(0, code);
+        Assert.Contains("note: the first sync did not run (cancelled): run `total-recall sync now`", Err);
+        Assert.DoesNotContain("syncing with", Err);
+        Assert.Equal(1, Commits(remote));
+    }
+
+    private sealed class CancellingWriter(TextWriter inner, System.Threading.CancellationTokenSource cancel) : TextWriter
+    {
+        public override Encoding Encoding => inner.Encoding;
+
+        public override void WriteLine(string? value)
+        {
+            cancel.Cancel();
+            inner.WriteLine(value);
+        }
     }
 
     [Theory]

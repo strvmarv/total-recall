@@ -216,7 +216,7 @@ run 0 a memory pin "$(id_of a alpha-two)"
 # init and join run the first sync themselves, so this covers it under AOT too.
 run 0 a sync init --url "$REMOTE"
 says "pushed "
-says "new"
+says "this machine: 15 new"
 run 0 a sync status
 says "last sync: "
 says "(just now)"

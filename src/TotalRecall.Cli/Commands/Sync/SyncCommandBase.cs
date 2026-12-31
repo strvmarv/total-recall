@@ -28,6 +28,9 @@ public abstract class SyncCommandBase : ICliCommand
 
     protected abstract Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args);
 
+    /// <summary>The environment the service gets; a test replaces parts of it.</summary>
+    private protected virtual SyncSetupEnvironment Adjust(SyncSetupEnvironment env) => env;
+
     /// <summary>Runs after the result was printed and the setup service released its lock and connection.</summary>
     protected virtual Task AfterAsync(SetupArgs args, SetupResult result) => Task.CompletedTask;
 
@@ -41,7 +44,7 @@ public abstract class SyncCommandBase : ICliCommand
         var env = SyncSetupFactory.Create(line => Console.Error.WriteLine(line), out var probe);
         using (probe)
         {
-            result = await RunServiceAsync(new SyncSetupService(env), parsed).ConfigureAwait(false);
+            result = await RunServiceAsync(new SyncSetupService(Adjust(env)), parsed).ConfigureAwait(false);
             Print(result);
         }
         await AfterAsync(parsed, result).ConfigureAwait(false);

@@ -26,7 +26,8 @@ public sealed class InitCommand : SetupCommandBase
 
     public override string Name => "init";
     public override string Description =>
-        "Start a git sync repository, then sync: sync init [--name <repo>] [--use-existing] | --url <repository> [--branch <name>] [--no-sync]";
+        "Start a git sync repository, then sync: sync init [--name <repo>] [--use-existing] [--branch <name>] [--no-sync], "
+        + "or sync init --url <repository> [--branch <name>] [--no-sync]";
     protected override string Usage =>
         "Usage: total-recall sync init [--name <repo>] [--use-existing] [--branch <name>] [--no-sync]\n"
         + "       total-recall sync init --url <repository> [--branch <name>] [--no-sync]";

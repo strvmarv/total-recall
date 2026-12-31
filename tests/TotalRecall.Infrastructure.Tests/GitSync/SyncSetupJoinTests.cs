@@ -714,6 +714,21 @@ public sealed class SyncSetupJoinTests
         }
     }
 
+    [GitFact]
+    public async Task ACancelDuringTheGitVersionCheck_IsCancelled()
+    {
+        const string address = "https://github.com/acct/notes.git";
+        using var rig = new SetupRig { Gh = new FakeGh() };
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+
+        var join = await rig.Service().JoinAsync(address, null, ct: cancel.Token);
+        var init = await rig.Service().InitAsync(address, null, ct: cancel.Token);
+        var create = await rig.Service().InitCreateAsync(null, false, null, ct: cancel.Token);
+
+        Assert.Equal(["cancelled", "cancelled", "cancelled"], new[] { join.RefusalText, init.RefusalText, create.RefusalText });
+    }
+
     [Fact]
     public async Task Join_ARelativePath_IsStillABadRemote_AndAsksGhNothing()
     {
