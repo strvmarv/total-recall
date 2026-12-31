@@ -104,7 +104,7 @@ The one-line rule: `plain(title)`, then runs of whitespace to one space, trimmed
 - Produces:
   - `createWork({ run, home }): { lists({ projectDir, mine, issues, pulls }): Promise<Answer> }`
   - `run(file: 'git'|'gh', args: string[]): Promise<{ code: number|'ENOENT'|null, stdout: string }>` never rejects; `runCommand({ home, env })` in the same file makes the real one (`execFile`, 20 s timeout, 8 MiB, `windowsHide`, `GH_PROMPT_DISABLED=1`).
-  - `Answer = { state: 'ready', repo: string, pulls: List|null, issues: List|null } | { state: 'noRepo'|'noGh'|'signedOut'|'failed'|'off' }`, `List = { rows: Row[], more: { count: number, href: string }|null }`; a list that is switched off is `null`.
+  - `Answer = { state: 'ready', repo: string, pulls: List|null, issues: List|null } | { state: 'noRepo'|'noGh'|'signedOut'|'failed'|'off' }`, `List = { rows: Row[], more: { count: number|null, href: string }|null }`; a list that is switched off is `null`.
   - RPC `work.lists`, input `{ projectDir: string, mine: boolean }`, output `Answer`.
   - `storeSettings` gains `issues` and `pullRequests` (boolean, default true), `issueTemplate` and `pullTemplate` (string, default `''`, meaning the default template). Version stays 1: every field has a default.
 
@@ -129,7 +129,7 @@ test('both lists off', ...)                 // {state:'off'}, nothing run
 test('one list off is not asked for', ...)  // no is:issue in the gh args; issues: null
 test('ready', ...)                          // rows of both; more {count: 3, href:'https://github.com/o/r/pulls'} when issueCount is rows+3, else null
 test('mine merges both searches', ...)      // same number in both -> once; newest updatedAt first; at most 50;
-                                            // more is null (the two counts overlap), href unused
+                                            // either search left some out -> more {count: null, href} (the two counts overlap)
 test('the directory is an argument, not a shell text', ...) // git args are ['-C', projectDir, 'remote', 'get-url', 'origin']
 ```
 
@@ -156,7 +156,7 @@ test('the directory is an argument, not a shell text', ...) // git args are ['-C
   - `workspaceDir` from `useWorkspace(workspaceId, (w) => w.directory)`; query key `["work.lists", directory, mine]`, `staleTime` and `refetchInterval` 5 min, `gcTime` 30 min, `retry: false`. `failed` is thrown, as `Pinned` does, so the list read before stays.
   - A filter `TextInput` from `@getpaseo/plugin/client/ui`, a `Mine` toggle chip, a refresh button.
   - A card per row: title (2 lines), then `#n · 3d · person · state`. The card's press area and the open-on-GitHub icon (`openExternalUrl`) are siblings, not nested.
-  - `+N more on GitHub` as an `ExternalLink` when `more`; `nothing open` for an empty list; `nothing matches` when the filter leaves none.
+  - `+N more on GitHub` (`more on GitHub` when the count is null) as an `ExternalLink` when `more`; `nothing open` for an empty list; `nothing matches` when the filter leaves none.
   - `panel.tsx`: `VIEWS = ["Agent", "Work", "Memory"]`; `Work` is mounted only while shown. It does not need an agent.
   - Settings screen: two `SettingsSwitch`es, two `SettingsInput`s (hint shows the default template), a section `Work`, saved with the folders by the one save.
   - `PRIVACY.md`: a new numbered item: the Paseo panel's `Work` tab sends the repository's owner and name to github.com through your `gh`, under your account, only while the tab is shown; `Mine` adds your own login as `@me`; the two settings turn it off. `paseo/README.md`: the tab, its settings, what it sends.
