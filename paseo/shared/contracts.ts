@@ -132,3 +132,48 @@ export const workLists = defineRpc({
     z.object({ state: z.enum(["noRepo", "noGit", "noGh", "signedOut", "noAccess", "failed", "off"]) }),
   ]),
 });
+
+// Why changes and search are off: the engine's refusal, or what kept it from being asked.
+const off = z.object({ state: z.literal("off"), reason: z.string() });
+
+export const memoryCheck = defineRpc({
+  name: "memory.check",
+  input: z.object({}),
+  output: z.discriminatedUnion("state", [z.object({ state: z.literal("ready"), pinMaxChars: z.number() }), off]),
+});
+
+const found = row.extend({ note: z.string(), text: z.string().nullable() });
+export type Found = z.infer<typeof found>;
+
+export const memorySearch = defineRpc({
+  name: "memory.search",
+  input: z.object({ kind: z.enum(["memory", "knowledge"]), query: z.string().min(1) }),
+  output: z.discriminatedUnion("state", [z.object({ state: z.literal("ready"), rows: z.array(found) }), off]),
+});
+
+const change = z.discriminatedUnion("do", [
+  // `projectDir` null: everywhere
+  z.object({ do: z.literal("add"), text: z.string().min(1), projectDir: z.string().nullable(), pin: z.boolean() }),
+  z.object({ do: z.literal("edit"), id: z.string(), text: z.string().min(1) }),
+  z.object({ do: z.enum(["forget", "pin", "unpin"]), id: z.string() }),
+]);
+export type Change = z.infer<typeof change>;
+
+export const memoryChange = defineRpc({
+  name: "memory.change",
+  input: change,
+  output: z.discriminatedUnion("state", [
+    z.object({ state: z.literal("done") }),
+    z.object({ state: z.literal("notDone"), message: z.string() }),
+    off,
+  ]),
+});
+
+export const memoryDuplicates = defineRpc({
+  name: "memory.duplicates",
+  input: z.object({}),
+  output: z.discriminatedUnion("state", [
+    z.object({ state: z.literal("ready"), scanned: z.number(), scannable: z.number(), groups: z.array(z.array(row)) }),
+    off,
+  ]),
+});

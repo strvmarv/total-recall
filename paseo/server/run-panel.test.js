@@ -31,6 +31,16 @@ test('anything else is a failure', async () => {
   assert.deepEqual(await runPanel({ binary: process.execPath, args: ['\0'], env: {} }), { state: 'failed', reason: 'not started' });
 });
 
+test('input reaches the child on standard input', async () => {
+  const script = 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>console.log(JSON.stringify({t})))';
+  assert.deepEqual(await run(script, { input: 'é "x"' }), { state: 'ok', value: { t: 'é "x"' } });
+});
+
+test('a child that ends without reading a large input does no harm', async () => {
+  assert.deepEqual(await run('process.exit(2)', { input: 'x'.repeat(1 << 20) }), { state: 'tooOld' });
+  await new Promise((resolve) => setTimeout(resolve, 100)); // a late broken pipe would surface here
+});
+
 test('a run over its time is ended', async () => {
   const started = Date.now();
   assert.deepEqual(await run('setTimeout(()=>{},60000)', { timeoutMs: 200 }), { state: 'failed', reason: 'SIGKILL' });

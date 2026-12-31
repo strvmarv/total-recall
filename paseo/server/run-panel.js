@@ -1,4 +1,4 @@
-// Runs one read-only `panel` command of the engine, on the store the settings name.
+// Runs one `panel` command of the engine, on the store the settings name.
 
 import { execFile } from 'node:child_process';
 import path from 'node:path';
@@ -32,10 +32,10 @@ export function storeOf({ dataDir, env, home }) {
 
 /**
  * Never rejects. `tooOld`: the engine does not have the command. `reason` is for the log and holds no memory text.
- * @param {{ binary: string, args: string[], env: Record<string, string | undefined>, timeoutMs?: number }} options
+ * @param {{ binary: string, args: string[], env: Record<string, string | undefined>, timeoutMs?: number, input?: string }} options
  * @returns {Promise<{ state: 'ok', value: Record<string, any> } | { state: 'tooOld' } | { state: 'failed', reason: string }>}
  */
-export function runPanel({ binary, args, env, timeoutMs = 15000 }) {
+export function runPanel({ binary, args, env, timeoutMs = 15000, input }) {
   return new Promise((resolve) => {
     const options = {
       env,
@@ -46,11 +46,16 @@ export function runPanel({ binary, args, env, timeoutMs = 15000 }) {
       windowsHide: true,
     };
     try {
-      execFile(binary, args, options, (error, stdout) => {
+      const child = execFile(binary, args, options, (error, stdout) => {
         if (!error) resolve(parse(stdout));
         else if (error.code === 2) resolve({ state: 'tooOld' });
         else resolve({ state: 'failed', reason: typeof error.code === 'number' ? `exit ${error.code}` : error.code ?? error.signal ?? 'unknown' });
       });
+      if (input !== undefined) {
+        // a child that ends without reading breaks the pipe; its exit says what happened
+        child.stdin?.on('error', () => {});
+        child.stdin?.end(input);
+      }
     } catch { // an argument that no process can be given
       resolve({ state: 'failed', reason: 'not started' });
     }

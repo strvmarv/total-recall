@@ -1,20 +1,21 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { homedir } from "node:os";
+import { createActions } from "./server/actions.js";
 import { contextReader } from "./server/context.js";
 import { findEngine } from "./server/engine.js";
 import { homeOf, runPanel } from "./server/run-panel.js";
 import { watchSession } from "./server/session-watch.js";
 import { createStore } from "./server/store.js";
 import { createWork, runCommand } from "./server/work.js";
-import { memoryGet, memoryPins, sessionWatch, storeStatus, workLists } from "./shared/contracts";
+import { memoryChange, memoryCheck, memoryDuplicates, memoryGet, memoryPins, memorySearch, sessionWatch, storeStatus, workLists } from "./shared/contracts";
 import { storeSettings } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(storeSettings);
   const home = homeOf(homedir);
   const { env, platform, arch } = process;
-  const store = createStore({
-    find: ({ installDir }) => findEngine({ installDir, env, platform, arch, home }),
+  const engine = {
+    find: ({ installDir }: { installDir: string }) => findEngine({ installDir, env, platform, arch, home }),
     run: runPanel,
     settings: async () => {
       const read = await settings.read();
@@ -23,8 +24,10 @@ export default function contribute(server: PluginServerContext) {
     now: Date.now,
     home,
     env,
-    log: (line) => console.error(line),
-  });
+    log: (line: string) => console.error(line),
+  };
+  const store = createStore(engine);
+  const actions = createActions(engine);
 
   const work = createWork({ run: runCommand({ home, env }) });
 
@@ -32,6 +35,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(storeStatus, ({ projectDir }) => store.status(projectDir));
   server.handle(memoryPins, () => store.pins());
   server.handle(memoryGet, ({ id }) => store.entry(id));
+  server.handle(memoryCheck, () => actions.check());
+  server.handle(memorySearch, (input) => actions.search(input));
+  server.handle(memoryChange, (input) => actions.change(input));
+  server.handle(memoryDuplicates, () => actions.duplicates());
   server.handle(workLists, async ({ projectDir, mine }) => {
     const read = await settings.read();
     const on = read.status === "ready" ? read.values : { issues: true, pullRequests: true };

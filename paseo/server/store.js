@@ -98,7 +98,7 @@ export function createStore({ find, run, settings, now, home, env, log }) {
 }
 
 // A folder from the settings; empty when it is not one this machine can mean.
-function folderOf(value, home) {
+export function folderOf(value, home) {
   const text = value.trim();
   const folder = home && /^~(?=$|[\\/])/.test(text) ? path.join(home, text.slice(1)) : text;
   return path.isAbsolute(folder) ? folder : '';
