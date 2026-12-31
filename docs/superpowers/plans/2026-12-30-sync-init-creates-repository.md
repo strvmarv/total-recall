@@ -18,7 +18,7 @@
 - No usage error or log line repeats an argument value that was refused.
 - Everything read from `gh` or a repository is data: print only the program's own words, parsed numbers, parsed dates and validated names.
 - Every refusal added here exits 1. Existing refusal names and exit codes do not change.
-- Tests use no network and no real GitHub. A test that starts git or `sh` carries `[GitFact]` / `[GitTheory]` / `[GitShFact]`; run them with `TR_GITSYNC_TESTS=1`.
+- Tests use no network and no real GitHub. A test that starts git or `sh` carries `[GitFact]` / `[GitTheory]` / `[GitShFact]` (CLI tests: `[GitAvailableFact]`); run them with `TR_GITSYNC_TESTS=1`.
 - Commit messages are conventional (`feat:`, `test:`, `docs:`) with no co-author or AI trailer of any kind.
 - The spec file is read-only.
 
@@ -102,9 +102,9 @@ public sealed class GhCli : IGhClient
 }
 ```
 
-Every `api` call passes `--hostname github.com`. The child environment is the parent's with `GH_HOST`, `GH_REPO`, `GH_DEBUG`, `DEBUG`, `GH_FORCE_TTY`, `CLICOLOR_FORCE` removed and `GH_PROMPT_DISABLED=1`, `NO_COLOR=1`, `GH_NO_UPDATE_NOTIFIER=1` set; `GH_TOKEN` is neither read nor changed by total-recall. No shell (`ProcessStartInfo.ArgumentList`), stdin closed, stdout capped at 1 MiB, stderr capped, process tree killed at the 30 s limit (`Unreachable`) or on cancellation. Failure mapping: exit 4 or "HTTP 401" → `NotSignedIn`; "HTTP 404" → `NotFound`; "HTTP 422" with "name already exists" → `NameExists`; connection errors ("error connecting", "dial tcp", "timeout") → `Unreachable`; else `Other`. Output that is not the expected JSON is `Other`, never `NotFound`. `Message` is the redacted stderr's last non-empty line, at most 300 characters.
+Every `api` call passes `--hostname github.com`. The child environment is the parent's with `GH_HOST`, `GH_REPO`, `GH_DEBUG`, `DEBUG`, `GH_FORCE_TTY`, `CLICOLOR_FORCE` removed and `GH_PROMPT_DISABLED=1`, `NO_COLOR=1`, `GH_NO_UPDATE_NOTIFIER=1` set; `GH_TOKEN` is neither read nor changed by total-recall. No shell (`ProcessStartInfo.ArgumentList`), stdin closed, stdout capped at 1 MiB, stderr capped, process tree killed at the 30 s limit (`Unreachable`) or on cancellation. Failure mapping: exit 4 or "HTTP 401" → `NotSignedIn`; "HTTP 404" → `NotFound`; "HTTP 422" with "name already exists" in the stderr text or in the JSON error body on stdout → `NameExists`; connection errors ("error connecting", "dial tcp", "timeout") → `Unreachable`; else `Other`. Output that is not the expected JSON is `Other`, never `NotFound`. `Message` is the redacted stderr's last non-empty line, at most 300 characters.
 
-- [ ] **Step 1: Write failing tests** with a stub `gh` shell script in a temp directory (`[GitShFact]`), which appends its arguments and the watched variables to a log and answers from files: each method's success parse; exit 4 → `NotSignedIn`; 404 → `NotFound`; 422 → `NameExists`; `<html>` with exit 0 → `Other`; the 409 empty answer → `HasRefs` false; a `sleep` past a 1 s limit → `Unreachable`; the log shows `--hostname github.com`, `GH_HOST` unset when the test set it, `GH_PROMPT_DISABLED=1`; a `ghp_` token in stderr is not in `Message`; `TryCreate` with an empty PATH directory is null.
+- [ ] **Step 1: Write failing tests** with a stub `gh` shell script in a temp directory (`[GitShFact]`), which appends its arguments and the watched variables to a log and answers from files: each method's success parse; exit 4 → `NotSignedIn`; 404 → `NotFound`; 422 with the phrase on stderr, and again only in the stdout body → `NameExists`; `<html>` with exit 0 → `Other`; the 409 empty answer → `HasRefs` false; a `sleep` past a 1 s limit → `Unreachable`; the log shows `--hostname github.com`, `GH_HOST` unset when the test set it, `GH_PROMPT_DISABLED=1`; a `ghp_` token in stderr is not in `Message`; `TryCreate` with an empty PATH directory is null.
 - [ ] **Step 2: Run** `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Infrastructure.Tests --filter GhCliTests` — expect failure.
 - [ ] **Step 3: Implement** the two files.
 - [ ] **Step 4: Run** the same command — expect PASS.
@@ -115,16 +115,15 @@ Every `api` call passes `--hostname github.com`. The child environment is the pa
 **Files:**
 - Modify: `src/TotalRecall.Infrastructure/GitSync/SyncSetupService.cs` (split `PrepareAsync`; env record), `SyncSetupService.Init.cs`, `SyncSetupService.Join.cs`, `SyncEnvironmentFactory.cs`
 - Create: `src/TotalRecall.Infrastructure/GitSync/SyncSetupService.Create.cs`
-- Test: `tests/TotalRecall.Infrastructure.Tests/GitSync/SyncSetupCreateTests.cs`, `FakeGh.cs`; extend `SyncSetupTestSupport.cs` (`SetupRig.Gh`, `SetupRig.Addresses`), `SyncSetupJoinTests.cs`
+- Test: `tests/TotalRecall.Infrastructure.Tests/GitSync/SyncSetupCreateTests.cs`, `FakeGh.cs`; extend `SyncSetupTestSupport.cs` (`SetupRig.Gh`, `SetupRig.Redirect`), `SyncSetupJoinTests.cs`
 
 **Interfaces (Consumes):** Task 1's `SyncGitHub`, Task 2's `IGhClient` / `GhCli.TryCreate`.
 
 **Interfaces (Produces):**
 
 ```csharp
-// two new trailing, optional members of SyncSetupEnvironment
-Func<IGhClient?>? Gh = null,                                          // null or a null result: no gh
-Func<string, string, string, string>? RepositoryAddress = null        // (protocol, owner, name); null = SyncGitHub.address. Test seam only.
+// one new trailing, optional member of SyncSetupEnvironment
+Func<IGhClient?>? Gh = null                                           // null or a null result: no gh
 
 public Task<SetupResult> InitCreateAsync(string? name, bool useExisting, string? branch, bool syncFollows = false, CancellationToken ct = default);  // name already normalized
 public Task<SetupResult> InitAsync(string address, string? branch, bool syncFollows = false, CancellationToken ct = default);
@@ -140,14 +139,15 @@ Rules (spec, "`sync init` without `--url`"):
 - Create: `NameExists` → `repo-exists` (one text: run the command again to see what it holds; if the name still looks absent, check `gh`'s access or choose another `--name`). `Unreachable`, `Other`, or cancellation → refusal plus `note: the repository may have been created: run \`<initCommand useExisting>\``. Result `Private == false` → `public-repo`; `Private == null` → `failed` with that note; nothing pushed either way. A result whose owner/name differ (ignoring case) → `repo-exists`, redirected.
 - Present: owner/name differ from asked (ignoring case) → `repo-exists`, "choose another name with --name", nothing else read. Without `useExisting` → `repo-exists` with notes `factLines` + `note: run: <command>` (or, for `OtherName`, `note: choose another name with --name`; `UpdateThenJoin`: `note: update total-recall, then run: <join>`). With `useExisting`: `Private == false` → `public-repo`; `null` → `failed`, "gh did not say whether the repository is private". Continue only on `true`; a `repo-exists` from the init core's ref check then gets the same facts notes.
 - Facts: `HasRefsAsync` (Empty = not), `ReadFileAsync("manifest.json", branch)` → `ManifestFile.Parse` (`Ok` → `Readable 1`, `Newer` → `Newer NewerVersion`, `NotFound` → `NoManifest`, else unknown), `LastCommitAsync` → `yyyy-MM-dd` UTC. Each failure is `unknown`.
-- Address = `RepositoryAddress` (or `SyncGitHub.address`) with `ProtocolAsync() ?? "https"`; then bind (the public check still runs: a public probe answer refuses even when `gh` said private) and `InitCoreAsync`.
+- Address = `SyncGitHub.address` with `ProtocolAsync() ?? "https"`; then bind (the public check still runs: a public probe answer refuses even when `gh` said private) and `InitCoreAsync`.
 - After the repository was created or accepted, a refusal gets notes: always `note: the repository <owner>/<name> exists on GitHub`; then, if the failure was in the push phase, both `initCommand useExisting` and `joinCommand`; in the record phase, `joinCommand`; else `initCommand useExisting`. An `unreachable` whose text is the "not found or is not readable" one becomes `needs-auth`; every `needs-auth` here names an ssh key and `gh auth setup-git`.
 - Suggested commands use `name` only when the person gave `--name`, and `--branch` only when given (`joinCommand` also when the branch is not `main`).
 - `JoinAsync`: `tryOwnerName` succeeds → protocol from `Gh?.Invoke()?.ProtocolAsync()`, else `https` → address. For that form only, the not-found `unreachable` text gains "; check that your ssh key or git credentials are for an account that can read it (`gh auth setup-git`)".
+- A successful create path says `created the private repository <owner>/<name>` as its first line (also with `useExisting` when the name was absent); the absent-name tests assert it with and without `useExisting`.
 - `syncFollows: true` → the success line is `this machine is set up for git sync (storage.mode = "git")` without the `sync now` advice.
 
-- [ ] **Step 1: Write `FakeGh : IGhClient`** (scripted results per method, a `Calls` list; `CreatePrivateAsync` may run a callback that makes the bare repository) and give `SetupRig` a `Gh` property and an address map onto local bare repositories.
-- [ ] **Step 2: Write failing tests** (`[GitFact]`), one per case: absent → one `Create` call, the bare repository holds the manifest, result exit 0 and config mode `git`; present without `useExisting`, one per `Suggestion` row, asserting the exact note lines and that the bare repository and config are unchanged; `useExisting` on an empty private one succeeds; on one with the branch → `repo-exists` with facts; with other refs → `not-empty`; public → `public-repo`; `Private = null` with a probe returning null → `failed`, nothing pushed; `gh` public with probe null → `public-repo`; probe 200 with `gh` private → `public-repo`; redirected name; no gh; signed out; `already-set-up` with no `gh` call; bad `--branch` and each other failed local check → `Gh.Calls` empty; lost create race; create timeout note; push fault after creation → notes hold the exact commands with `--name` and `--branch`; git "not found" after create → `needs-auth`; running the suggested `--use-existing` command after a failed push succeeds. In `SyncSetupJoinTests`: `join acct/name` on a second rig receives the first's repository (ssh and https addresses asserted through the address map, https with no gh); `join ./x` stays `bad-remote`.
+- [ ] **Step 1: Write `FakeGh : IGhClient`** (scripted results per method, a `Calls` list; `CreatePrivateAsync` may run a callback that makes the bare repository) and give `SetupRig` a `Gh` property and `Redirect(string githubAddress, string bareRepository)`, which writes `url.<bare>.insteadOf <address>` into the test's global git config (`GitEnv.WriteGitConfig`; the client honours `GIT_CONFIG_GLOBAL`). Append that section after the rig writes its normal or hostile config, because `WriteGitConfig` overwrites the file. The setup code then sees the real github.com address, so the public check runs: assert `StubProbe.Calls` in the public-repository cases.
+- [ ] **Step 2: Write failing tests** (`[GitFact]`), one per case: absent → one `Create` call, the bare repository holds the manifest, result exit 0 and config mode `git`; present without `useExisting`, one per `Suggestion` row, asserting the exact note lines and that the bare repository and config are unchanged; `useExisting` on an empty private one succeeds; on one with the branch → `repo-exists` with facts; with other refs → `not-empty`; public → `public-repo`; `Private = null` with a probe returning null → `failed`, nothing pushed; `gh` public with probe null → `public-repo`; probe 200 with `gh` private → `public-repo`; redirected name; no gh; signed out; `already-set-up` with no `gh` call; bad `--branch` and each other failed local check → `Gh.Calls` empty; lost create race; create timeout note; push fault after creation → notes hold the exact commands with `--name` and `--branch`; git "not found" after create → `needs-auth`; running the suggested `--use-existing` command after a failed push succeeds. In `SyncSetupJoinTests`: `join acct/name` on a second rig receives the first's repository (ssh and https addresses asserted in the stored config, https with no gh); `join ./x` stays `bad-remote`.
 - [ ] **Step 3: Run** `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Infrastructure.Tests --filter "SyncSetup"` — expect failure.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the same command — expect PASS, existing setup tests unchanged.
@@ -156,8 +156,9 @@ Rules (spec, "`sync init` without `--url`"):
 ### Task 4: CLI arguments and the first sync
 
 **Files:**
-- Modify: `src/TotalRecall.Cli/Commands/Sync/SyncCommandBase.cs`, `InitCommand.cs`, `JoinCommand.cs`, `LeaveCommand.cs`, `StatusCommand.cs` (only for the parse type)
+- Modify: `src/TotalRecall.Cli/Commands/Sync/SyncCommandBase.cs`, `InitCommand.cs`, `JoinCommand.cs`, `LeaveCommand.cs`, `StatusCommand.cs`, `UnblockCommand.cs` (only for the parse type; `UnblockCommand` carries its hash in the second slot today, so keep what it parses)
 - Create: `src/TotalRecall.Cli/Commands/Sync/FirstSync.cs`
+- Modify: `scripts/aot-sync-smoke.sh` (lines 216-233: `sync init` and `sync join` now sync at once, so the following `sync now` checks for `pushed ` and `pulled: ` would fail; move those checks to the `init` and `join` output, which also runs the first sync under AOT)
 - Test: `tests/TotalRecall.Cli.Tests/Commands/Sync/SyncCommandTests.cs` (and any other test that runs `init` or `join` through the CLI: add `--no-sync` there when it does not test the sync)
 
 **Interfaces (Consumes):** Task 3's service methods; `SyncNowService`, `SyncSetupFactory.CreateReview`, `CancelKeyScope`, `SyncCommandBase.Print`.
@@ -175,6 +176,8 @@ Rules:
 - Exit 2: `--url` with `--name` or `--use-existing`; a `--name` that `normalizeName` refuses (the value is never echoed); a repeated flag; a missing value; unknown option.
 - After a result with exit 0 from `init` or `join` and no `--no-sync`: print the setup result, then `FirstSync`. It builds a fresh review environment (the config is read again), runs `SyncNowService` under `CancelKeyScope` unless a token was given, prints its lines and notes, and does not print its `refused:` line. Exit code of the command stays 0. A result exit other than 0 and 3 adds `note: the first sync did not finish cleanly (<refusal name>: <text>): run \`total-recall sync now\`` (without the parenthesis when there is no refusal). Any exception except `OutOfMemoryException` is logged with `ExceptionLogger.LogChain` and gives the same note with the reason `failed: <message>`.
 - The setup service disposes its lock and connection before `FirstSync` starts.
+- The setup call itself also runs under `CancelKeyScope` when no token is injected, so Ctrl-C during creation gives the "may have been created" note.
+- CLI tests that start git use `[GitAvailableFact]` (`tests/TotalRecall.Cli.Tests/GitAvailableFact.cs`).
 
 - [ ] **Step 1: Write failing tests** through `CliApp.RunAsync` with a fake embedder registered command: `sync init --url <bare>` prints the setup lines then the `sync now` report and exits 0, and the bare repository has a memory commit when the database held a memory; `--no-sync` output is today's (with the advice) and has no report; `join` likewise; a throwing embedder → exit 0, the note, config still `git`; each usage error exits 2 and does not echo the value.
 - [ ] **Step 2: Run** `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Cli.Tests --filter Sync` — expect failure.
@@ -185,13 +188,13 @@ Rules:
 ### Task 5: The panel passes `--no-sync`
 
 **Files:**
-- Modify: `hooks/panel/sync-logic.js` (`setupArgv`), `hooks/panel/sync-logic.test.js`, `hooks/panel/register.test.ts` (the expected argv), `docs/panel.md:283`
+- Modify: `hooks/panel/sync-logic.js` (`setupArgv`), `hooks/panel/sync-logic.test.js`, `hooks/panel/register.test.ts` (the expected argv), `docs/panel.md` (lines 283 and 402)
 
 **Produces:** `setupArgv('join', a)` → `['sync','join',a,'--no-sync']`; `setupArgv('start', a)` → `['sync','init','--url',a,'--no-sync']`.
 
 - [ ] **Step 1: Update the expected arrays** in both test files.
 - [ ] **Step 2: Run** `npm run test:shim` — expect the `setupArgv` cases to fail.
-- [ ] **Step 3: Change `setupArgv`** and the sentence in `docs/panel.md`.
+- [ ] **Step 3: Change `setupArgv`** and both sentences in `docs/panel.md`.
 - [ ] **Step 4: Run** `npm run test:shim`, then `node scripts/panel-mod-copy.js <new temp dir outside the repo>` and `claude plugin test <that dir>` — expect PASS.
 - [ ] **Step 5: Commit** `feat: the panel leaves the first sync to itself (#400)`.
 
