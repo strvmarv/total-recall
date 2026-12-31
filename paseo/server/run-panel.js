@@ -69,3 +69,25 @@ function parse(stdout) {
   } catch { /* not JSON */ }
   return { state: 'failed', reason: 'no JSON object' };
 }
+
+/**
+ * Runs one `sync` command, whose answer is its exit code and `refused:` line. Never rejects. `exitCode` is null
+ * when it did not run to an end. What it wrote can name the repository, so it is for no log.
+ * @param {{ binary: string, args: string[], env: Record<string, string | undefined>, timeoutMs: number }} options
+ * @returns {Promise<{ exitCode: number | null, stderr: string }>}
+ */
+export function runEngine({ binary, args, env, timeoutMs }) {
+  return new Promise((resolve) => {
+    const options = {
+      env, cwd: path.dirname(binary), timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024, windowsHide: true,
+    };
+    try {
+      execFile(binary, args, options, (error, stdout, stderr) => {
+        const code = error ? error.code : 0;
+        resolve({ exitCode: typeof code === 'number' ? code : null, stderr });
+      });
+    } catch {
+      resolve({ exitCode: null, stderr: '' });
+    }
+  });
+}

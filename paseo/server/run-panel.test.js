@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { homeOf, runPanel, storeOf } from './run-panel.js';
+import { homeOf, runEngine, runPanel, storeOf } from './run-panel.js';
 
 const run = (script, options = {}) =>
   runPanel({ binary: process.execPath, args: ['-e', script], env: process.env, ...options });
@@ -81,4 +81,18 @@ test('a home that cannot be told is undefined', () => {
   assert.equal(homeOf(() => '/home/x'), '/home/x');
   assert.equal(homeOf(() => ''), undefined);
   assert.equal(homeOf(() => { throw new Error('no passwd entry'); }), undefined);
+});
+
+const engine = (script, options = {}) =>
+  runEngine({ binary: process.execPath, args: ['-e', script], env: process.env, timeoutMs: 15000, ...options });
+
+test('runEngine: the exit code and standard error', async () => {
+  assert.deepEqual(await engine(''), { exitCode: 0, stderr: '' });
+  assert.deepEqual(await engine('process.stderr.write("refused: busy: x");process.exitCode=1'), { exitCode: 1, stderr: 'refused: busy: x' });
+});
+
+test('runEngine: a run that did not end has no exit code', async () => {
+  assert.equal((await engine('setTimeout(()=>{},60000)', { timeoutMs: 100 })).exitCode, null);
+  const missing = path.join(os.tmpdir(), 'tr-no-such-dir', 'total-recall');
+  assert.equal((await runEngine({ binary: missing, args: [], env: {}, timeoutMs: 100 })).exitCode, null);
 });

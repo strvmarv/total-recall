@@ -133,3 +133,81 @@ test('a failed read logs the command and the reason, never the id', async () => 
   assert.deepEqual(await sync.item({ kind: 'conflict', id: 'secret-id' }), { state: 'failed' });
   assert.deepEqual(seen.logs, ['panel sync failed: exit 1', 'panel review failed: exit 1']);
 });
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a write runs only when the check answers ready', async () => {
+  const { sync, seen } = setup({ check: async () => ({ state: 'off', reason: 'version' }) });
+  assert.deepEqual(await sync.syncNow(), { state: 'off', reason: 'version' });
+  assert.deepEqual(await sync.answer({ kind: 'new-pin', id: 'a', action: 'approve', hash: 'h' }), { state: 'off', reason: 'version' });
+  assert.equal(seen.execs.length, 0);
+});
+
+test('sync now: one at a time, started at once, and how it ended', async () => {
+  let end;
+  const { sync, seen } = setup({ exec: () => new Promise((resolve) => { end = resolve; }) });
+  const both = await Promise.all([sync.syncNow(), sync.syncNow()]);
+  assert.deepEqual(both, [{ state: 'started' }, { state: 'running' }]);
+  assert.equal(seen.execs.length, 1);
+  assert.deepEqual(seen.execs[0].args, ['sync', 'now']);
+  assert.equal(seen.execs[0].timeoutMs, 600_000);
+  assert.deepEqual([(await sync.view()).isRunning, (await sync.view()).canSync], [true, false]);
+  end({ exitCode: 0, stderr: '' });
+  await settle();
+  const view = await sync.view();
+  assert.deepEqual([view.isRunning, view.ending], [false, 'total-recall: sync finished']);
+});
+
+test('sync now: a run cut off, a lock held, and no engine', async () => {
+  for (const [result, ending] of [
+    [{ exitCode: null, stderr: '' }, 'total-recall: sync failed; ask for sync status to see why'],
+    [{ exitCode: 1, stderr: 'refused: busy: x\n' }, 'total-recall: a sync is already running'],
+  ]) {
+    const { sync } = setup({ exec: async () => result });
+    await sync.syncNow();
+    await settle();
+    assert.equal((await sync.view()).ending, ending);
+  }
+  const { sync, seen } = setup({ engine: { state: 'missing' } });
+  assert.deepEqual(await sync.syncNow(), { state: 'off', reason: 'missing' });
+  assert.deepEqual(await sync.syncNow(), { state: 'off', reason: 'missing' });
+  assert.equal(seen.execs.length, 0);
+});
+
+test('an answer is one command, with the hash the person saw', async () => {
+  const { sync, seen } = setup();
+  const answers = [
+    [{ kind: 'new-pin', id: 'a', action: 'approve', hash: 'h' }, ['sync', 'review', 'approve', 'a', '--shown', 'h']],
+    [{ kind: 'conflict', id: 'a', action: 'swap:2', hash: 'h' }, ['sync', 'review', 'swap', 'a', '--shown', 'h', '--loser', '2']],
+    [{ kind: 'held-back', id: 'a', action: 'unblock', hash: 'h' }, ['sync', 'unblock', 'a', '--shown', 'h']],
+    [{ kind: 'held-delete', id: 'a', action: 'accept', hash: null }, ['sync', 'review', 'accept', 'a']],
+  ];
+  for (const [asked, args] of answers) {
+    assert.deepEqual(await sync.answer(asked), { state: 'done' });
+    assert.deepEqual(seen.execs.at(-1).args, args);
+    assert.equal(seen.execs.at(-1).timeoutMs, 60_000);
+  }
+});
+
+test('an answer that is refused, or that did not end', async () => {
+  const asked = { kind: 'new-pin', id: 'a', action: 'approve', hash: 'h' };
+  const refused = setup({ exec: async () => ({ exitCode: 1, stderr: 'note: x\nrefused: stale-item: it changed since it was shown\n' }) });
+  assert.deepEqual(await refused.sync.answer(asked), { state: 'refused', message: 'it changed since it was shown' });
+  const cut = setup({ exec: async () => ({ exitCode: null, stderr: '' }) });
+  assert.deepEqual(await cut.sync.answer(asked), { state: 'refused', message: 'the answer may not have happened' });
+  assert.ok([...refused.seen.logs, ...cut.seen.logs].every((line) => !line.includes('changed')));
+});
+
+test('one answer at a time, and none that cannot be given', async () => {
+  let end;
+  const { sync, seen } = setup({ exec: () => new Promise((resolve) => { end = resolve; }) });
+  const asked = { kind: 'new-pin', id: 'a', action: 'approve', hash: 'h' };
+  const first = sync.answer(asked);
+  assert.deepEqual(await sync.answer(asked), { state: 'refused', message: 'another answer is running' });
+  await settle();
+  end({ exitCode: 0, stderr: '' });
+  assert.deepEqual(await first, { state: 'done' });
+  assert.deepEqual(await sync.answer({ ...asked, id: '-x' }), { state: 'refused', message: 'cannot be answered: its id starts with -' });
+  assert.deepEqual(await sync.answer({ ...asked, action: 'accept' }), { state: 'refused', message: 'that answer does not fit this item' });
+  assert.equal(seen.execs.length, 1);
+});

@@ -1,10 +1,24 @@
 // The Sync tab: what is drawn of git sync, from the engine's read-only `panel` commands and the Claude Code
-// panel's pure rules. The app side only draws what this gives it.
+// panel's pure rules, and the `sync` commands it runs. The app side only draws what this gives it and sends
+// presses back. A `sync` command upgrades the database when it opens it, so each follows the read-only check.
 
-import { needsConfirm, readReviewItem, readReviewList, reviewViewModel, rowKey } from '../shared/panel/review-logic.js';
+import { syncEndText } from '../shared/panel/logic.js';
+import { answerArgv, needsConfirm, readReviewItem, readReviewList, refusalOf, reviewViewModel, rowKey } from '../shared/panel/review-logic.js';
 import { HINT, readPanelSync, syncViewModel } from '../shared/panel/sync-logic.js';
 import { storeOf } from './run-panel.js';
 import { folderOf } from './store.js';
+
+const SYNC_LIMIT = 600_000;
+const ANSWER_LIMIT = 60_000;
+const UNSURE = 'the answer may not have happened';
+// What each kind of waiting item can be answered with.
+const ANSWERS = {
+  'new-pin': /^(approve|decline)$/,
+  'pin-edit': /^(approve|decline)$/,
+  conflict: /^(keep|swap:\d+)$/,
+  'held-delete': /^(accept|restore)$/,
+  'held-back': /^unblock$/,
+};
 
 // The panel's hint names Claude, and the person here may use another agent.
 const worded = (lines) => lines.map((line) => (line === HINT ? 'run it in a terminal' : line));
@@ -13,14 +27,17 @@ const worded = (lines) => lines.map((line) => (line === HINT ? 'run it in a term
  * @param {{
  *   find: (options: { installDir: string }) => any,
  *   run: (options: { binary: string, args: string[], env: Record<string, string | undefined> }) => Promise<any>,
+ *   exec: (options: { binary: string, args: string[], env: Record<string, string | undefined>, timeoutMs: number }) => Promise<{ exitCode: number | null, stderr: string }>,
+ *   check: () => Promise<{ state: string, reason?: string }>,
  *   settings: () => Promise<{ installDir: string, dataDir: string }>,
  *   now: () => number, home: string | undefined, env: Record<string, string | undefined>,
  *   log: (line: string) => void,
  * }} options
  */
-export function createSync({ find, run, settings, now, home, env, log }) {
+export function createSync({ find, run, exec, check, settings, now, home, env, log }) {
   let isRunning = false;
   let ending = null;
+  let isAnswering = false;
 
   const target = async () => {
     const { installDir, dataDir } = await settings();
@@ -41,7 +58,60 @@ export function createSync({ find, run, settings, now, home, env, log }) {
     return { state: answer.state };
   };
 
+  // Where to run a command that writes, or why none may run.
+  const writable = async () => {
+    const checked = await check();
+    if (checked.state !== 'ready') return { state: 'off', reason: checked.reason ?? 'failed' };
+    const at = await target();
+    return at.state === 'ready' ? at : { state: 'off', reason: at.state };
+  };
+
   return {
+    /** @returns {Promise<any>} the output of sync.now, which Paseo checks */
+    async syncNow() {
+      if (isRunning) return { state: 'running' };
+      // before the first await: two presses start one run
+      isRunning = true;
+      ending = null;
+      let isStarted = false;
+      try {
+        const at = await writable();
+        if (at.state === 'off') return at;
+        isStarted = true;
+        // not awaited: a sync may outlast the app's wait for a call
+        void exec({ binary: at.binary, args: ['sync', 'now'], env: at.env, timeoutMs: SYNC_LIMIT }).then((result) => {
+          ending = syncEndText(result.exitCode === null ? null : result);
+          isRunning = false;
+        });
+        return { state: 'started' };
+      } finally {
+        if (!isStarted) isRunning = false;
+      }
+    },
+
+    /**
+     * @param {{ kind: string, id: string, action: string, hash: string | null }} input `hash` of what was shown
+     * @returns {Promise<any>} the output of sync.answer, which Paseo checks
+     */
+    async answer({ kind, id, action, hash }) {
+      const refused = (message) => ({ state: 'refused', message });
+      if (id.startsWith('-')) return refused('cannot be answered: its id starts with -');
+      if (!ANSWERS[kind]?.test(action)) return refused('that answer does not fit this item');
+      if (isAnswering) return refused('another answer is running');
+      isAnswering = true;
+      try {
+        const at = await writable();
+        if (at.state === 'off') return at;
+        const args = answerArgv(action, { id, hash });
+        const ran = await exec({ binary: at.binary, args, env: at.env, timeoutMs: ANSWER_LIMIT });
+        if (ran.exitCode === 0) return { state: 'done' };
+        if (ran.exitCode === null) log(`sync ${args[1]} did not end`);
+        return refused(refusalOf(ran.stderr) ?? UNSURE);
+      } finally {
+        isAnswering = false;
+      }
+    },
+
     /** @returns {Promise<any>} the output of sync.view, which Paseo checks */
     async view() {
       const answer = await read(['panel', 'sync']);
