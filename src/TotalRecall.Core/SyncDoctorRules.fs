@@ -90,9 +90,12 @@ let status (facts: Facts) : string =
         match facts.Mode, repository.Exists with
         | SyncSetup.Known "git", Value false -> true
         | _ -> false
+    // what an absent or empty repository is said to hold (a leftover clone, an earlier sync) is stale
     let formatTooNew =
-        match repository.Manifest with
-        | SyncGitHub.Newer _ -> true
+        match repository.Exists, repository.Empty, repository.Manifest with
+        | Value false, _, _
+        | _, Value true, _ -> false
+        | _, _, SyncGitHub.Newer _ -> true
         | _ -> facts.LastSyncNewerFormat && repository.Source = Configured
     let notJoined =
         match facts.Mode, facts.Join with
@@ -161,14 +164,18 @@ let private localNotJoinedNext (facts: Facts) : string =
         | Configured -> joinOr doctorAgain facts
         | ByName
         | Default -> doctorAgain
+    // absent and empty come first: the manifest may be a leftover clone's
     match repository.Manifest, repository.Exists, repository.Empty with
-    | SyncGitHub.Readable _, _, _
-    | SyncGitHub.Newer _, _, _ -> joinOr doctorAgain facts
     | _, Value false, _ -> absentNext facts
     | _, _, Value true -> emptyNext facts
+    | SyncGitHub.Readable _, _, _
+    | SyncGitHub.Newer _, _, _ -> joinOr doctorAgain facts
     | SyncGitHub.NoManifest, _, Value false -> "this repository holds something else: use another name"
-    | SyncGitHub.ManifestUnknown, _, Value false -> joinOr doctorAgain facts
-    | _, _, NotKnown _ -> existenceUnknown ()
+    | SyncGitHub.ManifestUnknown, _, Value false
+    | SyncGitHub.ManifestUnknown, Value true, NotKnown _ -> joinOr doctorAgain facts
+    | SyncGitHub.NoManifest, Value true, NotKnown _ ->
+        "whether the repository is empty is not known: run `total-recall sync doctor` again"
+    | _, NotKnown _, NotKnown _ -> existenceUnknown ()
 
 /// Reasons and settings can hold line breaks; a report line must not.
 let private oneLine (text: string) : string =

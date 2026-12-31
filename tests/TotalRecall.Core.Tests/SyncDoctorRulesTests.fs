@@ -141,6 +141,27 @@ let doctorRulesTests =
                 (local facts |> empty |> repo (fun r -> { r with Name = Some "notes" }))
             expectNext ("total-recall sync init --url " + url) (local facts |> empty |> repo (fun r -> { r with IsOwnGitHub = false }))
 
+        testCase "an absent or empty repository wins over a stale manifest" <| fun () ->
+            let stale manifest f = repo (fun r -> { r with Manifest = manifest }) f
+            for manifest in [ SyncGitHub.Readable 1; SyncGitHub.Newer 9 ] do
+                for lastSyncNewer in [ false; true ] do
+                    let f = { local facts with LastSyncNewerFormat = lastSyncNewer }
+                    let gone = f |> absent |> stale manifest
+                    expectStatus "not-joined" gone
+                    expectNext "create the repository, or check the address in `[git_sync] remote`" gone
+                    let bare = f |> empty |> stale manifest
+                    expectStatus "not-joined" bare
+                    expectNext "total-recall sync init --use-existing" bare
+
+        testCase "next in local mode: present, emptiness unknown" <| fun () ->
+            let present manifest =
+                local facts
+                |> repo (fun r -> { r with Source = Default; Empty = NotKnown "r"; Manifest = manifest })
+            expectNext ("total-recall sync join " + url) (present SyncGitHub.ManifestUnknown)
+            expectNext
+                "whether the repository is empty is not known: run `total-recall sync doctor` again"
+                (present SyncGitHub.NoManifest)
+
         testCase "next in local mode: refs without a manifest" <| fun () ->
             expectNext
                 "this repository holds something else: use another name"
