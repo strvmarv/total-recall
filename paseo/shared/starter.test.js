@@ -216,3 +216,13 @@ test('two hosts share what was chosen', () => {
   assert.equal(heard, 1);
   assert.equal(first.claimOpen(), project);
 });
+
+test('the timer of an earlier press leaves a later one alone', () => {
+  const { starter, timers, press } = sidebar();
+  press(chosen());
+  press(chosen({ prompt: 'B' }));
+  timers[0]();
+  assert.equal(starter.status(), 'opening');
+  timers[1]();
+  assert.equal(starter.status(), 'failed');
+});

@@ -56,7 +56,11 @@ const resultOf = (detail) => {
  * @returns {Fold}
  */
 export function foldItem(fold, item) {
-  if (item?.type === 'todo') return { ...fold, todo: todoOf(item.items) };
+  if (item?.type === 'todo') {
+    const todo = todoOf(item.items);
+    // an emptied list is none: what task calls made before it is gone with it, and later calls show
+    return Array.isArray(item.items) && todo.length === 0 ? { ...fold, todo: null, tasks: [] } : { ...fold, todo };
+  }
   const own = toolNameOf(item);
   // Claude Code's own task tools are no MCP calls, and count for the tasks alone.
   const tool = own ?? (item?.type === 'tool_call' && !item.mcp && isTaskTool(item.name) ? item.name : null);

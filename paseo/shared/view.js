@@ -121,7 +121,23 @@ export function pinsNotice(answer, storage) {
   }
 }
 
+/**
+ * The pill's text, or null when there is no pill: only the host's owner is answered. A count from a subscription that
+ * has ended is dropped.
+ */
+export function pillOf({ status, error, session }) {
+  if (isDenied(error)) return null;
+  return pillLabel(status === 'error' || status === 'closed' ? undefined : session?.tasks);
+}
+
+/** `project` while Paseo lists it: its New workspace screen cannot be opened for one it does not. */
+export function knownProject(project, listed) {
+  if (!project || listed.length === 0) return project;
+  return listed.some((one) => one.id === project.id && one.hostId === project.hostId) ? project : null;
+}
+
 const WORK_NOTICES = {
+  noGit: 'the git command was not found on this host',
   noRepo: 'no github.com remote here',
   noGh: 'the gh command was not found on this host',
   signedOut: 'gh is not signed in: run gh auth login',

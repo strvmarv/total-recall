@@ -62,6 +62,7 @@ export function createWork({ run }) {
       // git would take a relative or empty folder from where it runs
       if (!path.isAbsolute(projectDir)) return { state: 'noRepo' };
       const origin = await run('git', ['-C', projectDir, 'remote', 'get-url', 'origin']);
+      if (origin.code === 'ENOENT') return { state: 'noGit' };
       const repo = origin.code === 0 ? repoOf(origin.stdout) : null;
       if (repo === null) return { state: 'noRepo' };
 
@@ -72,7 +73,8 @@ export function createWork({ run }) {
       })));
       const answer = await run('gh', argsOf(repo, searches));
       if (answer.code === 'ENOENT') return { state: 'noGh' };
-      if (answer.code === 4) return { state: 'signedOut' };
+      // 4 is gh with no sign-in; one that has expired is told by GitHub's answer
+      if (answer.code === 4 || isExpired(answer.stdout)) return { state: 'signedOut' };
       if (isUnseen(answer.stdout)) return { state: 'noAccess' };
       const data = answer.code === 0 ? dataOf(answer.stdout, searches) : null;
       if (data === null) return { state: 'failed' };
@@ -97,6 +99,14 @@ function argsOf(repo, searches) {
     ...searches.flatMap(({ name, text }) => ['-f', `${name}=${text}`]),
     // a search of a repository that cannot be seen finds nothing and says nothing; asking for it does
     '-f', `query=query(${declared}){repository(owner:$owner,name:$name){id} ${asked}}`];
+}
+
+function isExpired(text) {
+  try {
+    return JSON.parse(text).status === '401';
+  } catch {
+    return false;
+  }
 }
 
 function isUnseen(text) {

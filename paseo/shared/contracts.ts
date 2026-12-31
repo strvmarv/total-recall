@@ -34,7 +34,8 @@ export type Session = z.infer<typeof session>;
 
 export const sessionWatch = defineSubscription({
   name: "session.watch",
-  input: z.object({ agentId: z.string() }),
+  // `context: false` leaves the agent's context use unread, for a subscriber that does not show it
+  input: z.object({ agentId: z.string(), context: z.boolean().optional() }),
   event: z.discriminatedUnion("type", [
     z.object({ type: z.literal("session"), session }),
     z.object({ type: z.literal("unavailable") }),
@@ -128,6 +129,6 @@ export const workLists = defineRpc({
   input: z.object({ projectDir: z.string(), mine: z.boolean() }),
   output: z.discriminatedUnion("state", [
     z.object({ state: z.literal("ready"), repo: z.string(), pulls: workList, issues: workList }),
-    z.object({ state: z.enum(["noRepo", "noGh", "signedOut", "noAccess", "failed", "off"]) }),
+    z.object({ state: z.enum(["noRepo", "noGit", "noGh", "signedOut", "noAccess", "failed", "off"]) }),
   ]),
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentToShow, entryNotice, isDenied, overviewModel, pillLabel, pinsNotice, workNotice } from './view.js';
+import { agentToShow, entryNotice, isDenied, overviewModel, knownProject, pillLabel, pillOf, pinsNotice, workNotice } from './view.js';
 
 const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
@@ -188,4 +188,26 @@ test('what stands in place of the Work lists', () => {
   assert.equal(workNotice({ state: 'off' }), 'both lists are turned off in the settings');
   assert.equal(workNotice({ state: 'ready' }), null);
   assert.equal(workNotice(undefined), null);
+});
+
+test('the pill drops an old count when its subscription ends, and is absent for a stranger', () => {
+  const session = { tasks: [{ status: 'completed' }] };
+  assert.equal(pillOf({ status: 'live', session }), 'tr · 1/1 tasks');
+  assert.equal(pillOf({ status: 'error', error: new Error('boom'), session }), 'tr');
+  assert.equal(pillOf({ status: 'closed', session }), 'tr');
+  const denied = Object.assign(new Error('no'), { code: 'permission_denied' });
+  assert.equal(pillOf({ status: 'error', error: denied, session: null }), null);
+});
+
+test('a project Paseo does not list is not opened', () => {
+  const project = { id: 'p', hostId: 'h' };
+  assert.equal(knownProject(project, [{ id: 'p', hostId: 'h' }]), project);
+  assert.equal(knownProject(project, [{ id: 'p', hostId: 'other' }]), null);
+  // none listed means the list is not known, not that the project is gone
+  assert.equal(knownProject(project, []), project);
+  assert.equal(knownProject(null, []), null);
+});
+
+test('git missing is its own answer', () => {
+  assert.equal(workNotice({ state: 'noGit' }), 'the git command was not found on this host');
 });

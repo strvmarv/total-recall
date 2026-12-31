@@ -154,3 +154,11 @@ test('Claude Code TodoWrite calls are read', () => {
   };
   assert.deepEqual(view(write).tasks, [{ id: 'todo-1', subject: 'z', status: 'pending' }]);
 });
+
+test('an emptied todo list is no list, and later task calls show', () => {
+  const todo = (...items) => ({ type: 'todo', items });
+  const before = [call('task_create', {}, listed(['1', 'old call', 'pending'])), todo({ text: 'x' }), todo()];
+  assert.deepEqual(view(...before).tasks, []);
+  const after = view(...before, call('task_create', {}, listed(['2', 'new', 'pending'])));
+  assert.deepEqual(after.tasks.map((one) => one.subject), ['new']);
+});

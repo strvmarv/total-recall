@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { homedir } from "node:os";
+import { contextReader } from "./server/context.js";
 import { findEngine } from "./server/engine.js";
 import { homeOf, runPanel } from "./server/run-panel.js";
 import { watchSession } from "./server/session-watch.js";
@@ -36,15 +37,11 @@ export default function contribute(server: PluginServerContext) {
     const on = read.status === "ready" ? read.values : { issues: true, pullRequests: true };
     return work.lists({ projectDir, mine, issues: on.issues, pulls: on.pullRequests });
   });
-  server.handle(sessionWatch, ({ agentId }, { paseo, push, signal }) => {
+  server.handle(sessionWatch, ({ agentId, context }, { paseo, push, signal }) => {
     const agent = paseo.agents.ref(agentId);
     return watchSession({
       timeline: agent.timeline,
-      readContext: async () => {
-        await agent.refresh();
-        const { contextWindowUsedTokens: used, contextWindowMaxTokens: max } = agent.lastUsage ?? {};
-        return typeof used === "number" && typeof max === "number" ? { used, max } : null;
-      },
+      readContext: context === false ? undefined : contextReader(agent),
       // a push that is refused means the subscriber has gone, which `signal` tells as well
       push: (event) => void push(event).catch(() => {}),
       signal,

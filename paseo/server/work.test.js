@@ -134,3 +134,12 @@ test('the repository is asked for beside the searches', async () => {
   assert.ok(args.includes('owner=o') && args.includes('name=r'));
   assert.ok(args.some((one) => one.includes('repository(owner:$owner,name:$name){id}')));
 });
+
+test('git is not installed', async () => {
+  assert.deepEqual(await lists({ origin: { code: 'ENOENT', stdout: '' } }), { state: 'noGit' });
+});
+
+test('an expired sign-in is a sign-in to renew', async () => {
+  const stdout = JSON.stringify({ message: 'Bad credentials', status: '401' });
+  assert.deepEqual(await lists({ gh: { code: 1, stdout } }), { state: 'signedOut' });
+});

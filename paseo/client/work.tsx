@@ -1,17 +1,18 @@
-import { openExternalUrl, useRpc, useSettings, useWorkspace } from "@getpaseo/plugin/client";
+import { openExternalUrl, useProjects, useRpc, useSettings, useWorkspace } from "@getpaseo/plugin/client";
 import { ExternalLink, Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type WorkList, type WorkRow, workLists } from "../shared/contracts";
 import { storeSettings } from "../shared/settings";
-import { workNotice } from "../shared/view.js";
+import { knownProject, workNotice } from "../shared/view.js";
 import { DEFAULT_TEMPLATES, ageText, fillTemplate, filterRows } from "../shared/work.js";
 import { Button, Heading, type Look, Notice, Segments, type Styles } from "./parts";
 import type { Starting } from "./start-work";
 
 const EVERY = 5 * 60_000;
 const WHOSE = ["All", "Mine"] as const;
+const ALL_PROJECTS = {};
 
 export type WorkAsk = { mine: boolean; filter: string };
 
@@ -27,13 +28,14 @@ export function Work({ styles, theme, workspaceId, now, ask, setAsk, starting }:
 }) {
   const directory = useWorkspace(workspaceId, (workspace) => workspace.directory);
   const project = useWorkspace(workspaceId, (workspace) => workspace.project);
+  const projects = useProjects(ALL_PROJECTS);
   const settings = useSettings(storeSettings);
   const startStatus = useSyncExternalStore(starting.subscribe, starting.status);
   const onStart = (row: WorkRow) => {
     const values = settings.status === "ready" ? settings.values : null;
     const own = row.kind === "pull" ? values?.pullTemplate : values?.issueTemplate;
     const prompt = fillTemplate(own || DEFAULT_TEMPLATES[row.kind], row);
-    starting.start({ prompt, project, branch: row.branch });
+    starting.start({ prompt, project: knownProject(project, projects), branch: row.branch });
   };
   const read = useRpc(workLists);
   const lists = useQuery({

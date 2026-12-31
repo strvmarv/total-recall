@@ -31,7 +31,10 @@ export function createStarter({ now, ttlMs = 60_000, shared = newShared() }) {
     choose(choice) {
       shared.held = { ...choice, at: now(), toOpen: choice.project !== null, promptLeft: true, baseLeft: choice.branch !== null };
       become(choice.project ? 'opening' : 'failed');
+      return shared.held;
     },
+    /** Whether no later choice has replaced what `choose` returned. */
+    isLatest: (held) => shared.held === held,
     claimOpen() {
       const choice = live();
       if (!choice?.toOpen) return null;
@@ -76,9 +79,9 @@ export function createStarter({ now, ttlMs = 60_000, shared = newShared() }) {
 export function begin({ starter, choice, select, back, later, openWithin = 3000 }) {
   if (!choice.project) return starter.choose(choice);
   void select().catch(() => starter.failed());
-  starter.choose(choice);
+  const held = starter.choose(choice);
   later(() => {
-    if (starter.status() !== 'opening') return;
+    if (!starter.isLatest(held) || starter.status() !== 'opening') return;
     starter.failed();
     back();
   }, openWithin);
