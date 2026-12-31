@@ -335,6 +335,14 @@ let joinText (join: JoinFact) : string =
     | NotJoinedFor reason -> "not joined: " + SyncIdentity.reasonText reason
     | JoinUnknown r -> "unknown (" + r + ")"
 
+let hostText (host: HostCheck) : string =
+    match host with
+    | Matches -> "matches"
+    | Differs -> "differs"
+    | Unavailable -> "unavailable"
+    | NotRecorded -> "not recorded"
+    | HostUnknown r -> "unknown (" + r + ")"
+
 type StatusFacts =
     { Mode: Fact
       Git: GitFact
@@ -361,13 +369,6 @@ let renderStatus (facts: StatusFacts) : string list =
         | Missing -> absent
         | Unknown r -> "unknown (" + r + ")"
     let plain = id
-    let host =
-        match facts.Host with
-        | Matches -> "matches"
-        | Differs -> "differs"
-        | Unavailable -> "unavailable"
-        | NotRecorded -> "not recorded"
-        | HostUnknown r -> "unknown (" + r + ")"
     let blocked =
         match facts.Blocked with
         | Listed(total, shown) ->
@@ -385,7 +386,7 @@ let renderStatus (facts: StatusFacts) : string list =
       "recorded remote: " + show "not recorded" displayRemote facts.StoredRemote
       "repository id: " + show "not recorded" plain facts.RepoId
       "machine id: " + show "not recorded" plain facts.MachineId
-      "host check: " + host
+      "host check: " + hostText facts.Host
       "join state: " + joinText facts.Join
       "clone: " + show "no clone" plain facts.Clone ]
     @ blocked
