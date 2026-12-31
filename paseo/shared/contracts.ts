@@ -105,3 +105,29 @@ export const memoryGet = defineRpc({
     tooOld,
   ]),
 });
+
+const workRow = z.object({
+  kind: z.enum(["issue", "pull"]),
+  number: z.number(),
+  title: z.string(),
+  url: z.string(),
+  person: z.string().nullable(),
+  updatedAt: z.number().nullable(),
+  state: z.string().nullable(),
+  branch: z.string().nullable(),
+});
+export type WorkRow = z.infer<typeof workRow>;
+
+const workList = z
+  .object({ rows: z.array(workRow), more: z.object({ count: z.number().nullable(), href: z.string() }).nullable() })
+  .nullable();
+export type WorkList = z.infer<typeof workList>;
+
+export const workLists = defineRpc({
+  name: "work.lists",
+  input: z.object({ projectDir: z.string(), mine: z.boolean() }),
+  output: z.discriminatedUnion("state", [
+    z.object({ state: z.literal("ready"), repo: z.string(), pulls: workList, issues: workList }),
+    z.object({ state: z.enum(["noRepo", "noGh", "signedOut", "failed", "off"]) }),
+  ]),
+});

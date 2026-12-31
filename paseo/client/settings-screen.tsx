@@ -34,7 +34,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
   const isChanged = next.installDir !== values.installDir || next.dataDir !== values.dataDir;
   const save = async () => {
     // an open panel reads again, from the engine and store now named
-    if (await settings.save({ installDir: next.installDir.trim(), dataDir: next.dataDir.trim() }, revision)) {
+    if (await settings.save({ ...next, installDir: next.installDir.trim(), dataDir: next.dataDir.trim() }, revision)) {
       setEdited({});
       await queries.invalidateQueries();
     }
