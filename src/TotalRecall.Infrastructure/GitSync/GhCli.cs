@@ -290,12 +290,16 @@ public sealed class GhCli : IGhClient
         }
     }
 
-    /// <summary>The last non-empty line of the redacted error text, without control characters.</summary>
+    /// <summary>
+    /// The last non-empty line of the redacted error text. Control, format and separator characters are removed before
+    /// the redaction, so that none of them can hide a secret from it.
+    /// </summary>
     private static string Message(string stderr, int exit)
     {
-        var line = SensitiveContentScanner.Redact(stderr).Text
-            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(l => new string(l.Where(c => !char.IsControl(c)).ToArray()).Trim())
+        var visible = string.Join('\n', stderr.Split('\r', '\n').Select(Visible));
+        var line = SensitiveContentScanner.Redact(visible).Text
+            .Split('\n')
+            .Select(l => l.Trim())
             .LastOrDefault(l => l.Length > 0);
         if (line is null)
             return "gh failed with exit code " + exit.ToString(CultureInfo.InvariantCulture);
@@ -303,6 +307,20 @@ public sealed class GhCli : IGhClient
             return line;
         var length = char.IsHighSurrogate(line[MaxMessageChars - 1]) ? MaxMessageChars - 1 : MaxMessageChars;
         return line[..length];
+    }
+
+    private static string Visible(string line)
+    {
+        var kept = new StringBuilder(line.Length);
+        foreach (var rune in line.EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format
+                or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator))
+            {
+                kept.Append(rune.ToString());
+            }
+        }
+        return kept.ToString();
     }
 
     /// <summary>A cut tail starts at its first whole line, so no part of a secret escapes the redaction.</summary>

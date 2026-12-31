@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
@@ -22,7 +23,7 @@ public sealed class GhCliTests : IDisposable
           done
           echo "stdin: $(cat)"
         } >> "$d/log"
-        if [ -f "$d/sleep" ]; then sleep 30; fi
+        if [ -f "$d/sleep" ]; then sleep 30 & echo $! > "$d/pid"; wait; fi
         if [ -f "$d/out" ]; then cat "$d/out"; fi
         if [ -f "$d/err" ]; then cat "$d/err" >&2; fi
         if [ -f "$d/exit" ]; then exit "$(cat "$d/exit")"; fi
@@ -32,13 +33,21 @@ public sealed class GhCliTests : IDisposable
 
     private readonly string _dir = Directory.CreateTempSubdirectory("tr-gh-").FullName;
 
+    // written once: rewriting a script that a forked child may still hold open fails with "text file busy"
+    public GhCliTests()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        File.WriteAllText(Executable, Script.ReplaceLineEndings("\n"));
+        Posix.Executable(Executable);
+    }
+
+    private string Executable => Path.Combine(_dir, "gh");
+
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     private GhCli Stub(string? stdout = null, string? stderr = null, int exit = 0, TimeSpan? timeout = null)
     {
-        var path = Path.Combine(_dir, "gh");
-        File.WriteAllText(path, Script.ReplaceLineEndings("\n"));
-        Posix.Executable(path);
         foreach (var (name, text) in new[] { ("out", stdout), ("err", stderr), ("exit", exit == 0 ? null : exit.ToString()) })
         {
             var file = Path.Combine(_dir, name);
@@ -47,7 +56,7 @@ public sealed class GhCliTests : IDisposable
             else
                 File.WriteAllText(file, text);
         }
-        return new GhCli(path, timeout ?? TimeSpan.FromSeconds(20));
+        return new GhCli(Executable, timeout ?? TimeSpan.FromSeconds(20));
     }
 
     private string Log => File.ReadAllText(Path.Combine(_dir, "log"));
@@ -260,6 +269,7 @@ public sealed class GhCliTests : IDisposable
 
         Assert.Equal(GhFailure.Unreachable, result.Failure);
         Assert.NotEqual("", result.Message);
+        await AssertSleepIsGone();
     }
 
     [GitShFact]
@@ -267,10 +277,50 @@ public sealed class GhCliTests : IDisposable
     {
         var gh = Stub();
         File.WriteAllText(Path.Combine(_dir, "sleep"), "");
-        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        using var cancel = new CancellationTokenSource();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => gh.LoginAsync(cancel.Token).WaitAsync(TimeSpan.FromSeconds(15)));
+        var call = gh.LoginAsync(cancel.Token);
+        await SleepPid();
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call.WaitAsync(TimeSpan.FromSeconds(15)));
+        await AssertSleepIsGone();
+    }
+
+    /// <summary>The PID of the stub's background <c>sleep</c>, a grandchild of the client.</summary>
+    private async Task<int> SleepPid()
+    {
+        var file = Path.Combine(_dir, "pid");
+        for (var i = 0; i < 500; i++)
+        {
+            if (File.Exists(file) && int.TryParse(File.ReadAllText(file), out var pid))
+                return pid;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException("the stub wrote no PID");
+    }
+
+    private async Task AssertSleepIsGone()
+    {
+        var pid = await SleepPid();
+        for (var i = 0; i < 250 && IsRunning(pid); i++)
+            await Task.Delay(20);
+        Assert.False(IsRunning(pid), "the grandchild is still running");
+    }
+
+    private static bool IsRunning(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            // a killed process that nothing has reaped yet is a zombie
+            var stat = $"/proc/{pid}/stat";
+            return !File.Exists(stat) || !File.ReadAllText(stat).Contains(") Z ", StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
+        {
+            return false;
+        }
     }
 
     [GitShFact]
@@ -296,6 +346,30 @@ public sealed class GhCliTests : IDisposable
     }
 
     [GitShFact]
+    public async Task A_token_cut_by_the_error_limit_is_dropped()
+    {
+        // one line, longer than the 64 KiB kept: the cut falls ten characters into the token
+        var token = "ghp_" + new string('Q', 36);
+        var rest = " " + new string('x', 64 * 1024 - (token.Length - 10) - 1);
+
+        var result = await Stub(stderr: new string('a', 100) + token + rest, exit: 1).LoginAsync(None);
+
+        Assert.DoesNotContain("QQQQ", result.Message, StringComparison.Ordinal);
+    }
+
+    [GitShFact]
+    public async Task Message_drops_invisible_characters_before_redacting()
+    {
+        // zero width space, right-to-left override, line and paragraph separators, a tag character
+        var hidden = "\u200b\u202e\u2028\u2029\U000E0041";
+
+        var result = await Stub(stderr: $"a{hidden}b ghp_\u200b{new string('Q', 36)}\n", exit: 1).LoginAsync(None);
+
+        Assert.StartsWith("ab [redacted:", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("QQQQ", result.Message, StringComparison.Ordinal);
+    }
+
+    [GitShFact]
     public async Task Invalid_names_run_nothing()
     {
         var gh = Stub(RepoJson);
@@ -318,8 +392,9 @@ public sealed class GhCliTests : IDisposable
     [GitShFact]
     public void TryCreate_needs_gh_on_the_path()
     {
-        Assert.Null(GhCli.TryCreate(_dir));
-        Stub();
+        var empty = Directory.CreateDirectory(Path.Combine(_dir, "empty")).FullName;
+
+        Assert.Null(GhCli.TryCreate(empty));
         Assert.NotNull(GhCli.TryCreate(_dir));
     }
 }
