@@ -281,6 +281,20 @@ public sealed class SyncDoctorTests
         Assert.Equal(text, result.Next);
     }
 
+    [GitTheory]
+    [InlineData("local")]
+    [InlineData("git")]
+    public async Task AnUnusableConfiguredRemote_IsToBeFixedInTheConfig(string mode)
+    {
+        // `sync join team/memories` would mean github.com/team/memories, another repository
+        using var rig = new SetupRig { Mode = mode, Settings = GuardSettings.For("team/memories") };
+
+        var result = await Run(rig);
+
+        Assert.Equal("not-joined", result.Status);
+        Assert.Equal("the configured git_sync.remote cannot be used: fix `[git_sync] remote` in config.toml", result.Next);
+    }
+
     // ---- which repository -------------------------------------------------------------------------------------
 
     [GitFact]
@@ -365,7 +379,7 @@ public sealed class SyncDoctorTests
         Assert.Equal(["login", "protocol"], rig.Gh.Calls);
         Assert.Equal(0, rig.Probe.Calls);
         Assert.Equal("not-joined", result.Status);
-        Assert.StartsWith("run `total-recall sync join <repository>`", result.Next);
+        Assert.Equal(SyncOutcome.remoteUnusable, result.Next);
         Assert.Contains("must not hold a password", Reason(Repository(result).Exists));
         Assert.Contains("must not hold a password", Assert.IsAssignableFrom<SyncDoctorRules.AuthCheck.AuthNotKnown>(Facts(result).Auth).Item);
         var shown = string.Join("\n", [.. result.Lines, result.Next!, .. rig.Reported, Repository(result).Address.Value]);

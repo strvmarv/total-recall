@@ -289,6 +289,19 @@ public sealed class SyncSetupLeaveStatusTests
         Assert.StartsWith("clone: clone at ", Line(result, "clone"));
     }
 
+    [GitTheory]
+    [InlineData("team/memories", "main", "the configured git_sync.remote cannot be used: fix `[git_sync] remote` in config.toml")]
+    [InlineData(Remote, "not a branch", "the configured git_sync.branch is not a usable branch name: fix it in config.toml")]
+    public async Task Status_NotJoined_WithAnUnusableSetting_SaysToFixIt(string remote, string branch, string next)
+    {
+        using var rig = new SetupRig { Mode = "git", Settings = GuardSettings.For(remote, branch) };
+
+        var result = await rig.Service().StatusAsync();
+
+        Assert.Equal("not-joined", result.Finding);
+        Assert.Equal(next, result.Next);
+    }
+
     [GitFact]
     public async Task Status_NeverPrintsACredential()
     {

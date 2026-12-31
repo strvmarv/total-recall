@@ -194,12 +194,14 @@ public sealed class SyncSetupFactsTests
         }
 
         // already-set-up
-        using (var rig = Rig(new FakeGh()))
+        // the name may stand for another repository than the configured one, so `sync now` is never suggested
+        foreach (var (name, useExisting) in new (string?, bool)[] { (null, false), ("notes", false), (null, true) })
         {
+            using var rig = Rig(new FakeGh());
             rig.Mode = "git";
-            var result = await rig.Service().InitCreateAsync(null, false, null);
-            AssertNext(result, SyncSetup.Refusal.AlreadySetUp, "total-recall sync now");
-            AssertNamed(result, result.Next!);
+            AssertNext(
+                await rig.Service().InitCreateAsync(name, useExisting, null), SyncSetup.Refusal.AlreadySetUp,
+                "this machine already syncs another repository: run `total-recall sync leave` first, then run this command again");
         }
 
         // needs-auth from git, by address, by owner/name and after gh has seen the repository

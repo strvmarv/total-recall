@@ -27,6 +27,7 @@ let private facts : Facts =
       HostVerified = true
       Branch = None
       BranchUsable = true
+      RemoteUsable = true
       Repository = repository
       Auth = AuthOk
       Lock = LockFree
@@ -191,6 +192,11 @@ let doctorRulesTests =
             for f in [ local facts; notJoined facts; local facts |> absent; local facts |> empty ] do
                 expectNext text { f with BranchUsable = false }
             Expect.equal (next { facts with BranchUsable = false }) None "ok"
+
+        testCase "next: an unusable remote is named instead of a command" <| fun () ->
+            for f in [ local facts; notJoined facts ] do
+                expectNext SyncOutcome.remoteUnusable { f with RemoteUsable = false }
+            Expect.equal (next { facts with RemoteUsable = false }) None "ok"
 
         testCase "next in git mode: with a name, leaving the configured repository is not offered" <| fun () ->
             let byName f = repo (fun r -> { r with Source = ByName; GivenName = Some "typo" }) f

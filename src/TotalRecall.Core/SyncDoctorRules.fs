@@ -64,6 +64,8 @@ type Facts =
       Branch: string option
       /// False: the configured branch is no branch name, and every command that uses it refuses.
       BranchUsable: bool
+      /// `false`: the configured remote is the one checked, and it is not a usable address
+      RemoteUsable: bool
       Repository: Repository
       Auth: AuthCheck
       Lock: LockCheck
@@ -224,6 +226,7 @@ let private nextText (facts: Facts) : string option =
     | "not-joined" ->
         Some(
             if not facts.BranchUsable then branchUnusable
+            elif not facts.RemoteUsable then SyncOutcome.remoteUnusable
             elif not inGitMode then localNotJoinedNext facts
             elif facts.Repository.Source = ByName then joinOr doctorAgain facts
             else joinOr "total-recall sync leave" facts

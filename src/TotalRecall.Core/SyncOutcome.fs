@@ -116,6 +116,11 @@ let statusFinding (facts: SyncSetup.StatusFacts) (hostVerified: bool) (formatToo
         elif formatTooNew then SyncSetup.refusalName SyncSetup.FormatTooNew
         else StatusOk
 
+/// Said instead of a command when the configured remote cannot be used: `sync join` of it could mean another
+/// repository (`team/memories` reads as a github.com one).
+let remoteUnusable: string =
+    "the configured git_sync.remote cannot be used: fix `[git_sync] remote` in config.toml"
+
 /// The next step of a machine that has not joined: `sync join` of the configured remote; without one, `sync init` in
 /// `local` mode and `sync leave` in `git` mode. `branch` is given when the command must name it.
 let notJoinedNext (mode: string) (remote: string option) (branch: string option) : string =

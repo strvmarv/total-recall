@@ -10,6 +10,16 @@ internal static class SyncNext
     public static string? For(string status, SyncSetupEnvironment env, SyncReport.Block? block)
     {
         var branch = env.Settings.Branch;
+        // `sync join` would be refused, or would mean another repository: say what to fix instead
+        if (status == SyncSetup.refusalName(SyncSetup.Refusal.NotJoined))
+        {
+            if (FSharpOption<string>.get_IsNone(branch))
+                return SyncDoctorRules.branchUnusable;
+            if (FSharpOption<string>.get_IsSome(env.Settings.Remote)
+                && SyncSetupService.CheckAddress(
+                    env.Settings.Remote.Value, null, env.Settings, OperatingSystem.IsWindows(), out _, out _) is { IsBadRemote: true })
+                return SyncOutcome.remoteUnusable;
+        }
         var waiting = block is not null && block.PinsAwaitingReview + block.Conflicts + block.HeldDeletions > 0;
         var next = SyncOutcome.reportNext(
             status,

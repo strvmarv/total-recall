@@ -118,6 +118,22 @@ public sealed class SyncNowServiceTests
         Assert.False(Directory.Exists(now.Rig.SyncDirectory));
     }
 
+    [GitTheory]
+    [InlineData("team/memories", "main", "bad-remote")]
+    [InlineData("git@example.invalid:o/r.git", "not a branch", "bad-branch")]
+    public async Task AnUnusableSetting_IsRefused_AndNoCommandIsSuggested(string remote, string branch, string status)
+    {
+        using var now = new NowRig();
+        SyncDb.CreateMigrated(now.DbPath);
+        now.Rig.Mode = "git";
+        now.Rig.Settings = GuardSettings.For(remote, branch);
+
+        var result = await now.Now();
+
+        Assert.Equal(status, result.Status);
+        Assert.Null(result.Next);
+    }
+
     // ---- the early refusals ----
 
     public static TheoryData<string> EarlyCases() => new()

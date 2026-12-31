@@ -370,8 +370,8 @@ public sealed class SyncJsonTests : SyncCommandRig
                 break;
             case "already-set-up":
                 GitModeConfig("git@example.invalid:o/r.git");
-                args = ["init"];
-                next = SyncOutcome.SyncNow;
+                args = ["init", "--name", "other"];
+                next = "this machine already syncs another repository: run `total-recall sync leave` first, then run this command again";
                 break;
             case "no-gh":
                 args = ["init"];
