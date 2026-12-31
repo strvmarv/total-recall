@@ -8,6 +8,7 @@ import { type Session, sessionWatch, storeStatus } from "../shared/contracts";
 import { isDenied } from "../shared/view.js";
 import { Agent } from "./agent";
 import { Memory, useWhenRaised } from "./memory";
+import { type Drafting, NO_DRAFTS } from "./memory-actions";
 import { type Look, Segments, useStyles } from "./parts";
 import type { Starting } from "./start-work";
 import { type ShownAgent, useShownAgent } from "./use-shown-agent";
@@ -30,6 +31,7 @@ export function createPanel(openSettings: () => void, starting: Starting) {
     const agentId = agent?.id ?? null;
     // above the body, which is drawn anew for each agent
     const [work, setWork] = useState<WorkAsk>({ mine: false, filter: "" });
+    const [drafts, setDrafts] = useState(NO_DRAFTS);
     useEffect(() => {
       if (agentId && agentId !== state.agentId) setState({ ...state, agentId });
     }, [agentId, state, setState]);
@@ -42,6 +44,8 @@ export function createPanel(openSettings: () => void, starting: Starting) {
         workspaceId={workspaceId}
         work={work}
         setWork={setWork}
+        drafts={drafts}
+        setDrafts={setDrafts}
         view={state.view}
         setView={(view) => setState({ ...state, view })}
         openSettings={openSettings}
@@ -52,7 +56,7 @@ export function createPanel(openSettings: () => void, starting: Starting) {
 }
 
 /** Keyed by agent, so that a switch starts empty and lets the old subscription go. */
-function Body({ theme, layout, agent, workspaceId, work, setWork, view, setView, openSettings, starting }: Look & {
+function Body({ theme, layout, agent, workspaceId, work, setWork, drafts, setDrafts, view, setView, openSettings, starting }: Look & Drafting & {
   agent: ShownAgent | null;
   workspaceId: string;
   work: WorkAsk;
@@ -134,6 +138,8 @@ function Body({ theme, layout, agent, workspaceId, work, setWork, view, setView,
             projectDir={projectDir}
             sync={store?.status?.sync}
             hasStatus={Boolean(store?.status)}
+            drafts={drafts}
+            setDrafts={setDrafts}
           />
         )}
       </ScrollView>

@@ -6,7 +6,7 @@ import { type Found, type Row, memoryGet } from "../shared/contracts";
 import { groupsAfter, offText, shownRow } from "../shared/actions.js";
 import { entryNotice, pinsNotice } from "../shared/view.js";
 import { type SessionState, Unread, sinceText } from "./agent";
-import { type Acts, AddMemory, CardActions, EditMemory, useActs, usePins } from "./memory-actions";
+import { type Acts, AddMemory, CardActions, type Drafting, EditMemory, useActs, usePins, useSeen } from "./memory-actions";
 import { Duplicates, useDuplicates } from "./memory-duplicates";
 import { type Search, SearchBox, useSearch } from "./memory-search";
 import { Card, Heading, type Look, Notice, type Styles } from "./parts";
@@ -19,7 +19,7 @@ type OpenRow = {
   offered?: readonly string[];
 };
 
-export function Memory({ styles, theme, storage, agent, projectDir, sync, hasStatus }: {
+export function Memory({ styles, theme, storage, agent, projectDir, sync, hasStatus, drafts, setDrafts }: Drafting & {
   styles: Styles;
   theme: Look["theme"];
   storage: string | null;
@@ -29,7 +29,7 @@ export function Memory({ styles, theme, storage, agent, projectDir, sync, hasSta
   hasStatus: boolean;
 }) {
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const acts = useActs({ storage, sync, hasStatus });
+  const acts = useActs({ storage, sync, hasStatus, drafts, setDrafts });
   const search = useSearch();
   const duplicates = useDuplicates();
   const open = { openKey, setOpenKey, acts };
@@ -38,7 +38,7 @@ export function Memory({ styles, theme, storage, agent, projectDir, sync, hasSta
     <>
       {acts.off ? <Notice styles={styles} text={acts.off} onRetry={acts.retry} /> : null}
       {acts.isReady ? <SearchBox styles={styles} theme={theme} search={search} /> : null}
-      <AddMemory styles={styles} theme={theme} acts={acts} projectDir={projectDir} />
+      <AddMemory styles={styles} theme={theme} acts={acts} projectDir={projectDir} drafts={drafts} setDrafts={setDrafts} />
       <EditMemory styles={styles} theme={theme} acts={acts} />
       {acts.isReady ? (
         <>
@@ -82,6 +82,7 @@ function Results({ styles, theme, search, open }: {
   const { data, isPending, isError, refetch } = search.found;
   const retry = () => void refetch();
   const rows = data?.state === "ready" ? data.rows : null;
+  useSeen(rows ?? undefined, search.found.dataUpdatedAt);
   return (
     <>
       <Heading styles={styles} theme={theme} icon="Search" title="FOUND" />
@@ -213,7 +214,7 @@ function Entry({ styles, theme, id, acts, offered }: {
     <>
       <Text style={styles.muted}>{[answer.type, answer.project].filter(Boolean).join(" · ")}</Text>
       <Text selectable style={styles.text}>{answer.text}</Text>
-      <CardActions styles={styles} theme={theme} acts={acts} id={id} type={answer.type} text={answer.text} only={offered} />
+      <CardActions styles={styles} theme={theme} acts={acts} id={id} type={answer.type} text={answer.text} only={offered} isReading={entry.isFetching} />
     </>
   );
 }

@@ -136,3 +136,41 @@ test('duplicates: the groups of two or more', async () => {
   assert.deepEqual([answer.state, answer.scanned, answer.scannable], ['ready', 2, 3]);
   assert.deepEqual(answer.groups.map((group) => group.map((one) => one.id)), [['a', 'b']]);
 });
+
+test('a change that waited too long behind another is not run', async () => {
+  let clock = 0;
+  const seen = [];
+  const actions = createActions({
+    find: () => READY,
+    run: async (options) => {
+      seen.push(JSON.parse(options.input).tool);
+      clock += 45_000; // the scan takes this long
+      return done({ scannedMemories: 0, scannableMemories: 0, nearDuplicates: [] });
+    },
+    settings: async () => ({ installDir: '', dataDir: '' }),
+    home: HOME,
+    env: { HOME },
+    now: () => clock,
+    log: () => {},
+  });
+  const [, second] = await Promise.all([actions.duplicates(), actions.change({ do: 'forget', id: 'a' })]);
+  assert.deepEqual(second, { state: 'notDone', message: 'busy with another request: nothing was changed, try again' });
+  assert.deepEqual(seen, ['insights']);
+});
+
+test('a run that was cut off for its time says so', async () => {
+  const { actions } = setup({ answer: { state: 'failed', reason: 'SIGKILL' } });
+  assert.deepEqual(await actions.duplicates(), { state: 'off', reason: 'slow' });
+  assert.deepEqual(await actions.search({ kind: 'memory', query: 'q' }), { state: 'off', reason: 'slow' });
+});
+
+test('why a text was not saved: too long, or a store that could not be written', async () => {
+  const notDone = async (action, text) => (await setup({ answer: done(text, true) }).actions.change(action)).message;
+  const long = 'Invalid arguments: Content exceeds maximum length of 100000 characters';
+  const busy = 'Internal error: SqliteException. Check server logs for details.';
+  for (const action of [{ do: 'edit', id: 'a', text: 't' }, { do: 'add', text: 't', projectDir: null, pin: false }]) {
+    assert.equal(await notDone(action, long), 'too long to save', action.do);
+    assert.equal(await notDone(action, busy), 'the memory store is busy or could not be written: try again', action.do);
+  }
+  assert.equal(await notDone({ do: 'forget', id: 'a' }, busy), 'the memory store is busy or could not be written: try again');
+});

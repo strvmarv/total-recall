@@ -1,10 +1,10 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type Change, memoryChange, memoryCheck, memoryPins } from "../shared/contracts";
-import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, offReason, offText } from "../shared/actions.js";
+import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, offReason, offText, pinState, seenAgain } from "../shared/actions.js";
 import { confirmLabel, isFallbackStore } from "../shared/panel/now-logic.js";
 import { Button, type Look, Segments, type Styles } from "./parts";
 
@@ -25,12 +25,36 @@ export function usePins() {
 
 export type Acts = ReturnType<typeof useActs>;
 
-type Changes = { gone: string[]; edited: Record<string, { from: string[]; to: string }> };
+type Changes = { gone: string[]; goneAt: Record<string, number>; edited: Record<string, { from: string[]; to: string }> };
 /** The memory being edited: the text it had, and what has been typed. */
 type Editing = { id: string; before: string; draft: string; message: string | null };
 
+const PLACES = ["This project", "Everywhere"] as const;
+
+/** What has been typed and not yet saved. Held by the panel, so that a switch of agents keeps it. */
+export type Drafts = {
+  add: { text: string; place: (typeof PLACES)[number]; pin: boolean };
+  editing: Editing | null;
+};
+export const NO_DRAFTS: Drafts = { add: { text: "", place: "This project", pin: false }, editing: null };
+export type Drafting = { drafts: Drafts; setDrafts: Dispatch<SetStateAction<Drafts>> };
+
+/** A forgotten memory that a later read names is shown again. */
+export function useSeen(rows: { id: string }[] | undefined, readAt: number) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!rows) return;
+    client.setQueryData(["memory.changes"], (held: Changes | undefined) =>
+      held ? (seenAgain(held, rows.map((row) => row.id), readAt) as Changes) : held);
+  }, [client, rows, readAt]);
+}
+
 /** What may be done on this tab, and doing it: one change at a time. */
-export function useActs({ storage, sync, hasStatus }: { storage: string | null; sync: unknown; hasStatus: boolean }) {
+export function useActs({ storage, sync, hasStatus, drafts, setDrafts }: Drafting & {
+  storage: string | null;
+  sync: unknown;
+  hasStatus: boolean;
+}) {
   const client = useQueryClient();
   const readCheck = useRpc(memoryCheck);
   const check = useQuery({ queryKey: ["memory.check"], queryFn: () => readCheck({}), staleTime: 0, retry: false });
@@ -46,22 +70,24 @@ export function useActs({ storage, sync, hasStatus }: { storage: string | null; 
   }).data;
   const busy = useRef(false);
   const [isBusy, setIsBusy] = useState(false);
-  // here and not in the card, which goes when its entry is read again
-  const [editing, setEditing] = useState<Editing | null>(null);
+  // not in the card, which goes when its entry is read again
+  const editing = drafts.editing;
+  const setEditing = (next: Editing | null) => setDrafts((held) => ({ ...held, editing: next }));
+  useSeen(pins.data?.state === "ready" ? pins.data.rows : undefined, pins.dataUpdatedAt);
 
   const reason = offReason({ isFallback: isFallbackStore(storage), data: check.data, isError: check.isError });
-  const pinned = pins.data?.state === "ready" ? new Set(pins.data.rows.map((row) => row.id)) : null;
+  const pinned = pins.data?.state === "ready" ? pins.data : null;
 
   return {
     off: reason === null ? null : offText(reason),
-    retry: reason === "failed" || reason === "locked" ? () => void check.refetch() : undefined,
+    retry: reason === "failed" || reason === "locked" || reason === "slow" ? () => void check.refetch() : undefined,
     isReady: reason === null && check.data?.state === "ready",
     pinMaxChars: check.data?.state === "ready" ? check.data.pinMaxChars : 0,
     isBusy,
     changes,
     editing,
     setEditing,
-    isPinned: (id: string) => (pinned ? pinned.has(id) : null),
+    isPinned: (id: string) => pinState(pinned, id),
     forgetLabel: confirmLabel({ hasStatus, storage, sync: sync as never }),
     /** Null when done, else what to say. */
     async run(change: Change, before?: string): Promise<string | null> {
@@ -76,7 +102,7 @@ export function useActs({ storage, sync, hasStatus }: { storage: string | null; 
         }
         if (answer.state === "notDone") return answer.message;
         if (change.do !== "add") {
-          client.setQueryData(["memory.changes"], (held: Changes) => applyChange(held, change, before));
+          client.setQueryData(["memory.changes"], (held: Changes) => applyChange(held, change, before, Date.now()));
         }
         return null;
       } catch {
@@ -94,7 +120,7 @@ export function useActs({ storage, sync, hasStatus }: { storage: string | null; 
 }
 
 /** The buttons of an open memory whose whole text is shown. */
-export function CardActions({ styles, theme, acts, id, type, text, only }: {
+export function CardActions({ styles, theme, acts, id, type, text, only, isReading }: {
   styles: Styles;
   theme: Look["theme"];
   acts: Acts;
@@ -102,6 +128,8 @@ export function CardActions({ styles, theme, acts, id, type, text, only }: {
   type: "memory" | "knowledge";
   text: string;
   only?: readonly string[];
+  /** The text is being read again, so it may be the old one. */
+  isReading: boolean;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [isArmed, setIsArmed] = useState(false);
@@ -135,7 +163,7 @@ export function CardActions({ styles, theme, acts, id, type, text, only }: {
           <Button
             key={one}
             styles={styles}
-            isDisabled={acts.isBusy}
+            isDisabled={acts.isBusy || isReading}
             label={one === "edit" ? "Edit" : one === "pin" ? "Pin" : one === "unpin" ? "Unpin" : isArmed ? acts.forgetLabel : "Forget"}
             onPress={() => {
               if (one === "forget") return forget();
@@ -182,9 +210,7 @@ export function EditMemory({ styles, theme, acts }: { styles: Styles; theme: Loo
   );
 }
 
-const PLACES = ["This project", "Everywhere"] as const;
-
-export function AddMemory({ styles, theme, acts, projectDir }: {
+export function AddMemory({ styles, theme, acts, projectDir, drafts, setDrafts }: Drafting & {
   styles: Styles;
   theme: Look["theme"];
   acts: Acts;
@@ -192,9 +218,8 @@ export function AddMemory({ styles, theme, acts, projectDir }: {
 }) {
   const [isOpen, setIsOpen] = useState(false);
   // kept until added, so that a closed modal or a failure loses nothing typed
-  const [text, setText] = useState("");
-  const [place, setPlace] = useState<(typeof PLACES)[number]>("This project");
-  const [pin, setPin] = useState(false);
+  const { text, place, pin } = drafts.add;
+  const change = (next: Partial<Drafts["add"]>) => setDrafts((held) => ({ ...held, add: { ...held.add, ...next } }));
   const [message, setMessage] = useState<string | null>(null);
   const isPinnable = canPin(text, acts.pinMaxChars);
   const add = async () => {
@@ -207,8 +232,7 @@ export function AddMemory({ styles, theme, acts, projectDir }: {
     });
     setMessage(said);
     if (said !== null) return;
-    setText("");
-    setPin(false);
+    change({ text: "", pin: false });
     setIsOpen(false);
   };
   return (
@@ -219,21 +243,22 @@ export function AddMemory({ styles, theme, acts, projectDir }: {
         <Modal.Content>
           <TextInput
             multiline
+            editable={!acts.isBusy}
             accessibilityLabel="Memory text"
             value={text}
-            onChangeText={setText}
+            onChangeText={(next) => change({ text: next })}
             placeholder="What should be remembered"
             placeholderTextColor={theme.colors.foregroundMuted}
             style={[styles.input, styles.area]}
           />
-          {projectDir ? <Segments styles={styles} items={PLACES} value={place} onChange={(value) => setPlace(value)} /> : (
+          {projectDir ? <Segments styles={styles} items={PLACES} value={place} onChange={(value) => change({ place: value })} /> : (
             <Text style={styles.muted}>Everywhere: no agent's project is shown</Text>
           )}
           <Pressable
             accessibilityRole="checkbox"
             accessibilityState={{ checked: pin && isPinnable, disabled: !isPinnable }}
             disabled={!isPinnable}
-            onPress={() => setPin(!pin)}
+            onPress={() => change({ pin: !pin })}
           >
             <Text style={isPinnable ? styles.text : styles.muted}>
               {isPinnable ? `${pin ? "☑" : "☐"} Pin` : `too long to pin (the limit is ${acts.pinMaxChars} characters)`}

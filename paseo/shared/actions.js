@@ -2,7 +2,7 @@
 
 import { rowOf } from './panel/now-logic.js';
 
-export const NO_CHANGES = { gone: [], edited: {} };
+export const NO_CHANGES = { gone: [], goneAt: {}, edited: {} };
 
 /** @returns {('edit' | 'pin' | 'unpin' | 'forget')[]} `isPinned` null: not known yet */
 export function actionsFor({ isShown, isRemote, type, isPinned, isOff, isBusy }) {
@@ -30,14 +30,29 @@ export function createConfirm() {
 
 export const canPin = (text, pinMaxChars) => text.length <= pinMaxChars;
 
+/** Whether `id` is pinned; null when that is not known, as past the end of a list that was cut. */
+export function pinState(list, id) {
+  if (!list) return null;
+  if (list.rows.some((row) => row.id === id)) return true;
+  return list.rows.length < list.total ? null : false;
+}
+
+/** A forgotten memory that a read made since then names has been restored. */
+export function seenAgain(changes, ids, readAt) {
+  const back = ids.filter((id) => changes.gone.includes(id) && readAt > changes.goneAt[id]);
+  return back.length === 0 ? changes : { ...changes, gone: changes.gone.filter((id) => !back.includes(id)) };
+}
+
 const previewOf = (text) => rowOf('x', 'memory', text, null)?.preview ?? '';
 
 /**
  * The lists read before a change still name its memory; `changes` says what to show instead.
  * `before` is the text an edit replaced.
  */
-export function applyChange(changes, change, before = '') {
-  if (change.do === 'forget') return { ...changes, gone: [...changes.gone, change.id] };
+export function applyChange(changes, change, before = '', at = 0) {
+  if (change.do === 'forget') {
+    return { ...changes, gone: [...changes.gone, change.id], goneAt: { ...changes.goneAt, [change.id]: at } };
+  }
   if (change.do !== 'edit') return changes;
   const from = [...(changes.edited[change.id]?.from ?? []), previewOf(before)];
   return { ...changes, edited: { ...changes.edited, [change.id]: { from, to: previewOf(change.text) } } };
@@ -90,6 +105,7 @@ const OFF = {
   postgres: 'memories kept in postgres cannot be changed here',
   fallback: 'the configured store is not in use, so memories cannot be changed',
   locked: 'the memory store is busy or was not closed cleanly: try again',
+  slow: 'the memory store took too long to answer: try again',
   failed: 'could not reach the memory store',
 };
 

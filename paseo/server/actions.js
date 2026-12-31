@@ -10,6 +10,10 @@ import { folderOf } from './store.js';
 const LIMIT = 60_000;
 const QUERY_LENGTH = 2000;
 const UNSURE = 'it may not have happened';
+// a change held this long behind other requests may no longer be awaited by anyone
+const WAIT = 10_000;
+const BUSY = 'busy with another request: nothing was changed, try again';
+const UNWRITTEN = 'the memory store is busy or could not be written: try again';
 
 /**
  * @param {{
@@ -38,11 +42,12 @@ export function createActions({ find, run, settings, now, home, env, log }) {
     if (answer.state === 'ok' && value.state === 'refused') return { state: 'off', reason: String(value.reason) };
     if (answer.state === 'tooOld') return { state: 'off', reason: 'tooOld' };
     log(`panel act ${request.tool ?? 'check'} failed: ${answer.reason ?? 'unreadable answer'}`);
-    return { state: 'off', reason: 'failed', isUnsure: true };
+    return { state: 'off', reason: answer.reason === 'SIGKILL' ? 'slow' : 'failed', isUnsure: true };
   };
 
-  const act = (request) => {
-    const next = last.then(() => runOne(request));
+  const act = (request, isChange = false) => {
+    const asked = now();
+    const next = last.then(() => (isChange && now() - asked > WAIT ? { state: 'off', reason: 'busy' } : runOne(request)));
     last = next.catch(() => {});
     return next;
   };
@@ -76,8 +81,9 @@ export function createActions({ find, run, settings, now, home, env, log }) {
      * @returns {Promise<any>} the output of memory.change, which Paseo checks
      */
     async change(action) {
-      const answer = await act(requestOf(action));
+      const answer = await act(requestOf(action), true);
       if (answer.state !== 'ok') {
+        if (answer.reason === 'busy') return { state: 'notDone', message: BUSY };
         if (answer.isUnsure) return { state: 'notDone', message: UNSURE };
         if (answer.reason === 'noProject') return { state: 'notDone', message: 'this folder names no project: choose Everywhere' };
         return off(answer);
@@ -118,11 +124,21 @@ function failureOf(action, result) {
   switch (action.do) {
     case 'add': {
       if (typeof found()?.id === 'string') return null;
-      return action.pin && pinNotice(result) === 'too long to pin' ? 'too long to pin' : 'could not add';
+      return action.pin && pinNotice(result) === 'too long to pin' ? 'too long to pin' : whyNot(result, 'could not add');
     }
-    case 'edit': return found()?.updated === true ? null : 'could not save';
-    case 'forget': return readDeleted(result) === true ? null : 'could not forget';
-    case 'pin': return isDone('memory_pin', result) ? null : pinNotice(result);
-    default: return isDone('memory_unpin', result) ? null : 'could not unpin';
+    case 'edit': return found()?.updated === true ? null : whyNot(result, 'could not save');
+    case 'forget': return readDeleted(result) === true ? null : whyNot(result, 'could not forget');
+    case 'pin': {
+      if (isDone('memory_pin', result)) return null;
+      const notice = pinNotice(result);
+      return notice === 'too long to pin' ? notice : whyNot(result, notice);
+    }
+    default: return isDone('memory_unpin', result) ? null : whyNot(result, 'could not unpin');
   }
+}
+
+function whyNot(result, otherwise) {
+  const said = (result?.content ?? []).map((part) => part?.text ?? '').join('');
+  if (said.includes('Content exceeds maximum length')) return 'too long to save';
+  return said.includes('Internal error: SqliteException') ? UNWRITTEN : otherwise;
 }

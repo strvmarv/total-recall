@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, groupsAfter, offReason, offText, shownRow } from './actions.js';
+import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, groupsAfter, offReason, offText, pinState, seenAgain, shownRow } from './actions.js';
 
 const CARD = { isShown: true, isRemote: false, type: 'memory', isPinned: false, isOff: false, isBusy: false };
 
@@ -69,7 +69,7 @@ test('why actions are off; a check that fails after it answered keeps its answer
 });
 
 test('one line for each reason the actions are off', () => {
-  const reasons = ['tooOld', 'missing', 'noFolder', 'noDatabase', 'version', 'embedder', 'postgres', 'fallback', 'locked', 'failed'];
+  const reasons = ['slow', 'tooOld', 'missing', 'noFolder', 'noDatabase', 'version', 'embedder', 'postgres', 'fallback', 'locked', 'failed'];
   assert.equal(new Set(reasons.map(offText)).size, reasons.length);
   assert.equal(offText('tooOld'), 'update total-recall to change memories here');
   assert.equal(offText('something new'), offText('failed'));
@@ -80,4 +80,20 @@ test('a forgotten member leaves its group, and a group of one goes', () => {
   const groups = [[row('a'), row('b'), row('c')], [row('d'), row('e')]];
   const shown = groupsAfter(groups, { gone: ['a', 'e'], edited: { b: { from: ['b'], to: 'new' } } });
   assert.deepEqual(shown, [[{ id: 'b', preview: 'new' }, row('c')]]);
+});
+
+test('pinned or not is unknown for a memory past the end of a cut list', () => {
+  const rows = [{ id: 'a' }, { id: 'b' }];
+  assert.equal(pinState({ rows, total: 2 }, 'a'), true);
+  assert.equal(pinState({ rows, total: 2 }, 'z'), false);
+  assert.equal(pinState({ rows, total: 3 }, 'z'), null);
+  assert.equal(pinState({ rows, total: 3 }, 'b'), true);
+  assert.equal(pinState(null, 'a'), null);
+});
+
+test('a forgotten memory that a later read names again is shown again', () => {
+  const changes = applyChange(NO_CHANGES, { do: 'forget', id: 'a' }, '', 1000);
+  assert.equal(seenAgain(changes, ['a'], 999), changes); // read before the forget
+  assert.equal(seenAgain(changes, ['b'], 2000), changes);
+  assert.deepEqual(seenAgain(changes, ['a'], 2000).gone, []);
 });
