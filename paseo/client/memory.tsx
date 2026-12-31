@@ -2,36 +2,78 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { type Row, memoryGet, memoryPins } from "../shared/contracts";
+import { type Found, type Row, memoryGet } from "../shared/contracts";
+import { offText } from "../shared/actions.js";
 import { entryNotice, pinsNotice } from "../shared/view.js";
 import { type SessionState, Unread, sinceText } from "./agent";
+import { type Acts, AddMemory, CardActions, useActs, usePins } from "./memory-actions";
+import { type Search, SearchBox, useSearch } from "./memory-search";
 import { Card, Heading, type Look, Notice, type Styles } from "./parts";
 
-type OpenRow = { openKey: string | null; setOpenKey(key: string | null): void };
+type OpenRow = { openKey: string | null; setOpenKey(key: string | null): void; acts: Acts };
 
-export function Memory({ styles, theme, storage, agent }: {
+export function Memory({ styles, theme, storage, agent, projectDir, sync, hasStatus }: {
   styles: Styles;
   theme: Look["theme"];
   storage: string | null;
   agent: SessionState | null;
+  projectDir: string | null;
+  sync: unknown;
+  hasStatus: boolean;
 }) {
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const open = { openKey, setOpenKey };
+  const acts = useActs({ storage, sync, hasStatus });
+  const search = useSearch();
+  const open = { openKey, setOpenKey, acts };
   const session = agent?.session;
   return (
     <>
-      {agent && (agent.isFailed || !session) ? (
-        <Card styles={styles} theme={theme} icon="Brain" title="This agent">
-          {agent.isFailed ? <Unread styles={styles} agent={agent} /> : <Text style={styles.muted}>reading…</Text>}
-        </Card>
-      ) : null}
-      {session && !agent?.isFailed ? (
+      {acts.off ? <Notice styles={styles} text={acts.off} onRetry={acts.retry} /> : null}
+      {acts.isReady ? (
         <>
-          <Listed styles={styles} theme={theme} icon="Search" title="RECALLED BY THIS AGENT" list={session.recalled} since={session.since} open={open} />
-          <Listed styles={styles} theme={theme} icon="Plus" title="STORED BY THIS AGENT" list={session.stored} since={session.since} open={open} />
+          <SearchBox styles={styles} theme={theme} search={search} />
+          <AddMemory styles={styles} theme={theme} acts={acts} projectDir={projectDir} />
         </>
       ) : null}
-      <Pinned styles={styles} theme={theme} storage={storage} revision={session?.pinsRevision} open={open} />
+      {acts.isReady && search.query !== "" ? (
+        <Results styles={styles} theme={theme} search={search} open={open} />
+      ) : (
+        <>
+          {agent && (agent.isFailed || !session) ? (
+            <Card styles={styles} theme={theme} icon="Brain" title="This agent">
+              {agent.isFailed ? <Unread styles={styles} agent={agent} /> : <Text style={styles.muted}>reading…</Text>}
+            </Card>
+          ) : null}
+          {session && !agent?.isFailed ? (
+            <>
+              <Listed styles={styles} theme={theme} icon="Search" title="RECALLED BY THIS AGENT" list={session.recalled} since={session.since} open={open} />
+              <Listed styles={styles} theme={theme} icon="Plus" title="STORED BY THIS AGENT" list={session.stored} since={session.since} open={open} />
+            </>
+          ) : null}
+          <Pinned styles={styles} theme={theme} storage={storage} revision={session?.pinsRevision} open={open} />
+        </>
+      )}
+    </>
+  );
+}
+
+function Results({ styles, theme, search, open }: {
+  styles: Styles;
+  theme: Look["theme"];
+  search: Search;
+  open: OpenRow;
+}) {
+  const { data, isPending, isError, refetch } = search.found;
+  const retry = () => void refetch();
+  const rows = data?.state === "ready" ? data.rows : null;
+  return (
+    <>
+      <Heading styles={styles} theme={theme} icon="Search" title="FOUND" />
+      {isPending ? <Text style={styles.muted}>searching…</Text> : null}
+      {isError ? <Notice styles={styles} text="could not search" onRetry={retry} /> : null}
+      {data?.state === "off" ? <Notice styles={styles} text={offText(data.reason)} onRetry={retry} /> : null}
+      {rows?.length === 0 ? <Text style={styles.muted}>nothing found</Text> : null}
+      {rows ? <Rows styles={styles} theme={theme} name="FOUND" rows={rows} open={open} /> : null}
     </>
   );
 }
@@ -62,18 +104,7 @@ function Pinned({ styles, theme, storage, revision, open }: {
   revision: number | undefined;
   open: OpenRow;
 }) {
-  const read = useRpc(memoryPins);
-  const pins = useQuery({
-    queryKey: ["memory.pins"],
-    queryFn: async () => {
-      const answer = await read({});
-      // thrown, so that the list read before stays as `data`
-      if (answer.state === "failed" || answer.state === "unavailable") throw new Error(answer.state);
-      return answer;
-    },
-    staleTime: 0,
-    retry: false,
-  });
+  const pins = usePins();
   const { refetch } = pins;
   useWhenRaised(revision, refetch);
 
@@ -113,7 +144,9 @@ function Rows({ styles, theme, name, rows, open }: {
   rows: Row[];
   open: OpenRow;
 }) {
-  return rows.map((row) => {
+  const { gone, edited } = open.acts.changes;
+  return rows.filter((row) => !gone.includes(row.id)).map((one) => {
+    const row: Row & Partial<Found> = edited[one.id] ? { ...one, preview: edited[one.id]! } : one;
     const key = `${name}/${row.id}`;
     const isOpen = open.openKey === key;
     return (
@@ -134,9 +167,9 @@ function Rows({ styles, theme, name, rows, open }: {
         {isOpen ? (
           <View style={styles.entry}>
             {row.isRemote ? (
-              <Text style={styles.muted}>kept on the remote knowledge base</Text>
+              <Text selectable style={styles.text}>{row.text ?? "kept on the remote knowledge base"}</Text>
             ) : (
-              <Entry styles={styles} id={row.id} />
+              <Entry styles={styles} theme={theme} id={row.id} acts={open.acts} />
             )}
           </View>
         ) : null}
@@ -145,7 +178,7 @@ function Rows({ styles, theme, name, rows, open }: {
   });
 }
 
-function Entry({ styles, id }: { styles: Styles; id: string }) {
+function Entry({ styles, theme, id, acts }: { styles: Styles; theme: Look["theme"]; id: string; acts: Acts }) {
   const read = useRpc(memoryGet);
   const entry = useQuery({ queryKey: ["memory.get", id], queryFn: () => read({ id }), staleTime: 0, retry: false });
   if (entry.isPending) return <Text style={styles.muted}>reading…</Text>;
@@ -158,6 +191,7 @@ function Entry({ styles, id }: { styles: Styles; id: string }) {
     <>
       <Text style={styles.muted}>{[answer.type, answer.project].filter(Boolean).join(" · ")}</Text>
       <Text selectable style={styles.text}>{answer.text}</Text>
+      <CardActions styles={styles} theme={theme} acts={acts} id={id} type={answer.type} text={answer.text} />
     </>
   );
 }

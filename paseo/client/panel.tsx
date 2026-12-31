@@ -126,7 +126,15 @@ function Body({ theme, layout, agent, workspaceId, work, setWork, view, setView,
             starting={starting}
           />
         ) : (
-          <Memory styles={styles} theme={theme} storage={session?.server?.storage ?? store?.status?.storage ?? null} agent={shown} />
+          <Memory
+            styles={styles}
+            theme={theme}
+            storage={session?.server?.storage ?? store?.status?.storage ?? null}
+            agent={shown}
+            projectDir={projectDir}
+            sync={store?.status?.sync}
+            hasStatus={Boolean(store?.status)}
+          />
         )}
       </ScrollView>
     </View>

@@ -55,6 +55,8 @@ export function useStyles({ theme, layout }: Look) {
       // the card's press area, up to the icon beside it
       cardPress: { flex: 1, margin: -12, marginRight: 0, padding: 12, borderRadius: 9, gap: 4 },
       top: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+      buttonOff: { opacity: 0.4 },
+      area: { minHeight: 120, textAlignVertical: "top" },
       button: {
         alignSelf: "flex-start",
         paddingVertical: reach,
@@ -170,9 +172,21 @@ export function Segments<Name extends string>({ styles, items, value, onChange }
   );
 }
 
-export function Button({ styles, label, onPress }: { styles: Styles; label: string; onPress(): void }) {
+export function Button({ styles, label, onPress, isDisabled }: {
+  styles: Styles;
+  label: string;
+  onPress(): void;
+  isDisabled?: boolean;
+}) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.button}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: isDisabled }}
+      disabled={isDisabled}
+      onPress={onPress}
+      style={[styles.button, isDisabled ? styles.buttonOff : null]}
+    >
       <Text style={styles.text}>{label}</Text>
     </Pressable>
   );
