@@ -63,7 +63,7 @@ public sealed partial class SyncSetupService
             if (refusal is not null)
                 return refusal;
             using (prepared)
-                return WithNotes(await JoinCoreAsync(prepared!, syncFollows, ct).ConfigureAwait(false));
+                return WithNotes(await JoinCoreAsync(prepared!, branch, syncFollows, ct).ConfigureAwait(false));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -75,7 +75,7 @@ public sealed partial class SyncSetupService
         }
     }
 
-    private async Task<SetupResult> JoinCoreAsync(Prepared p, bool syncFollows, CancellationToken ct)
+    private async Task<SetupResult> JoinCoreAsync(Prepared p, string? givenBranch, bool syncFollows, CancellationToken ct)
     {
         // 6.1: does the remote have the branch?
         _phase = "looking at the repository";
@@ -128,7 +128,7 @@ public sealed partial class SyncSetupService
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             Diagnostics.ExceptionLogger.LogChain(Console.Error, $"sync join ({_phase})", ex);
-            return Failed($"the repository was joined but this machine could not record it ({_phase}: {ex.Message}): run `sync join {SyncSetup.displayRemote(p.Address)}` again");
+            return Failed($"the repository was joined but this machine could not record it ({_phase}: {ex.Message}): run `sync join {SyncSetup.displayRemote(p.Address)}{BranchOption(givenBranch, p.Branch)}` again");
         }
 
         var lines = new List<string>

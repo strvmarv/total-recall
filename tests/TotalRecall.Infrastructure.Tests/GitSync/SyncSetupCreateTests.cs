@@ -318,6 +318,12 @@ public sealed class SyncSetupCreateTests
     [GitFact]
     public async Task NoGh_AndASignedOutGh_AreRefused_NamingBothWaysOut()
     {
+        foreach (var gh in new[] { null, new FakeGh { Login = FakeGh.Fail<string>(GhFailure.NotSignedIn) } })
+        {
+            using var rig = Rig(gh);
+            var result = await rig.Service().InitCreateAsync(null, false, "dev");
+            Assert.Contains("`total-recall sync init --url <repository> --branch dev`", result.RefusalText);
+        }
         using (var rig = Rig(null))
         {
             var result = await rig.Service().InitCreateAsync(null, false, null);

@@ -125,6 +125,32 @@ public sealed class SyncSetupJoinTests
         Assert.Equal(Meta(first, SyncIdentity.MetaKeys.RepoId), Meta(second, SyncIdentity.MetaKeys.RepoId));
     }
 
+    [GitFact]
+    public async Task Join_AFailingConfigWrite_SuggestsAJoinThatReachesTheSameBranch()
+    {
+        var cases = new (string Branch, string? Given, string Configured, string Suffix)[]
+        {
+            ("main", null, "main", ""),
+            ("trunk", "trunk", "main", " --branch trunk"),
+            ("trunk", null, "trunk", " --branch trunk"),
+            ("main", "main", "trunk", " --branch main"),
+        };
+        foreach (var (branch, given, configured, suffix) in cases)
+        {
+            using var remote = BareRemote.Create(0);
+            using var first = new SetupRig { MachineIdText = "machine-one" };
+            Assert.Equal(0, (await first.Service().InitAsync(remote.Url, branch)).ExitCode);
+            using var rig = new SetupRig { MachineIdText = "machine-two" };
+            rig.Settings = GuardSettings.For(null, branch: configured);
+            rig.Config.WriteFault = _ => new IOException("disk full");
+
+            var result = await rig.Service().JoinAsync(remote.Url, given);
+
+            Assert.Equal(SyncSetup.Refusal.Failed, result.Refusal);
+            Assert.EndsWith($": run `sync join {SyncSetup.displayRemote(remote.Url)}{suffix}` again", result.RefusalText);
+        }
+    }
+
     // ---- refusals ---------------------------------------------------------------------------------------------
 
     [GitFact]

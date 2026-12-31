@@ -83,26 +83,25 @@ public sealed partial class SyncSetupService
         LocalSetup local, string? name, bool useExisting, string? branch, bool syncFollows, CancellationToken ct)
     {
         _phase = "asking gh for the account";
+        var initUrl = "`total-recall sync init --url <repository>" + (branch is null ? "" : " --branch " + branch) + "`";
         if (env.Gh?.Invoke() is not { } gh)
         {
             return Refuse(
                 SyncSetup.Refusal.NoGh,
-                "gh, the GitHub command line tool, was not found on the PATH: install it and sign in with `gh auth login`, or give an empty private repository with `total-recall sync init --url <repository>`");
+                "gh, the GitHub command line tool, was not found on the PATH: install it and sign in with `gh auth login`, or give an empty private repository with " + initUrl);
         }
         var login = await gh.LoginAsync(ct).ConfigureAwait(false);
         if (login.Failure is GhFailure.NotSignedIn)
         {
             return Refuse(
                 SyncSetup.Refusal.NeedsAuth,
-                "gh is not signed in to github.com: sign in with `gh auth login`, or give an empty private repository with `total-recall sync init --url <repository>`");
+                "gh is not signed in to github.com: sign in with `gh auth login`, or give an empty private repository with " + initUrl);
         }
         if (!login.IsOk)
             return GhRefusal(login, "gh could not say which account is signed in");
         if (!SyncGitHub.isOwner(login.Value!)) // checked before the name goes into any path, command or output
         {
-            return Failed(
-                "the signed-in GitHub account name is not supported here: use `total-recall sync init --url <repository>"
-                + (branch is null ? "" : " --branch " + branch) + "`");
+            return Failed("the signed-in GitHub account name is not supported here: use " + initUrl);
         }
         env.Report("GitHub account: " + login.Value);
 

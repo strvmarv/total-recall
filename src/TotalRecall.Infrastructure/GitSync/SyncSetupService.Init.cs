@@ -19,6 +19,10 @@ public sealed partial class SyncSetupService
 
     private FirstCommit _firstCommit = FirstCommit.NotPushed;
 
+    /// <summary>What a suggested <c>sync join</c> needs to reach this branch: given, or not <c>main</c>.</summary>
+    private static string BranchOption(string? givenBranch, string branch) =>
+        givenBranch is not null || branch != "main" ? " --branch " + branch : "";
+
     private void Progress(string line) => env.Report("  " + line);
 
     /// <summary>The last non-empty line of git's (already redacted) standard error, short enough to print.</summary>
@@ -163,9 +167,8 @@ public sealed partial class SyncSetupService
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
             Diagnostics.ExceptionLogger.LogChain(Console.Error, $"sync init ({_phase})", ex);
-            var branchOption = givenBranch is not null || p.Branch != "main" ? " --branch " + p.Branch : "";
             return Failed(
-                $"the repository was initialised but this machine could not record it ({_phase}: {ex.Message}): run `sync join {SyncSetup.displayRemote(p.Address)}{branchOption}`",
+                $"the repository was initialised but this machine could not record it ({_phase}: {ex.Message}): run `sync join {SyncSetup.displayRemote(p.Address)}{BranchOption(givenBranch, p.Branch)}`",
                 "note: the repository was initialised");
         }
 
