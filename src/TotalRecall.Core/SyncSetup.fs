@@ -62,6 +62,10 @@ type Refusal =
     | NotJoined
     /// `sync now`: the person stopped the run.
     | Cancelled
+    /// `sync init` without `--url` (#400): no `gh` on `PATH`.
+    | NoGh
+    /// `sync init` without `--url`: this machine already syncs (`storage.mode` is `git`).
+    | AlreadySetUp
 
 let refusalName (r: Refusal) : string =
     match r with
@@ -98,6 +102,8 @@ let refusalName (r: Refusal) : string =
     | BadMergeText -> "bad-merge-text"
     | NotJoined -> "not-joined"
     | Cancelled -> "cancelled"
+    | NoGh -> "no-gh"
+    | AlreadySetUp -> "already-set-up"
 
 // ---------------------------------------------------------------------------
 // storage mode
