@@ -59,7 +59,8 @@ public static class SyncEnvironmentFactory
             report,
             Fault: null,
             Move: null,
-            loadError);
+            loadError,
+            Gh: () => GhCli.TryCreate(pathVariable));
     }
 
     /// <summary>

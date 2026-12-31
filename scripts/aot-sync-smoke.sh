@@ -213,10 +213,10 @@ configure b "$quiet"
 import a alpha-one alpha-two alpha-three filler-01 filler-02 filler-03 filler-04 filler-05 \
   filler-06 filler-07 filler-08 filler-09 filler-10 filler-11 filler-12
 run 0 a memory pin "$(id_of a alpha-two)"
+# init and join run the first sync themselves, so this covers it under AOT too.
 run 0 a sync init --url "$REMOTE"
-run 0 a sync now
 says "pushed "
-says "new"
+says "this machine: 15 new"
 run 0 a sync status
 says "last sync: "
 says "(just now)"
@@ -229,7 +229,6 @@ says '"sync":{'
 run 0 a panel sync --json
 says '"state":"joined"'
 run 0 b sync join "$REMOTE"
-run 0 b sync now
 says "pulled: "
 says "waiting for you: 1 pins"
 run 0 b sync status

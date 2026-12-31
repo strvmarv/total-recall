@@ -301,8 +301,8 @@ test('how a setup run ended is shown before how the sync did', () => {
 });
 
 test('setupArgv gives the command, and none for a blank address', () => {
-  assert.deepEqual(setupArgv('join', '  git@host:o/r.git '), ['sync', 'join', 'git@host:o/r.git']);
-  assert.deepEqual(setupArgv('start', REMOTE), ['sync', 'init', '--url', REMOTE]);
+  assert.deepEqual(setupArgv('join', '  git@host:o/r.git '), ['sync', 'join', 'git@host:o/r.git', '--no-sync']);
+  assert.deepEqual(setupArgv('start', REMOTE), ['sync', 'init', '--url', REMOTE, '--no-sync']);
   for (const blank of ['', '   ', '\n']) {
     assert.equal(setupArgv('join', blank), null);
     assert.equal(setupArgv('start', blank), null);
