@@ -39,6 +39,9 @@ public sealed record NowSyncFacts(SyncReport.NowFacts Now) : SyncFacts;
 /// <summary><c>sync status</c>: what it printed, and the block its last lines come from.</summary>
 public sealed record StatusSyncFacts(SyncSetup.StatusFacts Status, SyncReport.Block Block) : SyncFacts;
 
+/// <summary><c>sync doctor</c>. The address is the displayed one.</summary>
+public sealed record DoctorSyncFacts(SyncDoctorRules.Facts Doctor) : SyncFacts;
+
 /// <summary>An answered review item.</summary>
 /// <param name="Kind"><c>held-delete</c>, <c>new-pin</c>, <c>pin-edit</c> or <c>conflict</c>.</param>
 /// <param name="AlreadyDone">The answer had been given before; nothing changed.</param>

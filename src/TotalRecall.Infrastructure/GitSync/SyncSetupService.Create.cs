@@ -349,7 +349,7 @@ public sealed partial class SyncSetupService
     private static FSharpOption<bool> Known(bool? value) =>
         value is { } known ? FSharpOption<bool>.Some(known) : FSharpOption<bool>.None;
 
-    private static SyncGitHub.ManifestFact ManifestOf(GhResult<byte[]> file)
+    internal static SyncGitHub.ManifestFact ManifestOf(GhResult<byte[]> file)
     {
         if (file.Failure is GhFailure.NotFound)
             return SyncGitHub.ManifestFact.NoManifest;

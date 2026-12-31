@@ -404,19 +404,7 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
 
         // 4.6 the public check, on a guard for the address being set up
         _phase = "checking whether the repository is public";
-        var guardSettings = new Core.Config.GitSyncConfig(
-            FSharpOption<string>.Some(address),
-            FSharpOption<string>.Some(local.Branch),
-            env.Settings.IntervalSeconds,
-            env.Settings.SessionStart,
-            env.Settings.SessionStartSoftSeconds,
-            env.Settings.SessionStartMaxSeconds,
-            env.Settings.SessionStartStallSeconds,
-            env.Settings.SessionEnd,
-            env.Settings.SessionEndSeconds,
-            env.Settings.DeleteGuardPercent,
-            env.Settings.Warnings);
-        var guard = new RepoGuard(guardSettings, local.Store, client, env.Host, env.Probe, env.Clock);
+        var guard = new RepoGuard(ForAddress(env.Settings, address, local.Branch), local.Store, client, env.Host, env.Probe, env.Clock);
         var pub = await guard.CheckPublicAsync(ct).ConfigureAwait(false);
         if (pub.Notice is not null)
             env.Report(pub.Notice);
@@ -428,6 +416,21 @@ public sealed partial class SyncSetupService(SyncSetupEnvironment env)
 
         return (new Prepared(local) { Address = address, Paths = paths, Client = client, Guard = guard }, null);
     }
+
+    /// <summary>The settings with another address and branch.</summary>
+    internal static Core.Config.GitSyncConfig ForAddress(Core.Config.GitSyncConfig settings, string address, string branch) =>
+        new(
+            FSharpOption<string>.Some(address),
+            FSharpOption<string>.Some(branch),
+            settings.IntervalSeconds,
+            settings.SessionStart,
+            settings.SessionStartSoftSeconds,
+            settings.SessionStartMaxSeconds,
+            settings.SessionStartStallSeconds,
+            settings.SessionEnd,
+            settings.SessionEndSeconds,
+            settings.DeleteGuardPercent,
+            settings.Warnings);
 
     // ---- the commands -----------------------------------------------------------------------------------------
 

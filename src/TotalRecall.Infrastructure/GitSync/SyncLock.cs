@@ -2,6 +2,9 @@ using System.Diagnostics;
 
 namespace TotalRecall.Infrastructure.GitSync;
 
+/// <summary>The answer of <see cref="SyncLock.Probe"/>.</summary>
+internal enum LockState { Free, Held }
+
 /// <summary>
 /// The operating-system lock that keeps two processes from syncing one database at once. It is a file opened with
 /// <c>FileShare.None</c>, which the operating system releases when the holder dies, so a crash never leaves it held.
@@ -46,6 +49,29 @@ public static class SyncLock
             if (remaining <= TimeSpan.Zero)
                 return null;
             await Task.Delay(remaining < PollInterval ? remaining : PollInterval, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Whether someone holds the lock now. An existing file is opened as a taker opens it and closed at once; without a
+    /// file or its directory the lock is free, and nothing is created. Throws when it cannot tell.
+    /// </summary>
+    internal static LockState Probe(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        EnsureLockingWorks();
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.None);
+            return LockState.Free;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return LockState.Free;
+        }
+        catch (IOException e) when (IsSharingViolation(e.HResult, OperatingSystem.IsWindows()))
+        {
+            return LockState.Held;
         }
     }
 

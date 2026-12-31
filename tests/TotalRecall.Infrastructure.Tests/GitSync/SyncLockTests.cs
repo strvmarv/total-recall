@@ -110,6 +110,28 @@ public sealed class SyncLockTests : IDisposable
         Assert.Equal(0, new FileInfo(LockPath("a")).Length); // no diagnostic text is written
     }
 
+    [Fact]
+    public async Task Probe_ReleasesAtOnce()
+    {
+        var path = LockPath();
+        Assert.Equal(LockState.Free, SyncLock.Probe(path));
+        Assert.False(Directory.Exists(_root)); // asking creates nothing
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        Assert.Equal(LockState.Free, SyncLock.Probe(path));
+        Assert.False(File.Exists(path));
+
+        using (var handle = await SyncLock.TryAcquireAsync(path, TimeSpan.Zero))
+        {
+            Assert.NotNull(handle);
+            Assert.Equal(LockState.Held, SyncLock.Probe(path));
+        }
+
+        Assert.Equal(LockState.Free, SyncLock.Probe(path));
+        using var next = await SyncLock.TryAcquireAsync(path, TimeSpan.Zero);
+        Assert.NotNull(next);
+    }
+
     [FlockFact]
     public async Task HolderKilled_FreesTheLock()
     {
@@ -201,6 +223,7 @@ public sealed class SyncLockTests : IDisposable
             {
                 Environment.SetEnvironmentVariable("DOTNET_SYSTEM_IO_DISABLEFILELOCKING", value);
                 await Assert.ThrowsAsync<NotSupportedException>(() => SyncLock.TryAcquireAsync(LockPath(), TimeSpan.Zero));
+                Assert.Throws<NotSupportedException>(() => SyncLock.Probe(LockPath()));
             }
             Environment.SetEnvironmentVariable("DOTNET_SYSTEM_IO_DISABLEFILELOCKING", "0");
             using var fine = await SyncLock.TryAcquireAsync(LockPath(), TimeSpan.Zero);

@@ -63,7 +63,11 @@ public sealed partial class SyncSetupService
     }
 
     /// <summary>What <see cref="StatusAsync"/> reads, for <c>sync doctor</c> to share: read-only, as the report is.</summary>
-    internal async Task<LocalSyncFacts> ReadLocalAsync(CancellationToken ct)
+    /// <param name="scratchDirectory">
+    /// An existing folder outside the data directory for the two files git needs. With it a clone is read even when the
+    /// sync directory lacks them; without it such a clone is not read.
+    /// </param>
+    internal async Task<LocalSyncFacts> ReadLocalAsync(CancellationToken ct, string? scratchDirectory = null)
     {
         var loadError = env.LoadError;
         var remote = FSharpOption<string>.get_IsSome(env.Settings.Remote) ? env.Settings.Remote.Value : null;
@@ -98,6 +102,11 @@ public sealed partial class SyncSetupService
                     loadError is null ? env.DatabasePath : Path.Combine(Path.GetTempPath(), "tr-status-none", "x.db"),
                     remote ?? "none",
                     env.CaseInsensitive);
+                if (scratchDirectory is not null)
+                {
+                    paths = paths.WithSyncDirectory(scratchDirectory);
+                    paths.EnsureCreated();
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

@@ -67,6 +67,12 @@ public sealed class GitSyncPaths
         return new GitSyncPaths(directory, syncDirectory, null);
     }
 
+    /// <summary>
+    /// The same database and clone directories, with the hooks directory and the empty file elsewhere: for reading a clone
+    /// without creating anything beside it. <see cref="LockPath"/> moves too, so it is not the database's lock.
+    /// </summary>
+    internal GitSyncPaths WithSyncDirectory(string syncDirectory) => new(DatabaseDirectory, syncDirectory, _cloneDirectory);
+
     private static (string Directory, string SyncDirectory) Resolve(string dbPath, bool caseInsensitive)
     {
         var full = Path.GetFullPath(dbPath);
