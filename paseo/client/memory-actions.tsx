@@ -90,13 +90,14 @@ export function useActs({ storage, sync, hasStatus }: { storage: string | null; 
 }
 
 /** The buttons of an open memory whose whole text is shown. */
-export function CardActions({ styles, theme, acts, id, type, text }: {
+export function CardActions({ styles, theme, acts, id, type, text, only }: {
   styles: Styles;
   theme: Look["theme"];
   acts: Acts;
   id: string;
   type: "memory" | "knowledge";
   text: string;
+  only?: readonly string[];
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
@@ -109,7 +110,7 @@ export function CardActions({ styles, theme, acts, id, type, text }: {
     isPinned: acts.isPinned(id),
     isOff: !acts.isReady,
     isBusy: false,
-  });
+  }).filter((one) => !only || only.includes(one));
   const run = async (change: Change) => {
     setMessage(null);
     const said = await acts.run(change);

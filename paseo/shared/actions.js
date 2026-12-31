@@ -35,6 +35,19 @@ export function applyChange(changes, change) {
   return row ? { ...changes, edited: { ...changes.edited, [change.id]: row.preview } } : changes;
 }
 
+/**
+ * The groups of a scan made before the changes: a group of one is no duplicate.
+ * @template {{ id: string, preview: string }} Row
+ * @param {Row[][]} groups
+ * @param {{ gone: string[], edited: Record<string, string> }} changes
+ * @returns {Row[][]}
+ */
+export function groupsAfter(groups, { gone, edited }) {
+  return groups
+    .map((group) => group.filter((row) => !gone.includes(row.id)).map((row) => (edited[row.id] ? { ...row, preview: edited[row.id] } : row)))
+    .filter((group) => group.length > 1);
+}
+
 const OFF = {
   tooOld: 'update total-recall to change memories here',
   missing: 'no total-recall engine was found to change memories with',

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, offText } from './actions.js';
+import { NO_CHANGES, actionsFor, applyChange, canPin, createConfirm, groupsAfter, offText } from './actions.js';
 
 const CARD = { isShown: true, isRemote: false, type: 'memory', isPinned: false, isOff: false, isBusy: false };
 
@@ -41,4 +41,11 @@ test('one line for each reason the actions are off', () => {
   assert.equal(new Set(reasons.map(offText)).size, reasons.length);
   assert.equal(offText('tooOld'), 'update total-recall to change memories here');
   assert.equal(offText('something new'), offText('failed'));
+});
+
+test('a forgotten member leaves its group, and a group of one goes', () => {
+  const row = (id) => ({ id, preview: id });
+  const groups = [[row('a'), row('b'), row('c')], [row('d'), row('e')]];
+  const shown = groupsAfter(groups, { gone: ['a', 'e'], edited: { b: 'new' } });
+  assert.deepEqual(shown, [[{ id: 'b', preview: 'new' }, row('c')]]);
 });

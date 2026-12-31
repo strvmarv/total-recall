@@ -1,16 +1,23 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type Found, type Row, memoryGet } from "../shared/contracts";
-import { offText } from "../shared/actions.js";
+import { groupsAfter, offText } from "../shared/actions.js";
 import { entryNotice, pinsNotice } from "../shared/view.js";
 import { type SessionState, Unread, sinceText } from "./agent";
 import { type Acts, AddMemory, CardActions, useActs, usePins } from "./memory-actions";
+import { Duplicates, useDuplicates } from "./memory-duplicates";
 import { type Search, SearchBox, useSearch } from "./memory-search";
 import { Card, Heading, type Look, Notice, type Styles } from "./parts";
 
-type OpenRow = { openKey: string | null; setOpenKey(key: string | null): void; acts: Acts };
+type OpenRow = {
+  openKey: string | null;
+  setOpenKey(key: string | null): void;
+  acts: Acts;
+  /** The only actions offered in this list; all of them when absent. */
+  offered?: readonly string[];
+};
 
 export function Memory({ styles, theme, storage, agent, projectDir, sync, hasStatus }: {
   styles: Styles;
@@ -24,6 +31,7 @@ export function Memory({ styles, theme, storage, agent, projectDir, sync, hasSta
   const [openKey, setOpenKey] = useState<string | null>(null);
   const acts = useActs({ storage, sync, hasStatus });
   const search = useSearch();
+  const duplicates = useDuplicates();
   const open = { openKey, setOpenKey, acts };
   const session = agent?.session;
   return (
@@ -33,6 +41,13 @@ export function Memory({ styles, theme, storage, agent, projectDir, sync, hasSta
         <>
           <SearchBox styles={styles} theme={theme} search={search} />
           <AddMemory styles={styles} theme={theme} acts={acts} projectDir={projectDir} />
+          <Duplicates styles={styles} theme={theme} duplicates={duplicates} />
+          {duplicates.groups === null ? null : groupsAfter(duplicates.groups, acts.changes).map((group, index) => (
+            <Fragment key={group[0]!.id}>
+              <Text style={styles.muted}>group {index + 1}</Text>
+              <Rows styles={styles} theme={theme} name={`DUPLICATE ${group[0]!.id}`} rows={group} open={{ ...open, offered: ["forget"] }} />
+            </Fragment>
+          ))}
         </>
       ) : null}
       {acts.isReady && search.query !== "" ? (
@@ -169,7 +184,7 @@ function Rows({ styles, theme, name, rows, open }: {
             {row.isRemote ? (
               <Text selectable style={styles.text}>{row.text ?? "kept on the remote knowledge base"}</Text>
             ) : (
-              <Entry styles={styles} theme={theme} id={row.id} acts={open.acts} />
+              <Entry styles={styles} theme={theme} id={row.id} acts={open.acts} offered={open.offered} />
             )}
           </View>
         ) : null}
@@ -178,7 +193,13 @@ function Rows({ styles, theme, name, rows, open }: {
   });
 }
 
-function Entry({ styles, theme, id, acts }: { styles: Styles; theme: Look["theme"]; id: string; acts: Acts }) {
+function Entry({ styles, theme, id, acts, offered }: {
+  styles: Styles;
+  theme: Look["theme"];
+  id: string;
+  acts: Acts;
+  offered?: readonly string[];
+}) {
   const read = useRpc(memoryGet);
   const entry = useQuery({ queryKey: ["memory.get", id], queryFn: () => read({ id }), staleTime: 0, retry: false });
   if (entry.isPending) return <Text style={styles.muted}>reading…</Text>;
@@ -191,7 +212,7 @@ function Entry({ styles, theme, id, acts }: { styles: Styles; theme: Look["theme
     <>
       <Text style={styles.muted}>{[answer.type, answer.project].filter(Boolean).join(" · ")}</Text>
       <Text selectable style={styles.text}>{answer.text}</Text>
-      <CardActions styles={styles} theme={theme} acts={acts} id={id} type={answer.type} text={answer.text} />
+      <CardActions styles={styles} theme={theme} acts={acts} id={id} type={answer.type} text={answer.text} only={offered} />
     </>
   );
 }

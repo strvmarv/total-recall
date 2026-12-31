@@ -1,8 +1,8 @@
 # total-recall for Paseo
 
 A [Paseo](https://paseo.sh) panel that shows what the focused agent recalls and stores, and the state of your
-total-recall memory store, and lists your repository's open pull requests and issues. It only reads: it starts no
-total-recall server, changes no memory and downloads nothing.
+total-recall memory store, and lists your repository's open pull requests and issues. You can also search, add, edit,
+pin and forget memories from it. It starts no total-recall server and downloads nothing.
 
 It is not published yet. It is installed from this folder.
 
@@ -19,7 +19,11 @@ The panel follows the agent whose chat has focus, and keeps the last one while a
   from the same repository with its branch as the base. You check host, isolation and base and press enter; nothing is
   sent for you. The sidebar switches briefly to the plugin's own view and back to Paseo's default one. If the screen
   does not open, press New workspace within a minute.
-- **Memory**: what this agent recalled and stored, and every pinned memory. Press a row for the whole text.
+- **Memory**: what this agent recalled and stored, and every pinned memory. Press a row for the whole text. An open
+  memory has `Edit`, `Pin` or `Unpin`, and `Forget` (press it twice). Above the lists are a search of memories and of
+  the knowledge base (press enter; knowledge can be read, not changed), `Add` (for this project or everywhere), and
+  `Find duplicates`, which lists near-duplicates so that you can forget the spare ones. Each search and change loads
+  the model once, so it takes a moment.
 
 Above the agent's message box a pill reads `tr`, with `· 3/6 tasks` when the agent has tasks. Press it to open the
 panel.
@@ -30,7 +34,9 @@ panel.
 - Paseo 0.22.4 or newer, with plugins turned on.
 - total-recall installed on the machine that runs the Paseo daemon: see [INSTALL.md](../INSTALL.md). `Agent` works
   with any version that has `total-recall panel status`. The pinned list and the text of a memory need a version with
-  `panel pins` and `panel show`; the panel says so when yours is older.
+  `panel pins` and `panel show`, and search and changes need one with `panel act`; the panel says so when yours is
+  older. Changes work on `sqlite`, `git` (the next sync carries them) and `cortex` (queued until a server next syncs),
+  not on `postgres`, and not while the configured store could not be opened.
 
 ## Install
 
@@ -63,8 +69,11 @@ In Paseo's settings, under Plugins. The folders and templates are empty by defau
 
 - The focused agent's timeline, through Paseo, to find its total-recall calls. At most the last 2,000 entries; the
   panel then says since when it counts.
-- The memory store, through `total-recall panel status`, `panel pins` and `panel show`. These open the database
+- The memory store, through `total-recall panel status`, `panel pins` and `panel show`, which open the database
   read-only.
+- Searches and changes go through `total-recall panel act`, one run each, with the request on its standard input. It
+  never creates or upgrades a database, and refuses one of another total-recall version or embedding model. A search
+  from the panel is not recorded and counts as no access.
 
 - The open pull requests and issues, through your `gh`, only while `Work` is open. This is the one thing sent to a third
   party: the repository's name, to github.com, under your account. See [PRIVACY.md](../PRIVACY.md).
