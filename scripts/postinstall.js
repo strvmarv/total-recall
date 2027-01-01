@@ -23,6 +23,7 @@ import { installWindsurf } from './install-windsurf.js';
 import { installGemini } from './install-gemini.js';
 import { installZed } from './install-zed.js';
 import { installVsCode } from './install-vscode.js';
+import { installOpencode } from './install-opencode.js';
 import { runHostConfig } from './lib/host-config.js';
 
 const result = await ensureBinary({ logPrefix: '[total-recall:postinstall]' });
@@ -48,6 +49,7 @@ await runHostConfig([
   installGemini,
   installZed,
   installVsCode,
+  installOpencode,
 ]);
 
 process.exit(0);

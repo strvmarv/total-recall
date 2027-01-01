@@ -28,6 +28,7 @@ export const SHIM_TEST_TARGETS = [
   'skills/develop/',
   'copilot/',
   'cursor/',
+  'opencode/',
   'scripts/fetch-binary.test.js',
   'scripts/fetch-bge-small.test.js',
   'scripts/ci-model-cache.test.js',
