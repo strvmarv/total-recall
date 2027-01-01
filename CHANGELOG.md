@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`sync now` and the background sync report progress and apply the important memories first.** A large fetch or apply prints `[total-recall]` progress lines on standard error, and a pull applies removals first, then pinned, hot, warm and cold memories.
 
+## [4.33.1](https://github.com/strvmarv/total-recall/compare/v4.33.0...v4.33.1) (2027-01-01)
+
+
+### Fixed
+
+* **kiro:** stop writing a ${workspaceFolder} cwd that Kiro does not expand ([#409](https://github.com/strvmarv/total-recall/issues/409)) ([1021489](https://github.com/strvmarv/total-recall/commit/1021489d532434eb81939129588a213ec8549f31))
+
 ## [4.33.0](https://github.com/strvmarv/total-recall/compare/v4.32.0...v4.33.0) (2026-12-31)
 
 
