@@ -102,6 +102,10 @@ public sealed partial class ReviewService(ReviewEnvironment env, int? readTimeou
 
     private static SetupResult Refuse(SyncSetup.Refusal refusal, string text) => SetupResult.Refused(refusal, text);
 
+    /// <summary>An answer that stands: <paramref name="line"/> says what it did, <paramref name="warnings"/> follow it.</summary>
+    private static SetupResult Answered(string entryId, string kind, string line, params string[] warnings) =>
+        SetupResult.Done([line, .. warnings]) with { Facts = new ReviewFacts(entryId, kind, AlreadyDone: false, warnings) };
+
     private static SetupResult Failed(string text) => SetupResult.Refused(SyncSetup.Refusal.Failed, text);
 
     /// <summary><c>failed</c> for a row's base that does not parse, with the reason.</summary>

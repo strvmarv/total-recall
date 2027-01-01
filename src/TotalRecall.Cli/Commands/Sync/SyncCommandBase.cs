@@ -2,7 +2,7 @@
 //
 // Output (spec decision 3): results go to standard output; standard error carries notices and git's progress as they
 // happen, then one `refused: <name>: <text>` line, then any `note:` lines. Exit 0 (done), 1 (refused or failed), 2 (usage).
-// A failing write to standard output (a closed pipe) never changes the exit code.
+// A failing write to standard output (a closed pipe) never changes the exit code. `--json` is `SyncOutput`.
 
 using System;
 using System.IO;
@@ -23,32 +23,34 @@ public abstract class SyncCommandBase : ICliCommand
     /// <summary>The parsed arguments; a command reads only the fields it parses.</summary>
     protected sealed record SetupArgs(string? Address, string? Branch, string? Name = null, bool UseExisting = false, bool NoSync = false);
 
-    /// <summary>The parsed arguments, or null after a usage error was printed.</summary>
-    protected abstract SetupArgs? Parse(string[] args);
+    /// <summary>The parsed arguments, or null after <see cref="SyncOutput.Usage"/>.</summary>
+    private protected abstract SetupArgs? Parse(SyncOutput output, string[] args);
 
     protected abstract Task<SetupResult> RunServiceAsync(SyncSetupService service, SetupArgs args);
 
     /// <summary>The environment the service gets; a test replaces parts of it.</summary>
     private protected virtual SyncSetupEnvironment Adjust(SyncSetupEnvironment env) => env;
 
-    /// <summary>Runs after the result was printed and the setup service released its lock and connection.</summary>
-    protected virtual Task AfterAsync(SetupArgs args, SetupResult result) => Task.CompletedTask;
+    /// <summary>The <c>--json</c> object, when the result's facts alone do not give it.</summary>
+    private protected virtual SyncJson? Body(SetupArgs args, SetupResult result) => null;
 
-    public async Task<int> RunAsync(string[] args)
+    /// <summary>Reports the result, after the setup service released its lock and connection.</summary>
+    private protected virtual Task<int> FinishAsync(SyncOutput output, SetupArgs args, SetupResult result) =>
+        Task.FromResult(output.Finish(result, Body(args, result)));
+
+    public Task<int> RunAsync(string[] args) => SyncOutput.RunAsync(Name, Usage, args, ExecuteAsync);
+
+    private async Task<int> ExecuteAsync(SyncOutput output, string[] args)
     {
-        var parsed = Parse(args);
+        var parsed = Parse(output, args);
         if (parsed is null)
             return 2;
 
         SetupResult result;
         var env = SyncSetupFactory.Create(line => Console.Error.WriteLine(line), out var probe);
         using (probe)
-        {
             result = await RunServiceAsync(new SyncSetupService(Adjust(env)), parsed).ConfigureAwait(false);
-            Print(result);
-        }
-        await AfterAsync(parsed, result).ConfigureAwait(false);
-        return result.ExitCode;
+        return await FinishAsync(output, parsed, result).ConfigureAwait(false);
     }
 
     internal static void Print(SetupResult result)
@@ -70,19 +72,12 @@ public abstract class SyncCommandBase : ICliCommand
             Console.Error.WriteLine(note);
     }
 
-    protected int UsageError(string message)
-    {
-        Console.Error.WriteLine($"sync {Name}: {message}");
-        Console.Error.WriteLine(Usage);
-        return 2;
-    }
-
     /// <summary>For the commands that take no arguments.</summary>
-    protected SetupArgs? ParseNone(string[] args)
+    private protected static SetupArgs? ParseNone(SyncOutput output, string[] args)
     {
         if (args.Length > 0)
         {
-            UsageError("unexpected extra argument");
+            output.Usage("unexpected extra argument");
             return null;
         }
         return new SetupArgs(null, null);

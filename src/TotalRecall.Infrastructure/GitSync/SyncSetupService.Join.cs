@@ -17,12 +17,17 @@ public sealed partial class SyncSetupService
     /// </summary>
     /// <param name="syncFollows">True when the caller runs the first sync itself: the advice to run it is left out.</param>
     public async Task<SetupResult> JoinAsync(
-        string addressOrOwnerName, string? branch, bool syncFollows = false, CancellationToken ct = default)
+        string addressOrOwnerName, string? branch, bool syncFollows = false, CancellationToken ct = default) =>
+        Finished(await JoinEitherAsync(addressOrOwnerName, branch, syncFollows, ct).ConfigureAwait(false), ct);
+
+    private async Task<SetupResult> JoinEitherAsync(
+        string addressOrOwnerName, string? branch, bool syncFollows, CancellationToken ct)
     {
         var ownerName = SyncGitHub.tryOwnerName(addressOrOwnerName);
         if (!FSharpOption<Tuple<string, string>>.get_IsSome(ownerName))
             return await JoinAddressAsync(addressOrOwnerName, branch, syncFollows, ct).ConfigureAwait(false);
 
+        Repository(r => r with { Owner = ownerName.Value.Item1, Name = ownerName.Value.Item2 });
         string address;
         try
         {
@@ -32,7 +37,7 @@ public sealed partial class SyncSetupService
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return Failed("cancelled");
+            return Cancelled();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -63,11 +68,16 @@ public sealed partial class SyncSetupService
             if (refusal is not null)
                 return refusal;
             using (prepared)
-                return WithNotes(await JoinCoreAsync(prepared!, branch, syncFollows, ct).ConfigureAwait(false));
+            {
+                var result = await JoinCoreAsync(prepared!, branch, syncFollows, ct).ConfigureAwait(false);
+                if (result.Refusal is { IsNothingToJoin: true })
+                    result = result with { Next = SyncOutcome.initUrlNext(address, BranchArgument(branch, prepared!.Branch)) };
+                return WithNotes(result);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return WithNotes(Failed("cancelled"));
+            return WithNotes(Cancelled());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -84,6 +94,7 @@ public sealed partial class SyncSetupService
             return ClassifyFailure(head.Failure, Step.Look, forInit: false);
         if (head.Value is null)
             return NothingToJoin(p.Branch);
+        Repository(r => r with { Empty = false });
 
         // 6.2 to 6.4: a clone, the manifest, the working tree level with the remote
         var (refusal, reused, manifest) = await AcquireCloneAsync(p, forceFresh: false, ct).ConfigureAwait(false);
@@ -138,6 +149,7 @@ public sealed partial class SyncSetupService
         };
         lines.AddRange(notes);
         lines.AddRange(SidelineNotes(lines));
+        _facts = _facts with { Warnings = Warnings(lines) };
         return SetupResult.Done([.. lines]);
     }
 
@@ -146,6 +158,16 @@ public sealed partial class SyncSetupService
             ? NothingToJoin(branch, notes)
             : ClassifyFailure(failure, Step.Clone, forInit: false, notes);
 
+    /// <summary>What the manifest in the clone says; null when it could not be read.</summary>
+    private static SyncGitHub.ManifestFact? ManifestOf(ManifestRead manifest) => manifest.Kind switch
+    {
+        ManifestReadKind.Ok => SyncGitHub.ManifestFact.NewReadable(1), // the one format this version reads
+        ManifestReadKind.Newer => SyncGitHub.ManifestFact.NewNewer(manifest.NewerVersion),
+        ManifestReadKind.NoManifest => SyncGitHub.ManifestFact.NoManifest,
+        ManifestReadKind.Invalid => SyncGitHub.ManifestFact.ManifestUnknown,
+        _ => null,
+    };
+
     private static SetupResult? ManifestRefusal(ManifestRead manifest) => manifest.Kind switch
     {
         ManifestReadKind.Ok => null,
@@ -153,7 +175,8 @@ public sealed partial class SyncSetupService
         ManifestReadKind.Invalid or ManifestReadKind.Unreadable =>
             Refuse(SyncSetup.Refusal.InvalidManifest, $"the repository's manifest.json is not usable: {manifest.Reason}"),
         ManifestReadKind.Newer =>
-            Refuse(SyncSetup.Refusal.FormatTooNew, "this repository was written by a newer total-recall; update total-recall"),
+            Refuse(SyncSetup.Refusal.FormatTooNew, "this repository was written by a newer total-recall; update total-recall")
+                with { Next = SyncOutcome.updateTotalRecall },
         _ => Failed("the clone could not be read"),
     };
 
@@ -245,6 +268,8 @@ public sealed partial class SyncSetupService
 
         _phase = "reading the manifest";
         var manifest = await p.Guard.ReadManifestAsync(SyncGit.Revision.NewRemoteBranch(p.Branch), ct).ConfigureAwait(false);
+        if (ManifestOf(manifest) is { } held)
+            Repository(r => r with { Manifest = held });
         var refusal = ManifestRefusal(manifest);
         if (refusal is not null)
             return (refusal with { Notes = kept }, reused, null);

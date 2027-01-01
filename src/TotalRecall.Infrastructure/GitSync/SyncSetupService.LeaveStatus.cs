@@ -8,9 +8,6 @@ namespace TotalRecall.Infrastructure.GitSync;
 
 public sealed partial class SyncSetupService
 {
-    /// <summary>What <c>sync status</c> says of a git below 2.28.</summary>
-    internal const string GitTooOldText = "found, but older than 2.28";
-
     // ---- leave (decision 7) -----------------------------------------------------------------------------------
 
     /// <summary>
@@ -25,7 +22,7 @@ public sealed partial class SyncSetupService
             if (env.LoadError is not null)
                 return Failed(env.LoadError);
             if (env.EffectiveMode != "git")
-                return SetupResult.Done("this machine is not in git mode; nothing changed");
+                return SetupResult.Done("this machine is not in git mode; nothing changed") with { Facts = new LeaveFacts(false) };
 
             _phase = "taking the sync lock";
             var paths = GitSyncPaths.ForDatabase(env.DatabasePath, env.CaseInsensitive);
@@ -38,7 +35,7 @@ public sealed partial class SyncSetupService
             return SetupResult.Done(
                 "storage.mode is now \"local\"",
                 "your memories, this machine's sync state and the repository are untouched; [git_sync] is kept,",
-                "so `sync join <address>` later restores git mode");
+                "so `sync join <address>` later restores git mode") with { Facts = new LeaveFacts(true) };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -55,26 +52,45 @@ public sealed partial class SyncSetupService
     /// </summary>
     public async Task<SetupResult> StatusAsync(CancellationToken ct = default)
     {
+        var local = await ReadLocalAsync(ct).ConfigureAwait(false);
+        var finding = SyncOutcome.statusFinding(local.Status, local.HostVerified, local.Block.FormatTooNew);
+        return new SetupResult(0, null, null, SyncSetup.renderStatus(local.Status).ToArray(), [])
+        {
+            Finding = finding,
+            Next = SyncNext.For(finding, env, local.Block),
+            Facts = new StatusSyncFacts(local.Status, local.Block),
+        };
+    }
+
+    /// <summary>What <see cref="StatusAsync"/> reads, for <c>sync doctor</c> to share: read-only, as the report is.</summary>
+    /// <param name="scratchDirectory">
+    /// An existing folder outside the data directory for the two files git needs. With it a clone is read even when the
+    /// sync directory lacks them; without it such a clone is not read.
+    /// </param>
+    internal async Task<LocalSyncFacts> ReadLocalAsync(CancellationToken ct, string? scratchDirectory = null)
+    {
         var loadError = env.LoadError;
         var remote = FSharpOption<string>.get_IsSome(env.Settings.Remote) ? env.Settings.Remote.Value : null;
         var branch = FSharpOption<string>.get_IsSome(env.Settings.Branch) ? env.Settings.Branch.Value : null;
 
-        var mode = loadError is null ? env.EffectiveMode : $"unknown ({loadError})";
-        var configuredRemote = loadError is null ? Opt(remote) : SyncSetup.Fact.NewUnknown(loadError);
+        var mode = loadError is null ? SyncSetup.Fact.NewKnown(env.EffectiveMode) : SyncSetup.Fact.NewUnknown(loadError);
+        var configuredRemote = loadError is null ? Shown(Opt(remote)) : SyncSetup.Fact.NewUnknown(loadError);
         var configuredBranch = loadError is null
             ? Opt(branch)
             : SyncSetup.Fact.NewUnknown(loadError);
         SyncSetup.Fact storedRemote = Unknown(loadError), repoId = Unknown(loadError), machineId = Unknown(loadError);
         var host = loadError is null ? SyncSetup.HostCheck.NotRecorded : SyncSetup.HostCheck.NewHostUnknown(loadError);
         var blocked = loadError is null ? SyncSetup.BlockedFact.NoDatabase : SyncSetup.BlockedFact.NewBlockedUnreadable(loadError);
-        var join = loadError is null ? "unknown" : $"unknown ({loadError})";
-        var clone = loadError is null ? "unknown" : $"unknown ({loadError})";
+        // replaced by the reading below unless the settings could not be read
+        var join = SyncSetup.JoinFact.NewJoinUnknown(loadError ?? "not read");
+        var clone = SyncSetup.Fact.NewUnknown(loadError ?? "not read");
+        ManifestRead? manifestRead = null;
         var shownRemote = remote is null ? null : FSharpOption<string>.Some(SyncSetup.displayRemote(remote));
         var shownBranch = branch is null ? null : FSharpOption<string>.Some(branch);
         var block = SyncReport.unreadable(shownRemote, shownBranch, loadError ?? "no database");
 
         // git: asked even when the settings could not be read (over a path that is never used, so nothing is created)
-        string git;
+        SyncSetup.GitFact git;
         GitSyncPaths? paths = null;
         GitClient? client = null;
         string? pathsError = null;
@@ -86,6 +102,11 @@ public sealed partial class SyncSetupService
                     loadError is null ? env.DatabasePath : Path.Combine(Path.GetTempPath(), "tr-status-none", "x.db"),
                     remote ?? "none",
                     env.CaseInsensitive);
+                if (scratchDirectory is not null)
+                {
+                    paths = paths.WithSyncDirectory(scratchDirectory);
+                    paths.EnsureCreated();
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -96,20 +117,20 @@ public sealed partial class SyncSetupService
             var executable = GitExecutable.TryFind(env.PathVariable);
             if (executable is null)
             {
-                git = "not found";
+                git = SyncSetup.GitFact.GitNotFound;
             }
             else
             {
                 client = new GitClient(env.Process, executable, paths, env.GitOptions);
                 var version = await client.VersionAsync(ct).ConfigureAwait(false);
                 git = version.IsOk
-                    ? $"{version.Value.Major}.{version.Value.Minor}"
-                    : version.Failure.Failure is { IsGitTooOld: true } ? GitTooOldText : "found, but it did not report a version";
+                    ? SyncSetup.GitFact.NewGitVersion(version.Value.Major, version.Value.Minor)
+                    : version.Failure.Failure is { IsGitTooOld: true } ? SyncSetup.GitFact.GitOld : SyncSetup.GitFact.GitNoVersion;
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
-            git = $"unknown ({ex.Message})";
+            git = SyncSetup.GitFact.NewGitUnknown(ex.Message);
         }
 
         MsSqliteConnection? connection = null;
@@ -128,7 +149,7 @@ public sealed partial class SyncSetupService
                 }
                 else
                 {
-                    storedRemote = ReadFact(meta, SyncIdentity.MetaKeys.Remote);
+                    storedRemote = Shown(ReadFact(meta, SyncIdentity.MetaKeys.Remote));
                     repoId = ReadFact(meta, SyncIdentity.MetaKeys.RepoId);
                     machineId = ReadFact(meta, SyncIdentity.MetaKeys.Machine);
                     host = ReadHost(meta);
@@ -143,7 +164,7 @@ public sealed partial class SyncSetupService
                         connection,
                         new SyncStatusSource(remote, branch, pathsError is null && remote is not null && paths is not null ? paths.CloneDirectory : null));
 
-                (join, clone) = await JoinAndCloneAsync(open, meta, remote, pathsError is null ? paths : null, pathsError, client, ct).ConfigureAwait(false);
+                (join, clone, manifestRead) = await JoinAndCloneAsync(open, meta, remote, pathsError is null ? paths : null, pathsError, client, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -151,12 +172,22 @@ public sealed partial class SyncSetupService
             connection?.Dispose();
         }
 
-        return new SetupResult(
-            0, null, null,
-            SyncSetup.renderStatus(new SyncSetup.StatusFacts(mode, git, configuredRemote, configuredBranch, storedRemote, repoId, machineId, host, join, clone, blocked,
-                    SyncReport.renderBlock(env.Clock(), block)))
-                .ToArray(),
-            []);
+        var status = new SyncSetup.StatusFacts(mode, git, configuredRemote, configuredBranch, storedRemote, repoId, machineId, host, join, clone, blocked,
+            SyncReport.renderBlock(env.Clock(), block));
+        return new LocalSyncFacts(status, block, HostVerified(), manifestRead);
+    }
+
+    /// <summary>Whether this machine can be identified, as the commands that sync require.</summary>
+    private bool HostVerified()
+    {
+        try
+        {
+            return env.Host.Fingerprint is not null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return false;
+        }
     }
 
     internal const string NoSyncStateText = "the database has no git sync state: start total-recall once";
@@ -205,6 +236,10 @@ public sealed partial class SyncSetupService
         }
     }
 
+    /// <summary>An address fact as it may be shown: no fact of the report holds a credential.</summary>
+    private static SyncSetup.Fact Shown(SyncSetup.Fact address) =>
+        address is SyncSetup.Fact.Known known ? SyncSetup.Fact.NewKnown(SyncSetup.displayRemote(known.Item)) : address;
+
     private static SyncSetup.Fact Opt(string? value) =>
         value is null ? SyncSetup.Fact.Missing : SyncSetup.Fact.NewKnown(value);
 
@@ -242,14 +277,21 @@ public sealed partial class SyncSetupService
         }
     }
 
-    /// <summary>The join state (from the 1a-2 guard, local reads only) and whether a clone exists, each as one text.</summary>
-    private async Task<(string Join, string Clone)> JoinAndCloneAsync(
+    /// <summary>
+    /// The join state (from the 1a-2 guard, local reads only) and whether a clone exists, with the manifest the guard
+    /// read from it (null when it read none).
+    /// </summary>
+    private async Task<(SyncSetup.JoinFact Join, SyncSetup.Fact Clone, ManifestRead? Manifest)> JoinAndCloneAsync(
         ReadOnlyOpen open, IMetaStore meta, string? remote, GitSyncPaths? paths, string? pathsError, GitClient? client, CancellationToken ct)
     {
         if (remote is null)
-            return (JoinText(SyncIdentity.NotJoinedReason.NotConfigured), "no clone");
+            return (SyncSetup.JoinFact.NewNotJoinedFor(SyncIdentity.NotJoinedReason.NotConfigured), SyncSetup.Fact.Missing, null);
 
-        var cloneText = pathsError is null ? "no clone" : $"unknown ({pathsError})";
+        string? cloneText = null; // null: no clone
+        SyncSetup.Fact CloneFact(string? suffix = null) =>
+            cloneText is null
+                ? pathsError is null ? SyncSetup.Fact.Missing : SyncSetup.Fact.NewUnknown(pathsError)
+                : SyncSetup.Fact.NewKnown(suffix is null ? cloneText : $"{cloneText}; {suffix}");
         var helperFilesMissing = false;
         try
         {
@@ -266,16 +308,19 @@ public sealed partial class SyncSetupService
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            cloneText = $"unknown ({ex.Message})";
+            pathsError = ex.Message;
+            cloneText = null;
         }
 
         if (open.Unknown is not null)
-            return ($"unknown ({open.Unknown})", cloneText);
+            return (SyncSetup.JoinFact.NewJoinUnknown(open.Unknown), CloneFact(), null);
         try
         {
             var guard = new RepoGuard(env.Settings, meta, helperFilesMissing ? null : client, env.Host, env.Probe, env.Clock);
             var verdict = await guard.EvaluateIdentityAsync(null, ct).ConfigureAwait(false);
-            var join = verdict.Join.IsJoined ? "joined" : JoinText(((SyncIdentity.JoinState.NotJoined)verdict.Join).Item);
+            var join = verdict.Join.IsJoined
+                ? SyncSetup.JoinFact.Joined
+                : SyncSetup.JoinFact.NewNotJoinedFor(((SyncIdentity.JoinState.NotJoined)verdict.Join).Item);
             var manifest = verdict.Manifest.Kind switch
             {
                 ManifestReadKind.Ok => "manifest ok",
@@ -287,13 +332,18 @@ public sealed partial class SyncSetupService
             };
             if (helperFilesMissing)
                 manifest = "manifest not read (the sync directory is incomplete: run a sync command once)";
-            return (join, manifest is null ? cloneText : $"{cloneText}; {manifest}");
+            // without a clone the guard has no manifest to speak of
+            var read = helperFilesMissing || verdict.Manifest.Kind == ManifestReadKind.NoClone ? null : verdict.Manifest;
+            return (join, CloneFact(manifest), read);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
-            return ($"unknown ({ex.Message})", cloneText);
+            return (SyncSetup.JoinFact.NewJoinUnknown(ex.Message), CloneFact(), null);
         }
     }
-
-    private static string JoinText(SyncIdentity.NotJoinedReason reason) => "not joined: " + SyncIdentity.reasonText(reason);
 }
+
+/// <summary>What this machine knows of its sync setup without a network.</summary>
+/// <param name="HostVerified">False when this machine cannot be identified.</param>
+/// <param name="Manifest">The clone's manifest; null when it was not read.</param>
+internal sealed record LocalSyncFacts(SyncSetup.StatusFacts Status, SyncReport.Block Block, bool HostVerified, ManifestRead? Manifest);

@@ -191,7 +191,7 @@ public sealed class SyncNowServiceTests
                 now.SeedJoinedIdentity(now.Remote.Url);
                 withDatabase = true;
                 rig.PathVariable = Path.Combine(rig.Root, "no-git-here");
-                (code, refusal, text) = (1, "no-git", "git was not found on the PATH: install git 2.28 or newer");
+                (code, refusal, text) = (9, "no-git", "git was not found on the PATH: install git 2.28 or newer");
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(name), name, null);
@@ -290,6 +290,37 @@ public sealed class SyncNowServiceTests
         await AssertLockFree(now);
     }
 
+    // ---- network failures of the cycle ----
+
+    [GitFact]
+    public async Task AFetchTheRemoteRefusesForCredentials_IsNeedsAuth_ExitSeven()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        now.Rig.Fault = c => c.IsFetch
+            ? FaultingGitProcess.Failure(SyncGit.FailureKind.Auth, "fatal: Authentication failed")
+            : null;
+
+        var result = await now.Now();
+
+        AssertRefused(result, 7, "needs-auth", now: now);
+        Assert.StartsWith("fetch ", result.RefusalText, StringComparison.Ordinal);
+    }
+
+    [GitFact]
+    public async Task AMissingRemote_IsUnreachable_ExitOne()
+    {
+        using var now = new NowRig();
+        await now.InitAsync();
+        Assert.Equal(0, (await now.Now()).ExitCode); // there is a clone, so the outage is met at the fetch
+        now.MoveRemoteAway();
+
+        var result = await now.Now();
+
+        AssertRefused(result, 1, "unreachable", now: now);
+        Assert.StartsWith("fetch ", result.RefusalText, StringComparison.Ordinal);
+    }
+
     // ---- the public check ----
 
     [GitFact]
@@ -305,7 +336,7 @@ public sealed class SyncNowServiceTests
         var result = await now.Now();
 
         AssertRefused(
-            result, 1, "public-repo",
+            result, 8, "public-repo",
             "this repository is public: memories must not be synced to a public repository. Make it private, or use another one");
         Assert.NotEmpty(now.Rig.Recorder.Calls);
         Assert.All(now.Rig.Recorder.Calls, c => Assert.True(c.Command.IsVersion, string.Join(' ', c.Argv)));

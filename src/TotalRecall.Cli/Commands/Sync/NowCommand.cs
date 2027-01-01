@@ -13,7 +13,7 @@ namespace TotalRecall.Cli.Commands.Sync;
 /// <summary><c>total-recall sync now</c>: runs one git sync in the foreground and reports what changed.</summary>
 public sealed class NowCommand : ICliCommand
 {
-    private const string Usage = "Usage: total-recall sync now";
+    private const string Usage = "Usage: total-recall sync now [--json]";
 
     private readonly Func<IEmbedder>? _embedder;
     private readonly CancellationToken? _cancellation;
@@ -33,17 +33,15 @@ public sealed class NowCommand : ICliCommand
 
     public string Name => "now";
     public string? Group => "sync";
-    public string Description => "Run one git sync in the foreground and report what changed: sync now";
+    public string Description => "Run one git sync in the foreground and report what changed: sync now [--json]";
 
-    public async Task<int> RunAsync(string[] args)
+    public Task<int> RunAsync(string[] args) => SyncOutput.RunAsync(Name, Usage, args, ExecuteAsync);
+
+    private async Task<int> ExecuteAsync(SyncOutput output, string[] args)
     {
+        // never echo the value: it may be an address that holds a credential
         if (args.Length > 0)
-        {
-            // never echo the value: it may be an address that holds a credential
-            Console.Error.WriteLine("sync now: unexpected extra argument");
-            Console.Error.WriteLine(Usage);
-            return 2;
-        }
+            return output.Usage("unexpected extra argument");
 
         var env = SyncSetupFactory.CreateReview(line => Console.Error.WriteLine(line), out var probe);
         using (probe)
@@ -54,8 +52,7 @@ public sealed class NowCommand : ICliCommand
             var result = _cancellation is { } token
                 ? await service.RunAsync(token).ConfigureAwait(false)
                 : await CancelKeyScope.RunAsync(service.RunAsync).ConfigureAwait(false);
-            SyncCommandBase.Print(result);
-            return result.ExitCode;
+            return output.Finish(result);
         }
     }
 }

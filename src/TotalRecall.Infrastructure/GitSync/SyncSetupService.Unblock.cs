@@ -89,11 +89,13 @@ public sealed partial class SyncSetupService
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 // the release is committed: a detector failure must not turn it into one (no exception text, no value)
-                return SetupResult.Done("unblocked " + entryId, "the categories could not be checked");
+                const string notChecked = "the categories could not be checked";
+                return SetupResult.Done("unblocked " + entryId, notChecked) with { Facts = new UnblockFacts(entryId, null, [notChecked]) };
             }
             return SetupResult.Done(
                 "unblocked " + entryId,
-                found.Count == 0 ? "no secret was found in the current content" : "found: " + string.Join(", ", found));
+                found.Count == 0 ? "no secret was found in the current content" : "found: " + string.Join(", ", found))
+                with { Facts = new UnblockFacts(entryId, found, []) };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

@@ -60,9 +60,19 @@ let exitCodeTests =
         testCase "not-joined is 5, format-too-new is 4" <| fun () ->
             Expect.equal (nowExitCode (facts (NotJoinedEnd "r") None None)) 5 "not joined"
             Expect.equal (nowExitCode (facts (FormatTooNewEnd "r") None None)) 4 "format"
-        testCase "every stop is 1" <| fun () ->
-            for r in [ SyncSetup.Busy; SyncSetup.Failed; SyncSetup.Cancelled; SyncSetup.WrongMode ] do
-                Expect.equal (nowExitCode (facts (Stopped(r, "x")) None None)) 1 (sprintf "%A" r)
+        testCase "a stop has its refusal's exit code" <| fun () ->
+            for r in [ SyncSetup.Busy; SyncSetup.Failed; SyncSetup.Cancelled; SyncSetup.WrongMode
+                       SyncSetup.NeedsAuth; SyncSetup.PublicRepo; SyncSetup.NoGit; SyncSetup.Unreachable ] do
+                Expect.equal
+                    (nowExitCode (facts (Stopped(r, "x")) None None))
+                    (SyncOutcome.refusalExitCode r)
+                    (SyncSetup.refusalName r)
+        testCase "nowStatus names the outcome" <| fun () ->
+            Expect.equal (nowStatus (finished summary None)) "ok" "finished"
+            Expect.equal (nowStatus (finished summary (Some { block with HeldDeletions = 1 }))) "deletions-held" "held"
+            Expect.equal (nowStatus (facts (NotJoinedEnd "r") None None)) "not-joined" "not joined"
+            Expect.equal (nowStatus (facts (FormatTooNewEnd "r") None None)) "format-too-new" "format"
+            Expect.equal (nowStatus (facts (Stopped(SyncSetup.NeedsAuth, "x")) None None)) "needs-auth" "stop"
         testCase "a failure with open held deletions is 1" <| fun () ->
             Expect.equal (nowExitCode (facts (Stopped(SyncSetup.Failed, "x")) None (Some { block with HeldDeletions = 3 }))) 1 "code"
         testCase "nowRefusal for each ending" <| fun () ->
@@ -88,6 +98,25 @@ let refusedEndingTests =
                 (refusedEnding "host identity could not be determined" "identity")
                 (Stopped(SyncSetup.Failed, "host identity could not be determined"))
                 "other"
+    ]
+
+[<Tests>]
+let failedEndingTests =
+    testList "SyncReport.failedEnding" [
+        testCase "failedEnding names the network failures" <| fun () ->
+            for step in [ "clone"; "fetch"; "push" ] do
+                for kind, refusal in
+                    [ "Auth", SyncSetup.NeedsAuth
+                      "Network", SyncSetup.Unreachable
+                      "TimedOut", SyncSetup.Unreachable
+                      "RemoteNotFound", SyncSetup.Unreachable ] do
+                    Expect.equal (failedEnding step kind "t") (Stopped(refusal, "t")) (step + " " + kind)
+        testCase "failedEnding keeps failed elsewhere" <| fun () ->
+            for step, kind in [ "push", "Other"; "apply", "Network"; "scan", "Unexpected" ] do
+                Expect.equal (failedEnding step kind "t") (Stopped(SyncSetup.Failed, "t")) (step + " " + kind)
+        testCase "a cancelled kind is cancelled" <| fun () ->
+            for step in [ "fetch"; "apply" ] do
+                Expect.equal (failedEnding step "Cancelled" "t") (Stopped(SyncSetup.Cancelled, "t")) step
     ]
 
 let private knownPrefixes =

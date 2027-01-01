@@ -19,28 +19,30 @@ using MsSqliteConnection = Microsoft.Data.Sqlite.SqliteConnection;
 using SyncRecordModule = TotalRecall.Core.SyncRecord;
 
 namespace TotalRecall.Cli.Tests.Commands.Sync;
-
-/// <summary>
-/// End-to-end tests of the <c>sync</c> commands through <see cref="CliApp.RunAsync"/>: the data directory, the
-/// database path, HOME and git's global configuration are all redirected to a temporary tree for the duration of a test.
-/// </summary>
-[Collection("ConsoleCapture")]
-public sealed class SyncCommandTests : IDisposable
+/// <summary>The rig of the <c>sync</c> command tests: a temporary data directory, HOME and git configuration, and seeding.</summary>
+public abstract class SyncCommandRig : IDisposable
 {
-    private static readonly string[] Variables =
+    protected static readonly string[] Variables =
         ["TOTAL_RECALL_HOME", "TOTAL_RECALL_DB_PATH", "HOME", "USERPROFILE", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME"];
 
-    private readonly Dictionary<string, string?> _saved = [];
-    private readonly TextWriter _origOut = Console.Out;
-    private readonly TextWriter _origErr = Console.Error;
-    private readonly StringWriter _out = new();
-    private readonly StringWriter _err = new();
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "tr-cli-sync-" + Guid.NewGuid().ToString("N"));
+    protected readonly Dictionary<string, string?> _saved = [];
 
-    private string DataDir => Path.Combine(_root, "home");
-    private string ConfigPath => Path.Combine(DataDir, "config.toml");
+    protected readonly TextWriter _origOut = Console.Out;
 
-    public SyncCommandTests()
+    protected readonly TextWriter _origErr = Console.Error;
+
+    protected readonly StringWriter _out = new();
+
+    protected readonly StringWriter _err = new();
+
+    protected readonly string _root = Path.Combine(Path.GetTempPath(), "tr-cli-sync-" + Guid.NewGuid().ToString("N"));
+
+    protected string Root => _root;
+    protected string DataDir => Path.Combine(_root, "home");
+
+    protected string ConfigPath => Path.Combine(DataDir, "config.toml");
+
+    protected SyncCommandRig()
     {
         foreach (var v in Variables)
             _saved[v] = Environment.GetEnvironmentVariable(v);
@@ -79,7 +81,7 @@ public sealed class SyncCommandTests : IDisposable
         }
     }
 
-    private static void ForceDelete(string path)
+    protected static void ForceDelete(string path)
     {
         if (!Directory.Exists(path))
             return;
@@ -88,17 +90,18 @@ public sealed class SyncCommandTests : IDisposable
         Directory.Delete(path, true);
     }
 
-    private async Task<int> Run(params string[] args)
+    protected async Task<int> Run(params string[] args)
     {
         _out.GetStringBuilder().Clear();
         _err.GetStringBuilder().Clear();
         return await CliApp.RunAsync(["sync", .. args]);
     }
 
-    private string Out => _out.ToString();
-    private string Err => _err.ToString();
+    protected string Out => _out.ToString();
 
-    private string MakeBareRepository()
+    protected string Err => _err.ToString();
+
+    protected string MakeBareRepository()
     {
         var path = Path.Combine(_root, "remote.git");
         Directory.CreateDirectory(path);
@@ -106,7 +109,7 @@ public sealed class SyncCommandTests : IDisposable
         return path;
     }
 
-    private static string Git(params string[] args)
+    protected static string Git(params string[] args)
     {
         var info = new ProcessStartInfo(GitExecutable.TryFind()!) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args)
@@ -120,9 +123,409 @@ public sealed class SyncCommandTests : IDisposable
         return output;
     }
 
-    private string Fact(string label) =>
+    protected string Fact(string label) =>
         Out.Split('\n').Select(l => l.TrimEnd('\r')).Single(l => l.StartsWith(label + ":", StringComparison.Ordinal));
 
+    protected sealed class ThrowingWriter : TextWriter
+    {
+        public override Encoding Encoding => Encoding.UTF8;
+        public override void WriteLine(string? value) => throw new IOException("the pipe is closed");
+        public override void Write(char value) => throw new IOException("the pipe is closed");
+    }
+
+    // ---- unblock --------------------------------------------------------------------------------------------------
+
+    protected static readonly FakeSecrets Fakes = new(61);
+
+    /// <summary>A memory with a token in the database the commands use, held back by a scan; returns the token.</summary>
+    protected static string BlockedMemory(string id)
+    {
+        var token = Fakes.Get("github-token");
+        var dbPath = ConfigLoader.GetDbPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
+        {
+            MigrationRunner.RunMigrations(conn);
+            var store = new SqliteStore(conn);
+            store.SetMeta("git_sync_machine", "4f2a9c1e");
+            store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: "the token is " + token, Id: id));
+            Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
+            Assert.Equal("secret-detected", GitSyncRows.Read(conn, id)!.BlockedReason);
+        }
+        MsSqliteConnection.ClearAllPools();
+        // a block comes from a cycle's scan, and a cycle creates the sync directory; unblock refuses without it
+        GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
+        return token;
+    }
+
+    // ---- review ---------------------------------------------------------------------------------------------------
+
+    protected const string HashA = "0123456789abcdef0123456789abcdef01234567";
+
+    protected const string EndDelimiter = "----- end of memory text -----";
+
+    /// <summary>A held deletion to seed: a remote hold keeps its memory here, a local hold has none (its text is the base's).</summary>
+    protected sealed record Hold(
+        string Id, string Direction, string Text, string Cause = "unproven", string State = "open", string? Hash = null, string? BaseJson = null);
+
+    protected static Hold Remote(string id, string text = "Kept here.", string? baseJson = null) => new(id, "remote", text, BaseJson: baseJson);
+
+    protected static Hold Local(string id, string text = "Deleted here.") => new(id, "local", text, Cause: "guard", Hash: HashA);
+
+    /// <summary>The text of a record file holding <paramref name="text"/> as the memory <paramref name="id"/>.</summary>
+    protected static string BaseOf(string id, string text)
+    {
+        var stamp = SyncStamp.StampModule.tryParse("2026-11-12T09:10:00.000Z.000000.7b3d1e55").Value;
+        var record = new SyncRecordModule.SyncRecord(
+            id, text, EntryType.Correction, ListModule.Empty<string>(), FSharpOption<SourceTool>.None, 1_700_000_000_000L,
+            FSharpOption<string>.None, FSharpOption<string>.None, new SyncRecordModule.Placement(Tier.Warm, stamp, false, stamp),
+            stamp, FSharpOption<SyncRecordModule.Origin>.None, FSharpOption<string>.None);
+        return Encoding.UTF8.GetString(RecordWriter.Write(record).Bytes!);
+    }
+
+    /// <summary>
+    /// Seeds held deletions in the database the commands use, as a pull leaves them: the memories of the remote holds as
+    /// <see cref="BaseOf"/> describes them, scanned; an <c>active</c> row per hold whose base is the record's text (or <see cref="Hold.BaseJson"/>) and with no
+    /// pending stamp (the scan's comparison columns kept, as a pulled memory's row has them); the
+    /// <c>held-delete</c> review rows by plain SQL; this machine's sync identity; and the sync directory.
+    /// </summary>
+    protected static void SeedHolds(params Hold[] holds)
+    {
+        var dbPath = ConfigLoader.GetDbPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
+        {
+            MigrationRunner.RunMigrations(conn);
+            var store = new SqliteStore(conn);
+            store.SetMeta("git_sync_machine", "4f2a9c1e");
+            foreach (var hold in holds.Where(h => h.Direction == "remote"))
+                SeedUnscoped(store, Tier.Warm, new InsertEntryOpts(Content: hold.Text, Id: hold.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
+            Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
+            foreach (var hold in holds)
+            {
+                var baseJson = hold.BaseJson ?? BaseOf(hold.Id, hold.Text);
+                var row = GitSyncRows.Read(conn, hold.Id);
+                GitSyncRows.Write(
+                    conn,
+                    row is null
+                        ? new GitSyncRow(hold.Id, SyncMerge.RowState.Active, baseJson, null, null, null, null, null, null, null, null, null, null, null, null)
+                        : row with { State = SyncMerge.RowState.Active, BaseJson = baseJson, ContentStamp = null, StickyStamp = null, TierStamp = null });
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText =
+                    "INSERT INTO git_sync_review (entry_id, kind, state, record_hash, direction, payload_json, arrived_at) " +
+                    "VALUES ($id, 'held-delete', $state, $hash, $direction, $payload, 1800000000000)";
+                cmd.Parameters.AddWithValue("$id", hold.Id);
+                cmd.Parameters.AddWithValue("$state", hold.State);
+                cmd.Parameters.AddWithValue("$hash", (object?)hold.Hash ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$direction", hold.Direction);
+                cmd.Parameters.AddWithValue("$payload", $"{{\"cause\":\"{hold.Cause}\"}}");
+                cmd.ExecuteNonQuery();
+            }
+        }
+        MsSqliteConnection.ClearAllPools();
+        GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
+    }
+
+    /// <summary>A pin item to seed: a <c>new-pin</c> shows the entry's <see cref="Text"/>, a <c>pin-edit</c> the held text of the base beside it.</summary>
+    protected sealed record Pin(
+        string Id, string Kind, string Text, string? HeldText = null, string State = "open", string? Machine = "9a8b7c6d",
+        string? Project = null, string? Scope = null)
+    {
+        /// <summary>The shown hash of the item (D1): of the entry for a <c>new-pin</c>, of the base's held fields for a <c>pin-edit</c>.</summary>
+        public string Hash => Kind == "new-pin" ? ShownOf(Text, Project, Scope) : ShownOf(HeldText!, Project, Scope);
+    }
+
+    protected static string ShownOf(string text, string? project, string? scope) =>
+        SyncPin.shownHash(text, project is null ? FSharpOption<string>.None : FSharpOption<string>.Some(project),
+            scope is null ? FSharpOption<string>.None : FSharpOption<string>.Some(scope));
+
+    /// <summary>The text of a sticky hot record of <paramref name="id"/>, as the pull of a pin stores it as the row's base.</summary>
+    protected static string PinBaseOf(string id, string text, string? project, string? scope, string? machine)
+    {
+        var stamp = SyncStamp.StampModule.tryParse("2026-11-12T09:10:00.000Z.000000.7b3d1e55").Value;
+        var record = new SyncRecordModule.SyncRecord(
+            id, text, EntryType.Correction, ListModule.Empty<string>(), FSharpOption<SourceTool>.None, 1_700_000_000_000L,
+            project is null ? FSharpOption<string>.None : FSharpOption<string>.Some(project),
+            scope is null ? FSharpOption<string>.None : FSharpOption<string>.Some(scope),
+            new SyncRecordModule.Placement(Tier.Hot, stamp, true, stamp),
+            stamp, FSharpOption<SyncRecordModule.Origin>.None,
+            machine is null ? FSharpOption<string>.None : FSharpOption<string>.Some(machine));
+        return Encoding.UTF8.GetString(RecordWriter.Write(record).Bytes!);
+    }
+
+    /// <summary>
+    /// Seeds pin review items in the database the commands use, as a pull leaves them: a <c>new-pin</c> as a warm,
+    /// non-sticky entry with the pinned text, a <c>pin-edit</c> as a sticky hot entry whose text differs from the held one;
+    /// the scanned entries; an <c>active</c> row per item whose base is a sticky record (the held text for a
+    /// <c>pin-edit</c>, the entry's own for a <c>new-pin</c>), with no pending stamp; the review row by plain SQL (the record's
+    /// machine, payload <c>{}</c>); this machine's sync identity; and the sync directory. Seed pins before holds: a later scan sees no change.
+    /// </summary>
+    protected static void SeedPins(params Pin[] pins)
+    {
+        var dbPath = ConfigLoader.GetDbPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
+        {
+            MigrationRunner.RunMigrations(conn);
+            var store = new SqliteStore(conn);
+            store.SetMeta("git_sync_machine", "4f2a9c1e");
+            foreach (var pin in pins)
+            {
+                var edit = pin.Kind == "pin-edit";
+                SeedUnscoped(
+                    store, edit ? Tier.Hot : Tier.Warm,
+                    new InsertEntryOpts(
+                        Content: pin.Text, Id: pin.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L,
+                        Project: edit ? null : pin.Project, Scope: edit ? null : pin.Scope));
+                if (edit)
+                    store.SetSticky(ContentType.Memory, pin.Id, true);
+            }
+            Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
+            foreach (var pin in pins)
+            {
+                var baseJson = PinBaseOf(pin.Id, pin.Kind == "pin-edit" ? pin.HeldText! : pin.Text, pin.Project, pin.Scope, pin.Machine);
+                var row = GitSyncRows.Read(conn, pin.Id)!;
+                GitSyncRows.Write(conn, row with { State = SyncMerge.RowState.Active, BaseJson = baseJson, ContentStamp = null, StickyStamp = null, TierStamp = null });
+                AddReviewRow(conn, pin.Id, pin.Kind, pin.State, pin.Hash, null, "{}", pin.Machine);
+            }
+        }
+        MsSqliteConnection.ClearAllPools();
+        GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
+    }
+
+    /// <summary>Inserts a memory through a transaction, which stores no scope as '' (the store would fill it in).</summary>
+    protected static void SeedUnscoped(SqliteStore store, Tier tier, InsertEntryOpts opts)
+    {
+        using var tx = store.BeginTransaction();
+        tx.Insert(tier, ContentType.Memory, opts);
+        tx.Commit();
+    }
+
+    protected static void AddReviewRow(
+        MsSqliteConnection conn, string id, string kind, string state, string? hash, string? direction, string payload, string? machine)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            "INSERT INTO git_sync_review (entry_id, kind, state, record_hash, direction, payload_json, machine, arrived_at) " +
+            "VALUES ($id, $kind, $state, $hash, $direction, $payload, $machine, 1800000000000)";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$kind", kind);
+        cmd.Parameters.AddWithValue("$state", state);
+        cmd.Parameters.AddWithValue("$hash", (object?)hash ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$direction", (object?)direction ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$payload", payload);
+        cmd.Parameters.AddWithValue("$machine", (object?)machine ?? DBNull.Value);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>A review row added to the seeded database by plain SQL (an id carrying a second item).</summary>
+    protected static void AddReview(string id, string kind, string state, string? hash, string? direction, string payload, string? machine = null)
+    {
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false);
+        AddReviewRow(conn, id, kind, state, hash, direction, payload, machine);
+        MsSqliteConnection.ClearAllPools();
+    }
+
+    protected static string? ReviewState(string id, string kind)
+    {
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT state FROM git_sync_review WHERE entry_id = $id AND kind = $kind";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$kind", kind);
+        var state = cmd.ExecuteScalar() as string;
+        MsSqliteConnection.ClearAllPools();
+        return state;
+    }
+
+    protected const string Warning =
+        "this replaces that change in the repository and on your other machines where the memory is not pinned; "
+        + "where it is pinned it is held there as an edit";
+
+    /// <summary>The bytes of the database file and of any sidecar beside it, to prove a command changed nothing.</summary>
+    protected static string DatabaseBytes()
+    {
+        var dbPath = ConfigLoader.GetDbPath();
+        return string.Join(
+            "|",
+            new[] { dbPath, dbPath + "-wal", dbPath + "-shm" }.Select(p => File.Exists(p) ? Convert.ToBase64String(File.ReadAllBytes(p)) : "-"));
+    }
+
+    protected string[] OutLines => Out.Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
+
+    // ---- review: pin items ----------------------------------------------------------------------------------------
+
+    protected const string PinA = "c0ffee01";
+
+    protected const string PinB = "d0ffee02";
+
+    // ---- review: conflicts -----------------------------------------------------------------------------------------
+
+    protected const string ConflictA = "c0ffee03";
+
+    protected const string ConflictB = "c0ffee04";
+
+    protected const string LoserStamp = "2026-11-12T09:10:00.000Z.000000.7b3d1e55";
+
+    /// <summary>A kept alternative of a conflict item to seed (the stored form: side, text, stamp text, machine).</summary>
+    protected sealed record Loser(string Side, string Text, string Stamp = LoserStamp, string Machine = "7b3d1e55");
+
+    /// <summary>
+    /// A conflict item to seed: the entry's (applied) text, the losers oldest first, the state and the machine. The hash is the
+    /// public Core rule over them (the applied text, then every loser's text in stored order).
+    /// </summary>
+    protected sealed record Conflict(string Id, string Applied, Loser[] Losers, string State = "open", string Machine = "9a8b7c6d")
+    {
+        public string Hash => HashOf(Applied, Losers);
+    }
+
+    protected static string HashOf(string? applied, Loser[] losers) =>
+        SyncConflict.shownHash(
+            applied is null ? FSharpOption<string>.None : FSharpOption<string>.Some(applied),
+            ListModule.OfSeq(losers.Select(l => l.Text)));
+
+    protected static string PayloadOf(Loser[] losers) =>
+        System.Text.Json.JsonSerializer.Serialize(
+            new Dictionary<string, object>
+            {
+                ["losers"] = losers.Select(l => new Dictionary<string, string>
+                {
+                    ["side"] = l.Side, ["text"] = l.Text, ["stamp"] = l.Stamp, ["machine"] = l.Machine,
+                }).ToArray(),
+            });
+
+    /// <summary>
+    /// Seeds conflict items in the database the commands use, as a pull leaves them: the entry as a warm, non-sticky memory with
+    /// the applied text, scanned; an <c>active</c> row whose base is a record of that text and with no pending stamp; the
+    /// <c>conflict</c> review row by plain SQL (the hash through the public Core rule, the payload built by hand); this
+    /// machine's sync identity; and the sync directory. Seed conflicts before pins and holds: a later scan sees no change.
+    /// </summary>
+    protected static void SeedConflicts(params Conflict[] conflicts)
+    {
+        var dbPath = ConfigLoader.GetDbPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
+        {
+            MigrationRunner.RunMigrations(conn);
+            var store = new SqliteStore(conn);
+            store.SetMeta("git_sync_machine", "4f2a9c1e");
+            foreach (var c in conflicts)
+                SeedUnscoped(store, Tier.Warm, new InsertEntryOpts(Content: c.Applied, Id: c.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
+            Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
+            foreach (var c in conflicts)
+            {
+                var row = GitSyncRows.Read(conn, c.Id)!;
+                GitSyncRows.Write(conn, row with { State = SyncMerge.RowState.Active, BaseJson = BaseOf(c.Id, c.Applied), ContentStamp = null, StickyStamp = null, TierStamp = null });
+                AddReviewRow(conn, c.Id, "conflict", c.State, c.Hash, null, PayloadOf(c.Losers), c.Machine);
+            }
+        }
+        MsSqliteConnection.ClearAllPools();
+        GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
+    }
+
+    protected static string? EntryText(string id)
+    {
+        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false);
+        var text = new SqliteStore(conn).Get(Tier.Warm, ContentType.Memory, id)?.Content;
+        MsSqliteConnection.ClearAllPools();
+        return text;
+    }
+
+    protected static Conflict TwoLoserConflict(string id = ConflictA) =>
+        new(id, "Applied text.", [new Loser("remote", "Older remote text."), new Loser("local", "Newer local text.", "", "4f2a9c1e")]);
+
+    protected void UseReviewCommand(Func<Stream>? stdin = null) =>
+        CliApp.SetRegistryForTestsInternal([new TotalRecall.Cli.Commands.Sync.ReviewCommand(() => false, stdin ?? (() => new MemoryStream()))]);
+
+    protected string WriteTextFile(byte[] bytes)
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "merge-" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
+    // ---- review show (D10) ----
+
+    protected static string ShownOfHeader(string header)
+    {
+        var at = header.IndexOf("  shown ", StringComparison.Ordinal);
+        Assert.True(at > 0, header);
+        return header[(at + "  shown ".Length)..];
+    }
+
+    protected static Loser[] EightLosers() =>
+        Enumerable.Range(1, 8).Select(i => new Loser("remote", $"l{i}" + new string('y', 600))).ToArray();
+
+    protected void UseBulkTerminalCommand() =>
+        CliApp.SetRegistryForTestsInternal([new TotalRecall.Cli.Commands.Sync.ReviewCommand(() => true)]);
+
+    // ---- now ------------------------------------------------------------------------------------------------------
+
+    /// <summary>The production registry with <c>sync now</c> given the fake embedder and a token (no Ctrl-C scope).</summary>
+    protected static void UseNowWithFakeEmbedder()
+    {
+        var registry = CliApp.GetRegistryForTestsInternal()
+            .Select(c => c is TotalRecall.Cli.Commands.Sync.NowCommand
+                ? new TotalRecall.Cli.Commands.Sync.NowCommand(
+                    () => new TotalRecall.Cli.Tests.Commands.Transcripts.FakeEmbedder(), System.Threading.CancellationToken.None)
+                : c)
+            .ToList();
+        CliApp.SetRegistryForTestsInternal(registry);
+    }
+
+    // ---- the first sync after init and join (#400) ----------------------------------------------------------------
+
+    /// <summary>The production registry with <c>sync init</c> and <c>sync join</c> given an embedder and a token (no Ctrl-C scope).</summary>
+    protected static void UseSetupWithEmbedder(
+        Func<TotalRecall.Infrastructure.Embedding.IEmbedder> embedder, System.Threading.CancellationToken token = default)
+    {
+        Func<IGhClient?> noGh = () => null;
+        var registry = CliApp.GetRegistryForTestsInternal()
+            .Select(c => c switch
+            {
+                TotalRecall.Cli.Commands.Sync.InitCommand => new TotalRecall.Cli.Commands.Sync.InitCommand(embedder, token) { Gh = noGh },
+                TotalRecall.Cli.Commands.Sync.JoinCommand => new TotalRecall.Cli.Commands.Sync.JoinCommand(embedder, token) { Gh = noGh },
+                _ => c,
+            })
+            .ToList();
+        CliApp.SetRegistryForTestsInternal(registry);
+    }
+
+    protected static void StoreAMemory()
+    {
+        var dbPath = ConfigLoader.GetDbPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
+        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
+        {
+            MigrationRunner.RunMigrations(conn);
+            new SqliteStore(conn).Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: "the build runs on dotnet 10"));
+        }
+        MsSqliteConnection.ClearAllPools();
+    }
+
+    protected static int Commits(string remote) =>
+        int.Parse(Git("--git-dir", remote, "rev-list", "--count", "main").Trim(), System.Globalization.CultureInfo.InvariantCulture);
+
+    protected sealed class CancellingWriter(TextWriter inner, System.Threading.CancellationTokenSource cancel) : TextWriter
+    {
+        public override Encoding Encoding => inner.Encoding;
+
+        public override void WriteLine(string? value)
+        {
+            cancel.Cancel();
+            inner.WriteLine(value);
+        }
+    }
+}
+
+/// <summary>
+/// End-to-end tests of the <c>sync</c> commands through <see cref="CliApp.RunAsync"/>: the data directory, the
+/// database path, HOME and git's global configuration are all redirected to a temporary tree for the duration of a test.
+/// </summary>
+[Collection("ConsoleCapture")]
+public sealed class SyncCommandTests : SyncCommandRig
+{
     // ---- usage --------------------------------------------------------------------------------------------------
 
     [Theory]
@@ -246,13 +649,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, code);
     }
 
-    private sealed class ThrowingWriter : TextWriter
-    {
-        public override Encoding Encoding => Encoding.UTF8;
-        public override void WriteLine(string? value) => throw new IOException("the pipe is closed");
-        public override void Write(char value) => throw new IOException("the pipe is closed");
-    }
-
     [Fact]
     public async Task Status_NeverPrintsACredentialFromTheConfig()
     {
@@ -264,31 +660,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, code);
         Assert.DoesNotContain("tokenSECRET", Out + Err);
         Assert.Contains("https://***@host/o/r", Out);
-    }
-
-    // ---- unblock --------------------------------------------------------------------------------------------------
-
-    private static readonly FakeSecrets Fakes = new(61);
-
-    /// <summary>A memory with a token in the database the commands use, held back by a scan; returns the token.</summary>
-    private static string BlockedMemory(string id)
-    {
-        var token = Fakes.Get("github-token");
-        var dbPath = ConfigLoader.GetDbPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
-        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
-        {
-            MigrationRunner.RunMigrations(conn);
-            var store = new SqliteStore(conn);
-            store.SetMeta("git_sync_machine", "4f2a9c1e");
-            store.Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: "the token is " + token, Id: id));
-            Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
-            Assert.Equal("secret-detected", GitSyncRows.Read(conn, id)!.BlockedReason);
-        }
-        MsSqliteConnection.ClearAllPools();
-        // a block comes from a cycle's scan, and a cycle creates the sync directory; unblock refuses without it
-        GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
-        return token;
     }
 
     [Fact]
@@ -354,200 +725,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.StartsWith("refused: unknown-entry: ", Err);
         Assert.False(Directory.Exists(DataDir), "unblock created the data directory");
     }
-
-    // ---- review ---------------------------------------------------------------------------------------------------
-
-    private const string HashA = "0123456789abcdef0123456789abcdef01234567";
-    private const string EndDelimiter = "----- end of memory text -----";
-
-    /// <summary>A held deletion to seed: a remote hold keeps its memory here, a local hold has none (its text is the base's).</summary>
-    private sealed record Hold(
-        string Id, string Direction, string Text, string Cause = "unproven", string State = "open", string? Hash = null, string? BaseJson = null);
-
-    private static Hold Remote(string id, string text = "Kept here.", string? baseJson = null) => new(id, "remote", text, BaseJson: baseJson);
-
-    private static Hold Local(string id, string text = "Deleted here.") => new(id, "local", text, Cause: "guard", Hash: HashA);
-
-    /// <summary>The text of a record file holding <paramref name="text"/> as the memory <paramref name="id"/>.</summary>
-    private static string BaseOf(string id, string text)
-    {
-        var stamp = SyncStamp.StampModule.tryParse("2026-11-12T09:10:00.000Z.000000.7b3d1e55").Value;
-        var record = new SyncRecordModule.SyncRecord(
-            id, text, EntryType.Correction, ListModule.Empty<string>(), FSharpOption<SourceTool>.None, 1_700_000_000_000L,
-            FSharpOption<string>.None, FSharpOption<string>.None, new SyncRecordModule.Placement(Tier.Warm, stamp, false, stamp),
-            stamp, FSharpOption<SyncRecordModule.Origin>.None, FSharpOption<string>.None);
-        return Encoding.UTF8.GetString(RecordWriter.Write(record).Bytes!);
-    }
-
-    /// <summary>
-    /// Seeds held deletions in the database the commands use, as a pull leaves them: the memories of the remote holds as
-    /// <see cref="BaseOf"/> describes them, scanned; an <c>active</c> row per hold whose base is the record's text (or <see cref="Hold.BaseJson"/>) and with no
-    /// pending stamp (the scan's comparison columns kept, as a pulled memory's row has them); the
-    /// <c>held-delete</c> review rows by plain SQL; this machine's sync identity; and the sync directory.
-    /// </summary>
-    private static void SeedHolds(params Hold[] holds)
-    {
-        var dbPath = ConfigLoader.GetDbPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
-        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
-        {
-            MigrationRunner.RunMigrations(conn);
-            var store = new SqliteStore(conn);
-            store.SetMeta("git_sync_machine", "4f2a9c1e");
-            foreach (var hold in holds.Where(h => h.Direction == "remote"))
-                SeedUnscoped(store, Tier.Warm, new InsertEntryOpts(Content: hold.Text, Id: hold.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
-            Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
-            foreach (var hold in holds)
-            {
-                var baseJson = hold.BaseJson ?? BaseOf(hold.Id, hold.Text);
-                var row = GitSyncRows.Read(conn, hold.Id);
-                GitSyncRows.Write(
-                    conn,
-                    row is null
-                        ? new GitSyncRow(hold.Id, SyncMerge.RowState.Active, baseJson, null, null, null, null, null, null, null, null, null, null, null, null)
-                        : row with { State = SyncMerge.RowState.Active, BaseJson = baseJson, ContentStamp = null, StickyStamp = null, TierStamp = null });
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText =
-                    "INSERT INTO git_sync_review (entry_id, kind, state, record_hash, direction, payload_json, arrived_at) " +
-                    "VALUES ($id, 'held-delete', $state, $hash, $direction, $payload, 1800000000000)";
-                cmd.Parameters.AddWithValue("$id", hold.Id);
-                cmd.Parameters.AddWithValue("$state", hold.State);
-                cmd.Parameters.AddWithValue("$hash", (object?)hold.Hash ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("$direction", hold.Direction);
-                cmd.Parameters.AddWithValue("$payload", $"{{\"cause\":\"{hold.Cause}\"}}");
-                cmd.ExecuteNonQuery();
-            }
-        }
-        MsSqliteConnection.ClearAllPools();
-        GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
-    }
-
-    /// <summary>A pin item to seed: a <c>new-pin</c> shows the entry's <see cref="Text"/>, a <c>pin-edit</c> the held text of the base beside it.</summary>
-    private sealed record Pin(
-        string Id, string Kind, string Text, string? HeldText = null, string State = "open", string? Machine = "9a8b7c6d",
-        string? Project = null, string? Scope = null)
-    {
-        /// <summary>The shown hash of the item (D1): of the entry for a <c>new-pin</c>, of the base's held fields for a <c>pin-edit</c>.</summary>
-        public string Hash => Kind == "new-pin" ? ShownOf(Text, Project, Scope) : ShownOf(HeldText!, Project, Scope);
-    }
-
-    private static string ShownOf(string text, string? project, string? scope) =>
-        SyncPin.shownHash(text, project is null ? FSharpOption<string>.None : FSharpOption<string>.Some(project),
-            scope is null ? FSharpOption<string>.None : FSharpOption<string>.Some(scope));
-
-    /// <summary>The text of a sticky hot record of <paramref name="id"/>, as the pull of a pin stores it as the row's base.</summary>
-    private static string PinBaseOf(string id, string text, string? project, string? scope, string? machine)
-    {
-        var stamp = SyncStamp.StampModule.tryParse("2026-11-12T09:10:00.000Z.000000.7b3d1e55").Value;
-        var record = new SyncRecordModule.SyncRecord(
-            id, text, EntryType.Correction, ListModule.Empty<string>(), FSharpOption<SourceTool>.None, 1_700_000_000_000L,
-            project is null ? FSharpOption<string>.None : FSharpOption<string>.Some(project),
-            scope is null ? FSharpOption<string>.None : FSharpOption<string>.Some(scope),
-            new SyncRecordModule.Placement(Tier.Hot, stamp, true, stamp),
-            stamp, FSharpOption<SyncRecordModule.Origin>.None,
-            machine is null ? FSharpOption<string>.None : FSharpOption<string>.Some(machine));
-        return Encoding.UTF8.GetString(RecordWriter.Write(record).Bytes!);
-    }
-
-    /// <summary>
-    /// Seeds pin review items in the database the commands use, as a pull leaves them: a <c>new-pin</c> as a warm,
-    /// non-sticky entry with the pinned text, a <c>pin-edit</c> as a sticky hot entry whose text differs from the held one;
-    /// the scanned entries; an <c>active</c> row per item whose base is a sticky record (the held text for a
-    /// <c>pin-edit</c>, the entry's own for a <c>new-pin</c>), with no pending stamp; the review row by plain SQL (the record's
-    /// machine, payload <c>{}</c>); this machine's sync identity; and the sync directory. Seed pins before holds: a later scan sees no change.
-    /// </summary>
-    private static void SeedPins(params Pin[] pins)
-    {
-        var dbPath = ConfigLoader.GetDbPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
-        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
-        {
-            MigrationRunner.RunMigrations(conn);
-            var store = new SqliteStore(conn);
-            store.SetMeta("git_sync_machine", "4f2a9c1e");
-            foreach (var pin in pins)
-            {
-                var edit = pin.Kind == "pin-edit";
-                SeedUnscoped(
-                    store, edit ? Tier.Hot : Tier.Warm,
-                    new InsertEntryOpts(
-                        Content: pin.Text, Id: pin.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L,
-                        Project: edit ? null : pin.Project, Scope: edit ? null : pin.Scope));
-                if (edit)
-                    store.SetSticky(ContentType.Memory, pin.Id, true);
-            }
-            Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
-            foreach (var pin in pins)
-            {
-                var baseJson = PinBaseOf(pin.Id, pin.Kind == "pin-edit" ? pin.HeldText! : pin.Text, pin.Project, pin.Scope, pin.Machine);
-                var row = GitSyncRows.Read(conn, pin.Id)!;
-                GitSyncRows.Write(conn, row with { State = SyncMerge.RowState.Active, BaseJson = baseJson, ContentStamp = null, StickyStamp = null, TierStamp = null });
-                AddReviewRow(conn, pin.Id, pin.Kind, pin.State, pin.Hash, null, "{}", pin.Machine);
-            }
-        }
-        MsSqliteConnection.ClearAllPools();
-        GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
-    }
-
-    /// <summary>Inserts a memory through a transaction, which stores no scope as '' (the store would fill it in).</summary>
-    private static void SeedUnscoped(SqliteStore store, Tier tier, InsertEntryOpts opts)
-    {
-        using var tx = store.BeginTransaction();
-        tx.Insert(tier, ContentType.Memory, opts);
-        tx.Commit();
-    }
-
-    private static void AddReviewRow(
-        MsSqliteConnection conn, string id, string kind, string state, string? hash, string? direction, string payload, string? machine)
-    {
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText =
-            "INSERT INTO git_sync_review (entry_id, kind, state, record_hash, direction, payload_json, machine, arrived_at) " +
-            "VALUES ($id, $kind, $state, $hash, $direction, $payload, $machine, 1800000000000)";
-        cmd.Parameters.AddWithValue("$id", id);
-        cmd.Parameters.AddWithValue("$kind", kind);
-        cmd.Parameters.AddWithValue("$state", state);
-        cmd.Parameters.AddWithValue("$hash", (object?)hash ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$direction", (object?)direction ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$payload", payload);
-        cmd.Parameters.AddWithValue("$machine", (object?)machine ?? DBNull.Value);
-        cmd.ExecuteNonQuery();
-    }
-
-    /// <summary>A review row added to the seeded database by plain SQL (an id carrying a second item).</summary>
-    private static void AddReview(string id, string kind, string state, string? hash, string? direction, string payload, string? machine = null)
-    {
-        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false);
-        AddReviewRow(conn, id, kind, state, hash, direction, payload, machine);
-        MsSqliteConnection.ClearAllPools();
-    }
-
-    private static string? ReviewState(string id, string kind)
-    {
-        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false);
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT state FROM git_sync_review WHERE entry_id = $id AND kind = $kind";
-        cmd.Parameters.AddWithValue("$id", id);
-        cmd.Parameters.AddWithValue("$kind", kind);
-        var state = cmd.ExecuteScalar() as string;
-        MsSqliteConnection.ClearAllPools();
-        return state;
-    }
-
-    private const string Warning =
-        "this replaces that change in the repository and on your other machines where the memory is not pinned; "
-        + "where it is pinned it is held there as an edit";
-
-    /// <summary>The bytes of the database file and of any sidecar beside it, to prove a command changed nothing.</summary>
-    private static string DatabaseBytes()
-    {
-        var dbPath = ConfigLoader.GetDbPath();
-        return string.Join(
-            "|",
-            new[] { dbPath, dbPath + "-wal", dbPath + "-shm" }.Select(p => File.Exists(p) ? Convert.ToBase64String(File.ReadAllBytes(p)) : "-"));
-    }
-
-    private string[] OutLines => Out.Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
 
     [Fact]
     public async Task Review_List_ShowsTheDelimitedCappedText_WithoutControlCharacters()
@@ -811,11 +988,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, await Run("review", "list"));
         Assert.StartsWith("b2222222  held-delete  open  remote ", OutLines[0]);
     }
-
-    // ---- review: pin items ----------------------------------------------------------------------------------------
-
-    private const string PinA = "c0ffee01";
-    private const string PinB = "d0ffee02";
 
     [Fact]
     public async Task Review_List_ShowsANewPinAndAPinEdit_WithKindMachineAndBothTexts()
@@ -1156,90 +1328,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal("open", ReviewState(PinA, "held-delete"));
     }
 
-    // ---- review: conflicts -----------------------------------------------------------------------------------------
-
-    private const string ConflictA = "c0ffee03";
-    private const string ConflictB = "c0ffee04";
-    private const string LoserStamp = "2026-11-12T09:10:00.000Z.000000.7b3d1e55";
-
-    /// <summary>A kept alternative of a conflict item to seed (the stored form: side, text, stamp text, machine).</summary>
-    private sealed record Loser(string Side, string Text, string Stamp = LoserStamp, string Machine = "7b3d1e55");
-
-    /// <summary>
-    /// A conflict item to seed: the entry's (applied) text, the losers oldest first, the state and the machine. The hash is the
-    /// public Core rule over them (the applied text, then every loser's text in stored order).
-    /// </summary>
-    private sealed record Conflict(string Id, string Applied, Loser[] Losers, string State = "open", string Machine = "9a8b7c6d")
-    {
-        public string Hash => HashOf(Applied, Losers);
-    }
-
-    private static string HashOf(string? applied, Loser[] losers) =>
-        SyncConflict.shownHash(
-            applied is null ? FSharpOption<string>.None : FSharpOption<string>.Some(applied),
-            ListModule.OfSeq(losers.Select(l => l.Text)));
-
-    private static string PayloadOf(Loser[] losers) =>
-        System.Text.Json.JsonSerializer.Serialize(
-            new Dictionary<string, object>
-            {
-                ["losers"] = losers.Select(l => new Dictionary<string, string>
-                {
-                    ["side"] = l.Side, ["text"] = l.Text, ["stamp"] = l.Stamp, ["machine"] = l.Machine,
-                }).ToArray(),
-            });
-
-    /// <summary>
-    /// Seeds conflict items in the database the commands use, as a pull leaves them: the entry as a warm, non-sticky memory with
-    /// the applied text, scanned; an <c>active</c> row whose base is a record of that text and with no pending stamp; the
-    /// <c>conflict</c> review row by plain SQL (the hash through the public Core rule, the payload built by hand); this
-    /// machine's sync identity; and the sync directory. Seed conflicts before pins and holds: a later scan sees no change.
-    /// </summary>
-    private static void SeedConflicts(params Conflict[] conflicts)
-    {
-        var dbPath = ConfigLoader.GetDbPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
-        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
-        {
-            MigrationRunner.RunMigrations(conn);
-            var store = new SqliteStore(conn);
-            store.SetMeta("git_sync_machine", "4f2a9c1e");
-            foreach (var c in conflicts)
-                SeedUnscoped(store, Tier.Warm, new InsertEntryOpts(Content: c.Applied, Id: c.Id, EntryType: EntryType.Correction, CreatedAt: 1_700_000_000_000L));
-            Assert.IsType<ScanOutcome.Done>(new GitSyncScanner(conn, () => 1_800_000_000_000L).Scan());
-            foreach (var c in conflicts)
-            {
-                var row = GitSyncRows.Read(conn, c.Id)!;
-                GitSyncRows.Write(conn, row with { State = SyncMerge.RowState.Active, BaseJson = BaseOf(c.Id, c.Applied), ContentStamp = null, StickyStamp = null, TierStamp = null });
-                AddReviewRow(conn, c.Id, "conflict", c.State, c.Hash, null, PayloadOf(c.Losers), c.Machine);
-            }
-        }
-        MsSqliteConnection.ClearAllPools();
-        GitSyncPaths.ForDatabase(dbPath, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()).EnsureCreated();
-    }
-
-    private static string? EntryText(string id)
-    {
-        using var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(ConfigLoader.GetDbPath(), pooling: false);
-        var text = new SqliteStore(conn).Get(Tier.Warm, ContentType.Memory, id)?.Content;
-        MsSqliteConnection.ClearAllPools();
-        return text;
-    }
-
-    private static Conflict TwoLoserConflict(string id = ConflictA) =>
-        new(id, "Applied text.", [new Loser("remote", "Older remote text."), new Loser("local", "Newer local text.", "", "4f2a9c1e")]);
-
-    private void UseReviewCommand(Func<Stream>? stdin = null) =>
-        CliApp.SetRegistryForTestsInternal([new TotalRecall.Cli.Commands.Sync.ReviewCommand(() => false, stdin ?? (() => new MemoryStream()))]);
-
-    private string WriteTextFile(byte[] bytes)
-    {
-        Directory.CreateDirectory(_root);
-        var path = Path.Combine(_root, "merge-" + Guid.NewGuid().ToString("N") + ".txt");
-        File.WriteAllBytes(path, bytes);
-        return path;
-    }
-
     [Fact]
     public async Task Review_List_ShowsAConflict_WithTheAppliedTextAndNumberedLosers()
     {
@@ -1307,18 +1395,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Contains("| Their text.", lines);
         Assert.DoesNotContain(lines, l => l.Contains("memory text from the local entry") && l.Contains(ConflictA));
     }
-
-    // ---- review show (D10) ----
-
-    private static string ShownOfHeader(string header)
-    {
-        var at = header.IndexOf("  shown ", StringComparison.Ordinal);
-        Assert.True(at > 0, header);
-        return header[(at + "  shown ".Length)..];
-    }
-
-    private static Loser[] EightLosers() =>
-        Enumerable.Range(1, 8).Select(i => new Loser("remote", $"l{i}" + new string('y', 600))).ToArray();
 
     [Fact]
     public async Task Review_Show_PrintsALoserOverTheCapUncut_BetweenTheDelimiters()
@@ -1814,9 +1890,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.StartsWith("refused: no-pin-item: ", Err);
     }
 
-    private void UseBulkTerminalCommand() =>
-        CliApp.SetRegistryForTestsInternal([new TotalRecall.Cli.Commands.Sync.ReviewCommand(() => true)]);
-
     // ---- load errors ------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -1891,20 +1964,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal("join state: joined", Fact("join state"));
     }
 
-    // ---- now ------------------------------------------------------------------------------------------------------
-
-    /// <summary>The production registry with <c>sync now</c> given the fake embedder and a token (no Ctrl-C scope).</summary>
-    private static void UseNowWithFakeEmbedder()
-    {
-        var registry = CliApp.GetRegistryForTestsInternal()
-            .Select(c => c is TotalRecall.Cli.Commands.Sync.NowCommand
-                ? new TotalRecall.Cli.Commands.Sync.NowCommand(
-                    () => new TotalRecall.Cli.Tests.Commands.Transcripts.FakeEmbedder(), System.Threading.CancellationToken.None)
-                : c)
-            .ToList();
-        CliApp.SetRegistryForTestsInternal(registry);
-    }
-
     [GitAvailableFact]
     public async Task InitThenNow_AgainstARealRepository_ExitsZero_AndStatusShowsALastSync()
     {
@@ -1930,39 +1989,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Equal(0, await Run("status"));
         Assert.Matches(@"^last sync: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(", Fact("last sync"));
     }
-
-    // ---- the first sync after init and join (#400) ----------------------------------------------------------------
-
-    /// <summary>The production registry with <c>sync init</c> and <c>sync join</c> given an embedder and a token (no Ctrl-C scope).</summary>
-    private static void UseSetupWithEmbedder(
-        Func<TotalRecall.Infrastructure.Embedding.IEmbedder> embedder, System.Threading.CancellationToken token = default)
-    {
-        Func<IGhClient?> noGh = () => null;
-        var registry = CliApp.GetRegistryForTestsInternal()
-            .Select(c => c switch
-            {
-                TotalRecall.Cli.Commands.Sync.InitCommand => new TotalRecall.Cli.Commands.Sync.InitCommand(embedder, token) { Gh = noGh },
-                TotalRecall.Cli.Commands.Sync.JoinCommand => new TotalRecall.Cli.Commands.Sync.JoinCommand(embedder, token) { Gh = noGh },
-                _ => c,
-            })
-            .ToList();
-        CliApp.SetRegistryForTestsInternal(registry);
-    }
-
-    private static void StoreAMemory()
-    {
-        var dbPath = ConfigLoader.GetDbPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
-        using (var conn = TotalRecall.Infrastructure.Storage.SqliteConnection.Open(dbPath, pooling: false))
-        {
-            MigrationRunner.RunMigrations(conn);
-            new SqliteStore(conn).Insert(Tier.Warm, ContentType.Memory, new InsertEntryOpts(Content: "the build runs on dotnet 10"));
-        }
-        MsSqliteConnection.ClearAllPools();
-    }
-
-    private static int Commits(string remote) =>
-        int.Parse(Git("--git-dir", remote, "rev-list", "--count", "main").Trim(), System.Globalization.CultureInfo.InvariantCulture);
 
     [GitAvailableFact]
     public async Task Init_RunsTheFirstSync_AfterTheSetupLines()
@@ -2059,17 +2085,6 @@ public sealed class SyncCommandTests : IDisposable
         Assert.Contains("note: the first sync did not run (cancelled): run `total-recall sync now`", Err);
         Assert.DoesNotContain("syncing with", Err);
         Assert.Equal(1, Commits(remote));
-    }
-
-    private sealed class CancellingWriter(TextWriter inner, System.Threading.CancellationTokenSource cancel) : TextWriter
-    {
-        public override Encoding Encoding => inner.Encoding;
-
-        public override void WriteLine(string? value)
-        {
-            cancel.Cancel();
-            inner.WriteLine(value);
-        }
     }
 
     [Theory]

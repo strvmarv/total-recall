@@ -193,6 +193,26 @@ let refusedEnding (reason: string) (step: string) : NowEnding =
     else
         Stopped(SyncSetup.Failed, reason)
 
+/// A cycle `Failed(step, kind, ...)` as a stop with `text`. `Cancelled` is `Cancelled` at any step (as
+/// `SyncRunner.endingOf` has it). At a network step (`clone`, `fetch`, `push`) `Auth` is `NeedsAuth` and `Network`,
+/// `TimedOut` and `RemoteNotFound` are `Unreachable`. Anything else is `Failed`.
+let failedEnding (step: string) (kind: string) (text: string) : NowEnding =
+    let isNetworkStep =
+        match step with
+        | "clone"
+        | "fetch"
+        | "push" -> true
+        | _ -> false
+    let refusal =
+        match kind with
+        | "Cancelled" -> SyncSetup.Cancelled
+        | "Auth" when isNetworkStep -> SyncSetup.NeedsAuth
+        | "Network"
+        | "TimedOut"
+        | "RemoteNotFound" when isNetworkStep -> SyncSetup.Unreachable
+        | _ -> SyncSetup.Failed
+    Stopped(refusal, text)
+
 type PushReport =
     | PushedCommit of commit: string
     | NothingPushed
@@ -248,13 +268,17 @@ let private openHeld (facts: NowFacts) : int =
     | Finished, Some b -> b.HeldDeletions
     | _ -> 0
 
-/// The exit code (spec D2): not-joined 5, format-too-new 4, any stop 1, finished with open held deletions 3, else 0.
-let nowExitCode (facts: NowFacts) : int =
+/// The status of the run: `ok`, `deletions-held` (finished with open held deletions), else the refusal's name.
+let nowStatus (facts: NowFacts) : string =
     match facts.Ending with
-    | NotJoinedEnd _ -> 5
-    | FormatTooNewEnd _ -> 4
-    | Stopped _ -> 1
-    | Finished -> if openHeld facts > 0 then 3 else 0
+    | NotJoinedEnd _ -> SyncSetup.refusalName SyncSetup.NotJoined
+    | FormatTooNewEnd _ -> SyncSetup.refusalName SyncSetup.FormatTooNew
+    | Stopped(refusal, _) -> SyncSetup.refusalName refusal
+    | Finished ->
+        if openHeld facts > 0 then SyncOutcome.StatusDeletionsHeld else SyncOutcome.StatusOk
+
+/// The exit code of `nowStatus` (`SyncOutcome.exitCodeOf`).
+let nowExitCode (facts: NowFacts) : int = SyncOutcome.exitCodeOf (nowStatus facts)
 
 /// The refusal `sync now` reports, if any.
 let nowRefusal (facts: NowFacts) : (SyncSetup.Refusal * string) option =

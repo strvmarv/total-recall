@@ -20,7 +20,14 @@ public abstract class SetupCommandBase(Func<IEmbedder>? embedder, CancellationTo
     /// <summary>Test seam: replaces how <c>gh</c> is looked for.</summary>
     internal Func<IGhClient?>? Gh { get; init; }
 
-    private protected override SyncSetupEnvironment Adjust(SyncSetupEnvironment env) => Gh is null ? env : env with { Gh = Gh };
+    /// <summary>Test seam: replaces other parts of the setup's environment.</summary>
+    internal Func<SyncSetupEnvironment, SyncSetupEnvironment>? Environment { get; init; }
+
+    private protected override SyncSetupEnvironment Adjust(SyncSetupEnvironment env)
+    {
+        var adjusted = Gh is null ? env : env with { Gh = Gh };
+        return Environment is null ? adjusted : Environment(adjusted);
+    }
 
     private protected Task<SetupResult> Cancellable(Func<CancellationToken, Task<SetupResult>> run)
     {
@@ -34,24 +41,41 @@ public abstract class SetupCommandBase(Func<IEmbedder>? embedder, CancellationTo
         return cancellation is { } token ? Observed(token) : CancelKeyScope.RunAsync(Observed);
     }
 
-    protected override Task AfterAsync(SetupArgs args, SetupResult result)
+    private protected override async Task<int> FinishAsync(SyncOutput output, SetupArgs args, SetupResult result)
     {
-        if (result.ExitCode != 0 || args.NoSync)
-            return Task.CompletedTask;
-        // a second scope would forget the press that was meant to stop the command
-        if (_setupCancelled || cancellation is { IsCancellationRequested: true })
+        output.Report(result);
+        SetupResult? first = null;
+        if (result.ExitCode == 0 && !args.NoSync)
         {
-            Console.Error.WriteLine("note: the first sync did not run (cancelled): run `total-recall sync now`");
-            return Task.CompletedTask;
+            // a second scope would forget the press that was meant to stop the command
+            if (_setupCancelled || cancellation is { IsCancellationRequested: true })
+            {
+                Console.Error.WriteLine("note: the first sync did not run (cancelled): run `total-recall sync now`");
+                first = SetupResult.Refused(SyncSetup.Refusal.Cancelled, "cancelled");
+            }
+            else
+            {
+                first = await FirstSync.RunAsync(output, embedder, cancellation).ConfigureAwait(false);
+            }
         }
-        return FirstSync.RunAsync(embedder, cancellation);
+        if (!output.Json)
+            return result.ExitCode;
+
+        var body = SyncJson.From(output.Command, result.Facts);
+        if (body is SetupJson setup && first is not null)
+            body = setup with { FirstSync = FirstSyncJson.Of(first) };
+        return output.Complete(result.ExitCode == 0 ? result with { Next = NextAfter(first) } : result, body);
     }
+
+    /// <summary><c>next</c> of a setup that worked: by how its first sync ended (null: it was not asked for).</summary>
+    private static string? NextAfter(SetupResult? first) =>
+        first is { Status: SyncOutcome.StatusOk or SyncOutcome.StatusDeletionsHeld } ? first.Next : SyncOutcome.SyncNow;
 
     /// <summary>
     /// Reads the options of <c>init</c> (<paramref name="isInit"/>) or <c>join</c>; null (after printing usage) on an
     /// argument error. No message repeats a value: it may be an address that holds a credential.
     /// </summary>
-    protected SetupArgs? ParseSetup(string[] args, bool isInit)
+    private protected SetupArgs? ParseSetup(SyncOutput output, string[] args, bool isInit)
     {
         string? address = null, branch = null, name = null;
         var useExisting = false;
@@ -61,31 +85,31 @@ public abstract class SetupCommandBase(Func<IEmbedder>? embedder, CancellationTo
             var a = args[i];
             if (a == "--branch")
             {
-                if (!TakeValue(args, ref i, ref branch)) return null;
+                if (!TakeValue(output, args, ref i, ref branch)) return null;
             }
             else if (isInit && a == "--url")
             {
-                if (!TakeValue(args, ref i, ref address)) return null;
+                if (!TakeValue(output, args, ref i, ref address)) return null;
             }
             else if (isInit && a == "--name")
             {
-                if (!TakeValue(args, ref i, ref name)) return null;
+                if (!TakeValue(output, args, ref i, ref name)) return null;
             }
             else if (isInit && a == "--use-existing")
             {
-                if (useExisting) return Fail("--use-existing was given twice");
+                if (useExisting) return Fail(output, "--use-existing was given twice");
                 useExisting = true;
             }
             else if (a == "--no-sync")
             {
-                if (noSync) return Fail("--no-sync was given twice");
+                if (noSync) return Fail(output, "--no-sync was given twice");
                 noSync = true;
             }
             else if (a.StartsWith('-') && a.Length > 1)
             {
                 // the text before an `=` only: `--url=https://user:pw@host/x` must not be echoed
                 var eq = a.IndexOf('=');
-                return Fail($"unknown option '{(eq > 0 ? a[..eq] : a)}'");
+                return Fail(output, $"unknown option '{(eq > 0 ? a[..eq] : a)}'");
             }
             else if (!isInit && address is null)
             {
@@ -93,39 +117,39 @@ public abstract class SetupCommandBase(Func<IEmbedder>? embedder, CancellationTo
             }
             else
             {
-                return Fail("unexpected extra argument");
+                return Fail(output, "unexpected extra argument");
             }
         }
 
         if (!isInit && address is null)
-            return Fail("a repository address is required");
+            return Fail(output, "a repository address is required");
         if (isInit && address is not null && (name is not null || useExisting))
-            return Fail("--url cannot be combined with --name or --use-existing");
+            return Fail(output, "--url cannot be combined with --name or --use-existing");
         if (name is not null)
         {
             var normalized = SyncGitHub.normalizeName(name);
             if (!FSharpOption<string>.get_IsSome(normalized))
-                return Fail("--name is not a repository name (ASCII letters, digits, '.', '_' and '-'; 1 to 100 characters)");
+                return Fail(output, "--name is not a repository name (ASCII letters, digits, '.', '_' and '-'; 1 to 100 characters)");
             name = normalized.Value;
         }
         return new SetupArgs(address, branch, name, useExisting, noSync);
     }
 
     /// <summary>The value after the option at <paramref name="i"/>; an option that follows it is not a value.</summary>
-    private bool TakeValue(string[] args, ref int i, ref string? value)
+    private static bool TakeValue(SyncOutput output, string[] args, ref int i, ref string? value)
     {
         if (value is not null || i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
         {
-            UsageError($"{args[i]} needs one value");
+            output.Usage($"{args[i]} needs one value");
             return false;
         }
         value = args[++i];
         return true;
     }
 
-    private SetupArgs? Fail(string message)
+    private static SetupArgs? Fail(SyncOutput output, string message)
     {
-        UsageError(message);
+        output.Usage(message);
         return null;
     }
 }

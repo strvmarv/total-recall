@@ -136,7 +136,7 @@ public static class PanelSyncViewReader
         if (DatabasePath(dbPath) is not { } path)
             return null;
         if (PanelSyncReader.GitTooOld(settings, path, env))
-            return Broken("git: " + SyncSetupService.GitTooOldText);
+            return Broken("git: " + SyncSetup.gitText(SyncSetup.GitFact.GitOld));
 
         var remote = FSharpOption<string>.get_IsSome(settings.Remote)
             ? GitSyncStatusReader.Sanitise(SyncSetup.displayRemote(settings.Remote.Value))

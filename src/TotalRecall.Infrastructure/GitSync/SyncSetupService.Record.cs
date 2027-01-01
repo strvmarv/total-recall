@@ -45,6 +45,7 @@ public sealed partial class SyncSetupService
                 p.Connection, tx, p.Address, plan.Kind == RecordKind.JoinSame ? null : plan.RepoId, p.Fingerprint, machine);
             tx.Commit();
         }
+        _facts = _facts with { MachineId = machine ?? storedMachine };
         await FaultPointAsync("after-database").ConfigureAwait(false);
 
         WriteConfig(ConfigKeys(p.Address, p.Branch));

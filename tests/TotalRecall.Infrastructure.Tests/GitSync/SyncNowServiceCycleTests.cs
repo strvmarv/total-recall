@@ -362,7 +362,7 @@ public sealed class SyncNowServiceCycleTests
                 {
                     a.RestoreRemote();
                 }
-                AssertRefused(result, pair.All, 1, "failed");
+                AssertRefused(result, pair.All, 1, "unreachable");
                 Assert.Equal(WaitingLine, result.Lines[^1]);
                 break;
             case "refused":
@@ -483,7 +483,7 @@ public sealed class SyncNowServiceCycleTests
         var result = await now.Now();
 
         // the clone fails (nothing listens on port 1) after the start line, so the redacting path ran
-        AssertRefused(result, [now], 1, "failed");
+        AssertRefused(result, [now], 1, "unreachable");
         Assert.Contains("syncing with https://***@127.0.0.1:1/o/r (branch main)...", now.Rig.Reported);
     }
 }

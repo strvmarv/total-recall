@@ -45,7 +45,11 @@ public sealed partial class SyncSetupService
     /// <param name="useExisting">Go on when the repository exists, is private and has no refs.</param>
     /// <param name="syncFollows">True when the caller runs the first sync itself: the advice to run it is left out.</param>
     public async Task<SetupResult> InitCreateAsync(
-        string? name, bool useExisting, string? branch, bool syncFollows = false, CancellationToken ct = default)
+        string? name, bool useExisting, string? branch, bool syncFollows = false, CancellationToken ct = default) =>
+        Finished(await CreateLockedAsync(name, useExisting, branch, syncFollows, ct).ConfigureAwait(false), ct);
+
+    private async Task<SetupResult> CreateLockedAsync(
+        string? name, bool useExisting, string? branch, bool syncFollows, CancellationToken ct)
     {
         if (env.EffectiveMode == "git")
             return AlreadySetUp();
@@ -66,7 +70,7 @@ public sealed partial class SyncSetupService
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return Failed("cancelled");
+            return Cancelled();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -77,7 +81,8 @@ public sealed partial class SyncSetupService
     private static SetupResult AlreadySetUp() =>
         Refuse(
             SyncSetup.Refusal.AlreadySetUp,
-            "this machine is already set up for git sync: run `total-recall sync now` to sync, or `total-recall sync leave` before setting up another repository");
+            "this machine is already set up for git sync: run `total-recall sync now` to sync, or `total-recall sync leave` before setting up another repository")
+        with { Next = SyncOutcome.SyncNow };
 
     private async Task<SetupResult> CreateCoreAsync(
         LocalSetup local, string? name, bool useExisting, string? branch, bool syncFollows, CancellationToken ct)
@@ -88,14 +93,16 @@ public sealed partial class SyncSetupService
         {
             return Refuse(
                 SyncSetup.Refusal.NoGh,
-                "gh, the GitHub command line tool, was not found on the PATH: install it and sign in with `gh auth login`, or give an empty private repository with " + initUrl);
+                "gh, the GitHub command line tool, was not found on the PATH: install it and sign in with `gh auth login`, or give an empty private repository with " + initUrl)
+                with { Next = SyncOutcome.noGhNext(Given(name), Given(branch), useExisting) };
         }
         var login = await gh.LoginAsync(ct).ConfigureAwait(false);
         if (login.Failure is GhFailure.NotSignedIn)
         {
             return Refuse(
                 SyncSetup.Refusal.NeedsAuth,
-                "gh is not signed in to github.com: sign in with `gh auth login`, or give an empty private repository with " + initUrl);
+                "gh is not signed in to github.com: sign in with `gh auth login`, or give an empty private repository with " + initUrl)
+                with { Next = SyncOutcome.ghSignInNext(Given(name), Given(branch), useExisting) };
         }
         if (!login.IsOk)
             return GhRefusal(login, "gh could not say which account is signed in");
@@ -104,8 +111,11 @@ public sealed partial class SyncSetupService
             return Failed("the signed-in GitHub account name is not supported here: use " + initUrl);
         }
         env.Report("GitHub account: " + login.Value);
+        _facts = _facts with { Account = login.Value };
 
         var target = new Target(login.Value!, name ?? SyncGitHub.DefaultRepositoryName, name, branch, local.Branch);
+
+        Repository(r => r with { Owner = target.Owner, Name = target.Name });
 
         _phase = "looking for the repository on GitHub";
         var found = await gh.GetAsync(target.Owner, target.Name, ct).ConfigureAwait(false);
@@ -136,7 +146,8 @@ public sealed partial class SyncSetupService
     private static SetupResult Redirected(Target target) =>
         Refuse(
             SyncSetup.Refusal.RepoExists,
-            $"GitHub answers for {target.Display} with a repository of another owner or name (it was renamed or moved): choose another name with --name");
+            $"GitHub answers for {target.Display} with a repository of another owner or name (it was renamed or moved): choose another name with --name")
+        with { Next = OtherNameNext };
 
     /// <summary>A creation answered with another owner or name: that repository exists now. Only valid names are printed.</summary>
     private static string CreatedElsewhereNote(GhRepository repository)
@@ -148,7 +159,7 @@ public sealed partial class SyncSetupService
     }
 
     /// <summary>Null when the present repository may be used; its refs are for git to look at.</summary>
-    private static async Task<SetupResult?> CheckPresentAsync(
+    private async Task<SetupResult?> CheckPresentAsync(
         IGhClient gh, Target target, GhRepository repository, bool useExisting, CancellationToken ct)
     {
         if (!target.Is(repository))
@@ -156,9 +167,12 @@ public sealed partial class SyncSetupService
         if (!useExisting)
         {
             var facts = await ReadFactsAsync(gh, target, repository.Private, ct).ConfigureAwait(false);
+            var (notes, next) = FactNotes(target, facts);
             return SetupResult.Refused(
-                SyncSetup.Refusal.RepoExists, $"the repository {target.Display} already exists on GitHub", FactNotes(target, facts));
+                SyncSetup.Refusal.RepoExists, $"the repository {target.Display} already exists on GitHub", notes)
+                with { Next = next };
         }
+        Repository(r => r with { Created = false, Visibility = VisibilityOf(repository.Private) });
         return repository.Private switch
         {
             true => null,
@@ -179,7 +193,7 @@ public sealed partial class SyncSetupService
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return Failed("cancelled", target.MayExistNote);
+            return Cancelled(target.MayExistNote);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -190,12 +204,14 @@ public sealed partial class SyncSetupService
         {
             return Refuse(
                 SyncSetup.Refusal.RepoExists,
-                $"GitHub says the name {target.Display} is taken: run this command again to see what it holds; if the name still looks absent, check gh's access to your repositories or choose another name with --name");
+                $"GitHub says the name {target.Display} is taken: run this command again to see what it holds; if the name still looks absent, check gh's access to your repositories or choose another name with --name")
+                with { Next = OtherNameNext };
         }
         if (!made.IsOk)
             return GhRefusal(made, $"gh did not confirm that it created {target.Display}", target.MayExistNote);
         if (!target.Is(made.Value!))
             return Redirected(target) with { Notes = [CreatedElsewhereNote(made.Value!)] };
+        Repository(r => r with { Created = true, Visibility = VisibilityOf(made.Value!.Private) });
         return made.Value!.Private switch
         {
             true => null,
@@ -224,7 +240,7 @@ public sealed partial class SyncSetupService
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            result = WithNotes(Failed("cancelled"));
+            result = WithNotes(Cancelled());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -247,33 +263,42 @@ public sealed partial class SyncSetupService
         {
             result = result with
             {
+                ExitCode = SyncOutcome.refusalExitCode(SyncSetup.Refusal.NeedsAuth),
                 Refusal = SyncSetup.Refusal.NeedsAuth,
                 RefusalText = $"git cannot use {target.Display} with the credentials it has: set up an ssh key for the account {target.Owner}, or run `gh auth setup-git`",
+                // running the same command again would stop on `repo-exists`: name the one that goes on
+                Next = "set up an ssh key, or run `gh auth setup-git`, then run `"
+                    + (_firstCommit == FirstCommit.Pushed ? target.Join : target.UseExisting) + "`",
             };
         }
 
-        var next = await NextStepNotesAsync(gh, target, result, ct).ConfigureAwait(false);
-        return result with { Notes = [.. result.Notes, target.ExistsNote, .. next] };
+        var (notes, next) = await NextStepNotesAsync(gh, target, result, ct).ConfigureAwait(false);
+        // what the repository holds decides here, not the address as `init --url` would have it
+        if (result.Refusal is { IsRepoExists: true } or { IsNotEmpty: true })
+            result = result with { Next = next };
+        return result with { Notes = [.. result.Notes, target.ExistsNote, .. notes] };
     }
 
-    private async Task<IReadOnlyList<string>> NextStepNotesAsync(IGhClient gh, Target target, SetupResult result, CancellationToken ct)
+    /// <returns>The notes, and the next step of a refusal about what the repository holds.</returns>
+    private async Task<(IReadOnlyList<string> Notes, string? Next)> NextStepNotesAsync(
+        IGhClient gh, Target target, SetupResult result, CancellationToken ct)
     {
         switch (_firstCommit)
         {
             case FirstCommit.Pushed:
-                return ["note: run: " + target.Join];
+                return (["note: run: " + target.Join], null);
             // a push rejected as non-fast-forward is known not to have arrived, and the repository has refs
             case FirstCommit.Pushing when result.Refusal is not { IsRepoExists: true }:
-                return
+                return (
                 [
                     "note: if the first commit did not arrive, run: " + target.UseExisting,
                     "note: if it did, run: " + target.Join,
-                ];
+                ], null);
         }
 
         // these two come from git's look at the refs: with refs in it, --use-existing would only be refused again
         if (result.Refusal is { IsNotEmpty: true })
-            return [OtherNameNote];
+            return ([OtherNameNote], UseEmptyNext + ", or choose another name with --name");
         if (result.Refusal is { IsRepoExists: true })
         {
             try
@@ -282,15 +307,15 @@ public sealed partial class SyncSetupService
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                return []; // the refusal's own text says what to do
+                return ([], null); // the refusal's own text says what to do
             }
         }
-        return ["note: run: " + target.UseExisting];
+        return (["note: run: " + target.UseExisting], null);
     }
 
     /// <summary>What <c>gh</c> can say of a present repository; what cannot be read is unknown.</summary>
     /// <param name="hasRefs">Set when git has already seen refs.</param>
-    private static async Task<SyncGitHub.Facts> ReadFactsAsync(
+    private async Task<SyncGitHub.Facts> ReadFactsAsync(
         IGhClient gh, Target target, bool? isPrivate, CancellationToken ct, bool? hasRefs = null)
     {
         if (hasRefs is null)
@@ -300,19 +325,31 @@ public sealed partial class SyncSetupService
         }
         var file = await gh.ReadFileAsync(target.Owner, target.Name, "manifest.json", target.Branch, ct).ConfigureAwait(false);
         var commit = await gh.LastCommitAsync(target.Owner, target.Name, target.Branch, ct).ConfigureAwait(false);
+        var held = ManifestOf(file);
+        Repository(r => r with
+        {
+            Visibility = VisibilityOf(isPrivate),
+            Empty = !hasRefs,
+            Manifest = held,
+            LastCommit = commit.IsOk ? commit.Value : null,
+        });
+        Repository(r => r with { Created = r.Created ?? false });
         return new SyncGitHub.Facts(
             Known(isPrivate),
             Known(!hasRefs),
-            ManifestOf(file),
+            held,
             commit.IsOk
                 ? FSharpOption<string>.Some(commit.Value.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
                 : FSharpOption<string>.None);
     }
 
+    private static string? VisibilityOf(bool? isPrivate) =>
+        isPrivate switch { true => "private", false => "public", null => null };
+
     private static FSharpOption<bool> Known(bool? value) =>
         value is { } known ? FSharpOption<bool>.Some(known) : FSharpOption<bool>.None;
 
-    private static SyncGitHub.ManifestFact ManifestOf(GhResult<byte[]> file)
+    internal static SyncGitHub.ManifestFact ManifestOf(GhResult<byte[]> file)
     {
         if (file.Failure is GhFailure.NotFound)
             return SyncGitHub.ManifestFact.NoManifest;
@@ -327,14 +364,17 @@ public sealed partial class SyncSetupService
         };
     }
 
-    private static IReadOnlyList<string> FactNotes(Target target, SyncGitHub.Facts facts)
+    private const string OtherNameNext = "choose another name with --name";
+
+    private static (IReadOnlyList<string> Notes, string Next) FactNotes(Target target, SyncGitHub.Facts facts)
     {
         var suggestion = SyncGitHub.suggest(facts);
-        var next =
-            suggestion.IsUseExisting ? "note: run: " + target.UseExisting
-            : suggestion.IsJoin ? "note: run: " + target.Join
-            : suggestion.IsUpdateThenJoin ? "note: update total-recall, then run: " + target.Join
-            : OtherNameNote;
-        return [.. SyncGitHub.factLines(facts), next];
+        var (note, next) =
+            suggestion.IsUseExisting ? ("note: run: " + target.UseExisting, target.UseExisting)
+            : suggestion.IsJoin ? ("note: run: " + target.Join, target.Join)
+            : suggestion.IsUpdateThenJoin
+                ? ("note: update total-recall, then run: " + target.Join, $"update total-recall, then run `{target.Join}`")
+                : (OtherNameNote, OtherNameNext);
+        return ([.. SyncGitHub.factLines(facts), note], next);
     }
 }

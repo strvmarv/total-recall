@@ -78,16 +78,16 @@ let private nowFacts : SyncReport.NowFacts =
       Block = Some block }
 
 let private status : SyncSetup.StatusFacts =
-    { Mode = "git"
-      Git = "2.54"
+    { Mode = SyncSetup.Known "git"
+      Git = SyncSetup.GitVersion(2, 54)
       ConfiguredRemote = SyncSetup.Known "https://u:p@example.com/r.git"
       ConfiguredBranch = SyncSetup.Known null
       StoredRemote = SyncSetup.Missing
       RepoId = SyncSetup.Unknown "boom"
       MachineId = SyncSetup.Unknown null
       Host = SyncSetup.HostUnknown "no database"
-      Join = "joined"
-      Clone = "present"
+      Join = SyncSetup.Joined
+      Clone = SyncSetup.Known "present"
       Blocked = SyncSetup.Listed(3, [ "a", "secret-detected"; null, null ])
       Sync = [ "tail" ] }
 
