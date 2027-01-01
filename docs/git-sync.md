@@ -161,7 +161,8 @@ Afterwards run `total-recall sync now` to send the result. An item can keep show
 Two things to know:
 
 - If you edit a pinned memory while its `pin-edit` item is open, do not answer the item. `approve` is refused with `edited-locally`, and the next sync closes it.
-- `restore` on a machine where the memory is not pinned publishes it unpinned. It then loses its pin on the machine that had it. Check the pin afterwards and set it again.
+- If this machine still has the memory but not its pin, `restore` publishes it unpinned. It then loses its pin on the machine that had it. Check the pin afterwards and set it again.
+- If the memory was deleted on this machine, `restore` publishes nothing. It brings the memory back here, unpinned. If it was pinned, a `new-pin` item opens; `approve` it to pin the memory here.
 
 ## Turning it off
 
@@ -187,11 +188,15 @@ git show <commit>:memories/<ab>/<id>.json                # an old version
 git show <commit>^:memories/<ab>/<id>.json               # a deleted memory, from the commit before
 ```
 
-`<ab>` is the first two characters of the id. The old text is the `"content"` line of the file.
+`<ab>` is the first two characters of the id. The old text is the `"content"` line of the file. It is written as a JSON string: `\n` stands for a line break, `\t` for a tab, `\"` for a quote and `\\` for a backslash. Before you paste it into `total-recall ui` or give it to your assistant, remove the surrounding quotes and turn these back into the real characters. With [`jq`](https://jqlang.org) installed, this prints the plain text:
+
+```sh
+git show <commit>:memories/<ab>/<id>.json | jq -r .content
+```
 
 **If the memory still exists**, update it with the old text. Ask your assistant, or edit it in `total-recall ui`. Then run `total-recall sync now`.
 
-**If it was deleted**, store it again. Ask your assistant, or put the `"content"` value, quotes included, into a file like this one:
+**If it was deleted**, store it again. Ask your assistant, or put the `"content"` value exactly as the file has it, quotes and backslashes included, into a file like this one:
 
 ```json
 {"entries":[{"content":"The meeting room is on floor two."}]}
@@ -265,7 +270,7 @@ Do steps 2 and 3 again until no machine and no current memory in the repository 
 Stop every machine from syncing until you finish: close its assistant sessions and `total-recall ui`, and run no `sync` command. Then, in a new folder:
 
 ```sh
-git clone <address> purge
+git clone --no-local <address> purge
 cd purge
 old=$(git rev-parse origin/main)
 git log --all -S'<piece>' --name-only --format= | sort -u | sed '/^$/d' > ../paths
@@ -273,7 +278,7 @@ git filter-repo --invert-paths --paths-from-file ../paths
 git push --force-with-lease=main:$old <address> main
 ```
 
-Use your branch name if it is not `main`. The listed files are every file that **ever** held the piece, including ones that are clean now. `git filter-repo` removes the `origin` remote, so the push names the address.
+Use your branch name if it is not `main`. The listed files are every file that **ever** held the piece, including ones that are clean now. `git filter-repo` removes the `origin` remote, so the push names the address. `--no-local` matters when the address is a folder on this machine: without it `git filter-repo` can refuse the clone as not fresh.
 
 If the push is refused (`stale info`), something synced in the meantime. Start this step again with a new clone.
 
@@ -288,7 +293,7 @@ git -C after log --all --oneline -S'<piece>'
 
 Run `total-recall sync now` on every joined machine. Expect held deletions: filtering a file also removed the current version of each memory you had only edited. total-recall says it could not prove the history and deletes nothing.
 
-- **A memory you kept**, whose copy on this machine no longer holds the text: restore it, then sync. Restore it from the machine that has its pin, if it is pinned, and check the pin afterwards.
+- **A memory you kept**, whose copy on this machine no longer holds the text: restore it, then sync. If it is pinned, restore it on the machine that has the pin: in a test run that kept the pin. **Never accept its held deletion: accepting deletes it on that machine.**
 
   ```sh
   total-recall sync review restore <id>
@@ -309,7 +314,8 @@ A clean repository does **not** show that every machine is clean. Search each ma
 
 ### What still holds the text
 
-- **Each machine's sync clone**, `sync/*/*/repo` next to the database (in `~/.total-recall` by default). Delete that `repo` folder while nothing is syncing; the next `total-recall sync now` clones it again.
+- **Each machine's sync clone**, `sync/*/*/repo` next to the database (in `~/.total-recall` by default). Delete that `repo` folder and every `repo.*` folder beside it while nothing is syncing; the next `total-recall sync now` clones it again.
+- **The clones you made in this guide:** `check`, `history`, `purge` and `after`. Delete them.
 - **Each machine's database.** Its sync state keeps the text of forgotten memories, and no command removes it.
 - **Files total-recall imports from**, such as your assistant's own memory files. A new data directory imports them again. Edit them by hand.
 - **The git host.** It can keep old objects and cached pages after a force-push. Ask its support how to remove them.
@@ -319,10 +325,15 @@ A clean repository does **not** show that every machine is clean. Search each ma
 
 Your assistant starts the total-recall server with its own environment. Your terminal has another. If they differ in `TOTAL_RECALL_HOME`, `TOTAL_RECALL_DB_PATH` or `HOME`, they use different databases: you set sync up in one and the assistant uses the other.
 
-**How to tell.** After `init` or `join`, wait about 10 seconds and ask your assistant for the total-recall status. It should report storage `git`. If it reports `sqlite`, the databases differ. `sqlite (git failed)` is something else: the server found the setup but cannot sync; run `total-recall sync doctor` and read the server's error output.
+**How to tell.** After `init` or `join`, wait about 10 seconds and ask your assistant for the total-recall status. Compare two things:
+
+1. It should report storage `git`. If it reports `sqlite`, the databases differ. `sqlite (git failed)` is something else: the server found the setup but cannot sync; run `total-recall sync doctor` and read the server's error output.
+2. Ask for the database path in that answer (`db.path`). Then run `total-recall status` in your terminal, and compare it with the `Path` under `Database`. The two must be the same file.
+
+Storage `git` alone does **not** prove that they match. If only `TOTAL_RECALL_DB_PATH` differs, both can report `git` and still use different databases.
 
 **The remedy** is to give both the same settings ([where the database is](database-location.md)):
 
-- If the server's configuration sets `TOTAL_RECALL_*` variables, set the same ones for each command you run.
-- **Cursor** starts the plugin's server with a reduced environment, so `TOTAL_RECALL_HOME` never reaches it. Run the plugin's `cursor/cli.js` with `node` instead of `total-recall`: it uses the same database as the server. On Windows, also check that `HOME` is not different from `USERPROFILE`.
+- If the server's configuration sets `TOTAL_RECALL_*` variables, set the same ones for each command you run, and run the plugin's `bin/start.js`, on every assistant, Cursor included.
+- **Cursor's plugin** starts its server with a reduced environment, so `TOTAL_RECALL_HOME` from your shell never reaches it. If the server's own configuration sets no `TOTAL_RECALL_*` variables, run the plugin's `cursor/cli.js` with `node` instead of `total-recall`: it ignores those variables, as the server does. On Windows, also check that `HOME` is not different from `USERPROFILE`.
 - **Codex and Cursor** give the server no `SSH_AUTH_SOCK`, so ssh may not reach your key agent. Use an ssh key that works without an agent, or an https address with a git credential helper.
