@@ -433,7 +433,7 @@ test('Kiro: the hooks are copied whole, overwrite older copies, leave other hook
   assert.ok(got.includes(`Kiro: added ${path.join(hooks, 'total-recall-retrieve.json')}`), got.join('\n'));
   assert.ok(got.includes(`Kiro: renamed ${stale} to ${stale}.bak`), got.join('\n'));
   assert.ok(!got.some((l) => l.includes('atuin.json')), got.join('\n'));
-  assert.match(r.stderr, /workspace with its own copy in \.kiro\/hooks\/ runs each of them twice/);
+  assert.match(r.stderr, /a copy in a workspace's \.kiro\/hooks\/ of a hook that is also there runs twice/);
 });
 
 test('Kiro: a hook turned off with enabled: false stays off, and gets the new version otherwise', () => {
@@ -501,6 +501,14 @@ for (const key of ['TOTAL_RECALL_HOME', 'TOTAL_RECALL_DB_PATH', 'TOTAL_RECALL_US
     assert.ok(skipped[0].includes(`sets ${key}`), skipped[0]);
   });
 }
+
+test('Kiro: a store setting counts in any case on Windows, where env names have none, and only as written elsewhere', async () => {
+  const { storeKeys } = await import('./install-kiro-hooks.js');
+  const env = { total_recall_home: 'x', UserProfile: 'y', TOTAL_RECALL_HOST: 'kiro' };
+  assert.deepEqual(storeKeys(env, 'win32'), ['total_recall_home', 'UserProfile']);
+  assert.deepEqual(storeKeys(env, 'linux'), []);
+  assert.deepEqual(storeKeys(undefined, 'win32'), []);
+});
 
 const OLD_COMBINED = (off) => JSON.stringify({
   version: 'v1',

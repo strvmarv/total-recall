@@ -86,6 +86,11 @@ function copyTurnedOff(src, dest) {
 /** Settings in the MCP entry's env that choose the store; a hook file cannot see them. */
 const STORE_ENV = ['TOTAL_RECALL_HOME', 'TOTAL_RECALL_DB_PATH', 'TOTAL_RECALL_USER_ID', 'HOME', 'USERPROFILE'];
 
+/** The names in `env` that choose the store. Windows env names have no case. */
+export function storeKeys(env, platform = process.platform) {
+  return Object.keys(env ?? {}).filter((k) => STORE_ENV.includes(platform === 'win32' ? k.toUpperCase() : k));
+}
+
 /** Why the agent hooks, and why the floor hook, cannot be installed next to `mcpConfigPath`; null when they can. */
 function hookProblems(mcpConfigPath) {
   const because = (why) => `${why}, and these hooks ask the model to call its tools`;
@@ -96,7 +101,7 @@ function hookProblems(mcpConfigPath) {
     return { agent: because(`could not read ${mcpConfigPath}`), floor: null };
   }
   if (!entry) return { agent: because(`there is no total-recall entry in ${mcpConfigPath}`), floor: null };
-  const own = STORE_ENV.filter((k) => Object.hasOwn(entry.env ?? {}, k));
+  const own = storeKeys(entry.env);
   return {
     agent: entry.disabled === true ? because(`the total-recall entry is disabled in ${mcpConfigPath}`) : null,
     floor: own.length === 0 ? null : `the total-recall entry in ${mcpConfigPath} sets ${own.join(', ')}, ` +
@@ -148,8 +153,8 @@ function installHooks(khome, problems) {
     renameSync(stale, bak);
     recordChange('Kiro', 'renamed', `${stale} to ${bak}`);
   }
-  process.stderr.write(`[total-recall:postinstall] Kiro hooks installed to ${hooksDest}. They run in every workspace; ` +
-    'a workspace with its own copy in .kiro/hooks/ runs each of them twice, so delete that copy.\n');
+  process.stderr.write(`[total-recall:postinstall] Kiro hooks in ${hooksDest} run in every workspace; ` +
+    "a copy in a workspace's .kiro/hooks/ of a hook that is also there runs twice, so delete that workspace copy.\n");
 }
 
 export async function installKiroHooks() {

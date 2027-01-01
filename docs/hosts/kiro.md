@@ -44,7 +44,7 @@ Add only the items above and keep the rest of the file. On Path 1, and for a fal
 
 1. Start a new Kiro session.
 2. To turn one hook off, set `"enabled": false` on the hook in its file in `~/.kiro/hooks/`; each file holds one hook, and a later install keeps it off. A deleted file comes back with the next install.
-3. A workspace that keeps its own copy of these hooks in `.kiro/hooks/` (the older instructions said to copy them there) runs each of them twice; delete that copy. The install script prints this reminder.
+3. A hook that is in both `~/.kiro/hooks/` and a workspace's `.kiro/hooks/` (the older instructions said to copy them there) runs twice; delete that workspace copy. Keep a workspace copy of a hook that is not in `~/.kiro/hooks/`. The install script prints this reminder.
 4. Uninstalling: `npm uninstall -g @strvmarv/total-recall` leaves the Kiro files in place. Delete `total-recall-pinned-floor.json`, `total-recall-retrieve.json`, `total-recall-session-start.json` and `total-recall-capture.json` from `~/.kiro/hooks/`, then `~/.kiro/steering/total-recall.md` and the `total-recall` entry in `~/.kiro/settings/mcp.json`. The floor hook exits 0 when `total-recall` is not found, so a leftover hook file does not block prompts, but the agent hooks still ask the model to call tools that are gone. Keep or delete any `total-recall-prompt-submit.json.bak*` file; it may hold your own edits.
 
 ## Verify
