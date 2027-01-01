@@ -87,9 +87,11 @@ For a person without an agent. It covers, in this order:
 6. Checking and troubleshooting: `status`, `doctor` and each of its statuses with the fix.
 7. Review: what waits for a person and how to answer.
 8. Turning it off: `leave`, what it keeps, and coming back.
-9. Restoring an old version from a full clone (the machine's own clone is shallow).
-10. Manual purge: forget the memory and let that sync, then filter its file out of the history, then re-join every machine;
-    rotate a leaked secret first, and the host may keep cached copies.
+9. Restoring an old version: read the old text from a full clone (the machine's own clone is shallow) and store it again
+   as a memory, through the agent or `total-recall memory import`. The guide never has the person commit into the sync
+   repository for this.
+10. Manual purge: forget the memory (ask the agent, or delete it in `total-recall ui`) and let that sync, then filter its
+    file out of the history, then re-join every machine; rotate a leaked secret first, and the host may keep cached copies.
 11. Hosts that strip the environment: how a server and a terminal can end up on different databases, how to tell, and the
     remedy.
 
@@ -97,8 +99,9 @@ Exit codes and `--json` fields stay in `docs/commands.md`; the guide links there
 `docs/configuration.md` link the guide, and `docs/commands.md` links it from the git sync section.
 
 Every procedure in sections 3, 4, 8, 9 and 10 is run once during delivery against a local repository with two databases,
-and the guide says what was observed. If the purge procedure lets the purged text come back, that is a defect to report to
-the owner, not something to word around.
+and the guide says what was observed. The purge is run first, because it can block delivery: if it lets the purged text
+come back, delivery pauses and the owner decides; the guide does not word around it and the engine is not changed under
+this ticket without that decision.
 
 ## Reaching it per host
 
@@ -112,8 +115,10 @@ the owner, not something to word around.
 A test in `tests/TotalRecall.Cli.Tests` reads `skills/sync-setup/SKILL.md` and `docs/git-sync.md` and takes every line of a
 fenced block and every inline code span that starts with `total-recall `.
 
-- Only `sync` commands are allowed; each is checked by the parser its command uses at run time, without executing anything:
-  no file, network or process. `init`, `join`, `leave`, `status`, `unblock`, `now`, `doctor` and every `review` form.
+- Each `sync` command is checked by the parser its command uses at run time, without executing anything: no file, network or
+  process. `init`, `join`, `leave`, `status`, `unblock`, `now`, `doctor` and every `review` form.
+- Any other `total-recall` command in these files (such as `ui`, `status` or `memory import`) must be a command the CLI
+  registers, written without options (a placeholder argument is allowed); an option on one fails.
 - Placeholders (`<address>`, `<owner>/<name>`, `<id>`, `<hash>` and the like) come from a fixed list with a sample value
   each; an unknown one fails. A bare command name in prose (`total-recall sync leave`) is checked the same way.
 - A line that mentions `sync` in another shape inside code (`node ... start.js sync ...`) also fails unless it is the skill's
