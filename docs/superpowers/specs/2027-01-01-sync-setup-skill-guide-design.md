@@ -1,6 +1,6 @@
-Parent: #398, Part 3 (docs/superpowers/specs/2026-12-30-git-sync-setup-experience-design.md)
-
 # The sync-setup skill and the git sync guide (#402)
+
+Parent: #398, Part 3 (docs/superpowers/specs/2026-12-30-git-sync-setup-experience-design.md)
 
 Date: 2027-01-01. Status: draft for review.
 
