@@ -56,7 +56,7 @@ It creates a private repository named `total-recall-sync` in your account, sets 
 If that name is already taken, it stops with `repo-exists`, says what the repository holds, and changes nothing. Choose one:
 
 - it is your sync repository: [join it](#further-machines);
-- it is private and completely empty: run `total-recall sync init --use-existing`;
+- it is private and completely empty: run `total-recall sync init [--name <repo>] --use-existing`, with the same name as before if you gave one (without `--name` it uses `total-recall-sync`);
 - it is something else: use another name.
 
 ### Without `gh`
@@ -112,7 +112,7 @@ total-recall sync doctor
 | `no-gh` | No repository address is known and `gh` is missing. | Before your first setup this is normal. Install `gh` and run `gh auth login`, or use `total-recall sync init --url <address>`. |
 | `needs-auth` | `gh` is signed out, or git cannot sign in to the repository. | Run `gh auth login`, set up an ssh key, or run `gh auth setup-git`. |
 | `unreachable` | The repository cannot be reached or does not exist. | Check the address and the network. |
-| `public-repo` | The repository is public. Memories are not synced to it. | Make it private, or use another one. |
+| `public-repo` | The repository is public. Memories are not synced to it. | Make it private, or use another one. Check another with `total-recall sync doctor --name <repo>`, or for another host set it up with `total-recall sync init --url <address>`. |
 | `format-too-new` | A newer total-recall wrote the repository. | Update total-recall. |
 | `not-joined` | This machine does not sync with that repository. | Run the command in `next:`. |
 
@@ -226,13 +226,12 @@ Choose a piece of the text to search for: one line, distinctive, and **without**
 Search every version in a fresh full clone:
 
 ```sh
-git clone <address> check
-git -C check log --all --oneline -S'<piece>'
+git clone <address> check && git -C check log --all --oneline -S'<piece>'
 ```
 
 Check that this finds the text. Only then does an empty result later mean something.
 
-Then, on **every** machine, including any that has left sync:
+Then, on **every** machine, including any that has left sync. On Windows, run this in Git Bash too: PowerShell's `>` can write UTF-16 or garble non-ASCII text, and a search of that file comes up clean when it is not. Before you trust an empty result, check that the same export and search find the piece on a machine known to hold it.
 
 ```sh
 total-recall memory export > <path>
@@ -285,8 +284,7 @@ If the push is refused (`stale info`), something synced in the meantime. Start t
 Confirm that a new full clone no longer has the text. This must print nothing:
 
 ```sh
-git clone <address> after
-git -C after log --all --oneline -S'<piece>'
+git clone <address> after && git -C after log --all --oneline -S'<piece>'
 ```
 
 ### 6. Sync every machine again
@@ -308,14 +306,20 @@ Run `total-recall sync now` on every joined machine. Expect held deletions: filt
 
 ### 7. Search again
 
-Search a new full clone as in step 5. If the text is back, a machine still holds it: start again at step 2.
+Search another new full clone, in a folder that does not exist yet. This must print nothing:
+
+```sh
+git clone <address> after2 && git -C after2 log --all --oneline -S'<piece>'
+```
+
+If the text is back, a machine still holds it: delete the `check`, `purge`, `after` and `after2` folders and start again at step 2.
 
 A clean repository does **not** show that every machine is clean. Search each machine's memories too.
 
 ### What still holds the text
 
 - **Each machine's sync clone**, `sync/*/*/repo` next to the database (in `~/.total-recall` by default). Delete that `repo` folder and every `repo.*` folder beside it while nothing is syncing; the next `total-recall sync now` clones it again.
-- **The clones you made in this guide:** `check`, `history`, `purge` and `after`. Delete them.
+- **The clones you made in this guide:** `check`, `history`, `purge`, `after` and `after2`. Delete them.
 - **Each machine's database.** Its sync state keeps the text of forgotten memories, and no command removes it.
 - **Files total-recall imports from**, such as your assistant's own memory files. A new data directory imports them again. Edit them by hand.
 - **The git host.** It can keep old objects and cached pages after a force-push. Ask its support how to remove them.

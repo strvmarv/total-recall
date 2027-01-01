@@ -78,6 +78,23 @@ test('the sync-setup skill states the rules its review asked for', () => {
   assert.match(later, /new temporary file.*delete it/);
 });
 
+test('the sync-setup skill and the guide keep the points of the final review', () => {
+  const read = (...f) => fs.readFileSync(path.join(root, ...f), 'utf8').replace(/\r\n/g, '\n');
+  const skill = read('skills', 'sync-setup', 'SKILL.md');
+  assert.match(skill, /\| `public-repo` \|.*`total-recall sync doctor --name <repo> --json`.*step 4/);
+  assert.match(skill, /\| `needs-auth` \|.*address.*step 4/);
+  assert.match(skill, /\| `failed` \|.*`message`.*[Ss]top/);
+  assert.match(skill, /long timeout.*After no output from `init` or `join`, run `total-recall sync status --json` and `total-recall sync doctor --json`/);
+  assert.match(skill, /If an answer is refused, show the item again and ask the person again; never reuse an earlier answer with a new hash\./);
+  assert.match(skill, /`firstSync\.counts`.*`counts` of the `total-recall sync now` rerun/);
+  const guide = read('docs', 'git-sync.md');
+  assert.match(guide, /On Windows.*Git Bash.*a machine known to hold it/);
+  assert.match(guide, /\| `public-repo` \|.*`total-recall sync doctor --name <repo>`.*`total-recall sync init --url <address>`/);
+  assert.match(guide, /git clone <address> after2 && git -C after2 log --all --oneline -S'<piece>'/);
+  assert.match(guide, /`after` and `after2`\. Delete them/);
+  assert.match(guide, /`total-recall sync init \[--name <repo>\] --use-existing`.*same name/);
+});
+
 test('keywords include pi-package (eligibility for the pi package gallery)', () => {
   assert.ok(pkg.keywords.includes('pi-package'));
 });

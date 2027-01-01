@@ -29,7 +29,7 @@ Every `total-recall` command in this file, `total-recall status` included, runs 
 
 If the host's total-recall server is configured with `TOTAL_RECALL_*` variables of its own, set the same ones for each command, and use `bin/start.js` on every host, Cursor included (the Cursor wrapper removes those variables).
 
-Add `--json` to every `sync` command. Read `status` and `next` from the object. No output means the command was cancelled.
+Add `--json` to every `sync` command. Read `status` and `next` from the object. Give `init`, `join` and `total-recall sync now` a long timeout: the first sync can take a while. No output means the command was cancelled. After no output from `init` or `join`, run `total-recall sync status --json` and `total-recall sync doctor --json` and report them before anything else: the repository may already have been created or this machine recorded.
 
 ## Steps
 
@@ -54,15 +54,16 @@ It changes nothing. `not-joined` is normal before setup. For a blocking status, 
 | `status` | What to tell the person |
 |---|---|
 | `no-git`, `git-too-old` | They install or update git to 2.28 or later. |
-| `needs-auth` | They run `gh auth login`, set up an ssh key, or run `gh auth setup-git`. |
+| `needs-auth` | They run `gh auth login`, set up an ssh key, or run `gh auth setup-git`. When no address is known because `gh` is signed out, they may give one instead: go on to step 4. |
 | `no-gh` | `gh` is missing and no address is known. Ask for the address of an empty private repository (first machine) or of their sync repository, or they install `gh` and sign in. |
 | `wrong-mode` | Storage is `cortex` or `postgres`, or `config.toml` cannot be read. They fix `config.toml`. |
 | `host-unverified` | This machine's identity cannot be determined, so it cannot sync. |
 | `unreachable` | The repository cannot be reached or does not exist. Check the address and the network. |
-| `public-repo` | Memories are not synced to a public repository. They make it private or name another. |
+| `public-repo` | Memories are not synced to a public repository. They make it private, or name another: check another name with `total-recall sync doctor --name <repo> --json`, or go to step 4 with the other name or address. |
 | `format-too-new` | They update total-recall. |
+| `failed` | The check itself did not run. Report `message` and stop. |
 
-A blocking status ends the setup unless the person fixes it; then run the check again. With an address for `no-gh`, go on to step 4.
+A blocking status ends the setup unless the person fixes it; then run the check again. The exceptions that go on to step 4: an address for `no-gh` or for a signed-out `needs-auth`, and another name or address for `public-repo`.
 
 ### 3. Already set up
 
@@ -112,7 +113,7 @@ total-recall sync now --json
 
 ### 7. Report and check
 
-Report what arrived and what waits:
+Report what arrived and what waits. Arrivals are in `firstSync.counts` of the `init` or `join` output, or in the `counts` of the `total-recall sync now` rerun (`pulledNew`, `pulledUpdated`, `pulledDeleted`). What waits:
 
 ```sh
 total-recall sync status --json
@@ -149,7 +150,7 @@ total-recall sync review list --json
 total-recall sync review show <id> --json
 ```
 
-Show the person all of the text and say what each answer does. Run only the one they choose:
+Show the person all of the text and say what each answer does. Run only the one they choose. If an answer is refused, show the item again and ask the person again; never reuse an earlier answer with a new hash.
 
 | Item | Answers |
 |---|---|
