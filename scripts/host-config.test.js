@@ -485,6 +485,75 @@ for (const [what, text, reason] of [
   });
 }
 
+for (const key of ['TOTAL_RECALL_HOME', 'TOTAL_RECALL_DB_PATH', 'TOTAL_RECALL_USER_ID', 'HOME', 'USERPROFILE']) {
+  test(`Kiro: an MCP entry that sets ${key} gets no floor hook, which would not see it`, () => {
+    let kiro;
+    const r = runPostinstall(({ home }) => {
+      kiro = path.join(home, 'kiro');
+      writeJson(path.join(kiro, 'settings', 'mcp.json'), { mcpServers: { 'total-recall': { command: 'total-recall', env: { [key]: 'x' } } } });
+      return { KIRO_HOME: kiro };
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(fs.readdirSync(path.join(kiro, 'hooks')).sort(), AGENT_HOOKS);
+    const skipped = lines(r).filter((l) => l.startsWith('Kiro: skipped '));
+    assert.equal(skipped.length, 1, r.stderr);
+    assert.ok(skipped[0].startsWith('Kiro: skipped total-recall-pinned-floor.json: '), skipped[0]);
+    assert.ok(skipped[0].includes(`sets ${key}`), skipped[0]);
+  });
+}
+
+const OLD_COMBINED = (off) => JSON.stringify({
+  version: 'v1',
+  hooks: ['total-recall Pinned Floor', 'total-recall Retrieve'].map((name) => ({ name, enabled: name !== off })),
+});
+
+test('Kiro: a hook turned off in the retired combined file stays off in its own file, even with a disabled MCP entry', () => {
+  for (const disabled of [false, true]) {
+    let hooks;
+    const r = runPostinstall(({ home }) => {
+      const kiro = path.join(home, 'kiro');
+      hooks = path.join(kiro, 'hooks');
+      fs.mkdirSync(hooks, { recursive: true });
+      fs.writeFileSync(path.join(hooks, 'total-recall-prompt-submit.json'), OLD_COMBINED('total-recall Retrieve'));
+      if (disabled) writeJson(path.join(kiro, 'settings', 'mcp.json'), { mcpServers: { 'total-recall': { command: 'total-recall', disabled: true } } });
+      return { KIRO_HOME: kiro };
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const read = (n) => JSON.parse(fs.readFileSync(path.join(hooks, n), 'utf8')).hooks[0];
+    assert.equal(read('total-recall-retrieve.json').enabled, false, r.stderr);
+    assert.ok(!Object.hasOwn(read('total-recall-pinned-floor.json'), 'enabled'));
+    assert.ok(lines(r).includes(`Kiro: added ${path.join(hooks, 'total-recall-retrieve.json')}`), r.stderr);
+  }
+});
+
+test('Kiro: the retired combined file does not override a split file that is already there', () => {
+  let hooks;
+  runPostinstall(({ home }) => {
+    hooks = path.join(home, 'kiro', 'hooks');
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.writeFileSync(path.join(hooks, 'total-recall-prompt-submit.json'), OLD_COMBINED('total-recall Retrieve'));
+    fs.copyFileSync(path.join(REPO, 'kiro', 'hooks', 'total-recall-retrieve.json'), path.join(hooks, 'total-recall-retrieve.json'));
+    return { KIRO_HOME: path.dirname(hooks) };
+  });
+  assert.ok(!Object.hasOwn(JSON.parse(fs.readFileSync(path.join(hooks, 'total-recall-retrieve.json'), 'utf8')).hooks[0], 'enabled'));
+});
+
+test('Kiro: renaming the retired file never replaces an earlier backup', () => {
+  let hooks;
+  const r = runPostinstall(({ home }) => {
+    hooks = path.join(home, 'kiro', 'hooks');
+    fs.mkdirSync(hooks, { recursive: true });
+    const stale = path.join(hooks, 'total-recall-prompt-submit.json');
+    fs.writeFileSync(`${stale}.bak`, 'first');
+    fs.writeFileSync(`${stale}.bak.1`, 'second');
+    fs.writeFileSync(stale, 'third');
+    return { KIRO_HOME: path.dirname(hooks) };
+  });
+  const stale = path.join(hooks, 'total-recall-prompt-submit.json');
+  assert.deepEqual(['.bak', '.bak.1', '.bak.2'].map((x) => fs.readFileSync(stale + x, 'utf8')), ['first', 'second', 'third']);
+  assert.ok(lines(r).includes(`Kiro: renamed ${stale} to ${stale}.bak.2`), r.stderr);
+});
+
 test('Windsurf: the rules file is added, or overwrote, and holds the steering text without its front matter', () => {
   let ws;
   const r = runPostinstall(({ home }) => { ws = path.join(home, 'ws'); fs.mkdirSync(ws); return { WINDSURF_HOME: ws }; });

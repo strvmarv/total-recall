@@ -6,13 +6,16 @@
 //   ~/.kiro/steering/total-recall.md — always-included steering doc
 //   ~/.kiro/hooks/total-recall-*.json — the hooks in the package's kiro/hooks/, one hook per file;
 //     Kiro loads hooks from ~/.kiro/hooks/ in every workspace. A hook the user turned off with
-//     "enabled": false stays off when its file is replaced. The agent hooks call the MCP server's
-//     tools, so they are not written when its entry is disabled or mcp.json cannot be read.
+//     "enabled": false stays off when its file is replaced, or when it was off in the retired file.
+//     The agent hooks call the MCP server's tools, so they are not written when its entry is disabled
+//     or mcp.json cannot be read. The floor hook does not get the entry's env, so it is not written
+//     when that env points the server at a store of its own.
 //
 // Renames:
 //   ~/.kiro/hooks/total-recall-prompt-submit.json to total-recall-prompt-submit.json.bak — the file
 //     that held the two UserPromptSubmit hooks before they were split; left in place it would run
-//     each of them twice. The .bak name keeps any edit the user made, and Kiro does not load it.
+//     each of them twice. The .bak name keeps any edit the user made, and Kiro does not load it;
+//     an earlier backup is kept and the next free name (.bak.1, .bak.2, ...) is used.
 //
 // Non-fatal: always resolves. If Kiro isn't present, silently skips.
 // Idempotent: re-running overwrites steering and the hooks with the latest version.
@@ -58,25 +61,47 @@ function turnedOff(path) {
   }
 }
 
-/** Copies one hook file, keeping `enabled: false` when the copy it replaces had it. */
-function copyHook(src, dest) {
-  if (!turnedOff(dest)) { copyOwnFile(src, dest); return; }
+/** The names of the hooks that are turned off in the retired files in `dir`. */
+function retiredOff(dir) {
+  const names = new Set();
+  for (const file of RETIRED_HOOKS) {
+    try {
+      for (const h of JSON.parse(readFileSync(join(dir, file), 'utf8')).hooks) {
+        if (h.enabled === false) names.add(h.name);
+      }
+    } catch { /* missing or unreadable */ }
+  }
+  return names;
+}
+
+/** Writes the hook file at `src` to `dest` with its hooks turned off. */
+function copyTurnedOff(src, dest) {
+  const existed = existsSync(dest);
   const j = JSON.parse(readFileSync(src, 'utf8'));
   for (const h of j.hooks) h.enabled = false;
   writeFileSync(dest, JSON.stringify(j, null, 2) + '\n');
-  recordChange('Kiro', 'overwrote', dest);
+  recordChange('Kiro', existed ? 'overwrote' : 'added', dest);
 }
 
-/** Why Kiro has no total-recall tools according to `mcpConfigPath`, or null when the entry is usable. */
-function mcpProblem(mcpConfigPath) {
+/** Settings in the MCP entry's env that choose the store; a hook file cannot see them. */
+const STORE_ENV = ['TOTAL_RECALL_HOME', 'TOTAL_RECALL_DB_PATH', 'TOTAL_RECALL_USER_ID', 'HOME', 'USERPROFILE'];
+
+/** Why the agent hooks, and why the floor hook, cannot be installed next to `mcpConfigPath`; null when they can. */
+function hookProblems(mcpConfigPath) {
+  const because = (why) => `${why}, and these hooks ask the model to call its tools`;
   let entry;
   try {
     entry = JSON.parse(readFileSync(mcpConfigPath, 'utf8'))?.mcpServers?.['total-recall'];
   } catch {
-    return `could not read ${mcpConfigPath}`;
+    return { agent: because(`could not read ${mcpConfigPath}`), floor: null };
   }
-  if (!entry) return `there is no total-recall entry in ${mcpConfigPath}`;
-  return entry.disabled === true ? `the total-recall entry is disabled in ${mcpConfigPath}` : null;
+  if (!entry) return { agent: because(`there is no total-recall entry in ${mcpConfigPath}`), floor: null };
+  const own = STORE_ENV.filter((k) => Object.hasOwn(entry.env ?? {}, k));
+  return {
+    agent: entry.disabled === true ? because(`the total-recall entry is disabled in ${mcpConfigPath}`) : null,
+    floor: own.length === 0 ? null : `the total-recall entry in ${mcpConfigPath} sets ${own.join(', ')}, ` +
+      'which the hook would not see, so it could show pins from another store',
+  };
 }
 
 /** True when the hook file at `path` asks the model to act. */
@@ -84,26 +109,42 @@ function isAgentHook(path) {
   return JSON.parse(readFileSync(path, 'utf8')).hooks.some((h) => h.action.type === 'agent');
 }
 
-function installHooks(khome, problem) {
+/** The first of `path`.bak, .bak.1, .bak.2, ... that does not exist. */
+function freeBackupName(path) {
+  let name = `${path}.bak`;
+  for (let i = 1; existsSync(name); i++) name = `${path}.bak.${i}`;
+  return name;
+}
+
+function installHooks(khome, problems) {
   const hooksSrc = join(ROOT, 'kiro', 'hooks');
   if (!existsSync(hooksSrc)) return;
   const hooksDest = join(khome, 'hooks');
   mkdirSync(hooksDest, { recursive: true });
   const names = readdirSync(hooksSrc).filter((n) => n.startsWith('total-recall-') && n.endsWith('.json')).sort();
-  const skipped = problem ? names.filter((n) => isAgentHook(join(hooksSrc, n))) : [];
+  const wasOff = retiredOff(hooksDest);
+  const skipped = new Map(); // reason -> file names
   for (const name of names) {
-    if (!skipped.includes(name)) copyHook(join(hooksSrc, name), join(hooksDest, name));
+    const src = join(hooksSrc, name);
+    const dest = join(hooksDest, name);
+    const off = existsSync(dest)
+      ? turnedOff(dest)
+      : JSON.parse(readFileSync(src, 'utf8')).hooks.every((h) => wasOff.has(h.name));
+    const problem = isAgentHook(src) ? problems.agent : problems.floor;
+    // A hook that is turned off runs nothing, so it is written whatever the entry says.
+    if (off) copyTurnedOff(src, dest);
+    else if (!problem) copyOwnFile(src, dest);
+    else skipped.set(problem, [...(skipped.get(problem) ?? []), name]);
   }
-  if (skipped.length > 0) {
-    const detail = `${skipped.join(', ')}: ${problem}, and these hooks ask the model to call its tools; ` +
-      `any already in ${hooksDest} still run`;
+  for (const [problem, files] of skipped) {
+    const detail = `${files.join(', ')}: ${problem}; any already in ${hooksDest} still run`;
     recordChange('Kiro', 'skipped', detail);
     process.stderr.write(`[total-recall:postinstall] Kiro hooks not installed: ${detail}\n`);
   }
   for (const name of RETIRED_HOOKS) {
     const stale = join(hooksDest, name);
     if (!existsSync(stale)) continue;
-    const bak = `${stale}.bak`;
+    const bak = freeBackupName(stale);
     renameSync(stale, bak);
     recordChange('Kiro', 'renamed', `${stale} to ${bak}`);
   }
@@ -137,7 +178,7 @@ export async function installKiroHooks() {
       }
 
       // --- Hooks ---
-      installHooks(khome, mcpProblem(mcpConfigPath));
+      installHooks(khome, hookProblems(mcpConfigPath));
     }
   } catch (e) {
     recordChange('Kiro', 'failed', e.message);
