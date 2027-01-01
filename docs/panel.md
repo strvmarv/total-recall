@@ -2,7 +2,7 @@
 
 The plugin adds a panel to Claude Code that shows total-recall at work: what the session has searched and stored, how much is in memory, how many pinned directives apply and how many tokens were used, how the git sync is doing, the session's tasks, in the desktop app the agents and background tasks that are running, and anything that needs your attention.
 
-No other harness has it.
+No other harness has it. [Paseo](https://paseo.sh) has a panel of its own, the [Paseo plugin](../paseo/README.md).
 
 ## What it needs
 
@@ -398,6 +398,8 @@ The fallback, retrieval and self-test rows come from the last `session_start` th
 The panel runs the plugin's own engine as `panel status --json`, which only reads: it changes no data, makes no network request and never downloads the engine. It asks at session start, on each prompt and at the end of each turn, at most once a minute, and about every five minutes while the sidebar is on screen. When the panel is off it does not run at all, apart from `/total-recall-panel status` when you type it.
 
 [`Stats`](#the-stats-view) runs a second command, `panel stats --json`, which reads the sizes of the database and the data folder, and counts memories and searches by day. It only reads and makes no network request.
+
+The engine also has `panel pins` and `panel show <id>`, which print the pinned entries and one entry in full. They only read, and this panel does not use them.
 
 The [`Sync` view](#the-sync-view) runs `panel sync --json`, which reads the sync and archive settings and counts. It writes nothing and makes no network request. [What waits](#answering-what-waits) is read with `panel review --json` and `panel review show <id> --json`, which also write nothing and make no network request. The answers run `sync review approve|decline|keep|swap|accept|restore` and `sync unblock`. `Sync now` runs `sync now`, which does talk to your repository. [`Backfill` and `Embed`](#archive-upkeep) run `transcripts backfill --progress json` and `transcripts embed --progress json`, which send text to an embedding provider only if you [allowed that](transcripts.md#the-remote-embedding-rule), and `Turn off` runs `transcripts disable`. [`Join`, `Start new` and `Leave`](#starting-joining-and-leaving) run `sync join <address> --no-sync`, `sync init --url <address> --no-sync` and `sync leave`; a join and a start talk to the repository too.
 

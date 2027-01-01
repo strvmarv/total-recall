@@ -135,16 +135,19 @@ public sealed class MemoryUpdateHandler : IToolHandler
             Tags = tags,
         };
 
+        // Embedded before anything is written: an embedder that cannot run (a remote one offline, a missing
+        // model) must not leave the new text behind the old vector.
+        var vector = content is null ? null : _embedder.Embed(content);
+        ct.ThrowIfCancellationRequested();
+
         _store.Update(located.Value.Tier, located.Value.Type, id, opts);
 
         // Re-embed + replace vector row when content changed. vec0 INSERT
         // is not upsert (see VectorSearch.cs), so we delete the existing
         // row first. store.Update does not change the content rowid, so
         // the rowid we resolved before the update is still valid after.
-        if (content is not null)
+        if (vector is not null)
         {
-            ct.ThrowIfCancellationRequested();
-            var vector = _embedder.Embed(content);
             var rowid = _store.GetInternalKey(located.Value.Tier, located.Value.Type, id);
             if (rowid is not null)
                 _vectorSearch.DeleteEmbedding(located.Value.Tier, located.Value.Type, rowid.Value);

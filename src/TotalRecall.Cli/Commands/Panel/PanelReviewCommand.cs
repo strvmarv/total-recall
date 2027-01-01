@@ -7,7 +7,6 @@
 using System;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
 using TotalRecall.Cli.Commands.Sync;
 using TotalRecall.Infrastructure.Diagnostics;
@@ -105,13 +104,13 @@ public sealed class PanelReviewCommand : ICliCommand
             output.WriteLine("items: none");
         foreach (var item in items)
         {
-            Line(output, "", "kind", item.Kind);
-            Line(output, "  ", "id", item.Id);
-            Line(output, "  ", "state", item.State);
-            Line(output, "  ", "direction", item.Direction);
-            Line(output, "  ", "arrived at", item.ArrivedAt?.ToString(CultureInfo.InvariantCulture));
-            Line(output, "  ", "reason", item.Reason);
-            Line(output, "  ", "preview", item.Preview);
+            PanelText.Line(output, "", "kind", item.Kind);
+            PanelText.Line(output, "  ", "id", item.Id);
+            PanelText.Line(output, "  ", "state", item.State);
+            PanelText.Line(output, "  ", "direction", item.Direction);
+            PanelText.Line(output, "  ", "arrived at", item.ArrivedAt?.ToString(CultureInfo.InvariantCulture));
+            PanelText.Line(output, "  ", "reason", item.Reason);
+            PanelText.Line(output, "  ", "preview", item.Preview);
         }
     }
 
@@ -126,49 +125,36 @@ public sealed class PanelReviewCommand : ICliCommand
             output.WriteLine("item: nothing held");
         foreach (var review in detail.Reviews)
         {
-            Line(output, "", "review", review.Kind);
-            Line(output, "  ", "state", review.State);
-            Line(output, "  ", "direction", review.Direction);
-            Line(output, "  ", "cause", review.Cause);
-            Line(output, "  ", "hash", review.Hash);
-            Line(output, "  ", "machine", review.Machine);
-            Line(output, "  ", "project", review.Project);
-            Line(output, "  ", "scope", review.Scope);
-            Line(output, "  ", "unreadable", review.Unreadable ? "true" : "false");
-            Line(output, "  ", "too long", review.TooLong ? "true" : "false");
+            PanelText.Line(output, "", "review", review.Kind);
+            PanelText.Line(output, "  ", "state", review.State);
+            PanelText.Line(output, "  ", "direction", review.Direction);
+            PanelText.Line(output, "  ", "cause", review.Cause);
+            PanelText.Line(output, "  ", "hash", review.Hash);
+            PanelText.Line(output, "  ", "machine", review.Machine);
+            PanelText.Line(output, "  ", "project", review.Project);
+            PanelText.Line(output, "  ", "scope", review.Scope);
+            PanelText.Line(output, "  ", "unreadable", review.Unreadable ? "true" : "false");
+            PanelText.Line(output, "  ", "too long", review.TooLong ? "true" : "false");
             foreach (var text in review.Texts)
             {
-                Line(output, "  ", "text from", text.Source);
+                PanelText.Line(output, "  ", "text from", text.Source);
                 if (text.Loser is { } n)
-                    Line(output, "    ", "loser", n.ToString(CultureInfo.InvariantCulture));
-                Line(output, "    ", "side", text.Side);
-                Line(output, "    ", "machine", text.Machine);
-                Line(output, "    ", "stamp", text.Stamp);
-                TextLines(output, "    ", text.Text);
+                    PanelText.Line(output, "    ", "loser", n.ToString(CultureInfo.InvariantCulture));
+                PanelText.Line(output, "    ", "side", text.Side);
+                PanelText.Line(output, "    ", "machine", text.Machine);
+                PanelText.Line(output, "    ", "stamp", text.Stamp);
+                PanelText.TextLines(output, "    ", text.Text);
             }
         }
         if (detail.HeldBack is { } held)
         {
-            Line(output, "", "held back", held.Reason);
-            Line(output, "  ", "state", held.State);
-            Line(output, "  ", "tags", held.Tags.Count == 0 ? null : string.Join(", ", held.Tags));
-            Line(output, "  ", "project", held.Project);
-            Line(output, "  ", "scope", held.Scope);
-            Line(output, "  ", "hash", held.Hash);
-            TextLines(output, "  ", held.Text);
+            PanelText.Line(output, "", "held back", held.Reason);
+            PanelText.Line(output, "  ", "state", held.State);
+            PanelText.Line(output, "  ", "tags", held.Tags.Count == 0 ? null : string.Join(", ", held.Tags));
+            PanelText.Line(output, "  ", "project", held.Project);
+            PanelText.Line(output, "  ", "scope", held.Scope);
+            PanelText.Line(output, "  ", "hash", held.Hash);
+            PanelText.TextLines(output, "  ", held.Text);
         }
-    }
-
-    // one fact per line: a value's control characters must not start another
-    private static void Line(TextWriter output, string indent, string name, string? value) =>
-        output.WriteLine($"{indent}{name}: {(value is null ? "-" : string.Concat(value.Select(c => char.IsControl(c) ? ' ' : c)))}");
-
-    // memory text is data: every line of it stays behind the bar
-    private static void TextLines(TextWriter output, string indent, string? text)
-    {
-        if (text is null)
-            return;
-        foreach (var line in text.Split('\n'))
-            output.WriteLine($"{indent}| {line}");
     }
 }

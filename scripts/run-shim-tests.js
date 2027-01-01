@@ -31,6 +31,7 @@ export const SHIM_TEST_TARGETS = [
   'scripts/fetch-binary.test.js',
   'scripts/fetch-bge-small.test.js',
   'scripts/ci-model-cache.test.js',
+  'scripts/paseo-package.test.js',
   'scripts/sync-version.test.js',
   'scripts/release-workflow.test.js',
   'scripts/release-automation.test.js',
@@ -48,6 +49,7 @@ export const SHIM_TEST_TARGETS = [
   'scripts/host-config.test.js',
   'scripts/update-check-offline.test.js',
   'scripts/panel-mod-copy.test.js',
+  'scripts/sync-paseo-logic.test.js',
   'scripts/run-shim-tests.test.js',
   'hooks/hooks.config.test.js',
   'hooks/claude-hooks.test.js',
@@ -56,6 +58,7 @@ export const SHIM_TEST_TARGETS = [
   'hooks/compaction-breadcrumb/',
   'hooks/task-nudge/',
   'hooks/panel/',
+  'paseo/',
 ];
 
 const TEST_FILE = /\.test\.(?:js|mjs|cjs)$/;

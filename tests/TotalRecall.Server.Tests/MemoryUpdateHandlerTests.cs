@@ -67,6 +67,27 @@ public class MemoryUpdateHandlerTests
         Assert.Equal("abc", vector.InsertCalls[0].EntryId);
     }
 
+    private sealed class UnreachableEmbedder : TotalRecall.Infrastructure.Embedding.IEmbedder
+    {
+        public TotalRecall.Infrastructure.Embedding.EmbedderDescriptor Descriptor { get; } = new("test", "fake", "", 384);
+        public float[] Embed(string text) => throw new InvalidOperationException("embedder unreachable");
+    }
+
+    [Fact]
+    public async Task AnEmbedderThatFails_LeavesTheTextAsItWas()
+    {
+        var store = new FakeStore();
+        var vector = new FakeVectorSearch();
+        store.Seed(Tier.Hot, ContentType.Memory, MakeEntry("abc", "old"));
+        var handler = new MemoryUpdateHandler(store, new UnreachableEmbedder(), vector);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => handler.ExecuteAsync(ParseArgs("""{"id":"abc","content":"new"}"""), CancellationToken.None));
+
+        Assert.Empty(store.UpdateCalls);
+        Assert.Empty(vector.DeleteCalls);
+    }
+
     [Fact]
     public async Task WithoutContent_OnlyNonEmbedFieldsUpdated_NoReEmbed()
     {

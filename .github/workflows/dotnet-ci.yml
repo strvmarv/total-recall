@@ -169,3 +169,17 @@ jobs:
       # package, add `npm ci --ignore-scripts` here.
       - name: Run shim tests
         run: npm run test:shim
+
+  paseo-plugin:
+    name: Paseo plugin (typecheck)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: paseo
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck

@@ -126,6 +126,13 @@ public sealed class InsightsHandler : IToolHandler
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
     }
 
+    /// <summary>
+    /// The handler over one named database that is already current: nothing is created or migrated.
+    /// </summary>
+    internal static InsightsHandler ForDatabase(
+        Core.Config.TotalRecallConfig cfg, string dbPath, Func<Core.Config.EmbeddingConfig, IEmbedder> createEmbedder) =>
+        new(() => ProductionInsightsContext.Open(cfg, dbPath, createEmbedder, migrate: false));
+
     public string Name => "insights";
     public string Description =>
         "Entry-level analysis of the memory store: near-duplicate clusters, pin candidates, retrieval gaps, threshold curve, and a self-explaining health score. Near-duplicate detection is same-tier in v1: identical content split across different tiers won't cluster together.";
@@ -597,9 +604,14 @@ public sealed class InsightsHandler : IToolHandler
         public double SimilarityThreshold { get; }
         public int PinnedMaxContentChars { get; }
 
-        public static ProductionInsightsContext Open()
+        public static ProductionInsightsContext Open() =>
+            Open(new ConfigLoader().LoadEffectiveConfig(), ConfigLoader.GetDbPath(),
+                embedding => EmbedderFactory.CreateFromConfig(embedding), migrate: true);
+
+        public static ProductionInsightsContext Open(
+            Core.Config.TotalRecallConfig cfg, string dbPath,
+            Func<Core.Config.EmbeddingConfig, IEmbedder> createEmbedder, bool migrate)
         {
-            var cfg = new ConfigLoader().LoadEffectiveConfig();
             var threshold = cfg.Tiers.Warm.SimilarityThreshold;
             // Pinned tier is optional in Config.fs (absent in legacy config files);
             // fall back to the shared default cap (500) when the section is missing.
@@ -607,14 +619,13 @@ public sealed class InsightsHandler : IToolHandler
                 FSharpOption<Core.Config.PinnedTierConfig>.get_IsSome(cfg.Tiers.Pinned)
                     ? cfg.Tiers.Pinned.Value.MaxContentChars
                     : PinnedTierLimits.DefaultMaxContentChars;
-            var dbPath = ConfigLoader.GetDbPath();
             var conn = SqliteConnection.Open(dbPath);
             try
             {
-                MigrationRunner.RunMigrations(conn);
+                if (migrate) MigrationRunner.RunMigrations(conn);
                 var store = new SqliteStore(conn);
                 var vec = new VectorSearch(conn);
-                var embedder = EmbedderFactory.CreateFromConfig(cfg.Embedding);
+                var embedder = createEmbedder(cfg.Embedding);
                 return new ProductionInsightsContext(conn, store, vec, embedder, threshold, pinnedMaxContentChars);
             }
             catch
