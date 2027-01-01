@@ -102,8 +102,11 @@ git push --force-with-lease=main:$old file:///path/to/remote.git main
 - A: `sync review restore <id>` for each of the three (`restored …: the next sync publishes it again`), then
   `sync now`: `pushed …: 3 new`. B's next `sync now` pulled them and its three held items closed by themselves
   (`nothing to review`).
-- **Restoring from A, which did not hold the pin, unpinned M5 on B.** The pin must be set again (or, untested, restore
-  on the machine that has the pin).
+- **Restoring from A, which did not hold the pin, unpinned M5 on B.** The pin must be set again, or the memory restored
+  on the machine that has the pin. That was run afterwards, on two new machines with a local bare repository: a memory
+  pinned and edited clean on B, synced, its file removed from the history, then on B `sync now` (deletion held,
+  `remote`, `unproven`), `sync review restore` and `sync now` (`1 new`). B kept the pin and the repository record had
+  `"sticky": true`. A pulled it; A's earlier unanswered `new-pin` item stayed open.
 - C (lagging): `pulled: 1 new, 7 updated`, `4 deletions held for your answer` (M1, M2, M6, O-A), `nothing to push`.
   The clean versions of M4, M5 and M7 replaced C's old ones. A second `sync now` published nothing.
 

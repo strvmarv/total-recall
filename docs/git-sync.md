@@ -188,7 +188,7 @@ git show <commit>:memories/<ab>/<id>.json                # an old version
 git show <commit>^:memories/<ab>/<id>.json               # a deleted memory, from the commit before
 ```
 
-`<ab>` is the first two characters of the id. The old text is the `"content"` line of the file. It is written as a JSON string: `\n` stands for a line break, `\t` for a tab, `\"` for a quote and `\\` for a backslash. Before you paste it into `total-recall ui` or give it to your assistant, remove the surrounding quotes and turn these back into the real characters. With [`jq`](https://jqlang.org) installed, this prints the plain text:
+`<ab>` is the first two characters of the id. The old text is the `"content"` line of the file. It is written as a JSON string. The common escapes are `\n` for a line break, `\t` for a tab, `\"` for a quote and `\\` for a backslash; there are others, such as `\r` and `\u` codes for other control characters, which `jq` handles for you. Before you paste the text into `total-recall ui` or give it to your assistant, remove the surrounding quotes and turn the escapes back into the real characters. With [`jq`](https://jqlang.org) installed, this prints the plain text:
 
 ```sh
 git show <commit>:memories/<ab>/<id>.json | jq -r .content
@@ -328,7 +328,7 @@ Your assistant starts the total-recall server with its own environment. Your ter
 **How to tell.** After `init` or `join`, wait about 10 seconds and ask your assistant for the total-recall status. Compare two things:
 
 1. It should report storage `git`. If it reports `sqlite`, the databases differ. `sqlite (git failed)` is something else: the server found the setup but cannot sync; run `total-recall sync doctor` and read the server's error output.
-2. Ask for the database path in that answer (`db.path`). Then run `total-recall status` in your terminal, and compare it with the `Path` under `Database`. The two must be the same file.
+2. Ask for the database path in that answer (`db.path`). Then run `total-recall status` in your terminal, the same way you ran `init` or `join`, and compare it with the `Path` under `Database`. The two must be the same file.
 
 Storage `git` alone does **not** prove that they match. If only `TOTAL_RECALL_DB_PATH` differs, both can report `git` and still use different databases.
 
