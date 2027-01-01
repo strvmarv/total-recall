@@ -168,6 +168,10 @@ The process-lifetime connection is owned by `ServerComposition.OpenSqlite()` →
 **Fallback**: If Cortex/Postgres fails to open, the composition root catches the exception and
 falls back to SQLite, setting `StorageMode` to `"sqlite (cortex failed)"`.
 
+`ReadOnlyStore.Open` (`Storage/ReadOnlyStore.cs`) opens the store of the configured mode for a caller that only reads:
+no migration, no fallback, and a fixed text when it can't. Each kind of database has its `IReadOnlyStoreOpener`; a new mode needs one and an entry in `Open`. For `postgres` it replaces
+the time limits of the connection string with short ones, and a database the server never set up counts as not migrated.
+
 ### Schema
 
 19 sequential migrations in `Storage/Schema.cs`. **Never modify existing migrations** — only append.
@@ -309,7 +313,8 @@ cortex) stores one batch (rows, vectors, sync queue rows and log row) in one tra
 docs store a collection and then one document per batch through `HierarchicalIndex`. Entries imported before content ids
 keep their random ids.
 
-**Adding a new importer**: implement `IImporter` and add it to `HostImporters.Create`.
+**Adding a new importer**: implement `IImporter` and add it to `HostImporters.Create`. The list is empty when
+`TOTAL_RECALL_NO_IMPORT` is set (isolated runs, `ImportSwitch.cs`).
 
 Current importers: `ClaudeCode`, `CopilotCli`, `Cursor`, `Cline`, `OpenCode`, `Hermes`, `ProjectDocs`.
 

@@ -28,6 +28,7 @@ export const SHIM_TEST_TARGETS = [
   'skills/develop/',
   'copilot/',
   'cursor/',
+  'evals/startup-memory/',
   'scripts/fetch-binary.test.js',
   'scripts/fetch-bge-small.test.js',
   'scripts/ci-model-cache.test.js',
@@ -55,6 +56,7 @@ export const SHIM_TEST_TARGETS = [
   'hooks/live-marker/',
   'hooks/compaction-breadcrumb/',
   'hooks/task-nudge/',
+  'hooks/startup-context/',
   'hooks/panel/',
 ];
 

@@ -29,6 +29,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "startup|resume|clear|compact|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PLUGIN_ROOT/hooks/startup-context/run.sh\"",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

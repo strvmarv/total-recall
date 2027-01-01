@@ -12,6 +12,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.FSharp.Collections;
@@ -22,6 +24,7 @@ using TotalRecall.Infrastructure.Skills;
 using TotalRecall.Infrastructure.Storage;
 using TotalRecall.Infrastructure.Telemetry;
 using TotalRecall.Server.Tests.TestSupport;
+using TotalRecall.Server.Handlers;
 using Xunit;
 using TotalRecall.Infrastructure.Memory;
 
@@ -342,7 +345,7 @@ public sealed class SessionLifecycleTests
             MakeEntry("b", "high", decayScore: 0.9),
             MakeEntry("c", "mid",  decayScore: 0.5),
         };
-        var result = SessionLifecycle.BuildContext(entries,
+        var result = HotContextBuilder.BuildContext(entries,
             new BuildContextOptions { TokenBudget = 4000 });
         var lines = result.Context.Split('\n');
         Assert.Equal("- high", lines[0]);
@@ -361,7 +364,7 @@ public sealed class SessionLifecycleTests
             MakeEntry("b", "bbbbbbbbbb", decayScore: 0.8),
             MakeEntry("c", "cccccccccc", decayScore: 0.7),
         };
-        var result = SessionLifecycle.BuildContext(entries,
+        var result = HotContextBuilder.BuildContext(entries,
             new BuildContextOptions { TokenBudget = 2 });
         Assert.True(result.Truncated);
         var lines = result.Context.Split('\n');
@@ -378,7 +381,7 @@ public sealed class SessionLifecycleTests
             MakeEntry("a", "hello", decayScore: 0.9),
             MakeEntry("b", "world", decayScore: 0.5),
         };
-        var result = SessionLifecycle.BuildContext(entries,
+        var result = HotContextBuilder.BuildContext(entries,
             new BuildContextOptions { TokenBudget = 4000 });
         Assert.False(result.Truncated);
         Assert.Equal("- hello\n- world", result.Context);
@@ -387,7 +390,7 @@ public sealed class SessionLifecycleTests
     [Fact]
     public void BuildContext_Empty_ReturnsFalseAndEmptyString()
     {
-        var result = SessionLifecycle.BuildContext(
+        var result = HotContextBuilder.BuildContext(
             Array.Empty<Entry>(), new BuildContextOptions { TokenBudget = 4000 });
         Assert.Equal(string.Empty, result.Context);
         Assert.False(result.Truncated);
@@ -398,7 +401,7 @@ public sealed class SessionLifecycleTests
     {
         // tokenBudget=0 → nothing fits. Returns empty context with truncated=true.
         var entries = new[] { MakeEntry("a", "hello", decayScore: 1.0) };
-        var result = SessionLifecycle.BuildContext(entries,
+        var result = HotContextBuilder.BuildContext(entries,
             new BuildContextOptions { TokenBudget = 0 });
         Assert.Equal(string.Empty, result.Context);
         Assert.True(result.Truncated);
@@ -575,7 +578,7 @@ public sealed class SessionLifecycleTests
     [Fact]
     public void BuildContext_EmptyHotTier_ReturnsEmptyString()
     {
-        var result = SessionLifecycle.BuildContext(Array.Empty<Entry>(),
+        var result = HotContextBuilder.BuildContext(Array.Empty<Entry>(),
             new BuildContextOptions { TokenBudget = 4000 });
         Assert.Equal(string.Empty, result.Context);
     }
@@ -1182,6 +1185,45 @@ public sealed class SessionLifecycleTests
         Assert.True(memIdx < skillsIdx, "Hot memories should appear before skills block");
     }
 
+    // ---------- session_start with skip_memory ----------
+
+    /// <summary>The first call does the upkeep either way, and the next one without the argument returns everything.</summary>
+    [Fact]
+    public async Task SessionStart_SkipMemory_LeavesOnlyThePinsAndHotMemoriesOut_OfThatResponse()
+    {
+        var store = new FakeStore();
+        store.Entries[(Tier.Hot, ContentType.Memory)] = new List<Entry>
+        {
+            MakeEntry("p1", "a pinned rule"),
+            MakeEntry("h1", "a hot memory"),
+        };
+        store.SetSticky(ContentType.Memory, "p1", true);
+        var importer = new FakeImporter("claude-code");
+        var lifecycle = BuildLifecycle(store, await TestLoader.FinishedOver(importer), skillImportService: new FakeSkillImportService(
+            listResponse: new SkillListResponseDto(1, 0, 50, new[] { MakeSkillDto("my-skill", "Does something useful") })));
+        var handler = new SessionStartHandler(lifecycle);
+
+        var skipped = await Call("""{"skip_memory":true}""");
+        var full = await Call("{}");
+
+        Assert.Equal(1, importer.MemoryCalls);
+        Assert.Equal(["h1", "p1"], store.InjectionCountCalls.Select(call => call.id).Order());
+        var skills = (string)skipped["context"]!;
+        Assert.StartsWith("## Available Skills", skills);
+        Assert.Contains("a pinned rule", (string)full["context"]!);
+        Assert.EndsWith("- a hot memory\n\n" + skills, (string)full["context"]!);
+        Assert.NotEmpty(skipped["hints"]!.AsArray());
+
+        skipped["context"] = full["context"]!.DeepClone();
+        Assert.Equal(full.ToJsonString(), skipped.ToJsonString());
+
+        async Task<JsonNode> Call(string arguments)
+        {
+            using var args = JsonDocument.Parse(arguments);
+            return JsonNode.Parse((await handler.ExecuteAsync(args.RootElement, CancellationToken.None)).Content[0].Text)!;
+        }
+    }
+
     // ---------- Phase 3 idea 2a: efficiency stats fold-in ----------
 
     [Fact]
@@ -1433,7 +1475,7 @@ public sealed class SessionLifecycleTests
         // Full pinned content must appear in the refresh context (never truncated).
         Assert.Contains("PINNED", result.Context);
         // TokenCount must be >= estimated pinned tokens (header + content words * 0.75).
-        var pinnedBlockEstimate = SessionLifecycle.HeuristicEstimateTokens(
+        var pinnedBlockEstimate = HotContextBuilder.HeuristicEstimateTokens(
             "## Pinned directives (always follow)\n- " + bigContent);
         Assert.True(result.TokenCount >= pinnedBlockEstimate,
             $"TokenCount {result.TokenCount} should be >= pinnedBlockEstimate {pinnedBlockEstimate}");

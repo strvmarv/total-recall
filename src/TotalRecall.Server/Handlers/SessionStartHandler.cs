@@ -20,7 +20,16 @@ namespace TotalRecall.Server.Handlers;
 public sealed class SessionStartHandler : IToolHandler
 {
     private static readonly JsonElement _inputSchema = JsonDocument.Parse("""
-        {"type":"object","properties":{},"required":[]}
+        {
+            "type": "object",
+            "properties": {
+                "skip_memory": {
+                    "type": "boolean",
+                    "description": "Leave the pinned directives and hot memories out of the result, because a total-recall startup message already put them into this conversation (default false)"
+                }
+            },
+            "required": []
+        }
         """).RootElement.Clone();
 
     private readonly ISessionLifecycle _sessionLifecycle;
@@ -118,6 +127,9 @@ public sealed class SessionStartHandler : IToolHandler
     {
         var result = await _sessionLifecycle
             .EnsureInitializedAsync(sync?.WaitedPastSoft ?? false, ct).ConfigureAwait(false);
+        // For this response only: a later call without the argument still gets everything.
+        if (ReadSkipMemory(arguments))
+            result = result with { Context = result.ContextWithoutMemory };
 
         // Per call, outside the cached init result: the self-test runs behind an earlier answer, perhaps this process's.
         // Before the periodic sync starts, whose first tick uses the same connection on another thread.
@@ -238,4 +250,10 @@ public sealed class SessionStartHandler : IToolHandler
         }
         return null;
     }
+
+    // Anything but a JSON true is false: memory that comes twice does less harm than memory that is missing.
+    private static bool ReadSkipMemory(JsonElement? arguments) =>
+        arguments is { ValueKind: JsonValueKind.Object } args
+        && args.TryGetProperty("skip_memory", out var skip)
+        && skip.ValueKind == JsonValueKind.True;
 }
