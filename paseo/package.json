@@ -1,29 +1,16 @@
 {
   "name": "@strvmarv/paseo-total-recall",
-  "version": "4.33.0",
-  "description": "Shows what your agents recall and store, and the state of your memory store",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/strvmarv/total-recall.git",
-    "directory": "paseo"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
+  "version": "0.0.0",
+  "private": true,
   "type": "module",
   "files": [
     "paseo-plugin.json",
-    "OVERVIEW.md",
     "README.md",
     "index.client.tsx",
     "index.server.ts",
     "client/",
     "server/",
-    "shared/",
-    "assets/",
-    "!**/*.test.js",
-    "!server/fixtures/"
+    "shared/"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -43,13 +43,26 @@ panel.
 
 ## Install
 
+The plugin is part of total-recall, so run one of these on the daemon's machine.
+
+If total-recall is installed globally with npm, install the plugin from that copy. Nothing is downloaded:
+
 ```sh
-paseo plugin install npm:@strvmarv/paseo-total-recall
+paseo plugin install "$(npm root -g)/@strvmarv/total-recall/paseo"
 ```
 
-Then open the Command Center in a workspace and choose `Open total-recall panel`. `paseo plugin update total-recall`
-takes a newer version, which is released with each total-recall version, and `paseo plugin remove total-recall` takes
-it out again.
+After updating total-recall, run `paseo plugin reload total-recall`.
+
+Otherwise (for example, total-recall was installed by Claude Code), install it from GitHub:
+
+```sh
+paseo plugin install git:strvmarv/total-recall:paseo
+```
+
+`paseo plugin update total-recall` takes a newer version.
+
+Then open the Command Center in a workspace and choose `Open total-recall panel`. `paseo plugin remove total-recall`
+takes the plugin out again.
 
 From a checkout of the repository, for work on the plugin (remove an installed one first):
 

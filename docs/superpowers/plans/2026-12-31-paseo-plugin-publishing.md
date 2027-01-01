@@ -1,5 +1,8 @@
 # Publishing the Paseo plugin Implementation Plan
 
+> **Superseded in part (2027-01-01):** Tasks 2 to 4 built a separate npm package, which was then dropped for bundling
+> the plugin in the main package. See the spec.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make `@strvmarv/paseo-total-recall` publishable and have the release workflow publish it with total-recall.

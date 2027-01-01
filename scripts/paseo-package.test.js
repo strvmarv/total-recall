@@ -1,4 +1,6 @@
-// scripts/paseo-package.test.js — guards what npm publishes from paseo/.
+// scripts/paseo-package.test.js — guards the Paseo plugin that ships inside the main package.
+// Users install it from the `paseo/` folder of their total-recall, or from GitHub, so nothing is
+// installed or built for it: every file it needs must be there.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,30 +11,21 @@ import { fileURLToPath } from 'node:url';
 import { SHIM_TEST_TARGETS } from './run-shim-tests.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const PASEO = path.join(ROOT, 'paseo');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const root = JSON.parse(read('package.json'));
-const pkg = JSON.parse(read('paseo/package.json'));
 
-// What `npm publish` would pack. On Windows npm is a .cmd file, which needs the shell.
+// What `npm publish` would pack of paseo/. On Windows npm is a .cmd file, which needs the shell.
 const pack = spawnSync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], {
-  cwd: PASEO, encoding: 'utf8', shell: process.platform === 'win32',
+  cwd: ROOT, encoding: 'utf8', shell: process.platform === 'win32', maxBuffer: 16 * 1024 * 1024,
 });
-const files = pack.status === 0 ? JSON.parse(pack.stdout)[0].files.map((f) => f.path) : null;
+const files = pack.status === 0
+  ? JSON.parse(pack.stdout)[0].files.map((f) => f.path).filter((f) => f.startsWith('paseo/')).map((f) => f.slice(6))
+  : null;
 const skip = files === null && 'npm is not available';
 
-test('the package is public and names its source', () => {
-  assert.equal(pkg.private, undefined);
-  assert.equal(pkg.publishConfig?.access, 'public');
-  assert.equal(pkg.license, root.license);
-  assert.equal(pkg.repository?.url, root.repository.url);
-  assert.equal(pkg.repository?.directory, 'paseo');
-  assert.ok(pkg.description);
+test('the plugin needs nothing installed and is not published by itself', () => {
+  const pkg = JSON.parse(read('paseo/package.json'));
+  assert.equal(pkg.private, true);
   assert.equal(pkg.dependencies, undefined);
-});
-
-test('LICENSE is the repository licence', () => {
-  assert.equal(read('paseo/LICENSE'), read('LICENSE'));
 });
 
 test('the overview holds no install command', () => {
@@ -45,8 +38,8 @@ test('the overview says where changes and searches can go', () => {
   assert.match(overview, /background/);
 });
 
-test('the packed files are the plugin and nothing else', { skip }, () => {
-  for (const f of ['paseo-plugin.json', 'index.client.tsx', 'index.server.ts', 'OVERVIEW.md', 'README.md', 'LICENSE']) {
+test('the main package ships the plugin, and nothing else of paseo/', { skip }, () => {
+  for (const f of ['paseo-plugin.json', 'package.json', 'index.client.tsx', 'index.server.ts', 'OVERVIEW.md', 'README.md']) {
     assert.ok(files.includes(f), f);
   }
   assert.deepEqual(files.filter((f) => /\.test\.js$|fixtures\/|node_modules|package-lock|tsconfig/.test(f)), []);

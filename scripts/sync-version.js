@@ -75,8 +75,6 @@ export const VERSION_FILES = [
   { file: '.codex-plugin/plugin.json', fields: [jsonField('version', topLevel, TOP_RE)] },
   { file: 'hermes-plugin/plugin.yaml', fields: [yamlField] },
   { file: '.release-please-manifest.json', fields: [manifestField] },
-  { file: 'paseo/package.json', fields: [jsonField('version', topLevel, TOP_RE)] },
-  { file: 'paseo/package-lock.json', fields: [jsonField('version', topLevel, TOP_RE), jsonField('packages[""].version', lockRoot, LOCK_ROOT_RE)] },
 ];
 
 function readText(root, rel) {
