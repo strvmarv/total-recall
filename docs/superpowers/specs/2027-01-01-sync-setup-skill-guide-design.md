@@ -94,16 +94,20 @@ For a person without an agent. It covers, in this order:
    still exists, update it (through the agent); if it was deleted, store it again through the agent, or with
    `total-recall memory import` and the smallest import file, which the guide shows. The guide never has the person commit
    into the sync repository for this.
-10. Manual purge, in this order:
+10. Manual purge. It follows the leaked text, not one memory: the same text can be in several records (the same import on
+    two machines, a copy or a quote in another memory, an earlier version). In this order:
     1. Rotate a leaked secret.
-    2. Forget the memory (ask the agent, or delete it in `total-recall ui`).
-    3. Run `sync now` on the forgetting machine, then on every other joined machine, and accept the held deletion of this
-       memory where there is one (a pinned copy holds it). A machine that has left cannot run `sync now`: delete the memory
-       there directly, with no sync.
-    4. Confirm no machine still has the memory and the repository no longer has its record.
+    2. Search for the text on every machine (memories, archived ones included, and `sync review` items) and in every
+       revision of a fresh full clone (`git log --all -S'<text>'`). Forget every memory that holds it (ask the agent, or
+       delete it in `total-recall ui`).
+    3. Run `sync now` on the forgetting machine, then on every other joined machine, and accept each held deletion of one
+       of these memories (a pinned copy holds it), then run `sync now` there again. A machine that has left cannot run
+       `sync now`: delete the memories there directly, with no sync.
+    4. Repeat steps 2 and 3 until no machine and no current record holds the text.
     5. Keep every machine from syncing while the history is rewritten (close its sessions, run no `sync` command), filter
-       the memory's file out of the history and force-push with `--force-with-lease` naming the commit the filtering
-       started from; if the push is refused, filter again from the new state.
+       out every file that ever held the text and force-push with `--force-with-lease` naming the commit the filtering
+       started from; if the push is refused, filter again from the new state. Confirm that no revision of a fresh full
+       clone contains the text.
     6. Run `sync now` on every joined machine. A held deletion of any other memory at this point is not accepted: it means
        the rewrite lost something.
 
@@ -118,7 +122,8 @@ Exit codes and `--json` fields stay in `docs/commands.md`; the guide links there
 
 Every procedure in sections 3, 4, 8, 9 and 10 is run once during delivery against a local repository with two databases,
 and the guide says what was observed. For the purge the second database holds the memory, once ordinary and once pinned,
-and the runs also cover a lagging machine, to see what it does, and a machine that has left and later joins again. The purge is run first, because it can block delivery: if it lets the purged text
+and the runs also cover a lagging machine, to see what it does, a machine that has left and later joins again, and two memories
+imported from the same origin under different ids. The purge is run first, because it can block delivery: if it lets the purged text
 come back, delivery pauses and the owner decides; the guide does not word around it and the engine is not changed under
 this ticket without that decision.
 
