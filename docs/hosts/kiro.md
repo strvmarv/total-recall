@@ -6,7 +6,7 @@ No stop condition. The install script configures Kiro through `~/.kiro/settings/
 
 ### Path 1: the plain install (recommended)
 
-**Ask first.** This install runs the package's install script, which may change other tools on the machine: Hermes, Kiro, Cline, Windsurf, Gemini CLI, Zed, VS Code and Copilot CLI's MCP config. Beyond adding an MCP entry it can switch Hermes's memory provider and add a Gemini CLI hook that runs on every prompt. Tell the user this and get a yes before running it; the user asking you to install total-recall is not that yes. On a no, use the form that skips the install script, given below. The detail is in [What the install script changes](https://raw.githubusercontent.com/strvmarv/total-recall/main/docs/npm-postinstall.md).
+**Ask first.** This install runs the package's install script, which may change other tools on the machine: Hermes, Kiro, Cline, Windsurf, Gemini CLI, Zed, VS Code and Copilot CLI's MCP config. Beyond adding an MCP entry it can switch Hermes's memory provider, add a Gemini CLI hook that runs on every prompt, and add four Kiro hooks that run in every Kiro workspace (three of them ask the model to act, on every prompt, after every turn and at session start, which uses model turns). Tell the user this and get a yes before running it; the user asking you to install total-recall is not that yes. On a no, use the form that skips the install script, given below. The detail is in [What the install script changes](https://raw.githubusercontent.com/strvmarv/total-recall/main/docs/npm-postinstall.md).
 
 ```sh
 npm install -g @strvmarv/total-recall
@@ -36,14 +36,16 @@ Then each step below is its own choice for the user; the agent takes the ones th
 }
 ```
 2. **Ask first**: copy `<npm root -g>/@strvmarv/total-recall/.kiro/steering/total-recall.md` whole (with its front matter, which marks it always-included) to `~/.kiro/steering/total-recall.md`, creating the directory if needed.
-3. **Ask first**: copy the four files in `<npm root -g>/@strvmarv/total-recall/kiro/hooks/` to `~/.kiro/hooks/`, creating the directory if needed. If `~/.kiro/hooks/total-recall-prompt-submit.json` exists (an older copy that held two hooks), delete it, or each prompt hook runs twice. Tell the user that two of these hooks run on every prompt and one after every turn.
+3. **Ask first**: copy the four files in `<npm root -g>/@strvmarv/total-recall/kiro/hooks/` to `~/.kiro/hooks/`, creating the directory if needed. If `~/.kiro/hooks/total-recall-prompt-submit.json` exists (an older copy that held two hooks), rename it to `total-recall-prompt-submit.json.bak`, or each prompt hook runs twice. Tell the user that these hooks run in every Kiro workspace, two on every prompt, one after every turn and one at session start, and that the three agent hooks among them use model turns.
 
 Add only the items above and keep the rest of the file. On Path 1, and for a fallback step after it, an `npx` entry in the script's own form (`npx --yes @strvmarv/total-recall`, with or without `@<version>`) is accepted; the script adds `env.TOTAL_RECALL_HOST` to such an entry when it is missing and keeps a value already there. Any other `total-recall` entry that is already there, and any existing entry on Path 2 proper (the script did not run), means stop and ask the user. If you added the entry by hand earlier, add the `env` line and delete any `"cwd": "${workspaceFolder}"` line yourself; the script does not change an entry it did not write.
 
 ## User steps
 
 1. Start a new Kiro session.
-2. To turn one hook off, delete its file from `~/.kiro/hooks/`; each file holds one hook. A later install puts it back. A workspace that keeps its own copy of these hooks in `.kiro/hooks/` runs each of them twice; delete that copy.
+2. To turn one hook off, set `"enabled": false` on the hook in its file in `~/.kiro/hooks/`; each file holds one hook, and a later install keeps it off. A deleted file comes back with the next install.
+3. A workspace that keeps its own copy of these hooks in `.kiro/hooks/` (the older instructions said to copy them there) runs each of them twice; delete that copy. The install script prints this reminder.
+4. Uninstalling: `npm uninstall -g @strvmarv/total-recall` leaves the Kiro files in place. Delete `~/.kiro/hooks/total-recall-*.json` (and any `total-recall-prompt-submit.json.bak`), `~/.kiro/steering/total-recall.md` and the `total-recall` entry in `~/.kiro/settings/mcp.json`. The floor hook exits 0 when `total-recall` is not found, so a leftover hook file does not block prompts, but the agent hooks still ask the model to call tools that are gone.
 
 ## Verify
 
@@ -61,6 +63,8 @@ In the next session, the user pastes the check prompt from `INSTALL.md`, Step 4.
 ## Known gaps
 
 - Without the hooks (Path 2 without step 3, or the files deleted) there is no floor and no capture hook; only the steering file's instruction remains.
+- The floor hook does not get the MCP entry's `env`. With a `TOTAL_RECALL_HOME`, `TOTAL_RECALL_DB_PATH` or other setting only in that entry, the floor reads the default store and can show other pins; set those variables in the environment Kiro starts with instead.
+- The floor hook command ends in `|| exit 0`: Kiro blocks the prompt when a Prompt Submit command hook exits non-zero, and without `total-recall` on PATH the shell would exit 127. So a missing command shows no floor and no error.
 - The token-growth throttle is inactive for Kiro (the payload lacks `transcript_path`); the floor runs on the turn count only.
 - The floor hook runs `total-recall` from PATH, which both install paths provide (`npm install -g`). The plain install's MCP entry is `npx --yes @strvmarv/total-recall@<version>` instead, pinned to the installed version and refreshed by a later install (see [What the install script changes](../npm-postinstall.md#the-npx-entries)); after an update both are the same version, but an older `total-recall` earlier on PATH would serve the floor. The Verify step shows which one PATH finds.
 - Kiro has no slash commands. Text that names `/total-recall:commands ...` (the `hot_tier_compaction_suggested` hint, the floor's compaction nudge) does not apply here; the terminal equivalent of a compaction is `total-recall compact --run`, and the steering file tells the model so.

@@ -7,7 +7,7 @@
       "trigger": "UserPromptSubmit",
       "action": {
         "type": "command",
-        "command": "total-recall pinned-floor --host kiro",
+        "command": "total-recall pinned-floor --host kiro || exit 0",
         "timeout": 60
       }
     }

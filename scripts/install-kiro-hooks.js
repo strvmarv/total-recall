@@ -5,16 +5,18 @@
 //   ~/.kiro/settings/mcp.json  — MCP server registration (merged, non-clobbering)
 //   ~/.kiro/steering/total-recall.md — always-included steering doc
 //   ~/.kiro/hooks/total-recall-*.json — the hooks in the package's kiro/hooks/, one hook per file;
-//     Kiro loads hooks from ~/.kiro/hooks/ in every workspace
+//     Kiro loads hooks from ~/.kiro/hooks/ in every workspace. A hook the user turned off with
+//     "enabled": false stays off when its file is replaced.
 //
-// Removes:
-//   ~/.kiro/hooks/total-recall-prompt-submit.json — the file that held the two UserPromptSubmit
-//     hooks before they were split; left in place it would run each of them twice
+// Renames:
+//   ~/.kiro/hooks/total-recall-prompt-submit.json to total-recall-prompt-submit.json.bak — the file
+//     that held the two UserPromptSubmit hooks before they were split; left in place it would run
+//     each of them twice. The .bak name keeps any edit the user made, and Kiro does not load it.
 //
 // Non-fatal: always resolves. If Kiro isn't present, silently skips.
 // Idempotent: re-running overwrites steering and the hooks with the latest version.
 
-import { cpSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mergeJsonConfig } from './lib/merge-json-config.js';
@@ -45,20 +47,41 @@ function copyOwnFile(src, dest) {
   recordChange('Kiro', existed ? 'overwrote' : 'added', dest);
 }
 
+/** True when the hook file at `path` parses and every hook in it has `enabled: false`. */
+function turnedOff(path) {
+  try {
+    const hooks = JSON.parse(readFileSync(path, 'utf8')).hooks;
+    return Array.isArray(hooks) && hooks.length > 0 && hooks.every((h) => h && h.enabled === false);
+  } catch {
+    return false; // missing or unreadable: nothing we can read says the user turned it off
+  }
+}
+
+/** Copies one hook file, keeping `enabled: false` when the copy it replaces had it. */
+function copyHook(src, dest) {
+  if (!turnedOff(dest)) { copyOwnFile(src, dest); return; }
+  const j = JSON.parse(readFileSync(src, 'utf8'));
+  for (const h of j.hooks) h.enabled = false;
+  writeFileSync(dest, JSON.stringify(j, null, 2) + '\n');
+  recordChange('Kiro', 'overwrote', dest);
+}
+
 function installHooks(khome) {
   const hooksSrc = join(ROOT, 'kiro', 'hooks');
   if (!existsSync(hooksSrc)) return;
   const hooksDest = join(khome, 'hooks');
   mkdirSync(hooksDest, { recursive: true });
   const names = readdirSync(hooksSrc).filter((n) => n.startsWith('total-recall-') && n.endsWith('.json')).sort();
-  for (const name of names) copyOwnFile(join(hooksSrc, name), join(hooksDest, name));
+  for (const name of names) copyHook(join(hooksSrc, name), join(hooksDest, name));
   for (const name of RETIRED_HOOKS) {
     const stale = join(hooksDest, name);
     if (!existsSync(stale)) continue;
-    rmSync(stale, { force: true });
-    recordChange('Kiro', 'removed', stale);
+    const bak = `${stale}.bak`;
+    renameSync(stale, bak);
+    recordChange('Kiro', 'renamed', `${stale} to ${bak}`);
   }
-  process.stderr.write(`[total-recall:postinstall] Kiro hooks installed to ${hooksDest}\n`);
+  process.stderr.write(`[total-recall:postinstall] Kiro hooks installed to ${hooksDest}. They run in every workspace; ` +
+    'a workspace with its own copy in .kiro/hooks/ runs each of them twice, so delete that copy.\n');
 }
 
 export async function installKiroHooks() {

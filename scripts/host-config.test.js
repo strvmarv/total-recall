@@ -401,13 +401,23 @@ test('the repository has no workspace Kiro hooks, so the user-level copy does no
   assert.ok(!fs.existsSync(path.join(REPO, '.kiro', 'hooks')));
 });
 
-test('Kiro: the hooks are copied whole, overwrite older copies, leave other hooks alone and remove the retired file', () => {
+test('the Kiro floor hook cannot fail: a missing total-recall exits 0, so the prompt is never blocked', () => {
+  const hook = JSON.parse(fs.readFileSync(path.join(REPO, 'kiro', 'hooks', 'total-recall-pinned-floor.json'), 'utf8')).hooks[0];
+  assert.equal(hook.action.command, 'total-recall pinned-floor --host kiro || exit 0');
+  if (process.platform === 'win32') return;
+  // Kiro runs hook commands with Node's spawn and shell: true, which is /bin/sh on macOS and Linux.
+  const missing = spawnSync(hook.action.command, { shell: true, encoding: 'utf8', env: { PATH: tmp('tr-empty-path-') } });
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.equal(missing.stdout, '');
+});
+
+test('Kiro: the hooks are copied whole, overwrite older copies, leave other hooks alone and keep the retired file as .bak', () => {
   let hooks;
   const r = runPostinstall(({ home }) => {
     hooks = path.join(home, 'kiro', 'hooks');
     fs.mkdirSync(hooks, { recursive: true });
     fs.writeFileSync(path.join(hooks, 'total-recall-capture.json'), 'old');
-    fs.writeFileSync(path.join(hooks, 'total-recall-prompt-submit.json'), 'old');
+    fs.writeFileSync(path.join(hooks, 'total-recall-prompt-submit.json'), 'edited');
     fs.writeFileSync(path.join(hooks, 'atuin.json'), 'mine');
     return { KIRO_HOME: path.dirname(hooks) };
   });
@@ -415,12 +425,35 @@ test('Kiro: the hooks are copied whole, overwrite older copies, leave other hook
   for (const n of KIRO_HOOKS) {
     assert.equal(fs.readFileSync(path.join(hooks, n), 'utf8'), fs.readFileSync(path.join(REPO, 'kiro', 'hooks', n), 'utf8'), n);
   }
-  assert.deepEqual(fs.readdirSync(hooks).sort(), ['atuin.json', ...KIRO_HOOKS]);
+  assert.deepEqual(fs.readdirSync(hooks).sort(), ['atuin.json', ...KIRO_HOOKS, 'total-recall-prompt-submit.json.bak'].sort());
+  assert.equal(fs.readFileSync(path.join(hooks, 'total-recall-prompt-submit.json.bak'), 'utf8'), 'edited');
   const got = lines(r);
+  const stale = path.join(hooks, 'total-recall-prompt-submit.json');
   assert.ok(got.includes(`Kiro: overwrote ${path.join(hooks, 'total-recall-capture.json')}`), got.join('\n'));
   assert.ok(got.includes(`Kiro: added ${path.join(hooks, 'total-recall-retrieve.json')}`), got.join('\n'));
-  assert.ok(got.includes(`Kiro: removed ${path.join(hooks, 'total-recall-prompt-submit.json')}`), got.join('\n'));
+  assert.ok(got.includes(`Kiro: renamed ${stale} to ${stale}.bak`), got.join('\n'));
   assert.ok(!got.some((l) => l.includes('atuin.json')), got.join('\n'));
+  assert.match(r.stderr, /workspace with its own copy in \.kiro\/hooks\/ runs each of them twice/);
+});
+
+test('Kiro: a hook turned off with enabled: false stays off, and gets the new version otherwise', () => {
+  let hooks;
+  const r = runPostinstall(({ home }) => {
+    hooks = path.join(home, 'kiro', 'hooks');
+    fs.mkdirSync(hooks, { recursive: true });
+    const old = JSON.parse(fs.readFileSync(path.join(REPO, 'kiro', 'hooks', 'total-recall-retrieve.json'), 'utf8'));
+    old.hooks[0].enabled = false;
+    old.hooks[0].action.prompt = 'an older prompt';
+    fs.writeFileSync(path.join(hooks, 'total-recall-retrieve.json'), JSON.stringify(old));
+    return { KIRO_HOME: path.dirname(hooks) };
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const want = JSON.parse(fs.readFileSync(path.join(REPO, 'kiro', 'hooks', 'total-recall-retrieve.json'), 'utf8'));
+  want.hooks[0].enabled = false;
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(hooks, 'total-recall-retrieve.json'), 'utf8')), want);
+  assert.ok(lines(r).includes(`Kiro: overwrote ${path.join(hooks, 'total-recall-retrieve.json')}`), r.stderr);
+  const floor = JSON.parse(fs.readFileSync(path.join(hooks, 'total-recall-pinned-floor.json'), 'utf8'));
+  assert.ok(!Object.hasOwn(floor.hooks[0], 'enabled'), 'a hook that was not turned off is copied as shipped');
 });
 
 test('Windsurf: the rules file is added, or overwrote, and holds the steering text without its front matter', () => {
