@@ -28,6 +28,7 @@
     "codex/",
     "copilot/",
     "cursor/",
+    "opencode/",
     "hermes-plugin/",
     ".claude-plugin/",
     ".github/plugin/",

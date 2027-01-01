@@ -82,6 +82,7 @@ npm wrapper layer (zero-dep Node):
 | Cursor CLI host (hooks, MCP, manifest) | `cursor/hook.js`, `cursor/cli.js`, `cursor/hooks.json`, `cursor/mcp.json`, `.cursor-plugin/plugin.json` |
 | Copilot CLI host (hooks, manifest) | `copilot/hook.js`, `copilot/hooks.json`, `.github/plugin/plugin.json` |
 | Codex CLI host (hooks, MCP launcher, manifest) | `codex/hook.js`, `codex/hooks.json`, `codex/bootstrap.cjs` → `codex/mcp.json` (`node codex/build-mcp.js`), `.codex-plugin/plugin.json` |
+| OpenCode 2 host (plugin: MCP server through `ctx.mcp.transform`, skills, the startup text and the floor as session instructions entries `total-recall` and `total-recall-floor` put from the `prompt` hook; loader written by the install script to `<config>/plugins/total-recall/index.js`) | `opencode/plugin.js`, `opencode/index.js`, `opencode/plugin.test.js`, `scripts/install-opencode.js`; reuses `pi/floor.js`; page `docs/hosts/opencode.md` |
 | `develop` skill (define a change as a reviewed GitHub issue, deliver it as a PR) | `skills/develop/` (`SKILL.md`, `define.md`, `deliver.md`, `handoff.md`, `profile.md`, `blockers.md`, `review-contract.md`, `queries/`) |
 | `develop` scripts and their tests (zero-dep Node CLIs, one JSON object on stdout) | `skills/develop/scripts/*.js`, `*.test.js`; test cases in `skills/develop/scripts/fixtures/`; run in `test:shim` |
 | `develop` behaviour evals (Claude Code only, run by hand, not in CI) | `evals/*/`; see `docs/develop.md#behaviour-evals` |

@@ -79,7 +79,7 @@ Each page gives the commands, what must be asked of you first, and how to check 
 | Cursor | Local plugin (Windows only so far); MCP server only elsewhere | [Cursor](docs/hosts/cursor.md) |
 | Gemini CLI | npm package: MCP server, a per-prompt hook and a `GEMINI.md` block | [Gemini CLI](docs/hosts/gemini-cli.md) |
 | Kiro | npm package: MCP server and a steering file; hooks per workspace | [Kiro](docs/hosts/kiro.md) |
-| OpenCode | npm package plus an `mcp` entry added by hand | [OpenCode](docs/hosts/opencode.md) |
+| OpenCode | npm package: an OpenCode 2 plugin (MCP server, startup instructions, floor, skills) | [OpenCode](docs/hosts/opencode.md) |
 | Cline | npm package plus an entry in Cline's MCP settings | [Cline](docs/hosts/cline.md) |
 | Windsurf | npm package: MCP server and a rules file | [Windsurf](docs/hosts/windsurf.md) |
 | Zed | npm package: a context server entry | [Zed](docs/hosts/zed.md) |

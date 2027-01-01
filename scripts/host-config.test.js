@@ -76,7 +76,7 @@ test('appendLog: an unknown or unwritable directory returns false and never thro
 // --- runHostConfig: runs the installers, prints the summary, keeps the log ---
 
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runHostConfig } from './lib/host-config.js';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -201,6 +201,7 @@ function makePackage({ version = VERSION, underNodeModules = true } = {}) {
   fs.writeFileSync(path.join(pkg, 'scripts', 'fetch-binary.js'), STUB_FETCH);
   fs.cpSync(path.join(REPO, 'hermes-plugin'), path.join(pkg, 'hermes-plugin'), { recursive: true });
   fs.cpSync(path.join(REPO, '.kiro', 'steering'), path.join(pkg, '.kiro', 'steering'), { recursive: true });
+  fs.cpSync(path.join(REPO, 'opencode'), path.join(pkg, 'opencode'), { recursive: true, filter: (src) => !src.endsWith('.test.js') });
   const manifest = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
   if (version === null) delete manifest.version; else manifest.version = version;
   fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify(manifest, null, 2));
@@ -370,6 +371,64 @@ test('Kiro: the steering file is added, or overwrote when it was already there',
     return { KIRO_HOME: kiro };
   });
   assert.ok(lines(r2).includes(`Kiro: overwrote ${path.join(kiro, 'steering', 'total-recall.md')}`), r2.stderr);
+});
+
+// --- OpenCode: a loader in <config>/plugins/total-recall that imports the package's plugin ---
+
+function runOpencode(prepare, pkgOptions) {
+  let cfg;
+  const r = runPostinstall(({ home }) => {
+    cfg = path.join(home, 'xdg', 'opencode');
+    if (prepare) prepare(cfg); else fs.mkdirSync(cfg, { recursive: true });
+    return { XDG_CONFIG_HOME: path.dirname(cfg) };
+  }, pkgOptions);
+  assert.equal(r.status, 0, r.stderr);
+  const loader = path.join(cfg, 'plugins', 'total-recall', 'index.js');
+  return { r, cfg, loader, got: lines(r) };
+}
+
+test('OpenCode: the loader is added under the config directory, imports the package plugin and names the node that ran the install', () => {
+  const o = runOpencode();
+  assert.ok(o.got.includes(`OpenCode: added ${o.loader}`), o.got.join('\n'));
+  const text = fs.readFileSync(o.loader, 'utf8');
+  const pluginUrl = pathToFileURL(path.join(o.r.pkg, 'opencode', 'plugin.js')).href;
+  assert.ok(text.includes(`import { createPlugin } from ${JSON.stringify(pluginUrl)};`), text);
+  assert.ok(text.includes(`createPlugin({ nodePath: ${JSON.stringify(process.execPath)} })`), text);
+  // Importing it is tested in opencode/plugin.test.js: this package copy has no pi/ and a stub fetch-binary.js.
+});
+
+test('OpenCode: an older loader is overwrote, and other plugins are left alone', () => {
+  const o = runOpencode((cfg) => {
+    fs.mkdirSync(path.join(cfg, 'plugins', 'total-recall'), { recursive: true });
+    fs.writeFileSync(path.join(cfg, 'plugins', 'total-recall', 'index.js'), 'old');
+    fs.writeFileSync(path.join(cfg, 'plugins', 'atuin.ts'), 'mine');
+  });
+  assert.ok(o.got.includes(`OpenCode: overwrote ${o.loader}`), o.got.join('\n'));
+  assert.notEqual(fs.readFileSync(o.loader, 'utf8'), 'old');
+  assert.equal(fs.readFileSync(path.join(o.cfg, 'plugins', 'atuin.ts'), 'utf8'), 'mine');
+});
+
+test('OpenCode: the loader text keeps a path with quotes or backslashes as one string', async () => {
+  const { loaderText } = await import('./install-opencode.js');
+  const text = loaderText({ pluginUrl: 'file:///a%22b/plugin.js', nodePath: 'C:\\n "x"\\node.exe' });
+  assert.ok(text.includes('from "file:///a%22b/plugin.js";'), text);
+  assert.ok(text.includes('nodePath: "C:\\\\n \\"x\\"\\\\node.exe"'), text);
+});
+
+test('OpenCode: nothing is written without a config directory, or from a git checkout', () => {
+  let home;
+  const r = runPostinstall(({ home: h }) => { home = h; return { XDG_CONFIG_HOME: path.join(h, 'xdg') }; });
+  assert.ok(!fs.existsSync(path.join(home, 'xdg', 'opencode')));
+  assert.ok(!lines(r).some((l) => l.startsWith('OpenCode:')), lines(r).join('\n'));
+  const dev = runOpencode(undefined, { underNodeModules: false });
+  assert.ok(!fs.existsSync(dev.loader));
+  assert.ok(!dev.got.some((l) => l.startsWith('OpenCode:')), dev.got.join('\n'));
+});
+
+test('OpenCode: without XDG_CONFIG_HOME the config directory is ~/.config/opencode', () => {
+  let cfg;
+  const r = runPostinstall(({ home }) => { cfg = path.join(home, '.config', 'opencode'); fs.mkdirSync(cfg, { recursive: true }); return {}; });
+  assert.ok(lines(r).includes(`OpenCode: added ${path.join(cfg, 'plugins', 'total-recall', 'index.js')}`), r.stderr);
 });
 
 test('Windsurf: the rules file is added, or overwrote, and holds the steering text without its front matter', () => {

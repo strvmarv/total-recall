@@ -43,6 +43,7 @@ export const MODULE_TOOLS = {
   'install-gemini': ['Gemini CLI'],
   'install-zed': ['Zed'],
   'install-vscode': ['VS Code', 'Copilot CLI'],
+  'install-opencode': ['OpenCode'],
 };
 export const TOOLS = [...new Set(Object.values(MODULE_TOOLS).flat())];
 // A command that runs an install: what INSTALL.md must not hold, and what needs the disclosure above it.
