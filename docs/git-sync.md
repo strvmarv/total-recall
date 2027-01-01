@@ -100,7 +100,7 @@ total-recall sync status
 total-recall sync doctor
 ```
 
-`status` shows what this machine knows, without using the network: the repository, whether it has joined, the last sync, the last error, what waits for you and which memories are held back. `doctor` also contacts the repository and says why sync does not work. It changes nothing. It ends with a `status:` line and, when there is something to do, a `next:` line.
+`status` shows what this machine knows, without using the network: the repository, whether it has joined, the last sync, the last error, what waits for you and which memories are held back. `doctor` also contacts the repository and says why sync does not work. It changes nothing. When the check runs, it ends with a `status:` line and, when there is something to do, a `next:` line.
 
 | `status` | What it means | What to do |
 |---|---|---|
@@ -115,6 +115,7 @@ total-recall sync doctor
 | `public-repo` | The repository is public. Memories are not synced to it. | Make it private, or use another one. Check another with `total-recall sync doctor --name <repo>`, or for another host set it up with `total-recall sync init --url <address>`. |
 | `format-too-new` | A newer total-recall wrote the repository. | Update total-recall. |
 | `not-joined` | This machine does not sync with that repository. | Run the command in `next:`. |
+| `failed` | The check did not run. It prints `refused: failed:` with a reason and no `status:` line. | Fix what the reason names, then run it again. |
 
 `doctor` reads `not-joined` on a machine that has not set up sync, even when all else is fine.
 
@@ -262,7 +263,7 @@ A machine that has left cannot run `total-recall sync now`. Delete the memories 
 
 ### 4. Repeat until clean
 
-Do steps 2 and 3 again until no machine and no current memory in the repository holds the text.
+Do steps 2 and 3 again (delete the `check` folder first, so the clone is new) until no machine and no current memory in the repository holds the text.
 
 ### 5. Rewrite the history
 
@@ -279,13 +280,16 @@ git push --force-with-lease=main:$old <address> main
 
 Use your branch name if it is not `main`. The listed files are every file that **ever** held the piece, including ones that are clean now. `git filter-repo` removes the `origin` remote, so the push names the address. `--no-local` matters when the address is a folder on this machine: without it `git filter-repo` can refuse the clone as not fresh.
 
-If the push is refused (`stale info`), something synced in the meantime. Start this step again with a new clone.
+If the push is refused (`stale info`), something synced in the meantime. Run `cd ..`, delete `purge`, and start this step again.
 
 Confirm that a new full clone no longer has the text. This must print nothing:
 
 ```sh
+cd ..
 git clone <address> after && git -C after log --all --oneline -S'<piece>'
 ```
+
+If that prints anything, delete `purge` and `after`, and do this step again.
 
 ### 6. Sync every machine again
 

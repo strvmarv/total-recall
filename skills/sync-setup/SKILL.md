@@ -29,7 +29,7 @@ Every `total-recall` command in this file, `total-recall status` included, runs 
 
 If the host's total-recall server is configured with `TOTAL_RECALL_*` variables of its own, set the same ones for each command, and use `bin/start.js` on every host, Cursor included (the Cursor wrapper removes those variables).
 
-Add `--json` to every `sync` command. Read `status` and `next` from the object. Give `init`, `join` and `total-recall sync now` a long timeout: the first sync can take a while. No output means the command was cancelled. After no output from `init` or `join`, run `total-recall sync status --json` and `total-recall sync doctor --json` and report them before anything else: the repository may already have been created or this machine recorded.
+Add `--json` to every `sync` command. Read `status` and `next` from the object. Give `init`, `join` and `total-recall sync now` a long timeout: the first sync can take a while. No output means the command was cancelled. After no output from `init` or `join`, run `total-recall sync status --json` and `total-recall sync doctor --json` and report them before anything else: the repository may already have been created or this machine recorded. If `doctor` shows it joined, run `total-recall sync now --json`, then do steps 7 and 8. Otherwise report and go back to step 4; run `init` or `join` again only with the person's confirmation.
 
 ## Steps
 
@@ -49,7 +49,7 @@ Before you run anything that writes, tell the person:
 total-recall sync doctor --json
 ```
 
-It changes nothing. `not-joined` is normal before setup. For a blocking status, say what to do and who does it:
+It changes nothing. `not-joined` is normal before setup. When `mode` is `git` and `join` is `joined`, go to step 3 whatever the `status`: no route to step 4 below applies to this machine. For a blocking status, say what to do and who does it:
 
 | `status` | What to tell the person |
 |---|---|
@@ -73,6 +73,8 @@ When `mode` is `git` and `join` is `joined`, change nothing. Run these, report t
 total-recall sync status --json
 total-recall sync review list --json
 ```
+
+If they ask to use another repository, tell them it needs `total-recall sync leave` first. Run it only when they agree, then start again at step 2 with the new name or address.
 
 ### 4. Confirm
 
@@ -113,7 +115,7 @@ total-recall sync now --json
 
 ### 7. Report and check
 
-Report what arrived and what waits. Arrivals are in `firstSync.counts` of the `init` or `join` output, or in the `counts` of the `total-recall sync now` rerun (`pulledNew`, `pulledUpdated`, `pulledDeleted`). What waits:
+Report what arrived and what waits. Arrivals are in `firstSync.counts` of the `init` or `join` output, or in the `counts` of the `total-recall sync now` rerun (`pulledNew`, `pulledUpdated`, `pulledDeleted`). Add the two when both exist. A rerun's counts miss what was already applied, and `firstSync.counts` may be null: never say that nothing arrived from a rerun alone. What waits:
 
 ```sh
 total-recall sync status --json

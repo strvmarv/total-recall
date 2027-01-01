@@ -95,6 +95,19 @@ test('the sync-setup skill and the guide keep the points of the final review', (
   assert.match(guide, /`total-recall sync init \[--name <repo>\] --use-existing`.*same name/);
 });
 
+test('the sync-setup skill and the guide keep the points of the second review', () => {
+  const read = (...f) => fs.readFileSync(path.join(root, ...f), 'utf8').replace(/\r\n/g, '\n');
+  const skill = read('skills', 'sync-setup', 'SKILL.md');
+  assert.match(skill, /`mode` is `git` and `join` is `joined`, go to step 3 whatever the `status`/);
+  assert.match(skill, /another repository.*`total-recall sync leave` first/);
+  assert.match(skill, /shows it joined, run `total-recall sync now --json`, then do steps 7 and 8.*[Oo]therwise.*step 4/);
+  assert.match(skill, /never say that nothing arrived from a rerun alone/);
+  const guide = read('docs', 'git-sync.md');
+  assert.match(guide, /\| `failed` \|.*no `status:` line/);
+  assert.match(guide, /delete the `check` folder first/);
+  assert.match(guide, /prints anything, delete `purge` and `after`.*step again/);
+});
+
 test('keywords include pi-package (eligibility for the pi package gallery)', () => {
   assert.ok(pkg.keywords.includes('pi-package'));
 });
