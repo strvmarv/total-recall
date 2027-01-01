@@ -102,7 +102,7 @@ total-recall sync join <address> --json
 
 After `--name <repo>`, keep it when you add `--use-existing`. `join` also takes `<owner>/<name>` for GitHub. The first sync is part of the command and can take a while.
 
-When the command's own `status` is neither `ok` nor `repo-exists`, setup did not finish cleanly: report `status`, `message` and `next`, do not run `total-recall sync now`, and stop there. Do not go on to step 7 or 8; the one thing that may follow is a different `init` or `join` form, and only after the person confirms it (back to step 4). On `repo-exists`, go to step 5.
+When the command's own `status` is neither `ok` nor `repo-exists`, setup did not finish cleanly: report `status`, `message` and `next`, do not run `total-recall sync now`, and stop there. Do not go on to step 7 or 8; the one thing that may follow is another `init` or `join` (the same form once the person has fixed the cause, or a different one), and only after they confirm it (back to step 4). On `repo-exists`, go to step 5.
 
 When `status` is `ok` and `firstSync.status` is neither `ok` nor `deletions-held`, run this and report the result:
 
