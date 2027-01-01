@@ -103,6 +103,8 @@ type GitSyncConfig = {
     SessionEndSeconds: int
     DeleteGuardPercent: int
     Warnings: string list
+    /// A remote was set but could not be used (`Remote` is `None`): it is not the same as no remote at all.
+    RemoteRejected: bool
 }
 
 /// One TOML value as the loader saw it. `RawBad` carries a phrase naming an unsupported type ("a float", "an array").
@@ -210,7 +212,8 @@ module GitSyncSettings =
           SessionEnd = true
           SessionEndSeconds = DefaultSessionEndSeconds
           DeleteGuardPercent = DefaultDeleteGuardPercent
-          Warnings = [] }
+          Warnings = []
+          RemoteRejected = false }
 
     let private invariant = System.Globalization.CultureInfo.InvariantCulture
 
@@ -351,7 +354,8 @@ module GitSyncSettings =
           SessionEnd = sessionEnd
           SessionEndSeconds = endSeconds
           DeleteGuardPercent = guard
-          Warnings = warnings }
+          Warnings = warnings
+          RemoteRejected = remoteWarn.IsSome }
 
 // --- pure helpers (isSafeKey, deepMerge, setNestedKey) ---
 

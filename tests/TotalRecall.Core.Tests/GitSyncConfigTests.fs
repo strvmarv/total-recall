@@ -27,7 +27,7 @@ let defaultTests =
             let expected : GitSyncConfig =
                 { Remote = None; Branch = Some "main"; IntervalSeconds = 300; SessionStart = Blocking
                   SessionStartSoftSeconds = 10; SessionStartMaxSeconds = 20; SessionStartStallSeconds = 8
-                  SessionEnd = true; SessionEndSeconds = 8; DeleteGuardPercent = 20; Warnings = [] }
+                  SessionEnd = true; SessionEndSeconds = 8; DeleteGuardPercent = 20; Warnings = []; RemoteRejected = false }
             Expect.equal (norm absent) expected "defaults"
             Expect.equal (norm absent) defaults "defaults value"
 
@@ -71,6 +71,12 @@ let remoteTests =
             Expect.equal (remote (RawInt 5L)).Warnings [ "git_sync.remote: expected a string, got an integer; treated as not set" ] "int"
             Expect.equal (remote (RawBad "an array")).Warnings [ "git_sync.remote: expected a string, got an array; treated as not set" ] "array"
             Expect.equal (remote (RawBool true)).Remote None "bool"
+
+        testCase "a remote that was set and dropped is told apart from one that was never set" <| fun _ ->
+            for v in [ RawStr "a b"; RawStr "-x"; RawInt 5L; RawBool true; RawBad "an array" ] do
+                Expect.isTrue (remote v).RemoteRejected (sprintf "%A" v)
+            for v in [ RawAbsent; RawStr ""; RawStr "  "; RawStr "git@h:o/r.git" ] do
+                Expect.isFalse (remote v).RemoteRejected (sprintf "%A" v)
 
         testCase "a warning never echoes the remote (it may carry credentials)" <| fun _ ->
             let c = remote (RawStr "https://user:secret-token@host/x y")

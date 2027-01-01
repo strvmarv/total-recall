@@ -486,6 +486,7 @@ public abstract class SyncCommandRig : IDisposable
             {
                 TotalRecall.Cli.Commands.Sync.InitCommand => new TotalRecall.Cli.Commands.Sync.InitCommand(embedder, token) { Gh = noGh },
                 TotalRecall.Cli.Commands.Sync.JoinCommand => new TotalRecall.Cli.Commands.Sync.JoinCommand(embedder, token) { Gh = noGh },
+                TotalRecall.Cli.Commands.Sync.DoctorCommand => new TotalRecall.Cli.Commands.Sync.DoctorCommand { Adjust = env => env with { Gh = noGh } },
                 _ => c,
             })
             .ToList();

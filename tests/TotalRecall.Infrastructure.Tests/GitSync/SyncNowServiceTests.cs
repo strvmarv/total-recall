@@ -118,6 +118,36 @@ public sealed class SyncNowServiceTests
         Assert.False(Directory.Exists(now.Rig.SyncDirectory));
     }
 
+    [GitTheory]
+    [InlineData("team/memories", "main", "bad-remote")]
+    [InlineData("git@example.invalid:o/r.git", "not a branch", "bad-branch")]
+    public async Task AnUnusableSetting_IsRefused_AndNoCommandIsSuggested(string remote, string branch, string status)
+    {
+        using var now = new NowRig();
+        SyncDb.CreateMigrated(now.DbPath);
+        now.Rig.Mode = "git";
+        now.Rig.Settings = GuardSettings.For(remote, branch);
+
+        var result = await now.Now();
+
+        Assert.Equal(status, result.Status);
+        Assert.Null(result.Next);
+    }
+
+    [GitFact]
+    public async Task ARejectedRemote_IsNotJoined_AndSaysToFixIt()
+    {
+        using var now = new NowRig();
+        SyncDb.CreateMigrated(now.DbPath);
+        now.Rig.Mode = "git";
+        now.Rig.Settings = GuardSettings.For("git@host:my memories.git");
+
+        var result = await now.Now();
+
+        Assert.Equal("not-joined", result.Status);
+        Assert.Equal(SyncOutcome.remoteUnusable, result.Next);
+    }
+
     // ---- the early refusals ----
 
     public static TheoryData<string> EarlyCases() => new()
@@ -164,7 +194,8 @@ public sealed class SyncNowServiceTests
                     rig.Settings.SessionEnd,
                     rig.Settings.SessionEndSeconds,
                     rig.Settings.DeleteGuardPercent,
-                    rig.Settings.Warnings);
+                    rig.Settings.Warnings,
+                    false);
                 (code, refusal) = (1, "bad-remote");
                 break;
             case "no-database":

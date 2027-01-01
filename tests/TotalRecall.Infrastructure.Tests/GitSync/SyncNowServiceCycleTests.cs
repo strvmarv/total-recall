@@ -120,7 +120,8 @@ public sealed class SyncNowServiceCycleTests
             s.SessionEnd,
             s.SessionEndSeconds,
             percent,
-            s.Warnings);
+            s.Warnings,
+            s.RemoteRejected);
 
     /// <summary>Two machines on one remote; B is disposed first, as A owns the remote.</summary>
     private sealed class Pair : IDisposable

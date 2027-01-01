@@ -21,7 +21,7 @@ public sealed class HiddenCommandTests : IDisposable
         Console.SetError(_origErr);
     }
 
-    private static readonly string[] SyncVerbs = ["init", "join", "now", "leave", "status", "unblock", "review"];
+    private static readonly string[] SyncVerbs = ["init", "join", "now", "leave", "status", "unblock", "review", "doctor"];
 
     private sealed class Stub(string name, string? group, bool hidden = false) : ICliCommand
     {
@@ -70,7 +70,7 @@ public sealed class HiddenCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task TheGroupHelp_ListsTheSevenCommands_AndEachAnswersItsOwnHelp()
+    public async Task TheGroupHelp_ListsTheEightCommands_AndEachAnswersItsOwnHelp()
     {
         var group = await Capture("sync", "--help");
         Assert.Equal(0, group.Code);
