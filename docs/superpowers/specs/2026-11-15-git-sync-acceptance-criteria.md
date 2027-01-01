@@ -435,6 +435,14 @@ items moved to 1b-iii, see that section):
 - [ ] Without `--json`, the text output only gains lines, apart from the `refused:` names `needs-auth`, `unreachable` and `cancelled`, and the panel's ending texts still match.
 - [ ] The published NativeAOT binary writes the `--json` objects and exits with the new codes.
 
+### 4 part 3. the sync-setup skill and the git sync guide (#402)
+- [ ] The skill is packaged and reachable on Claude Code, Copilot CLI, Cursor, Codex and pi (`/sync-setup`).
+- [ ] Given the skill or the guide, then every `total-recall` command line in it is checked in tests by the parser its command uses.
+- [ ] The skill says what sync does before it writes anything, writes only what the person confirmed, never chooses a repository, and answers a review item only with the person's answer for that item.
+- [ ] Given a setup command that ends neither `ok` nor `repo-exists`, then the skill reports it and stops.
+- [ ] `docs/git-sync.md` covers setup, the session options, `leave`, restoring from a full clone, the manual purge (forget, then filter the path out), and the remedy for hosts that strip the environment.
+- [ ] A sync between two real machines and a forced `repo-exists`, run by the owner, are attached to the pull request.
+
 ## 5. Legacy alias pass
 - [ ] In both id orders, after two cycles per machine: one entry with the lowest id on each machine and one
       record in the repository.

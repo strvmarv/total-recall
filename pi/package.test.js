@@ -66,7 +66,9 @@ test('the sync-setup skill states the rules its review asked for', () => {
   assert.match(section('## Steps', '### 1.'), /turn sync off or to answer a review item.*\[Later requests\]/);
   assert.match(section('### 5.', '### 6.'), /after `init --url`.*another address/);
   const run = section('### 6.', '### 7.');
-  assert.match(run, /neither `ok` nor `repo-exists`.*`status`, `message` and `next`.*do not run `total-recall sync now`.*step 4/);
+  assert.match(run, /neither `ok` nor `repo-exists`/);
+  assert.match(run, /report `status`, `message` and `next`, do not run `total-recall sync now`, and stop there/);
+  assert.match(run, /Do not go on to step 7 or 8.*different `init` or `join` form.*confirms it \(back to step 4\).*`repo-exists`, go to step 5/);
   assert.match(run, /When `status` is `ok` and `firstSync\.status`/);
   const later = text.slice(text.indexOf('## Later requests'));
   assert.match(later, /`decline` keeps the text pinned on this machine and sends it back at the next sync/);

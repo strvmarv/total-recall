@@ -2,7 +2,7 @@
 //
 // Loaded by pi from the package's `pi` manifest (`pi install npm:@strvmarv/total-recall`).
 // It maps the two Claude Code hooks total-recall has onto pi events, registers the MCP
-// server, and adds /total-recall and /develop commands:
+// server, and adds /total-recall, /develop and /sync-setup commands:
 //
 //   Claude Code hook                                  pi
 //   SessionStart (inject skills/commands/SKILL.md)    session_start / session_compact -> queued, delivered
@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveEngine as realResolveEngine, runFloor as realRunFloor } from './floor.js';
 import { registerCommands } from './command.js';
 import { registerDevelop } from './develop.js';
+import { registerSyncSetup } from './syncSetup.js';
 import { createUserServerResolver } from './userServer.js';
 import {
   isDisplayableNotice, runWhatsNew as realRunWhatsNew, writeDirectStamp as realWriteDirectStamp,
@@ -118,6 +119,7 @@ export function createExtension({
 }) {
   const skillPath = path.join(rootDir, 'skills', 'commands', 'SKILL.md');
   const developSkillPath = path.join(rootDir, 'skills', 'develop', 'SKILL.md');
+  const syncSetupSkillPath = path.join(rootDir, 'skills', 'sync-setup', 'SKILL.md');
 
   const loadSkillText = () => {
     try {
@@ -207,9 +209,15 @@ export function createExtension({
       // The command is a convenience.
     }
 
-    // Its own guard: neither command registration can disable the other.
+    // Its own guard: no command registration can disable another.
     try {
       registerDevelop(pi, { hookable, developSkillPath });
+    } catch {
+      // The command is a convenience.
+    }
+
+    try {
+      registerSyncSetup(pi, { hookable, skillPath: syncSetupSkillPath });
     } catch {
       // The command is a convenience.
     }

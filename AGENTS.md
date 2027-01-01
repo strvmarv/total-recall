@@ -39,7 +39,7 @@ npm wrapper layer (zero-dep Node):
   pi/ ← pi harness extension (`pi install`; `package.json` `pi` block): extension.js (MCP
     registration, session-start text, floor hook), floor.js (spawns the provisioned engine), userServer.js (follows a hand-configured
     mcp.json server's TOTAL_RECALL_* env so the floor reads the same store),
-    command.js (`/total-recall`), liveMarker.js (the transcript archive's `live/pi-<pid>.json` marker, through
+    command.js (`/total-recall`), develop.js (`/develop`), syncSetup.js (`/sync-setup`), liveMarker.js (the transcript archive's `live/pi-<pid>.json` marker, through
     hooks/live-marker/write-marker.js), breadcrumb.js (the after-compaction note). Plain ESM, no build; tests
     `pi/*.test.js` run in `test:shim`.
   cursor/ + .cursor-plugin/ ← Cursor CLI host (local plugin in `~/.cursor/plugins/local`): plugin.json (hooks and mcpServers
@@ -97,6 +97,8 @@ npm wrapper layer (zero-dep Node):
 | User documentation (README front door, reference pages) and its check | `README.md`, `docs/*.md`, `scripts/host-docs.test.js` |
 | `develop` reviewer agents | `agents/adversarial-reviewer.md`, `agents/counterexample-reviewer.md` |
 | pi `/develop` command | `pi/develop.js`, `pi/develop.test.js` |
+| `sync-setup` skill (set up, join, check or turn off git sync) and the git sync guide; every `total-recall` line in both is checked against the CLI's parsers | `skills/sync-setup/SKILL.md`, `docs/git-sync.md`, `tests/TotalRecall.Cli.Tests/Docs/DocCommandLinesTests.cs`; its rules are pinned in `pi/package.test.js` |
+| pi `/sync-setup` command | `pi/syncSetup.js`, `pi/syncSetup.test.js` |
 | Project-scoped pin injection | `src/TotalRecall.Infrastructure/Memory/ProjectResolver.cs`, `ProjectKey.cs`, `PinnedScope.cs` |
 | Secrets in shown settings (`config_get`, `config_set`, CLI `config get`/`set`; the web page reads `config_get`): one explicit key list, so a new secret setting must be added to it; a Postgres string is checked before Npgsql sees it, because Npgsql's error can repeat the password | `src/TotalRecall.Infrastructure/Config/ConfigRedactor.cs`, `PostgresConnectionString.cs` |
 | Handler interface | `src/TotalRecall.Server/IToolHandler.cs` |

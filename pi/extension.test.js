@@ -103,7 +103,7 @@ test('registration: server total-recall and the commands (including develop) are
   assert.equal(pi.servers.length, 1);
   assert.equal(pi.servers[0][0], MCP_SERVER_NAME);
   assert.equal(MCP_SERVER_NAME, 'total-recall');
-  assert.deepEqual([...pi.commands.keys()], ['total-recall', 'total-recall:commands', 'develop']);
+  assert.deepEqual([...pi.commands.keys()], ['total-recall', 'total-recall:commands', 'develop', 'sync-setup']);
 });
 
 test('registration: a throwing registerMcpServer does not throw and commands are still registered', () => {
@@ -145,7 +145,7 @@ test('develop: a registerCommands throw does not stop develop from registering',
   assert.doesNotThrow(() => createExtension({
     rootDir: root, env: {}, readFile, resolveEngine: () => null, runFloor: async () => undefined,
   })(pi));
-  assert.deepEqual([...pi.commands.keys()], ['develop']);
+  assert.deepEqual([...pi.commands.keys()], ['develop', 'sync-setup']);
 });
 
 test('develop: a develop registration throw does not stop total-recall from registering', () => {
@@ -162,7 +162,24 @@ test('develop: a develop registration throw does not stop total-recall from regi
   assert.doesNotThrow(() => createExtension({
     rootDir: root, env: {}, readFile, resolveEngine: () => null, runFloor: async () => undefined,
   })(pi));
-  assert.deepEqual([...pi.commands.keys()], ['total-recall', 'total-recall:commands']);
+  assert.deepEqual([...pi.commands.keys()], ['total-recall', 'total-recall:commands', 'sync-setup']);
+});
+
+test('sync-setup: the handler sends a message naming skills/sync-setup/SKILL.md', async () => {
+  const { pi } = boot();
+  await pi.commands.get('sync-setup').handler('join it', ctx());
+  assert.equal(pi.sent.length, 1);
+  const text = pi.sent[0][0];
+  assert.ok(text.includes(path.join(root, 'skills', 'sync-setup', 'SKILL.md')));
+  assert.ok(text.endsWith('\njoin it'));
+});
+
+test('sync-setup: a subagent child (PI_SUBAGENT_ID) gets the not-active notice and nothing is sent', async () => {
+  const { pi } = boot({ env: { PI_SUBAGENT_ID: 'child-1' } });
+  const c = ctx();
+  await pi.commands.get('sync-setup').handler('', c);
+  assert.deepEqual(pi.sent, []);
+  assert.deepEqual(c.notes, [['sync-setup is not active in this session', 'warning']]);
 });
 
 test('develop: a subagent child (PI_SUBAGENT_ID) gets the not-active notice and nothing is sent', async () => {
