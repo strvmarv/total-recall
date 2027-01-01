@@ -100,7 +100,8 @@ test('the sync-setup skill and the guide keep the points of the second review', 
   const skill = read('skills', 'sync-setup', 'SKILL.md');
   assert.match(skill, /`mode` is `git` and `join` is `joined`, go to step 3 whatever the `status`/);
   assert.match(skill, /another repository.*`total-recall sync leave` first/);
-  assert.match(skill, /shows it joined, run `total-recall sync now --json`, then do steps 7 and 8.*[Oo]therwise.*step 4/);
+  assert.match(skill, /`mode` is `git` and `join` is `joined`, run `total-recall sync now --json`, then do steps 7 and 8.*[Oo]therwise.*step 4/);
+  assert.match(skill, /After this leave.*new name.*`total-recall sync doctor --name <repo> --json`.*new address goes straight to step 4.*old repository does not block.*step 1/);
   assert.match(skill, /never say that nothing arrived from a rerun alone/);
   const guide = read('docs', 'git-sync.md');
   assert.match(guide, /\| `failed` \|.*no `status:` line/);

@@ -29,7 +29,7 @@ Every `total-recall` command in this file, `total-recall status` included, runs 
 
 If the host's total-recall server is configured with `TOTAL_RECALL_*` variables of its own, set the same ones for each command, and use `bin/start.js` on every host, Cursor included (the Cursor wrapper removes those variables).
 
-Add `--json` to every `sync` command. Read `status` and `next` from the object. Give `init`, `join` and `total-recall sync now` a long timeout: the first sync can take a while. No output means the command was cancelled. After no output from `init` or `join`, run `total-recall sync status --json` and `total-recall sync doctor --json` and report them before anything else: the repository may already have been created or this machine recorded. If `doctor` shows it joined, run `total-recall sync now --json`, then do steps 7 and 8. Otherwise report and go back to step 4; run `init` or `join` again only with the person's confirmation.
+Add `--json` to every `sync` command. Read `status` and `next` from the object. Give `init`, `join` and `total-recall sync now` a long timeout: the first sync can take a while. No output means the command was cancelled. After no output from `init` or `join`, run `total-recall sync status --json` and `total-recall sync doctor --json` and report them before anything else: the repository may already have been created or this machine recorded. If in `doctor`'s answer `mode` is `git` and `join` is `joined`, run `total-recall sync now --json`, then do steps 7 and 8. Otherwise report and go back to step 4; run `init` or `join` again only with the person's confirmation.
 
 ## Steps
 
@@ -74,7 +74,7 @@ total-recall sync status --json
 total-recall sync review list --json
 ```
 
-If they ask to use another repository, tell them it needs `total-recall sync leave` first. Run it only when they agree, then start again at step 2 with the new name or address.
+If they ask to use another repository, tell them it needs `total-recall sync leave` first. Run it only when they agree. After this leave, check a new name with `total-recall sync doctor --name <repo> --json` and handle its `status` as in step 2; a new address goes straight to step 4. A status about the old repository does not block (`doctor` without `--name` still checks it, and `join` may still read `joined`). Give the step 1 warnings again and get the step 4 confirmation before any `init` or `join`.
 
 ### 4. Confirm
 
