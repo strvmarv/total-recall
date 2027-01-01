@@ -271,7 +271,7 @@ function lines(r) {
 
 const ENTRY = { command: 'npx', args: ['--yes', `${NAME}@${VERSION}`] }; // what the script writes now
 const ENTRY_BARE = { command: 'npx', args: ['--yes', NAME] }; // what it wrote before
-const KIRO_ENTRY = { ...ENTRY, cwd: '${workspaceFolder}', env: { TOTAL_RECALL_HOST: 'kiro' } };
+const KIRO_ENTRY = { ...ENTRY, env: { TOTAL_RECALL_HOST: 'kiro' } }; // no cwd: Kiro does not expand ${workspaceFolder}
 
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -595,7 +595,7 @@ test('every tool that goes through mergeJsonConfig writes a new entry pinned to 
   assert.deepEqual(entryIn(path.join(r.home, '.copilot', 'mcp-config.json')), ENTRY);
   const kiro = entryIn(path.join(f.kiro, 'settings', 'mcp.json'));
   assert.deepEqual(kiro, KIRO_ENTRY);
-  assert.deepEqual(Object.keys(kiro), ['command', 'args', 'cwd', 'env']);
+  assert.deepEqual(Object.keys(kiro), ['command', 'args', 'env']);
 });
 
 test('an entry in the script\'s own older form is refreshed to the package version: other keys and the rest of the file stay', () => {
@@ -730,10 +730,21 @@ test('Kiro: an own entry at the current version gains TOTAL_RECALL_HOST and keep
   assert.ok(k.rewrote, k.r.stderr);
 });
 
-test('Kiro: an own older entry without env is refreshed and gains it', () => {
+test('Kiro: an own older entry without env is refreshed, gains it and loses the old ${workspaceFolder} cwd', () => {
   const k = runKiro({ ...ENTRY_BARE, cwd: '${workspaceFolder}' });
   assert.deepEqual(k.entry, KIRO_ENTRY);
   assert.ok(k.rewrote, k.r.stderr);
+});
+test('Kiro: an own entry at the current version loses the old ${workspaceFolder} cwd and nothing else', () => {
+  const k = runKiro({ ...KIRO_ENTRY, cwd: '${workspaceFolder}', disabled: false });
+  assert.deepEqual(k.entry, { ...KIRO_ENTRY, disabled: false });
+  assert.ok(k.rewrote, k.r.stderr);
+});
+test('Kiro: a cwd the user chose is kept, and so is ${workspaceFolder} in an entry that is not the script\'s own', () => {
+  const mine = runKiro({ ...KIRO_ENTRY, cwd: '/mine' });
+  assert.ok(mine.unchanged, mine.r.stderr);
+  const custom = runKiro({ command: 'total-recall', cwd: '${workspaceFolder}' });
+  assert.ok(custom.unchanged, custom.r.stderr);
 });
 
 test('Kiro: an existing TOTAL_RECALL_HOST value is kept and a current entry is not rewritten', () => {
@@ -765,14 +776,16 @@ test('Kiro: an env that is not an object is left as it is', () => {
 
 test('Kiro: a refreshed older entry keeps the env it had: a set TOTAL_RECALL_HOST and a value that is not an object', () => {
   for (const env of [{ TOTAL_RECALL_HOST: 'other', X: '1' }, 'x']) {
-    const k = runKiro({ ...ENTRY_BARE, cwd: '${workspaceFolder}', env });
-    assert.deepEqual(k.entry, { ...ENTRY, cwd: '${workspaceFolder}', env }, JSON.stringify(env));
+    const k = runKiro({ ...ENTRY_BARE, cwd: '/mine', env });
+    assert.deepEqual(k.entry, { ...ENTRY, cwd: '/mine', env }, JSON.stringify(env));
     assert.ok(k.rewrote, k.r.stderr);
   }
 });
 
-test('the repository\'s own Kiro MCP entry names the host', () => {
-  assert.equal(entryIn(path.join(REPO, '.kiro', 'settings', 'mcp.json')).env?.TOTAL_RECALL_HOST, 'kiro');
+test('the repository\'s own Kiro MCP entry names the host and sets no cwd', () => {
+  const entry = entryIn(path.join(REPO, '.kiro', 'settings', 'mcp.json'));
+  assert.equal(entry.env?.TOTAL_RECALL_HOST, 'kiro');
+  assert.ok(!Object.hasOwn(entry, 'cwd'), 'Kiro does not expand ${workspaceFolder}; it starts the server in the workspace');
 });
 
 // --- Gemini CLI: the MCP entry and the hook are pinned and refreshed by the same rules ---

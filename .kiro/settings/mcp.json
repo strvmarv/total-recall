@@ -2,9 +2,12 @@
   "mcpServers": {
     "total-recall": {
       "command": "node",
-      "args": ["./bin/start.js"],
-      "cwd": "${workspaceFolder}",
-      "env": { "TOTAL_RECALL_HOST": "kiro" }
+      "args": [
+        "./bin/start.js"
+      ],
+      "env": {
+        "TOTAL_RECALL_HOST": "kiro"
+      }
     }
   }
 }

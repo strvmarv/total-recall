@@ -40,10 +40,12 @@ export async function installKiroHooks() {
     if (!isRepoSelf()) {
       // --- MCP config ---
       const mcpConfigPath = join(khome, 'settings', 'mcp.json');
+      // No cwd: Kiro does not expand ${workspaceFolder} in this file, and a cwd that does not exist
+      // makes the spawn fail with ENOENT. Kiro starts the server in the workspace folder by itself.
+      // Older versions of this script wrote that cwd, so an entry in the script's own form loses it.
       mergeJsonConfig(mcpConfigPath, 'mcpServers', npxEntry({
-        cwd: '${workspaceFolder}',
         env: { TOTAL_RECALL_HOST: 'kiro' }, // Kiro has no session-end event, so session_end must not wait
-      }), 'Kiro');
+      }), 'Kiro', { drop: { cwd: '${workspaceFolder}' } });
 
       // --- Steering ---
       const steeringSrc = join(ROOT, '.kiro', 'steering', 'total-recall.md');

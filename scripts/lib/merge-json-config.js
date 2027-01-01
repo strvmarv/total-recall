@@ -8,6 +8,8 @@
 // key         — the top-level key (e.g. "mcpServers", "context_servers", "servers")
 // entry       — the server config object for "total-recall" (npxEntry() from package-spec.js)
 // label       — host name for stderr log messages and the install summary (e.g. "Cline", "Windsurf")
+// options.drop — keys an earlier version of the script wrote and no longer writes, each with the exact
+//                value it wrote: an own entry holding that key with that value loses it (any other value is kept)
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -27,7 +29,14 @@ function addEnv(existing, wanted) {
   return true;
 }
 
-export function mergeJsonConfig(configPath, key, entry, label) {
+/** Removes from an own entry each key of `drop` that still holds the value given there. True when it changed. */
+function dropStale(existing, drop) {
+  if (!drop || !isOwnNpxEntry(existing)) return false;
+  const stale = Object.keys(drop).filter((k) => Object.hasOwn(existing, k) && existing[k] === drop[k]);
+  for (const k of stale) delete existing[k];
+  return stale.length > 0;
+}
+export function mergeJsonConfig(configPath, key, entry, label, { drop } = {}) {
   let config = {};
   const existed = existsSync(configPath);
   if (existed) {
@@ -50,7 +59,8 @@ export function mergeJsonConfig(configPath, key, entry, label) {
     }
     if (verdict === 'refresh') existing.args = [...entry.args];
     const added = addEnv(existing, entry.env);
-    if (verdict !== 'refresh' && !added) return;
+    const dropped = dropStale(existing, drop);
+    if (verdict !== 'refresh' && !added && !dropped) return;
     writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
     recordChange(label, 'rewrote', configPath);
     process.stderr.write(`[total-recall:postinstall] ${label} MCP entry updated in ${configPath}\n`);
