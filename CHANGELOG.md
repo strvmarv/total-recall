@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`sync now` and the background sync report progress and apply the important memories first.** A large fetch or apply prints `[total-recall]` progress lines on standard error, and a pull applies removals first, then pinned, hot, warm and cold memories.
 
+## [4.36.0](https://github.com/strvmarv/total-recall/compare/v4.35.0...v4.36.0) (2027-01-01)
+
+
+### Added
+
+* add sync doctor, which says why git sync does not work ([#418](https://github.com/strvmarv/total-recall/issues/418)) ([7c7e9b4](https://github.com/strvmarv/total-recall/commit/7c7e9b4a85f62c88499427b08b3c03f000ef300d))
+* Git sync can be driven by a program and diagnosed with sync doctor ([#408](https://github.com/strvmarv/total-recall/issues/408)) ([7e29914](https://github.com/strvmarv/total-recall/commit/7e29914dda724a4443b3a1ae41dadead8c3f7fd9))
+
 ## [4.35.0](https://github.com/strvmarv/total-recall/compare/v4.34.0...v4.35.0) (2027-01-01)
 
 
