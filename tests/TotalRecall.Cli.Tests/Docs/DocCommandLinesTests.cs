@@ -92,6 +92,11 @@ public sealed class DocCommandLinesTests
     [InlineData("- `total-recall sync joni`\n", 1)]
     [InlineData("| Command |\n|---|\n| `total-recall sync joni` |\n", 1)]
     [InlineData("A double span: ``total-recall sync joni``.", 1)]
+    [InlineData("- ```sh\n  total-recall sync joni\n  ```\n", 1)]
+    [InlineData("1. ```sh\n   total-recall sync joni\n   ```\n", 1)]
+    [InlineData("``` total-recall status ``` then\n\n`total-recall sync joni`\n", 2)]
+    [InlineData("```\ntotal-recall sync joni \\\n```\n", 1)]
+    [InlineData("```\n# a comment \\\ntotal-recall sync joni\n```\n", 1)]
     public void ExtractionFindsTheCommand(string markdown, int commands)
     {
         Assert.Single(Problems(markdown));
@@ -109,6 +114,23 @@ public sealed class DocCommandLinesTests
     {
         Assert.Empty(Problems(markdown));
         Assert.Equal(1, DocCommandLines.Count(markdown));
+    }
+
+    [Fact]
+    public void AFenceLeftOpenIsAProblem()
+    {
+        var problem = Assert.Single(Problems("Text.\n\n```sh\ntotal-recall status\n"));
+        Assert.StartsWith("line 3:", problem);
+    }
+
+    [Theory]
+    [InlineData("out=$(total-recall sync status)")]
+    [InlineData("sh -c \"total-recall sync joni\"")]
+    public void ACommandTheCheckerCannotReadIsAProblem(string line)
+    {
+        Assert.Single(Problems(Fence(line)));
+        Assert.Single(Problems($"Run `{line}` here."));
+        Assert.Empty(DocCommandLines.Problems(Fence(line), new HashSet<string> { line }));
     }
 
     [Theory]

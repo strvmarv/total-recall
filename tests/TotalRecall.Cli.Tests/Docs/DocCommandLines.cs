@@ -34,24 +34,34 @@ internal static partial class DocCommandLines
     public static IReadOnlyList<string> Problems(string markdown, IReadOnlySet<string> allowedEnginePathLines)
     {
         var problems = new List<string>();
-        foreach (var code in Extract(markdown))
+        var (found, openFence) = Extract(markdown);
+        if (openFence is { } opened)
+            problems.Add($"line {opened}: a fence is still open at the end of the file");
+        foreach (var code in found)
         {
+            var allowed = allowedEnginePathLines.Contains(code.Text);
+            var before = problems.Count;
+            var isChecked = false;
             foreach (var segment in Segments(code.Text))
             {
+                isChecked |= IsCommand(segment);
                 var problem = IsCommand(segment) ? Check(segment)
-                    : RunsSync(segment) && !allowedEnginePathLines.Contains(code.Text)
+                    : RunsSync(segment) && !allowed
                         ? "runs `sync` without being written as `total-recall sync ...`"
                         : null;
                 if (problem is not null)
                     problems.Add($"line {code.Line}: {problem}: {code.Text}");
             }
+            // `$(...)`, `sh -c "..."`: the command is there and was not read
+            if (!isChecked && !allowed && problems.Count == before && SyncCommand().IsMatch(code.Text))
+                problems.Add($"line {code.Line}: holds a `sync` command that cannot be checked: {code.Text}");
         }
         return problems;
     }
 
     /// <summary>How many <c>total-recall</c> commands the file holds.</summary>
     public static int Count(string markdown) =>
-        Extract(markdown).Sum(code => Segments(code.Text).Count(s => IsCommand(s) && !IsFamily(s)));
+        Extract(markdown).Found.Sum(code => Segments(code.Text).Count(s => IsCommand(s) && !IsFamily(s)));
 
     private static bool IsCommand(List<string> segment) => segment.Count > 1 && segment[0] == Cli;
 
@@ -241,14 +251,17 @@ internal static partial class DocCommandLines
 
     // ---- finding the code in the Markdown ---------------------------------------------------------------------------
 
-    /// <summary>The logical lines of the fenced blocks and the inline code spans.</summary>
-    private static List<Code> Extract(string markdown)
+    /// <summary>
+    /// The logical lines of the fenced blocks and the inline code spans, and where a fence that is never closed opened.
+    /// </summary>
+    private static (List<Code> Found, int? OpenFence) Extract(string markdown)
     {
         var found = new List<Code>();
         var prose = new StringBuilder(); // one block of text: a span may wrap inside it, not past it
         var proseLine = 0;
         string? fence = null;
         var continued = "";
+        var fenceLine = 0;
         var lines = markdown.Replace("\r\n", "\n").Split('\n');
 
         void EndProse()
@@ -261,6 +274,13 @@ internal static partial class DocCommandLines
             prose.Clear();
         }
 
+        void EndContinued(int line)
+        {
+            if (continued.Length > 0)
+                found.Add(new Code(continued.Trim(), line));
+            continued = "";
+        }
+
         for (var i = 0; i < lines.Length; i++)
         {
             var line = Quote().Replace(lines[i], "").Trim();
@@ -269,23 +289,25 @@ internal static partial class DocCommandLines
             {
                 if (marker.Success && marker.Value.StartsWith(fence, StringComparison.Ordinal) && marker.Length == line.Length)
                 {
+                    EndContinued(i);
                     fence = null;
                 }
-                else if (line.EndsWith('\\'))
+                // a comment does not continue
+                else if (line.EndsWith('\\') && !line.StartsWith('#'))
                 {
                     continued += line[..^1].TrimEnd() + " ";
-                    continue;
                 }
                 else
                 {
                     found.Add(new Code((continued + line).Trim(), i + 1));
+                    continued = "";
                 }
-                continued = "";
             }
-            else if (marker.Success)
+            else if (Opener(line) is { } opener)
             {
                 EndProse();
-                fence = marker.Value;
+                fence = opener;
+                fenceLine = i + 1;
             }
             else
             {
@@ -300,12 +322,28 @@ internal static partial class DocCommandLines
             }
         }
         EndProse();
-        return found;
+        EndContinued(lines.Length);
+        return (found, fence is null ? null : fenceLine);
+    }
+
+    /// <summary>The fence that <paramref name="line"/> opens, also as the first thing of a list item; else null.</summary>
+    private static string? Opener(string line)
+    {
+        line = ListMarker().Replace(line, "");
+        var marker = Fence().Match(line);
+        // after backticks, another backtick makes the line a code span
+        return marker.Success && (marker.Value[0] == '~' || line.IndexOf('`', marker.Length) < 0) ? marker.Value : null;
     }
 
     /// <summary>A script or the engine, by path or name.</summary>
     [GeneratedRegex(@"(\.c?js|(^|[/\\])total-recall(\.exe)?)$")]
     private static partial Regex Runner();
+
+    [GeneratedRegex(@"total-recall\s+sync\s+\w")]
+    private static partial Regex SyncCommand();
+
+    [GeneratedRegex(@"^([-*+]|\d+[.)])\s+")]
+    private static partial Regex ListMarker();
 
     [GeneratedRegex(@"^(`{3,}|~{3,})")]
     private static partial Regex Fence();
