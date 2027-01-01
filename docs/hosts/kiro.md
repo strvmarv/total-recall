@@ -2,7 +2,7 @@
 
 ## Install
 
-No stop condition. The install script configures Kiro through `~/.kiro/settings/mcp.json`, `~/.kiro/steering/total-recall.md` and the four `~/.kiro/hooks/total-recall-*.json` files (or under `$KIRO_HOME`), only when `KIRO_HOME` is set or `~/.kiro` exists, and the package is installed under `node_modules` (not from a git checkout). Kiro loads hooks from `~/.kiro/hooks/` in every workspace, so nothing is copied per workspace.
+No stop condition. The install script configures Kiro through `~/.kiro/settings/mcp.json`, `~/.kiro/steering/total-recall.md` and the four `~/.kiro/hooks/total-recall-*.json` files (or under `$KIRO_HOME`), only when `KIRO_HOME` is set or `~/.kiro` exists, and the package is installed under `node_modules` (not from a git checkout). Kiro loads hooks from `~/.kiro/hooks/` in every workspace, so nothing is copied per workspace. With the `total-recall` entry disabled, or an `mcp.json` that cannot be read as JSON, the script installs only the floor hook: the other three ask the model to call the server's tools. Fix the entry and install again to get them.
 
 ### Path 1: the plain install (recommended)
 

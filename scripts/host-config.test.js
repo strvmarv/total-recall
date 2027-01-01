@@ -456,6 +456,35 @@ test('Kiro: a hook turned off with enabled: false stays off, and gets the new ve
   assert.ok(!Object.hasOwn(floor.hooks[0], 'enabled'), 'a hook that was not turned off is copied as shipped');
 });
 
+const AGENT_HOOKS = KIRO_HOOKS.filter((n) => n !== 'total-recall-pinned-floor.json');
+
+for (const [what, text, reason] of [
+  ['disabled', JSON.stringify({ mcpServers: { 'total-recall': { command: 'total-recall', disabled: true } } }), 'the total-recall entry is disabled in'],
+  ['unreadable', '{ "mcpServers": { // mine\n } }', 'could not read'],
+]) {
+  test(`Kiro: with a ${what} MCP config only the floor hook is installed, since the agent hooks call MCP tools`, () => {
+    let kiro;
+    const r = runPostinstall(({ home }) => {
+      kiro = path.join(home, 'kiro');
+      fs.mkdirSync(path.join(kiro, 'settings'), { recursive: true });
+      fs.writeFileSync(path.join(kiro, 'settings', 'mcp.json'), text);
+      fs.mkdirSync(path.join(kiro, 'hooks'));
+      fs.writeFileSync(path.join(kiro, 'hooks', 'total-recall-capture.json'), 'old');
+      return { KIRO_HOME: kiro };
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const hooks = path.join(kiro, 'hooks');
+    assert.deepEqual(fs.readdirSync(hooks).sort(), ['total-recall-capture.json', 'total-recall-pinned-floor.json']);
+    assert.equal(fs.readFileSync(path.join(hooks, 'total-recall-capture.json'), 'utf8'), 'old', 'a hook already there is left as it is');
+    assert.equal(fs.readFileSync(path.join(kiro, 'settings', 'mcp.json'), 'utf8'), text);
+    const skipped = lines(r).filter((l) => l.startsWith('Kiro: skipped '));
+    assert.equal(skipped.length, 1, r.stderr);
+    for (const n of AGENT_HOOKS) assert.ok(skipped[0].includes(n), `${n} in ${skipped[0]}`);
+    assert.ok(skipped[0].includes(`${reason} ${path.join(kiro, 'settings', 'mcp.json')}`), skipped[0]);
+    assert.match(skipped[0], /any already in .* still run/);
+  });
+}
+
 test('Windsurf: the rules file is added, or overwrote, and holds the steering text without its front matter', () => {
   let ws;
   const r = runPostinstall(({ home }) => { ws = path.join(home, 'ws'); fs.mkdirSync(ws); return { WINDSURF_HOME: ws }; });

@@ -6,7 +6,8 @@
 //   ~/.kiro/steering/total-recall.md — always-included steering doc
 //   ~/.kiro/hooks/total-recall-*.json — the hooks in the package's kiro/hooks/, one hook per file;
 //     Kiro loads hooks from ~/.kiro/hooks/ in every workspace. A hook the user turned off with
-//     "enabled": false stays off when its file is replaced.
+//     "enabled": false stays off when its file is replaced. The agent hooks call the MCP server's
+//     tools, so they are not written when its entry is disabled or mcp.json cannot be read.
 //
 // Renames:
 //   ~/.kiro/hooks/total-recall-prompt-submit.json to total-recall-prompt-submit.json.bak — the file
@@ -66,13 +67,39 @@ function copyHook(src, dest) {
   recordChange('Kiro', 'overwrote', dest);
 }
 
-function installHooks(khome) {
+/** Why Kiro has no total-recall tools according to `mcpConfigPath`, or null when the entry is usable. */
+function mcpProblem(mcpConfigPath) {
+  let entry;
+  try {
+    entry = JSON.parse(readFileSync(mcpConfigPath, 'utf8'))?.mcpServers?.['total-recall'];
+  } catch {
+    return `could not read ${mcpConfigPath}`;
+  }
+  if (!entry) return `there is no total-recall entry in ${mcpConfigPath}`;
+  return entry.disabled === true ? `the total-recall entry is disabled in ${mcpConfigPath}` : null;
+}
+
+/** True when the hook file at `path` asks the model to act. */
+function isAgentHook(path) {
+  return JSON.parse(readFileSync(path, 'utf8')).hooks.some((h) => h.action.type === 'agent');
+}
+
+function installHooks(khome, problem) {
   const hooksSrc = join(ROOT, 'kiro', 'hooks');
   if (!existsSync(hooksSrc)) return;
   const hooksDest = join(khome, 'hooks');
   mkdirSync(hooksDest, { recursive: true });
   const names = readdirSync(hooksSrc).filter((n) => n.startsWith('total-recall-') && n.endsWith('.json')).sort();
-  for (const name of names) copyHook(join(hooksSrc, name), join(hooksDest, name));
+  const skipped = problem ? names.filter((n) => isAgentHook(join(hooksSrc, n))) : [];
+  for (const name of names) {
+    if (!skipped.includes(name)) copyHook(join(hooksSrc, name), join(hooksDest, name));
+  }
+  if (skipped.length > 0) {
+    const detail = `${skipped.join(', ')}: ${problem}, and these hooks ask the model to call its tools; ` +
+      `any already in ${hooksDest} still run`;
+    recordChange('Kiro', 'skipped', detail);
+    process.stderr.write(`[total-recall:postinstall] Kiro hooks not installed: ${detail}\n`);
+  }
   for (const name of RETIRED_HOOKS) {
     const stale = join(hooksDest, name);
     if (!existsSync(stale)) continue;
@@ -110,7 +137,7 @@ export async function installKiroHooks() {
       }
 
       // --- Hooks ---
-      installHooks(khome);
+      installHooks(khome, mcpProblem(mcpConfigPath));
     }
   } catch (e) {
     recordChange('Kiro', 'failed', e.message);
