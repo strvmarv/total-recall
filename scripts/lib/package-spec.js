@@ -44,7 +44,7 @@ export function pinnedSpec(opts) {
   return !repoSelf && isValidVersion(version) ? `${PACKAGE_NAME}@${version}` : PACKAGE_NAME;
 }
 
-/** The MCP entry the script writes: command, args, then any extra keys (Kiro's cwd). */
+/** The MCP entry the script writes: command, args, then any extra keys (Kiro's env). */
 export function npxEntry(extra = {}, opts) {
   return { command: 'npx', args: ['--yes', pinnedSpec(opts)], ...extra };
 }
