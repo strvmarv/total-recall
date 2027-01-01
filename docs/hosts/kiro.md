@@ -37,7 +37,7 @@ Then each step below is its own choice for the user; the agent takes the ones th
 ```
 2. **Ask first**: copy `<npm root -g>/@strvmarv/total-recall/.kiro/steering/total-recall.md` whole (with its front matter, which marks it always-included) to `~/.kiro/steering/total-recall.md`, creating the directory if needed.
 
-Add only the items above and keep the rest of the file. On Path 1, and for a fallback step after it, an `npx` entry in the script's own form (`npx --yes @strvmarv/total-recall`, with or without `@<version>`) is accepted; the script adds `env.TOTAL_RECALL_HOST` to such an entry when it is missing and keeps a value already there. Any other `total-recall` entry that is already there, and any existing entry on Path 2 proper (the script did not run), means stop and ask the user. If you added the entry by hand earlier, add the `env` line yourself.
+Add only the items above and keep the rest of the file. On Path 1, and for a fallback step after it, an `npx` entry in the script's own form (`npx --yes @strvmarv/total-recall`, with or without `@<version>`) is accepted; the script adds `env.TOTAL_RECALL_HOST` to such an entry when it is missing and keeps a value already there. Any other `total-recall` entry that is already there, and any existing entry on Path 2 proper (the script did not run), means stop and ask the user. If you added the entry by hand earlier, add the `env` line and delete any `"cwd": "${workspaceFolder}"` line yourself; the script does not change an entry it did not write.
 
 ## User steps
 
