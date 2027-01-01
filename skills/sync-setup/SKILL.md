@@ -25,13 +25,15 @@ Run the engine this skill shipped with, not a `total-recall` on `PATH`, which ma
 - On Cursor: `node "<skill dir>/../../cursor/cli.js" sync ...`
 - On every other host: `node "<skill dir>/../../bin/start.js" sync ...`
 
-From here on the commands are written as `total-recall sync ...`; run each one that way.
+Every `total-recall` command in this file, `total-recall status` included, runs the same way: the same `node` script, with the same variables, in place of the word `total-recall`. Never run a bare `total-recall` from `PATH`.
 
 If the host's total-recall server is configured with `TOTAL_RECALL_*` variables of its own, set the same ones for each command, and use `bin/start.js` on every host, Cursor included (the Cursor wrapper removes those variables).
 
 Add `--json` to every `sync` command. Read `status` and `next` from the object. No output means the command was cancelled.
 
 ## Steps
+
+If the person asks only to turn sync off or to answer a review item, go straight to [Later requests](#later-requests).
 
 ### 1. Say what sync does
 
@@ -71,8 +73,6 @@ total-recall sync status --json
 total-recall sync review list --json
 ```
 
-If the person asked to turn sync off or to answer a review item, go to [Later requests](#later-requests).
-
 ### 4. Confirm
 
 Tell the person what `doctor` found. Ask them to confirm **which repository**, and **`init`** (first machine) or **`join`** (a further machine). Write nothing until they do.
@@ -83,7 +83,7 @@ On `repo-exists`, show what was found (private or public, empty or not, manifest
 
 - join it;
 - use it with `--use-existing` (offer this only for a private repository with no refs, and not after `init --url`);
-- use another name (`--name <repo>`);
+- use another name (`--name <repo>`), or after `init --url` another address;
 - stop.
 
 **Never choose for them.**
@@ -100,7 +100,11 @@ total-recall sync init --url <address> --json
 total-recall sync join <address> --json
 ```
 
-After `--name <repo>`, keep it when you add `--use-existing`. `join` also takes `<owner>/<name>` for GitHub. The first sync is part of the command and can take a while. When `firstSync.status` is neither `ok` nor `deletions-held`, run this and report the result:
+After `--name <repo>`, keep it when you add `--use-existing`. `join` also takes `<owner>/<name>` for GitHub. The first sync is part of the command and can take a while.
+
+When the command's own `status` is neither `ok` nor `repo-exists`, setup did not finish cleanly: report `status`, `message` and `next`, and do not run `total-recall sync now`. Run a different `init` or `join` form only after the person confirms it (back to step 4). On `repo-exists`, go to step 5.
+
+When `status` is `ok` and `firstSync.status` is neither `ok` nor `deletions-held`, run this and report the result:
 
 ```sh
 total-recall sync now --json
@@ -150,9 +154,17 @@ Show the person all of the text and say what each answer does. Run only the one 
 | Item | Answers |
 |---|---|
 | `new-pin` | `approve` pins it here. `decline` keeps it unpinned here. |
-| `pin-edit` | `approve` takes the new text. `decline` keeps theirs and sends it back. |
+| `pin-edit` | `approve` takes the new text. `decline` keeps the text pinned on this machine and sends it back at the next sync. |
 | `conflict` | `keep` keeps the applied text. `swap` takes the other. `merge` takes a text they write. |
-| `held-delete` | `accept` deletes. `restore` keeps the memory; from a machine without its pin, it loses the pin elsewhere. |
+| `held-delete` | `accept` deletes. `restore` keeps the memory. |
+
+Tell the person these before they answer:
+
+- A `pin-edit` whose pinned memory was edited here since: do not answer it. The next sync closes it.
+- `restore` of a memory deleted on this machine brings it back here unpinned, and publishes nothing.
+- If this machine has the memory without its pin, `restore` also removes the pin on the other machine.
+
+For `merge`, write the person's text to a new temporary file, pass it as `--text-file <path>`, and delete it after the command.
 
 ```sh
 total-recall sync review approve <id> --shown <hash> --json

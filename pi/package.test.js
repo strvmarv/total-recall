@@ -53,6 +53,29 @@ test('the sync-setup skill has its front matter and both ways to run the shipped
   assert.ok(text.includes('node "<skill dir>/../../cursor/cli.js"'));
 });
 
+test('the sync-setup skill states the rules its review asked for', () => {
+  const text = fs.readFileSync(path.join(root, 'skills', 'sync-setup', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  const section = (from, to) => {
+    const start = text.indexOf(from);
+    const end = text.indexOf(to);
+    assert.ok(start >= 0 && end > start, `${from} .. ${to}`);
+    return text.slice(start, end);
+  };
+  const running = section('## Running the commands', '## Steps');
+  assert.match(running, /Every `total-recall` command in this file, `total-recall status` included, runs the same way/);
+  assert.match(section('## Steps', '### 1.'), /turn sync off or to answer a review item.*\[Later requests\]/);
+  assert.match(section('### 5.', '### 6.'), /after `init --url`.*another address/);
+  const run = section('### 6.', '### 7.');
+  assert.match(run, /neither `ok` nor `repo-exists`.*`status`, `message` and `next`.*do not run `total-recall sync now`.*step 4/);
+  assert.match(run, /When `status` is `ok` and `firstSync\.status`/);
+  const later = text.slice(text.indexOf('## Later requests'));
+  assert.match(later, /`decline` keeps the text pinned on this machine and sends it back at the next sync/);
+  assert.match(later, /edited here.*do not answer/);
+  assert.match(later, /deleted on this machine.*unpinned/);
+  assert.match(later, /without its pin, `restore` also removes the pin on the other machine/);
+  assert.match(later, /new temporary file.*delete it/);
+});
+
 test('keywords include pi-package (eligibility for the pi package gallery)', () => {
   assert.ok(pkg.keywords.includes('pi-package'));
 });
