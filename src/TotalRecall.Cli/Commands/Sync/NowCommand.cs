@@ -11,7 +11,7 @@ using TotalRecall.Infrastructure.GitSync;
 namespace TotalRecall.Cli.Commands.Sync;
 
 /// <summary><c>total-recall sync now</c>: runs one git sync in the foreground and reports what changed.</summary>
-public sealed class NowCommand : ICliCommand
+public sealed class NowCommand : ICliCommand, ISyncArgumentCheck
 {
     private const string Usage = "Usage: total-recall sync now [--json]";
 
@@ -37,11 +37,22 @@ public sealed class NowCommand : ICliCommand
 
     public Task<int> RunAsync(string[] args) => SyncOutput.RunAsync(Name, Usage, args, ExecuteAsync);
 
+    public bool Accepts(string[] args) => SyncOutput.Accepts(Name, args, Parse);
+
+    /// <summary>False after <see cref="SyncOutput.Usage"/>.</summary>
+    private static bool Parse(SyncOutput output, string[] args)
+    {
+        if (args.Length == 0)
+            return true;
+        // never echo the value: it may be an address that holds a credential
+        output.Usage("unexpected extra argument");
+        return false;
+    }
+
     private async Task<int> ExecuteAsync(SyncOutput output, string[] args)
     {
-        // never echo the value: it may be an address that holds a credential
-        if (args.Length > 0)
-            return output.Usage("unexpected extra argument");
+        if (!Parse(output, args))
+            return 2;
 
         var env = SyncSetupFactory.CreateReview(line => Console.Error.WriteLine(line), out var probe);
         using (probe)

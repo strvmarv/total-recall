@@ -12,7 +12,14 @@ using TotalRecall.Infrastructure.GitSync;
 
 namespace TotalRecall.Cli.Commands.Sync;
 
-public abstract class SyncCommandBase : ICliCommand
+/// <summary>Whether a <c>sync</c> command takes a command line, asked without running it (no file, network or process).</summary>
+internal interface ISyncArgumentCheck
+{
+    /// <param name="args">What follows the verb.</param>
+    bool Accepts(string[] args);
+}
+
+public abstract class SyncCommandBase : ICliCommand, ISyncArgumentCheck
 {
     public abstract string Name { get; }
     public string? Group => "sync";
@@ -39,6 +46,10 @@ public abstract class SyncCommandBase : ICliCommand
         Task.FromResult(output.Finish(result, Body(args, result)));
 
     public Task<int> RunAsync(string[] args) => SyncOutput.RunAsync(Name, Usage, args, ExecuteAsync);
+
+    bool ISyncArgumentCheck.Accepts(string[] args) => Accepts(args);
+
+    internal bool Accepts(string[] args) => SyncOutput.Accepts(Name, args, (output, rest) => Parse(output, rest) is not null);
 
     private async Task<int> ExecuteAsync(SyncOutput output, string[] args)
     {

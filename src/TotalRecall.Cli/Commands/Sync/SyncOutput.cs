@@ -18,6 +18,7 @@ internal sealed class SyncOutput
     private const string Flag = "--json";
     private readonly string _usage;
     private bool _written;
+    private bool _quiet;
 
     private SyncOutput(string command, string usage, bool json)
     {
@@ -83,8 +84,17 @@ internal sealed class SyncOutput
     /// <summary>What a result prints: everything as text; with <c>--json</c> only what goes to standard error.</summary>
     public void Report(SetupResult result) => SyncCommandBase.Print(Json ? result with { Lines = [] } : result);
 
+    /// <summary>
+    /// Whether <paramref name="parse"/> takes <paramref name="args"/>, without the command running: <c>--json</c> is
+    /// dropped as <see cref="RunAsync"/> drops it, and a usage error prints nothing.
+    /// </summary>
+    public static bool Accepts(string command, string[] args, Func<SyncOutput, string[], bool> parse) =>
+        parse(new SyncOutput(command, "", json: false) { _quiet = true }, args.Where(a => a != Flag).ToArray());
+
     public int Usage(string message)
     {
+        if (_quiet)
+            return SyncOutcome.exitCodeOf(SyncOutcome.StatusUsage);
         Console.Error.WriteLine($"sync {Command.Split(' ')[0]}: {message}");
         Console.Error.WriteLine(_usage);
         var exitCode = SyncOutcome.exitCodeOf(SyncOutcome.StatusUsage);
