@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`sync now` and the background sync report progress and apply the important memories first.** A large fetch or apply prints `[total-recall]` progress lines on standard error, and a pull applies removals first, then pinned, hot, warm and cold memories.
 
+## [4.35.0](https://github.com/strvmarv/total-recall/compare/v4.34.0...v4.35.0) (2027-01-01)
+
+
+### Added
+
+* **kiro:** install the hooks to ~/.kiro/hooks, one hook per file ([#412](https://github.com/strvmarv/total-recall/issues/412)) ([55d4ef6](https://github.com/strvmarv/total-recall/commit/55d4ef6d57b209ea123e0d435d31592edd60ddb1))
+
 ## [4.34.0](https://github.com/strvmarv/total-recall/compare/v4.33.1...v4.34.0) (2027-01-01)
 
 
