@@ -2,7 +2,7 @@
 
 Parent: #398, Part 3 (docs/superpowers/specs/2026-12-30-git-sync-setup-experience-design.md)
 
-Date: 2027-01-01. Status: draft for review.
+Date: 2027-01-01. Status: reviewed, awaiting sign-off.
 
 ## Goal and why
 
@@ -97,13 +97,14 @@ For a person without an agent. It covers, in this order:
 10. Manual purge. It follows the leaked text, not one memory: the same text can be in several records (the same import on
     two machines, a copy or a quote in another memory, an earlier version). In this order:
     1. Rotate a leaked secret.
-    2. Choose what to search for: a distinctive single-line piece of the text with no `"`, `\` or tab in it, because records
+    2. Choose what to search for: a distinctive single-line piece of the text with no `"`, `'`, `\` or tab in it, because records
        and exports store those escaped. Search every revision of a fresh full clone for it (`git log --all -S'<piece>'`) and
        check that the search finds it; only then does an empty result later mean something. On every machine search the
        memories with `total-recall memory export --out <file>` (every tier), then delete that file, and the `sync review`
        items. Forget every memory that holds the text (ask the agent, or delete it in `total-recall ui`), or edit the text
        out of a memory to keep. A review item of a live memory that holds it is answered with `keep`, or `merge` with a
-       clean text, whichever leaves the memory without it.
+       clean text, whichever leaves the memory without it. A pin edit is approved only if the held text is clean; when the
+       pinned text holds it, edit or forget the memory before answering, never `decline` first.
     3. Run `sync now` on the forgetting machine, then on every other joined machine, and accept each held deletion of one
        of these memories (a pinned copy holds it), then run `sync now` there again. A machine that has left cannot run
        `sync now`: delete the memories there directly, with no sync.
@@ -129,8 +130,8 @@ Exit codes and `--json` fields stay in `docs/commands.md`; the guide links there
 Every procedure in sections 3, 4, 8, 9 and 10 is run once during delivery against a local repository with two databases,
 and the guide says what was observed. For the purge the second database holds the memory, once ordinary and once pinned,
 and the runs also cover a lagging machine, to see what it does, a machine that has left and later joins again, and two memories
-imported from the same origin under different ids, a memory edited to drop the text before the purge, and a purged text
-that contains a quote. The purge is run first, because it can block delivery: if it lets the purged text
+imported from the same origin under different ids, a memory edited to drop the text before the purge, a purged text
+that contains a quote, and an edit of a memory that is pinned on the second database. The purge is run first, because it can block delivery: if it lets the purged text
 come back, delivery pauses and the owner decides; the guide does not word around it and the engine is not changed under
 this ticket without that decision.
 
