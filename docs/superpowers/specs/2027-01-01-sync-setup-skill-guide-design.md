@@ -94,13 +94,22 @@ For a person without an agent. It covers, in this order:
    still exists, update it (through the agent); if it was deleted, store it again through the agent, or with
    `total-recall memory import` and the smallest import file, which the guide shows. The guide never has the person commit
    into the sync repository for this.
-10. Manual purge, in this order: rotate a leaked secret; forget the memory (ask the agent, or delete it in
-    `total-recall ui`); run `sync now` on the forgetting machine and then on every other machine, including one that has
-    left; on each, accept the held deletion if there is one (a pinned copy holds it); confirm no machine still has the
-    memory and the repository no longer has its record; only then filter its file out of the history and force-push; then
-    run `sync now` on every machine. A machine that misses the deletion before the rewrite keeps the memory and can publish
-    it again. The guide says which local copies remain afterwards (the machine's sync clone and sync state) and how to
-    remove the clone, and that the host may keep cached copies.
+10. Manual purge, in this order:
+    1. Rotate a leaked secret.
+    2. Forget the memory (ask the agent, or delete it in `total-recall ui`).
+    3. Run `sync now` on the forgetting machine, then on every other joined machine, and accept the held deletion of this
+       memory where there is one (a pinned copy holds it). A machine that has left cannot run `sync now`: delete the memory
+       there directly, with no sync.
+    4. Confirm no machine still has the memory and the repository no longer has its record.
+    5. Keep every machine from syncing while the history is rewritten (close its sessions, run no `sync` command), filter
+       the memory's file out of the history and force-push with `--force-with-lease` naming the commit the filtering
+       started from; if the push is refused, filter again from the new state.
+    6. Run `sync now` on every joined machine. A held deletion of any other memory at this point is not accepted: it means
+       the rewrite lost something.
+
+    A machine that misses the deletion before the rewrite keeps the memory and can publish it again. The guide says which
+    local copies remain afterwards (the machine's sync clone and sync state) and how to remove the clone, and that the host
+    may keep cached copies.
 11. Hosts that strip the environment: how a server and a terminal can end up on different databases, how to tell, and the
     remedy.
 
@@ -109,7 +118,7 @@ Exit codes and `--json` fields stay in `docs/commands.md`; the guide links there
 
 Every procedure in sections 3, 4, 8, 9 and 10 is run once during delivery against a local repository with two databases,
 and the guide says what was observed. For the purge the second database holds the memory, once ordinary and once pinned,
-and one run leaves a machine lagging, to see what it does. The purge is run first, because it can block delivery: if it lets the purged text
+and the runs also cover a lagging machine, to see what it does, and a machine that has left and later joins again. The purge is run first, because it can block delivery: if it lets the purged text
 come back, delivery pauses and the owner decides; the guide does not word around it and the engine is not changed under
 this ticket without that decision.
 
