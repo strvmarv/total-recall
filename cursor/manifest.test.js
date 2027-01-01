@@ -36,6 +36,10 @@ for (const key of ['skills', 'hooks', 'mcpServers']) {
   });
 }
 
+test('cursor manifest: the declared skills folder holds the sync-setup skill', () => {
+  assert.ok(fs.existsSync(path.join(root, manifest.skills, 'sync-setup', 'SKILL.md')));
+});
+
 test('cursor hooks file declares exactly sessionStart and postToolUse', () => {
   assert.equal(hooksFile.version, 1);
   assert.deepEqual(Object.keys(hooksFile.hooks).sort(), ['postToolUse', 'sessionStart']);

@@ -163,6 +163,20 @@ public sealed class DocCommandLinesTests
         Assert.True(DocCommandLines.Count(guide) > 0, "the guide holds no command");
     }
 
+    [Fact]
+    public void Skill_command_lines_are_accepted()
+    {
+        var skill = ReadRepositoryFile("skills/sync-setup/SKILL.md");
+        var enginePaths = new HashSet<string>
+        {
+            "node \"<skill dir>/../../bin/start.js\" sync ...",
+            "node \"<skill dir>/../../cursor/cli.js\" sync ...",
+        };
+
+        Assert.Empty(DocCommandLines.Problems(skill, enginePaths));
+        Assert.True(DocCommandLines.Count(skill) > 0, "the skill holds no command");
+    }
+
     /// <summary>A file of the repository, found by walking up from the test binaries to <c>package.json</c>.</summary>
     private static string ReadRepositoryFile(string path)
     {

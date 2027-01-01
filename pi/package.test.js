@@ -38,6 +38,21 @@ test('the develop skill is reached by the extension command, not by a manifest s
   assert.deepEqual(Object.keys(pkg.pi), ['extensions']);
 });
 
+test('files ships the sync-setup skill, which no manifest key of pi declares', () => {
+  assert.ok(pkg.files.includes('skills/'));
+  assert.ok(fs.existsSync(path.join(root, 'skills', 'sync-setup', 'SKILL.md')));
+  assert.equal(pkg.pi.skills, undefined);
+});
+
+test('the sync-setup skill has its front matter and both ways to run the shipped engine', () => {
+  const text = fs.readFileSync(path.join(root, 'skills', 'sync-setup', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  const frontMatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+  assert.match(frontMatter, /^name: sync-setup$/m);
+  assert.match(frontMatter, /^description: \S.*$/m);
+  assert.ok(text.includes('node "<skill dir>/../../bin/start.js"'));
+  assert.ok(text.includes('node "<skill dir>/../../cursor/cli.js"'));
+});
+
 test('keywords include pi-package (eligibility for the pi package gallery)', () => {
   assert.ok(pkg.keywords.includes('pi-package'));
 });
