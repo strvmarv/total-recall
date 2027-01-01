@@ -155,6 +155,25 @@ public sealed class DocCommandLinesTests
     }
 
     [Fact]
+    public void Guide_command_lines_are_accepted()
+    {
+        var guide = ReadRepositoryFile("docs/git-sync.md");
+
+        Assert.Empty(Problems(guide));
+        Assert.True(DocCommandLines.Count(guide) > 0, "the guide holds no command");
+    }
+
+    /// <summary>A file of the repository, found by walking up from the test binaries to <c>package.json</c>.</summary>
+    private static string ReadRepositoryFile(string path)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "package.json")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        return File.ReadAllText(Path.Combine(directory.FullName, path));
+    }
+
+    [Fact]
     public void EverySyncCommandChecksArguments()
     {
         var sync = CliApp.GetRegistryForTestsInternal().Where(c => c.Group == "sync").ToList();

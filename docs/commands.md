@@ -45,7 +45,7 @@ Benchmark candidates captured from retrieval misses are reviewed (accepted or re
 
 ## Git sync commands
 
-[Git sync](configuration.md) is set up with the `total-recall sync` command line. `init` and `join` set a machine up:
+[Git sync](configuration.md) is set up with the `total-recall sync` command line. `init` and `join` set a machine up. The [git sync guide](git-sync.md) walks through setup, review and recovery.
 
 ```
 total-recall sync init [--name <repo>] [--use-existing] [--branch <name>] [--no-sync]
