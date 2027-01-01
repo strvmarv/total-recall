@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`sync now` and the background sync report progress and apply the important memories first.** A large fetch or apply prints `[total-recall]` progress lines on standard error, and a pull applies removals first, then pinned, hot, warm and cold memories.
 
+## [4.34.0](https://github.com/strvmarv/total-recall/compare/v4.33.1...v4.34.0) (2027-01-01)
+
+
+### Added
+
+* add a total-recall panel plugin for Paseo ([#407](https://github.com/strvmarv/total-recall/issues/407)) ([39c7d57](https://github.com/strvmarv/total-recall/commit/39c7d57f13b1f2cfe9c2ecdd23281ab5db210e03))
+
 ## [4.33.1](https://github.com/strvmarv/total-recall/compare/v4.33.0...v4.33.1) (2027-01-01)
 
 
