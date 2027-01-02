@@ -33,7 +33,9 @@ let private summary : NowSummary =
       PushedRemoved = 0
       PushBlocked = 0
       PushDeferred = 0
-      Attempts = 1 }
+      Attempts = 1
+      RemovalPushed = false
+      PushSkipped = false }
 
 let private block : Block = { unreadable None None "" with Unreadable = None }
 
@@ -188,11 +190,36 @@ let renderNowTests =
             Expect.isFalse
                 (renderNow (finished summary None) |> List.exists (fun l -> l.StartsWith "merged "))
                 "none"
-        testCase "a merge is printed with nothing new, and instead of nothing to push" <| fun () ->
+        testCase "a merge is printed with nothing new, and its removal replaces nothing to push" <| fun () ->
             Expect.equal
-                (renderNow (finished { summary with NothingNew = true; Merged = 1 } None))
+                (renderNow (finished { summary with NothingNew = true; Merged = 1; RemovalPushed = true } None))
                 [ "this machine: no changes"; "the repository: nothing new"; "merged 1 duplicate memory" ]
                 "lines"
+        testCase "a merge of a removal pushed elsewhere still says nothing to push" <| fun () ->
+            Expect.contains (renderNow (finished { summary with Merged = 1 } None)) "nothing to push" "line"
+        testCase "a pushed removal replaces nothing to push, with no merge counted" <| fun () ->
+            Expect.equal
+                (renderNow (finished { summary with RemovalPushed = true } None))
+                [ "this machine: no changes" ]
+                "lines"
+        testCase "a skipped push is said after an earlier attempt pushed" <| fun () ->
+            let s = { summary with Push = PushedCommit "abc123"; PushSkipped = true; Attempts = 2 }
+            Expect.equal
+                (renderNow (finished s None))
+                [ "this machine: no changes"
+                  "pushed abc123"
+                  "not pushed: the pull is not complete; the next sync pushes"
+                  "pushed after 2 tries (another machine pushed at the same time)" ]
+                "lines"
+        testCase "a skipped push with nothing pushed says it once" <| fun () ->
+            let lines = renderNow (finished { summary with Push = PushNotRun; PushSkipped = true; Attempts = 2 } None)
+            Expect.equal
+                lines
+                [ "this machine: no changes"; "not pushed: the pull is not complete; the next sync pushes" ]
+                "lines"
+        testCase "unproven history is not said when something was deleted" <| fun () ->
+            let lines = renderNow (finished { summary with Proven = false; PulledDeleted = 1 } None)
+            Expect.isFalse (lines |> List.exists (fun l -> l.Contains "could not be proven")) "line"
         testCase "held deletions with and without the guard" <| fun () ->
             Expect.contains
                 (renderNow (finished { summary with Held = 2; GuardTripped = true } None))
@@ -224,9 +251,17 @@ let renderNowTests =
             Expect.isFalse (List.contains "nothing to push" lines) "no nothing-to-push"
         testCase "attempts" <| fun () ->
             Expect.contains
-                (renderNow (finished { summary with Attempts = 3 } None))
+                (renderNow (finished { summary with Attempts = 3; Push = PushedCommit "abc123" } None))
                 "pushed after 3 tries (another machine pushed at the same time)"
                 "attempts"
+            Expect.contains
+                (renderNow (finished { summary with Attempts = 2; RemovalPushed = true } None))
+                "pushed after 2 tries (another machine pushed at the same time)"
+                "only the removal was pushed"
+            Expect.isFalse
+                (renderNow (finished { summary with Attempts = 3 } None)
+                 |> List.exists (fun l -> l.StartsWith "pushed after"))
+                "nothing was pushed"
             Expect.isFalse
                 (renderNow (finished summary None) |> List.exists (fun l -> l.StartsWith "pushed after"))
                 "one attempt prints nothing"
@@ -248,7 +283,7 @@ let renderNowTests =
             let s =
                 { summary with
                     Cloned = true; LocalNew = 1; LocalContent = 1; LocalTags = 1; LocalSticky = 1; LocalTier = 1; LocalDeleted = 1
-                    NewlyBlocked = 1; PulledNew = 1; PulledUpdated = 1; PulledDeleted = 1; PulledColder = 1; Merged = 1; Held = 1
+                    NewlyBlocked = 1; PulledNew = 1; PulledUpdated = 1; PulledDeleted = 0; PulledColder = 1; Merged = 1; Held = 1
                     GuardTripped = true; Proven = false; ApplyFailed = 1; Rejected = 1; PullDeferred = 1
                     Push = PushedCommit "0123456789abcdef"; PushedNew = 1; PushedChanged = 1; PushedRemoved = 1
                     PushBlocked = 1; PushDeferred = 1; Attempts = 2 }

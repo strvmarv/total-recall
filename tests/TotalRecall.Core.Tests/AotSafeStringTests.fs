@@ -70,7 +70,9 @@ let private summary : SyncReport.NowSummary =
       PushedRemoved = 18
       PushBlocked = 19
       PushDeferred = 20
-      Attempts = 2 }
+      Attempts = 2
+      RemovalPushed = true
+      PushSkipped = false }
 
 let private nowFacts : SyncReport.NowFacts =
     { Ending = SyncReport.Finished
@@ -283,7 +285,6 @@ let tests =
                   "pulled: 8 new, 9 updated, 10 deleted, 11 moved to a colder tier"
                   "merged 21 duplicate memories"
                   "12 deletions held for your answer (the delete guard stopped them)"
-                  "the repository's history could not be proven: nothing was deleted"
                   "13 could not be applied and are tried again next sync"
                   "14 records were rejected"
                   "15 changed while syncing and wait for the next sync"

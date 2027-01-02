@@ -647,7 +647,8 @@ public sealed class SyncJsonTests : SyncCommandRig
             localSticky: 0, localTier: 0, localDeleted: 0, newlyBlocked: 0, nothingNew: true, pulledNew: 0,
             pulledUpdated: 0, pulledDeleted: 0, pulledColder: 0, merged: 2, held: 0, guardTripped: false, proven: true,
             applyFailed: 0, rejected: 0, pullDeferred: 0, push: SyncReport.PushReport.NothingPushed, pushedNew: 0,
-            pushedChanged: 0, pushedRemoved: 0, pushBlocked: 0, pushDeferred: 0, attempts: 1));
+            pushedChanged: 0, pushedRemoved: 0, pushBlocked: 0, pushDeferred: 0, attempts: 1,
+            removalPushed: false, pushSkipped: false));
 
         Assert.Equal(2, counts.Merged);
     }

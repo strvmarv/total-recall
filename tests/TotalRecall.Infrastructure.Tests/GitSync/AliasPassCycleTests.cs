@@ -257,6 +257,7 @@ public sealed class AliasPassCycleTests : IDisposable
 
         Assert.Equal([IdB], Assert.IsType<PushOutcome.Pushed>(summary.Push).Summary.Written);
         Assert.Equal(0, summary.Apply!.Merged);
+        Assert.True(summary.RemovalPushed);
         Assert.Equal([IdA], Records());
     }
 
@@ -526,6 +527,42 @@ public sealed class AliasPassCycleTests : IDisposable
         Assert.Equal(pushes, _rig.B.PushCalls());
         Assert.Equal([IdB], Ids(_rig.B));
         Assert.Equal([IdA, IdB], Records());
+    }
+
+    [GitFact]
+    public async Task ARunKeepingDuplicates_PushesButRemovesNothing()
+    {
+        await Pair();
+        await Run(_rig.B);
+        await Run(_rig.A);
+
+        _rig.B.Push.Now += 60_000;
+        var kept = Done(await _rig.B.Cycle().RunAsync(default, new CycleRunOptions(RemoveDuplicates: false)));
+
+        Assert.Null(kept.PushSkipped);
+        Assert.False(kept.RemovalPushed);
+        Assert.Equal([IdB], Ids(_rig.B));
+        Assert.Equal([IdA, IdB], Records());
+    }
+
+    [GitFact]
+    public async Task ARunKeepingDuplicates_StillAppliesAMergeStartedElsewhere()
+    {
+        await Pair();
+        _rig.JoinT();
+        await Run(_rig.T);
+        await Run(_rig.B);
+        await Run(_rig.T);
+        await Run(_rig.A);
+        await Run(_rig.B); // removes IdB's record
+        var before = Ids(_rig.T);
+
+        _rig.T.Push.Now += 60_000;
+        var kept = Done(await _rig.T.Cycle().RunAsync(default, new CycleRunOptions(RemoveDuplicates: false)));
+
+        Assert.Equal([IdB], before);
+        Assert.Equal(1, kept.Apply!.Merged);
+        Assert.Equal([IdA], Ids(_rig.T));
     }
 
     [GitFact]

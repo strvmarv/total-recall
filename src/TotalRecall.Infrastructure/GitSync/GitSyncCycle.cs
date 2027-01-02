@@ -17,7 +17,7 @@ public sealed record CycleSettings(
 /// What a finished cycle did, as plain data (decision 2): the parts' summaries of the last attempt, the push's outcome
 /// or null with <paramref name="PushSkipped"/> set, how many pushes were made, whether a clone was made and where a
 /// damaged clone went. What an earlier attempt of the cycle pushed or merged is added (#424); the removal of a
-/// duplicate's record is not part of <paramref name="Push"/>.
+/// duplicate's record is not part of <paramref name="Push"/>; <paramref name="RemovalPushed"/> says one was pushed.
 /// </summary>
 public sealed record CycleSummary(
     int Attempts,
@@ -27,7 +27,8 @@ public sealed record CycleSummary(
     PushOutcome? Push,
     string? PushSkipped,
     bool Cloned,
-    string? SidelinedClone);
+    string? SidelinedClone,
+    bool RemovalPushed = false);
 
 /// <summary>The one result of a cycle (decision 2). Never thrown: the state of the store, the repository, the file system and the network are all data.</summary>
 public abstract record CycleOutcome

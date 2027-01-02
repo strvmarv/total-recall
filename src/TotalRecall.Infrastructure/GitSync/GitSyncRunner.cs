@@ -14,11 +14,15 @@ public enum GitSyncRunKind
     Timer,
 }
 
-/// <summary>What a run does: <see cref="Full"/> pulls and pushes, <see cref="PullOnly"/> pushes nothing (#183).</summary>
+/// <summary>
+/// What a run does: <see cref="Full"/> pulls and pushes, <see cref="PullOnly"/> pushes nothing (#183),
+/// <see cref="FullKeepingDuplicates"/> pulls and pushes but removes no duplicate memory's record (#424).
+/// </summary>
 public enum GitSyncRunMode
 {
     Full,
     PullOnly,
+    FullKeepingDuplicates,
 }
 
 /// <summary>
@@ -83,9 +87,10 @@ internal interface IGitSessionRunner
     /// A full cycle after <paramref name="previous"/>. At most one is pending: a caller while it has not started shares
     /// its task. Null when the cycle never started: the runner was cancelled before, or it was dropped because no sharer
     /// passed <paramref name="onlyIfDone"/> false and no sharer's previous run ended done. A <c>Cancel</c> that lands after
-    /// the pending cycle started gives the cancelled result, not null.
+    /// the pending cycle started gives the cancelled result, not null. The cycle removes duplicate memories' records when
+    /// any sharer passed <paramref name="removeDuplicates"/> (#424).
     /// </summary>
-    Task<GitSyncRunResult?> RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone);
+    Task<GitSyncRunResult?> RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone, bool removeDuplicates = true);
 
     /// <summary>The progress of the run under way, idle between runs.</summary>
     SyncProgressSnapshot Progress();
@@ -432,7 +437,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
         }
     }
 
-    Task<GitSyncRunResult?> IGitSessionRunner.RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone)
+    Task<GitSyncRunResult?> IGitSessionRunner.RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone, bool removeDuplicates)
     {
         PendingCycle pending;
         lock (_runs)
@@ -441,11 +446,11 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                 return Task.FromResult<GitSyncRunResult?>(null);
             if (_pending is { } waiting)
             {
-                waiting.Share(previous, onlyIfDone);
+                waiting.Share(previous, onlyIfDone, removeDuplicates);
                 return waiting.Result.Task;
             }
             pending = new PendingCycle(previous);
-            pending.Share(previous, onlyIfDone);
+            pending.Share(previous, onlyIfDone, removeDuplicates);
             _pending = pending;
             Enter();
         }
@@ -465,6 +470,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
 
             var run = NewRun();
             bool runs;
+            var mode = GitSyncRunMode.Full;
             while (true)
             {
                 if (!await WaitForGateAsync(default).ConfigureAwait(false))
@@ -479,6 +485,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                         if (_pending == pending)
                             _pending = null;
                         runs = !Stopped && pending.ShouldRun;
+                        mode = pending.Mode;
                         if (runs)
                             _current = run;
                         break;
@@ -496,7 +503,7 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
                 _gate.Release();
                 return;
             }
-            result = await ExecuteAsync(run, GitSyncRunKind.Manual, default, null, GitSyncRunMode.Full).ConfigureAwait(false);
+            result = await ExecuteAsync(run, GitSyncRunKind.Manual, default, null, mode).ConfigureAwait(false);
         }
         finally
         {
@@ -612,13 +619,17 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     {
         private readonly List<Task<GitSyncRunResult>> _conditions = [];
         private bool _unconditional;
+        private bool _removes;
 
         public Task<GitSyncRunResult> First { get; } = first;
 
         public TaskCompletionSource<GitSyncRunResult?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public void Share(Task<GitSyncRunResult> previous, bool onlyIfDone)
+        public GitSyncRunMode Mode => _removes ? GitSyncRunMode.Full : GitSyncRunMode.FullKeepingDuplicates;
+
+        public void Share(Task<GitSyncRunResult> previous, bool onlyIfDone, bool removeDuplicates)
         {
+            _removes |= removeDuplicates;
             if (onlyIfDone)
                 _conditions.Add(previous);
             else
@@ -1101,7 +1112,8 @@ public sealed class GitSyncRunner(ReviewEnvironment env, GitSyncRunnerOptions op
     {
         _phase = "running the sync";
         CycleOutcome outcome;
-        var run = new CycleRunOptions(mode == GitSyncRunMode.Full, PaceAsync);
+        var run = new CycleRunOptions(
+            mode != GitSyncRunMode.PullOnly, PaceAsync, mode == GitSyncRunMode.Full);
         outcome = await (RunCycleWith?.Invoke(ct, run)
             ?? RunCycle?.Invoke(ct)
             ?? setup.Cycle.RunAsync(ct, run)).ConfigureAwait(false);

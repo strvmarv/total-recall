@@ -101,7 +101,7 @@ public sealed class SyncNowService(ReviewEnvironment env, string? machineLabel =
     }
 
     /// <summary>The counts <c>sync now</c> prints (D3): no memory text, tag, project, scope or id.</summary>
-    private static SyncReport.NowSummary Summary(CycleSummary s)
+    internal static SyncReport.NowSummary Summary(CycleSummary s)
     {
         var apply = s.Apply;
         var (pushReport, pushSummary) = s.Push switch
@@ -139,7 +139,9 @@ public sealed class SyncNowService(ReviewEnvironment env, string? machineLabel =
             pushedRemoved: pushedAnything ? pushSummary!.Removed.Count : 0,
             pushBlocked: pushSummary?.Blocked.Count ?? 0,
             pushDeferred: pushSummary?.Deferred.Count ?? 0,
-            attempts: s.Attempts);
+            attempts: s.Attempts,
+            removalPushed: s.RemovalPushed,
+            pushSkipped: s.PushSkipped is not null);
     }
 
     private static SyncReport.NowFacts Stop(SyncSetup.Refusal refusal, string text) =>

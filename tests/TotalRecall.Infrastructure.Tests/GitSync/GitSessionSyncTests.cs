@@ -37,6 +37,7 @@ public sealed class GitSessionSyncTests
         public Queue<(Task<GitSyncRunResult> Run, bool Joined)> Next { get; } = new();
         public List<GitSyncRunMode> Starts { get; } = [];
         public List<bool> Afters { get; } = [];
+        public List<bool> Removals { get; } = [];
         public ApplyPacing? Held { get; private set; }
         public int Holds { get; private set; }
         public SyncProgressSnapshot Snapshot { get; set; } = new(SyncPhase.Idle, 0, 0, 0, DateTimeOffset.MinValue);
@@ -70,9 +71,10 @@ public sealed class GitSessionSyncTests
             return next.Run;
         }
 
-        public async Task<GitSyncRunResult?> RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone)
+        public async Task<GitSyncRunResult?> RunAfter(Task<GitSyncRunResult> previous, bool onlyIfDone, bool removeDuplicates)
         {
             Afters.Add(onlyIfDone);
+            Removals.Add(removeDuplicates);
             if (DropsCycles)
                 return null;
             var before = await previous;
@@ -861,5 +863,21 @@ public sealed class GitSessionSyncTests
         rig.Sync().Dispose();
 
         Assert.True(rig.Reader.Disposed);
+    }
+
+    // ---- duplicate records (#424) ----
+
+    [Fact]
+    public async Task The_follow_up_after_a_start_keeps_duplicates_and_a_session_end_removes_them()
+    {
+        var rig = new Rig();
+        rig.Runner.Returns(Task.FromResult(Done()));
+        rig.Runner.Returns(Task.FromResult(Done()), joined: true);
+        var sync = rig.Sync();
+
+        (await sync.StartAsync(default)).Dispose();
+        await sync.EndAsync(true, default);
+
+        Assert.Equal([false, true], rig.Runner.Removals);
     }
 }

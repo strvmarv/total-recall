@@ -83,7 +83,7 @@ public sealed partial class GitSyncCycle
         CycleOutcome Finished() => new CycleOutcome.Done(state.ToSummary());
 
         var apply = state.Apply!;
-        if (!state.Options.PushAllowed || !apply.Complete || !apply.Proven)
+        if (!state.Options.PushAllowed || !state.Options.RemoveDuplicates || !apply.Complete || !apply.Proven)
             return Finished();
         if (_store.GetMeta(SyncIdentity.MetaKeys.LastSha) is not { } previous)
             return Finished();
@@ -103,6 +103,7 @@ public sealed partial class GitSyncCycle
                 return Fail(step, failed.Kind, failed.Message, failed.Published);
             case PushOutcome.Pushed:
                 state.Published = true;
+                state.RemovalPushed = true;
                 break;
             default:
                 return Fail(step, "Unexpected", "the removal returned no outcome", SyncPush.Published.Unknown);
@@ -129,7 +130,7 @@ public sealed partial class GitSyncCycle
     /// Two applies of one run as one: the counts added and the lists merged by id, the later entry winning. What
     /// failed, was deferred or was not attempted is the later apply's alone, as it tries those again.
     /// </summary>
-    private static ApplySummary Combine(ApplySummary first, ApplySummary second)
+    internal static ApplySummary Combine(ApplySummary first, ApplySummary second)
     {
         return second with
         {
@@ -144,7 +145,7 @@ public sealed partial class GitSyncCycle
             Skipped = ById(first.Skipped, second.Skipped, s => s.Id),
             ColderTier = ById(first.ColderTier, second.ColderTier, i => i),
             Deleted = ById(first.Deleted, second.Deleted, i => i),
-            Held = ById(first.Held, second.Held, h => h.Id),
+            Held = ById([.. first.Held.Where(h => !second.ClosedHeld.Contains(h.Id))], second.Held, h => h.Id),
             GuardTripped = ById(first.GuardTripped, second.GuardTripped, g => g.Direction),
             PushDeletions = ById(first.PushDeletions, second.PushDeletions, i => i),
             ClosedHeld = ById(first.ClosedHeld, second.ClosedHeld, i => i),

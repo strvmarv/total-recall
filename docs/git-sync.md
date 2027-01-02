@@ -88,7 +88,7 @@ Pins do not apply by themselves. A pinned memory from another machine arrives as
 
 An older version could import the same file, for example from another assistant's memory folder, on two machines before you set up sync. Each machine then has its own copy, and an edit to one never reaches the other. Sync merges such copies into one memory. Only copies from the same imported file are merged, not memories that merely have the same text.
 
-- **When.** A sync that sends changes does it. The pull a session start waits for removes nothing. A machine's first sync removes nothing either, so the merge can take two syncs. At most 20 duplicates are merged in one sync. `total-recall sync now` says `merged N duplicate memories`.
+- **When.** Any full sync does it, even one with nothing of its own to send. The pull a session start waits for removes nothing, and neither does the sync that follows it to send this machine's changes. A machine's first sync removes nothing either, so the merge can take two syncs. At most 20 duplicates are merged in one sync. `total-recall sync now` says `merged N duplicate memories`.
 - **What is kept.** The merged memory has the lower of the two ids. Tags from both copies and the warmer tier are kept. A pin you set on this machine stays; a pin from another machine waits for your [review](#review-what-waits-for-you). They reach the repository with this machine's next sync.
 - **Different texts.** Sync does not pick one for you. The memory keeps one text and the other waits in your review list. On a machine where the copy is pinned, the pinned text stays and the other waits as a `pin-edit`.
 - **Not yet.** A copy with a change still to be sent, or with a pin or deletion waiting for your answer, is left for a later sync.

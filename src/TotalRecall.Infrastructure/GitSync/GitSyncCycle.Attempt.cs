@@ -22,6 +22,9 @@ public sealed partial class GitSyncCycle
         /// <summary>Whether a push of this cycle succeeded, the removal of a duplicate's record included.</summary>
         public bool Published;
 
+        /// <summary>Whether a push of this cycle removed the record of a duplicate memory.</summary>
+        public bool RemovalPushed;
+
         // What earlier attempts pushed, applied and merged (#424): a retry must not lose it.
         private PushSummary? _pushedBefore;
         private ApplySummary? _applyBefore;
@@ -48,7 +51,7 @@ public sealed partial class GitSyncCycle
                     PushOutcome.NothingToPush n => Add(_pushedBefore, n.Summary),
                     _ => _pushedBefore,
                 });
-            return new(Attempts, Scan, Fetch, AllApplied(), push, PushSkipped, Cloned, SidelinedClone);
+            return new(Attempts, Scan, Fetch, AllApplied(), push, PushSkipped, Cloned, SidelinedClone, RemovalPushed);
         }
 
         /// <summary>What the earlier attempts and this one applied, as one (<see cref="Combine"/>).</summary>
