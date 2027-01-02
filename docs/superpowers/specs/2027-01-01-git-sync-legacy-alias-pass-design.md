@@ -25,7 +25,9 @@ New imports derive their id from the hash, so only old imports are affected.
 ## Behaviour
 
 Terms: on this machine, an `open` row `(C, X)` of `git_sync_alias` is **ready** when X is a memory here,
-C is not, C's record is in the fetched tree and can be read, and X has no held deletion.
+C has no local state at all (no memory, knowledge entry, sync row or review item, so a C that was deleted
+here is never brought back), C's record is in the fetched tree and can be read, and X has no held
+deletion.
 
 ### The pass
 
@@ -54,8 +56,12 @@ C is not, C's record is in the fetched tree and can be read, and X has no held d
 
 ### Withholding
 
-- A push does not write X's record while a row `(C, X)` is `open`, C is not a memory here and C's record
-  is in the tree. A local edit to X stays local and is carried into C by the pass.
+- A push does not write X's record while a row `(C, X)` is ready. A local edit to X stays local until the
+  pass files it for review on C (owner's choice: a differing text is never picked automatically, because
+  sync cannot tell which side was edited). So the parent's "an edit to a withheld entry arrives in the
+  canonical entry" holds as a review item the person answers.
+- A row whose convergence fails stays ready, so X stays withheld, and `sync status` shows the failure as it
+  does for any entry that could not be applied.
 - Withholding applies to every push, including a run that hands over from session start.
 - A withheld X is not reported as an error.
 
@@ -63,14 +69,14 @@ C is not, C's record is in the fetched tree and can be read, and X has no held d
 
 - **C's record is gone** (its holder deleted it) while the row is `open`: the row becomes `abandoned`, X
   stays and is pushed as an ordinary memory. Nothing is deleted.
-- **C and X are both memories here:** neither is touched, withheld or merged. They behave as two ordinary
-  memories. Merging two live local memories is not done automatically.
+- **C has local state here** (both are memories, or C was deleted or waits for an answer): the row is not
+  ready. X is not withheld, merged or removed. Merging two live local memories is not done automatically.
 - **X has a held deletion:** the person's question stands; the pass skips the row until it is answered.
 
 ### What the person sees
 
 - `sync now` adds one line when the pass merged something ("merged N duplicate memories").
-- A differing text or a pin shows up as an ordinary conflict or pin review item.
+- A differing text (an edit on either side included) or a pin shows up as an ordinary conflict or pin review item.
 - A merged memory's id changes to C. Records of past retrievals keep the old id.
 
 ## Departures from the parent design
