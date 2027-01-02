@@ -44,6 +44,8 @@ public sealed partial class GitSyncCycle
     /// </summary>
     private async Task<CycleOutcome?> ReplaceDamagedCloneAsync(RunState state, CancellationToken ct)
     {
+        _progress?.Enter(SyncPhase.Check, "checking"); // a failed fetch's counts are not this step's
+
         lock (_damageGate)
         {
             if (_damagedClones >= 1)

@@ -196,6 +196,41 @@ public sealed class GitSyncCyclePullOnlyTests : IDisposable
         Assert.Equal(SyncPhase.Idle, progress.Snapshot().Phase);
     }
 
+    [GitFact]
+    public async Task Progress_ReadsCheck_WhenADamagedCloneFoundByTheFetchIsReplaced()
+    {
+        _rig.Push.Seed(Rec(A, "Use bun."));
+        Done(await _rig.Run());
+        var faulted = false;
+        var probed = false;
+        _rig.Pull.Fault = c =>
+        {
+            if (c.IsLsRemote && !faulted)
+            {
+                faulted = true;
+                return FaultingGitProcess.Failure(SyncGit.FailureKind.Other, "remote: internal server error");
+            }
+            if (c.IsRevParse && faulted && !probed)
+            {
+                probed = true;
+                return new GitResult(1, [], "", null, TimeSpan.Zero); // the probe finds no commit: damage
+            }
+            return null;
+        };
+        var progress = new SyncProgress(Tick);
+        SyncPhase? atTheMove = null;
+        var cycle = _rig.CycleWithProgress(progress);
+        cycle.MoveDirectory = (from, to) =>
+        {
+            atTheMove = progress.Snapshot().Phase;
+            Directory.Move(from, to);
+        };
+
+        Done(await cycle.RunAsync());
+
+        Assert.Equal(SyncPhase.Check, atTheMove);
+    }
+
     /// <summary>Runs one cycle and returns the phases read once the pusher's push callback has run.</summary>
     private async Task<List<SyncPhase>> PhasesAtTheNetworkPush()
     {
