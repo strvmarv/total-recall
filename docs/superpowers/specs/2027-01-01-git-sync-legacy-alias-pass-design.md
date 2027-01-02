@@ -40,25 +40,34 @@ on this machine and on every other machine that holds X. The step changes no loc
 An `open` row `(C, X)` is **removable** on a machine when all of these hold after that cycle's apply:
 
 1. C sorts before X (ordinal). A row naming the higher id as canonical is left to the existing behaviour.
-2. C's record is in the fetched tree and can be read, and C has no local state here (no memory, knowledge
-   entry, sync row or review item).
-3. X is a memory here with a synced record that is in the fetched tree and equals what was last synced (no
-   local change waiting to be pushed), no held deletion and no unresolved apply failure.
-4. X is the lowest such id for that C (the one the convergence would pick).
+2. C is exactly the target the convergence would pick for X: the lowest canonical id among all of X's open
+   rows whose record is in the fetched tree and can be read. Another row of X with a higher C never counts.
+3. That C has no local state here (no memory, knowledge entry, sync row or review item).
+4. X is a memory here with a synced record that is in the fetched tree and equals what was last synced (no
+   local change waiting to be pushed), no held deletion, no open pin review item (`new-pin` or a held
+   `pin-edit`, which a merge would drop unanswered) and no unresolved apply failure.
+5. X is the lowest such id for that C (the one the convergence would pick).
 
-- A cycle that may push removes the records of removable rows, at most 20 per cycle in id order, in an
-  ordinary commit (history keeps them). A pull-only run (`session_start`) removes nothing.
+- A cycle that may push removes the records of removable rows after its ordinary push, as a second commit
+  of its own, at most 20 per cycle in id order (history keeps them). A pull-only run (`session_start`)
+  removes nothing.
 - The removal is pushed on the fetched head only. If the push is rejected, the cycle fetches, applies and
   decides again from the new state, so a record is never removed from a head that no longer has C.
 - X's sync row is not changed by the removal: no `forgotten` mark, nothing toward any deletion guard.
-- After a removal is pushed, the same cycle applies once more, so this machine's merge happens at once.
-  If the cycle stops first, the next pull does it.
+- After a removal is pushed, the same cycle applies once more, so this machine's merge happens at once; its
+  merges, failures and review items count in the cycle's summary like the first apply's. If the cycle stops
+  first, the next pull does it. The merged tags, tier and pin reach the repository with this machine's next
+  sync.
 
 Consequences, all from existing behaviour:
 
-- **C is deleted after the removal:** X is kept, on every machine that has not merged yet. Nothing is
-  deleted that the person did not delete.
-- **C is deleted before:** the row is not removable; X's record stays.
+- **C's deletion is synced before the removal:** the row is not removable; X's record stays.
+- **C is deleted after the removal:** the two are already one memory in the repository, so this is the
+  deletion of that memory. A machine with the alias row that has not merged yet keeps X. A machine that
+  holds X but never saw C's record has no row and applies it as an ordinary deletion of X (a pinned X is
+  asked about first; the deletion guard applies).
+- **An X kept that way has no record:** it stays on that machine only. Its tag, tier and pin changes do not
+  travel and new machines do not get it; a later text edit writes the record back.
 - **Two machines holding X** may both try; one push is rejected, and on retry X's record is already gone.
 - **C and X both memories here:** not removable here; both stay as ordinary memories.
 - **An edit to X** before the removal is synced in X's record as usual, and the merge then files it for
@@ -95,6 +104,7 @@ Consequences, all from existing behaviour:
 
 Two or three machines on one local bare repository: both id orders, two cycles each; what is carried; a
 stop between the removal and the local merge; an edit to X before removal; C deleted before and after the
-removal, including a rejected push with the deletion in between; two holders of X syncing at once; a third
+removal, including a rejected push with the deletion in between, and on a machine that never saw C; two
+open rows for one X where the lower canonical is not free; an X with an open pin item; two holders of X syncing at once; a third
 machine's catch-up; both memories present locally; a group of three, also with its canonical record
 deleted; a pull-only run removes nothing; the 20-row cap.
