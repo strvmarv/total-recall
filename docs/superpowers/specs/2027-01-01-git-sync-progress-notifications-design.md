@@ -97,6 +97,8 @@ sub-step changes, so one sub-step's numbers are never shown for another.
   added it in 2025-03-26). The field is sent anyway; a host that follows only the older protocol
   ignores it and sees the rising number alone. The protocol version is not changed here.
 - `bytesPerSecond` is not part of any output.
+- With no projection at the soft limit the wait continues to the stall limit or the ceiling; the parent
+  would hand over at the soft limit.
 
 ## Non-goals
 
