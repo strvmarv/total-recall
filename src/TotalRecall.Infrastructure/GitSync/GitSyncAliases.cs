@@ -51,6 +51,20 @@ internal static class GitSyncAliases
             " OR ",
             Tiers.Select(t => $"EXISTS (SELECT 1 FROM {MigrationRunner.TableName(t, ContentType.Memory)} m WHERE m.id = {idExpr})")) + ")";
 
+    /// <summary>
+    /// True when <paramref name="id"/> has no local state here: no memory, no knowledge entry, no sync row
+    /// (<paramref name="hasRow"/>) and no review item (alias D3 condition 5), so it is free to become a canonical id.
+    /// Throws as the store reads do for a row that cannot be mapped.
+    /// </summary>
+    public static bool IsFree(SqliteStore store, string id, bool hasRow)
+    {
+        var read = LocalEntryReader.Read(t => store.Get(t, ContentType.Memory, id), () => store.IsSticky(ContentType.Memory, id));
+        return read is LocalRead.Absent
+            && !Tiers.Any(t => store.Get(t, ContentType.Knowledge, id) is not null)
+            && !hasRow
+            && !GitSyncReviews.HasAnyItem(store.Connection, id);
+    }
+
     /// <summary>Every row, any state, ordinal by canonical id, then other id.</summary>
     public static IReadOnlyList<AliasRow> ReadAll(MsSqliteConnection conn, SqliteTransaction? tx = null) =>
         Read(conn, tx, $"SELECT {Columns} FROM git_sync_alias ORDER BY canonical_id COLLATE BINARY, other_id COLLATE BINARY");

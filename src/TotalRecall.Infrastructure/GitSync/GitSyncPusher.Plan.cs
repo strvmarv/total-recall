@@ -30,7 +30,8 @@ internal sealed record UnchangedEntry(string Id, string BaseText, SyncMerge.Grou
 
 /// <summary>
 /// The plan's result. <see cref="Planned.Removals"/> are the ids whose record the push removes (milestone 1b-ii, D14): the
-/// apply decided them, so the plan transaction reads and writes nothing for them.
+/// apply decided them, so the plan transaction reads and writes nothing for them. <c>ForgetRemovals</c> is false for the
+/// removal of a duplicate's record (#424): its memory stays, and so does its row.
 /// </summary>
 internal abstract record PlanResult
 {
@@ -44,7 +45,8 @@ internal abstract record PlanResult
         IReadOnlyList<PushItem> Blocked,
         IReadOnlyList<PushItem> Deferred,
         IReadOnlyList<PushItem> Skipped,
-        IReadOnlyList<string> Removals) : PlanResult
+        IReadOnlyList<string> Removals,
+        bool ForgetRemovals = true) : PlanResult
     {
         public PushSummary Summary(string? commit) =>
             new(

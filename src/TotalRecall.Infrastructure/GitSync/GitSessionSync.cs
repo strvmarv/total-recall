@@ -351,7 +351,7 @@ internal sealed class GitSessionSync(
 
                 // not awaited: the task never faults, and the runner's Idle covers it
                 if (run is not null)
-                    _ = owner._runner.RunAfter(run, onlyIfDone: true);
+                    _ = owner._runner.RunAfter(run, onlyIfDone: true, removeDuplicates: false);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

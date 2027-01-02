@@ -57,6 +57,7 @@ let private summary : SyncReport.NowSummary =
       PulledUpdated = 9
       PulledDeleted = 10
       PulledColder = 11
+      Merged = 21
       Held = 12
       GuardTripped = true
       Proven = false
@@ -69,7 +70,9 @@ let private summary : SyncReport.NowSummary =
       PushedRemoved = 18
       PushBlocked = 19
       PushDeferred = 20
-      Attempts = 2 }
+      Attempts = 2
+      RemovalPushed = true
+      PushSkipped = false }
 
 let private nowFacts : SyncReport.NowFacts =
     { Ending = SyncReport.Finished
@@ -280,8 +283,8 @@ let tests =
                   "this machine: 1 new, 2 text, 3 tags, 4 pin, 5 tier changes, 6 deleted"
                   "held back from the push: 7 newly blocked (a token or private key): total-recall sync status lists them"
                   "pulled: 8 new, 9 updated, 10 deleted, 11 moved to a colder tier"
+                  "merged 21 duplicate memories"
                   "12 deletions held for your answer (the delete guard stopped them)"
-                  "the repository's history could not be proven: nothing was deleted"
                   "13 could not be applied and are tried again next sync"
                   "14 records were rejected"
                   "15 changed while syncing and wait for the next sync"

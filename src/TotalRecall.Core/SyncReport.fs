@@ -235,6 +235,8 @@ type NowSummary =
       PulledUpdated: int
       PulledDeleted: int
       PulledColder: int
+      /// Duplicate memories merged into one (#424).
+      Merged: int
       Held: int
       GuardTripped: bool
       Proven: bool
@@ -247,7 +249,11 @@ type NowSummary =
       PushedRemoved: int
       PushBlocked: int
       PushDeferred: int
-      Attempts: int }
+      Attempts: int
+      /// A push of this run removed the record of a duplicate memory (#424).
+      RemovalPushed: bool
+      /// The run ended without a push because the pull is not complete, even if an earlier attempt pushed.
+      PushSkipped: bool }
 
 type NowFacts =
     { Ending: NowEnding
@@ -324,9 +330,12 @@ let private summaryLines (s: NowSummary) : string list =
           with
           | Some p -> "pulled: " + p
           | None -> ()
+      // outside the "nothing new" branch: a cycle that finishes a stopped merge has nothing new to fetch
+      if s.Merged = 1 then "merged 1 duplicate memory"
+      elif s.Merged <> 0 then "merged " + string s.Merged + " duplicate memories"
       if s.Held <> 0 then
           string s.Held + " deletions held for your answer" + (if s.GuardTripped then " (the delete guard stopped them)" else "")
-      if not s.Proven then "the repository's history could not be proven: nothing was deleted"
+      if not s.Proven && s.PulledDeleted = 0 then "the repository's history could not be proven: nothing was deleted"
       if s.ApplyFailed <> 0 then string s.ApplyFailed + " could not be applied and are tried again next sync"
       if s.Rejected <> 0 then string s.Rejected + " records were rejected"
       if s.PullDeferred <> 0 then string s.PullDeferred + " changed while syncing and wait for the next sync"
@@ -337,11 +346,19 @@ let private summaryLines (s: NowSummary) : string list =
           match parts [ s.PushedNew, "new"; s.PushedChanged, "changed"; s.PushedRemoved, "removed" ] with
           | Some p -> String.Concat("pushed ", short, ": ", p)
           | None -> "pushed " + short
-      | NothingPushed -> "nothing to push"
-      | PushNotRun -> "not pushed: the pull is not complete; the next sync pushes"
+      // the push counts do not include the removal of a duplicate's record
+      | NothingPushed -> if not s.RemovalPushed then "nothing to push"
+      | PushNotRun -> ()
+      // an earlier attempt may have pushed before a later one found the pull incomplete
+      if s.PushSkipped || s.Push = PushNotRun then "not pushed: the pull is not complete; the next sync pushes"
       if s.PushBlocked <> 0 then string s.PushBlocked + " not pushed: total-recall sync status lists them"
       if s.PushDeferred <> 0 then string s.PushDeferred + " changed during the push and wait for the next sync"
-      if s.Attempts > 1 then "pushed after " + string s.Attempts + " tries (another machine pushed at the same time)" ]
+      let pushed =
+          s.RemovalPushed
+          || (match s.Push with
+              | PushedCommit _ -> true
+              | _ -> false)
+      if s.Attempts > 1 && pushed then "pushed after " + string s.Attempts + " tries (another machine pushed at the same time)" ]
 
 /// What `sync now` prints on standard output (spec D3).
 let renderNow (facts: NowFacts) : string list =

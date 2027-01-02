@@ -26,12 +26,20 @@ public sealed class GitSyncRunnerJoinTests
         /// <summary>The next cycles throw.</summary>
         public volatile bool Throws;
 
+        /// <summary>For each cycle, whether it may remove a duplicate's record (#424).</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<bool> Removes { get; } = new();
+
         public static async Task<Rig> CreateAsync()
         {
             var rig = new Rig();
             await rig.Now.InitAsync();
             rig.Runner = rig.Now.Runner();
             rig.Runner.RunCycle = rig.CycleAsync;
+            rig.Runner.RunCycleWith = (ct, run) =>
+            {
+                rig.Removes.Enqueue(run.RemoveDuplicates);
+                return rig.Runner.RunCycle!(ct);
+            };
             return rig;
         }
 
@@ -202,6 +210,137 @@ public sealed class GitSyncRunnerJoinTests
         Assert.NotNull(await two.WaitAsync(Wait));
         Assert.Same(one, two);
         Assert.Equal(2, rig.Cycles);
+    }
+
+    // ---- which cycles may remove a duplicate's record (#424) ----
+
+    [GitFact]
+    public async Task A_follow_up_that_keeps_duplicates_removes_nothing()
+    {
+        using var rig = await Rig.CreateAsync();
+        var first = rig.Session.StartOrJoin(GitSyncRunMode.PullOnly, out _);
+
+        await rig.Session.RunAfter(first, onlyIfDone: true, removeDuplicates: false).WaitAsync(Wait);
+
+        Assert.False(rig.Removes.Last());
+        Assert.Equal(2, rig.Cycles);
+    }
+
+    [GitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_shared_pending_cycle_removes_when_any_sharer_asks_for_it(bool keepingFirst)
+    {
+        using var rig = await Rig.CreateAsync();
+        rig.Hold();
+        var first = rig.Session.StartOrJoin(GitSyncRunMode.PullOnly, out _);
+        await rig.Held.Task.WaitAsync(Wait);
+
+        Task<GitSyncRunResult?> Keeping() => rig.Session.RunAfter(first, onlyIfDone: true, removeDuplicates: false);
+        Task<GitSyncRunResult?> Removing() => rig.Session.RunAfter(first, onlyIfDone: false);
+        var one = keepingFirst ? Keeping() : Removing();
+        var two = keepingFirst ? Removing() : Keeping();
+        rig.Release();
+        await one.WaitAsync(Wait);
+
+        Assert.Same(one, two);
+        Assert.Equal([false, true], rig.Removes); // the pull-only run, then the shared cycle
+    }
+
+    [GitFact]
+    public async Task A_caller_after_a_follow_up_started_gets_a_cycle_that_removes()
+    {
+        using var rig = await Rig.CreateAsync();
+        var first = rig.Session.StartOrJoin(GitSyncRunMode.PullOnly, out _);
+        await first.WaitAsync(Wait);
+        rig.Hold();
+        var followUp = rig.Session.RunAfter(first, onlyIfDone: true, removeDuplicates: false);
+        await rig.Held.Task.WaitAsync(Wait);
+
+        // a session end joins the follow-up, which removes nothing, and so asks for a cycle of its own
+        var joined = rig.Session.StartOrJoin(GitSyncRunMode.Full, out var wasJoined);
+        var own = rig.Session.RunAfter(joined, onlyIfDone: false);
+        rig.Release();
+        await followUp.WaitAsync(Wait);
+        await own.WaitAsync(Wait);
+
+        Assert.True(wasJoined);
+        Assert.Equal([false, false, true], rig.Removes);
+    }
+
+    [GitFact]
+    public async Task A_manual_or_timer_run_beside_a_keeping_follow_up_removes()
+    {
+        using var rig = await Rig.CreateAsync();
+        var waits = new TaskCompletionSource<GitSyncRunResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var followUp = rig.Session.RunAfter(waits.Task, onlyIfDone: true, removeDuplicates: false);
+
+        await rig.Runner.RunAsync(GitSyncRunKind.Manual, default).WaitAsync(Wait);
+        await rig.Runner.TryRunAsync(GitSyncRunKind.Timer, default).WaitAsync(Wait);
+        waits.SetResult(FakeRunner.Result(SyncRunner.endingOf(SyncRunner.RunFacts.CycleDone)));
+        await followUp.WaitAsync(Wait);
+
+        Assert.Equal([true, true, false], rig.Removes);
+    }
+
+    [GitFact]
+    public async Task A_dropped_follow_up_leaves_nothing_behind_for_the_next_one()
+    {
+        using var rig = await Rig.CreateAsync();
+        var failed = Task.FromResult(FakeRunner.Result(SyncRunner.endingOf(
+            SyncRunner.RunFacts.NewStopped(SyncSetup.Refusal.Failed, "broken"))));
+        var done = Task.FromResult(FakeRunner.Result(SyncRunner.endingOf(SyncRunner.RunFacts.CycleDone)));
+
+        Assert.Null(await rig.Session.RunAfter(failed, onlyIfDone: true, removeDuplicates: false).WaitAsync(Wait));
+        await rig.Session.RunAfter(done, onlyIfDone: false).WaitAsync(Wait);
+        Assert.Null(await rig.Session.RunAfter(failed, onlyIfDone: true).WaitAsync(Wait));
+        await rig.Session.RunAfter(done, onlyIfDone: true, removeDuplicates: false).WaitAsync(Wait);
+
+        Assert.Equal([true, false], rig.Removes);
+    }
+
+    [GitFact]
+    public async Task Cancel_drops_a_follow_up_that_would_remove()
+    {
+        using var rig = await Rig.CreateAsync();
+        rig.Hold();
+        var run = rig.Session.StartOrJoin(GitSyncRunMode.PullOnly, out _);
+        await rig.Held.Task.WaitAsync(Wait);
+        var keeping = rig.Session.RunAfter(run, onlyIfDone: true, removeDuplicates: false);
+        var removing = rig.Session.RunAfter(run, onlyIfDone: false);
+
+        rig.Runner.Cancel();
+
+        Assert.Null(await keeping.WaitAsync(Wait));
+        Assert.Null(await removing.WaitAsync(Wait));
+        await rig.Runner.Idle.WaitAsync(Wait);
+        Assert.Equal([false], rig.Removes);
+    }
+
+    [GitFact]
+    public async Task A_session_start_pulls_and_its_follow_up_removes_nothing()
+    {
+        using var rig = await Rig.CreateAsync();
+        using var session = new GitSessionSync(
+            rig.Runner, TotalRecall.Core.Config.GitSyncSettings.defaults, new NoSessionReader(),
+            () => DateTimeOffset.UtcNow, Task.Delay, TextWriter.Null);
+
+        using (var start = await session.StartAsync(default))
+            Assert.Equal("done", start.Outcome.State);
+        await rig.Runner.Idle.WaitAsync(Wait);
+
+        Assert.Equal([false, false], rig.Removes);
+    }
+
+    private sealed class NoSessionReader : ISessionSyncReader
+    {
+        public string? LastErrorLine() => null;
+
+        public SessionSyncReport Read() => throw new NotSupportedException();
+
+        public SyncReport.Block ReadBlock() => throw new NotSupportedException();
+
+        public void ClearArrivals(string readValue) => throw new NotSupportedException();
     }
 
     [GitFact]

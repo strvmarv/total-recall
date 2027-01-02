@@ -42,6 +42,7 @@ public sealed record RepushEntry(string Id, string Groups);
 /// <see cref="Held"/> lists every held-delete item the pull wrote, the fallback holds of an unproven pull included: a
 /// deletion candidate whose entry is also in <see cref="Failed"/> or <see cref="Skipped"/> is held all the same, and one
 /// whose hold could not be written is in <see cref="Deferred"/> (milestone 1b-ii, D5).
+/// <see cref="Merged"/> counts the convergences that committed (#424).
 /// </summary>
 public sealed record ApplySummary(
     int Inserted,
@@ -64,7 +65,8 @@ public sealed record ApplySummary(
     IReadOnlyList<string> PushDeletions,
     IReadOnlyList<string> ClosedHeld,
     IReadOnlyList<NoteEntry> Notes,
-    IReadOnlyList<RepushEntry> RepushMarked);
+    IReadOnlyList<RepushEntry> RepushMarked,
+    int Merged = 0);
 
 public abstract record ApplyOutcome
 {

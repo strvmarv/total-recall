@@ -211,3 +211,25 @@ let chooseTests =
             Expect.equal r.Converging (Map.ofList [ (c, a) ]) "converging"
             Expect.equal r.Ignored (set [ b ]) "ignored"
     ]
+
+[<Tests>]
+let removableTests =
+    testList "SyncAlias.removable" [
+        testCase "the higher of a pair" <| fun _ ->
+            Expect.equal (removable 20 [ cand "b" (Some "a") true ]) [ "b" ] "higher"
+        testCase "no readable target" <| fun _ ->
+            Expect.equal (removable 20 [ cand "b" None false ]) [] "none"
+        testCase "a target that is not free" <| fun _ ->
+            Expect.equal (removable 20 [ cand "b" (Some "a") false ]) [] "not free"
+        testCase "a reversed row, the target sorting after the id" <| fun _ ->
+            Expect.equal (removable 20 [ cand "a" (Some "b") true ]) [] "reversed"
+        testCase "a reversed candidate does not displace a lower-target winner" <| fun _ ->
+            Expect.equal (removable 20 [ cand "a" (Some "c") true; cand "d" (Some "c") true ]) [ "d" ] "d"
+        testCase "one per target, the lowest id" <| fun _ ->
+            Expect.equal (removable 20 [ cand "c" (Some "a") true; cand "b" (Some "a") true ]) [ "b" ] "lowest"
+        testCase "the limit, in ordinal order" <| fun _ ->
+            let candidates = [ cand "d" (Some "c3") true; cand "b" (Some "a1") true; cand "c" (Some "a2") true ]
+            Expect.equal (removable 2 candidates) [ "b"; "c" ] "limited"
+        testCase "a limit of zero" <| fun _ ->
+            Expect.equal (removable 0 [ cand "b" (Some "a") true ]) [] "zero"
+    ]

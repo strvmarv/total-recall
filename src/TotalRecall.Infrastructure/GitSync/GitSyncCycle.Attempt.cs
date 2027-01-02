@@ -19,7 +19,62 @@ public sealed partial class GitSyncCycle
         public bool Cloned;
         public string? SidelinedClone;
 
-        public CycleSummary ToSummary() => new(Attempts, Scan, Fetch, Apply, Push, PushSkipped, Cloned, SidelinedClone);
+        /// <summary>Whether a push of this cycle succeeded, the removal of a duplicate's record included.</summary>
+        public bool Published;
+
+        /// <summary>Whether a push of this cycle removed the record of a duplicate memory.</summary>
+        public bool RemovalPushed;
+
+        // What earlier attempts pushed, applied and merged (#424): a retry must not lose it.
+        private PushSummary? _pushedBefore;
+        private ApplySummary? _applyBefore;
+
+        /// <summary>Keeps what the attempt that just ran did and clears its results for the next one.</summary>
+        public void StartAttempt()
+        {
+            _applyBefore = AllApplied();
+            if (Push is PushOutcome.Pushed pushed)
+                _pushedBefore = Add(_pushedBefore, pushed.Summary);
+            Fetch = null;
+            Apply = null;
+            Push = null;
+            PushSkipped = null;
+        }
+
+        public CycleSummary ToSummary()
+        {
+            var push = _pushedBefore is null
+                ? Push
+                : new PushOutcome.Pushed(Push switch
+                {
+                    PushOutcome.Pushed p => Add(_pushedBefore, p.Summary),
+                    PushOutcome.NothingToPush n => Add(_pushedBefore, n.Summary),
+                    _ => _pushedBefore,
+                });
+            return new(Attempts, Scan, Fetch, AllApplied(), push, PushSkipped, Cloned, SidelinedClone, RemovalPushed);
+        }
+
+        /// <summary>What the earlier attempts and this one applied, as one (<see cref="Combine"/>).</summary>
+        private ApplySummary? AllApplied() =>
+            Apply is not { } last ? _applyBefore
+            : _applyBefore is { } before ? Combine(before, last)
+            : last;
+
+        /// <summary>
+        /// The records written and removed of both pushes, with the later commit; what is blocked, deferred, skipped or
+        /// unchanged is the later push's.
+        /// </summary>
+        private static PushSummary Add(PushSummary? earlier, PushSummary later) =>
+            earlier is null
+                ? later
+                : later with
+                {
+                    Commit = later.Commit ?? earlier.Commit,
+                    New = earlier.New + later.New,
+                    Changed = earlier.Changed + later.Changed,
+                    Written = [.. earlier.Written.Union(later.Written, StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                    Removed = [.. earlier.Removed.Union(later.Removed, StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                };
     }
 
     private static CycleOutcome Cancelled() => new CycleOutcome.Cancelled();
@@ -69,23 +124,37 @@ public sealed partial class GitSyncCycle
             while (true)
             {
                 if (ct.IsCancellationRequested)
-                    return Cancelled();
+                    return AfterPublication(state, Cancelled());
                 if (await AttemptAsync(state, ct).ConfigureAwait(false) is { } outcome)
-                    return outcome;
-                // null: a damaged clone was replaced, or the push lost the race; run again from the scan
+                    return AfterPublication(state, outcome);
+                // null: a damaged clone was replaced, or a push lost the race; run again from the scan
             }
         }
         catch (OperationCanceledException)
         {
-            return Cancelled();
+            return AfterPublication(state, Cancelled());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ExceptionLogger.LogChain("[total-recall] sync cycle", ex);
             var published = state.Step == SyncCycle.stepName(SyncCycle.Step.Push) ? SyncPush.Published.Unknown : SyncPush.Published.No;
-            return Fail(state.Step, "Unexpected", ex.Message, published);
+            return AfterPublication(state, Fail(state.Step, "Unexpected", ex.Message, published));
         }
     }
+
+    /// <summary>
+    /// Decision 11 for everything that follows a successful push (a retry, the removal of a duplicate's record, the apply
+    /// after it): a cancellation ends the cycle as done, and a failure says that something was published.
+    /// </summary>
+    private static CycleOutcome AfterPublication(RunState state, CycleOutcome outcome) =>
+        !state.Published
+            ? outcome
+            : outcome switch
+            {
+                CycleOutcome.Cancelled => new CycleOutcome.Done(state.ToSummary()),
+                CycleOutcome.Failed failed => failed with { Published = SyncPush.Published.Yes },
+                _ => outcome,
+            };
 
     /// <summary>
     /// One attempt, from the scan to the push (decision 4). Returns the outcome that ends the cycle, or null to run
@@ -94,10 +163,7 @@ public sealed partial class GitSyncCycle
     /// </summary>
     private async Task<CycleOutcome?> AttemptAsync(RunState state, CancellationToken ct)
     {
-        state.Fetch = null;
-        state.Apply = null;
-        state.Push = null;
-        state.PushSkipped = null;
+        state.StartAttempt();
         _progress?.Enter(SyncPhase.Check, "checking"); // again after a recovered clone or a lost push
         Enter(state, SyncCycle.Step.Scan, ct);
         var scan = new GitSyncScanner(_store.Connection, _nowMs).Scan();
@@ -161,11 +227,7 @@ public sealed partial class GitSyncCycle
         // the apply, after both a fetch and a "nothing new" (it retries deferred and failed entries)
         Enter(state, SyncCycle.Step.Apply, ct);
         _progress?.Enter(SyncPhase.Apply, "applying entries");
-        var applier = new GitSyncApplier(_client, _store, _embedder, new ApplyOptions(_settings.HotMaxContentChars, _settings.DeleteGuardPercent), _nowMs);
-        applier.Pacing = state.Options.Pacing;
-        applier.Progress = _progress;
-        ConfigureApplier?.Invoke(applier);
-        var applied = await applier.ApplyAsync(pulled, state.Scan, ct).ConfigureAwait(false);
+        var applied = await NewApplier(state).ApplyAsync(pulled, state.Scan, ct).ConfigureAwait(false);
         if (ct.IsCancellationRequested)
             return Cancelled();
         if (applied is ApplyOutcome.Failed applyFailed)
@@ -181,5 +243,15 @@ public sealed partial class GitSyncCycle
         }
 
         return await PushAsync(state, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The applier of one apply of this run, with its pacing, its progress and the test seam.</summary>
+    private GitSyncApplier NewApplier(RunState state)
+    {
+        var applier = new GitSyncApplier(_client, _store, _embedder, new ApplyOptions(_settings.HotMaxContentChars, _settings.DeleteGuardPercent), _nowMs);
+        applier.Pacing = state.Options.Pacing;
+        applier.Progress = _progress;
+        ConfigureApplier?.Invoke(applier);
+        return applier;
     }
 }

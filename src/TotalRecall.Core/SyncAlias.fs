@@ -95,3 +95,19 @@ let choose (candidates: Candidate list) : Choice =
         |> List.filter (fun id -> not (converging.ContainsKey id))
         |> Set.ofList
     { Converging = converging; Ignored = ignoredIds }
+
+/// The ids whose duplicate record may be removed, ordinal, at most `limit`: candidates whose target sorts before
+/// the id (so a reversed row never takes a target), then the winners of `choose`. The caller passes only ids that
+/// meet rule 4 of the spec, each with the target taken over all of the id's open rows.
+let removable (limit: int) (candidates: Candidate list) : string list =
+    let downward =
+        candidates
+        |> List.filter (fun c ->
+            match c.Target with
+            | Some t -> String.CompareOrdinal(t, c.Id) < 0
+            | None -> false)
+    (choose downward).Converging
+    |> Map.toList
+    |> List.map fst
+    |> ordinal
+    |> List.truncate limit

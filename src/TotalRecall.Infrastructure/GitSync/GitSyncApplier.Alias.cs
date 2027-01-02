@@ -300,7 +300,7 @@ public sealed partial class GitSyncApplier
         {
             try
             {
-                return ReadLocal(t) is LocalRead.Absent && !InKnowledge(t) && !rows.ContainsKey(t) && !GitSyncReviews.HasAnyItem(conn, t);
+                return GitSyncAliases.IsFree(_store, t, rows.ContainsKey(t));
             }
             catch (Exception ex) when (IsMappingFailure(ex))
             {

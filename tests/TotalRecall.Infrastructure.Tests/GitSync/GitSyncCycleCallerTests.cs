@@ -4,7 +4,7 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 
 /// <summary>
 /// Milestone 1b-i-4, AC 17, tightened by milestone 1b-iii part 6 (D9) and milestone 2 part 1 (D12): the cycle is named
-/// only by its own four files and its one composer, the git sync runner; the pusher only by its own five files and the
+/// only by its own four files and its one composer, the git sync runner; the pusher only by its own six files and the
 /// cycle's push step. The allow-lists are exact repository-relative paths, so a new file whose name merely starts with
 /// the class name (a <c>GitSyncCycleFactory.cs</c>) is an offender. A source scan over the code files, in the style of
 /// <c>StaleLineageReferenceTests</c>; the contributor guides are markdown and are not scanned.
@@ -29,6 +29,7 @@ public sealed class GitSyncCycleCallerTests
     private static readonly string[] PusherFiles =
     [
         Dir + "GitSyncPusher.cs",
+        Dir + "GitSyncPusher.Alias.cs",
         Dir + "GitSyncPusher.Finalize.cs",
         Dir + "GitSyncPusher.Plan.cs",
         Dir + "GitSyncPusher.Prepare.cs",
