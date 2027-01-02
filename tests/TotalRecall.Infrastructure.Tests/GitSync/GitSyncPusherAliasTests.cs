@@ -85,6 +85,18 @@ public sealed class GitSyncPusherAliasTests : IDisposable
 
     private void WriteRow(GitSyncRow row) => GitSyncRows.Write(B.Pull.Connection, row);
 
+    /// <summary>Every read of the id's record blob, as it is at <c>L</c>, answers <paramref name="result"/>.</summary>
+    private void FaultBlob(string id, GitResult result)
+    {
+        var sha = B.Pull.CloneGit("rev-parse", B.Pull.Last + ":" + SyncValidation.recordPath(id)).Trim();
+        B.Pull.Fault = c => c.IsCatBlob && ((SyncGit.GitCommand.CatBlob)c).sha == sha ? result : null;
+    }
+
+    private static ParsedRecord? Parse(string id, string json) =>
+        RecordReader.Parse(System.Text.Encoding.UTF8.GetBytes(json), SyncValidation.recordPath(id)).Parsed;
+
+    private SyncStamp.Stamp SyncedStamp(string id) => Parse(id, Row(id).BaseJson!)!.Record.ContentStamp;
+
     // ---- removing ----
 
     [GitFact]
@@ -140,6 +152,10 @@ public sealed class GitSyncPusherAliasTests : IDisposable
     [InlineData("pin-edit-unseen")]
     [InlineData("held-delete")]
     [InlineData("apply-failed")]
+    [InlineData("content-stamp-only")]
+    [InlineData("sticky-stamp")]
+    [InlineData("tier-stamp")]
+    [InlineData("row-not-active")]
     public async Task Nothing_WhenTheOtherIsNotClean(string state)
     {
         await BuildPair();
@@ -181,7 +197,60 @@ public sealed class GitSyncPusherAliasTests : IDisposable
             case "apply-failed":
                 GitSyncIssues.Upsert(conn, IdB, GitSyncIssues.ApplyFailed, null, 1, "x");
                 break;
+            case "content-stamp-only":
+                WriteRow(Row(IdB) with { ContentStamp = SyncedStamp(IdB) });
+                break;
+            case "sticky-stamp":
+                WriteRow(Row(IdB) with { StickyStamp = SyncedStamp(IdB) });
+                break;
+            case "tier-stamp":
+                WriteRow(Row(IdB) with { TierStamp = SyncedStamp(IdB) });
+                break;
+            case "row-not-active":
+                WriteRow(Row(IdB) with { State = SyncMerge.RowState.Forgotten });
+                break;
         }
+
+        await AssertNothing(_rig.B);
+        Assert.True(OnRemote(IdB));
+    }
+
+    [GitFact]
+    public async Task Nothing_WhenTheOtherIsPinnedButNotScanned()
+    {
+        await BuildPair();
+        B.Store.Move(Tier.Warm, ContentType.Memory, Tier.Hot, ContentType.Memory, IdB);
+        await Sync(_rig.B); // the row now says hot and not sticky
+        B.Store.SetSticky(ContentType.Memory, IdB, true);
+
+        await AssertNothing(_rig.B);
+        Assert.True(OnRemote(IdB));
+    }
+
+    // ---- the other record ----
+
+    [GitFact]
+    public async Task Nothing_WhenTheOthersRecordDiffersFromItsBase()
+    {
+        await BuildPair();
+        // an unknown field only: every other check still agrees
+        WriteRow(Row(IdB) with { BaseJson = "{\"x_extra\":1," + Row(IdB).BaseJson![1..] });
+        Assert.NotNull(Parse(IdB, Row(IdB).BaseJson!));
+
+        await AssertNothing(_rig.B);
+        Assert.True(OnRemote(IdB));
+    }
+
+    [GitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Nothing_WhenTheOthersRecordCannotBeUsed(bool readable)
+    {
+        await BuildPair();
+        var result = readable
+            ? new GitResult(0, "not a record\n"u8.ToArray(), "", null, TimeSpan.Zero)
+            : new GitResult(128, [], "fatal", SyncGit.FailureKind.Other, TimeSpan.Zero);
+        FaultBlob(IdB, result);
 
         await AssertNothing(_rig.B);
         Assert.True(OnRemote(IdB));
@@ -244,15 +313,54 @@ public sealed class GitSyncPusherAliasTests : IDisposable
         await Sync(_rig.T);
         await Sync(_rig.B);
         GitSyncAliases.InsertOpen(B.Pull.Connection, idM, IdB, H);
-        var sha = B.Pull.CloneGit("rev-parse", B.Pull.Last + ":" + SyncValidation.recordPath(IdA)).Trim();
-        B.Pull.Fault = c => c.IsCatBlob && ((SyncGit.GitCommand.CatBlob)c).sha == sha
-            ? new GitResult(128, [], "fatal", SyncGit.FailureKind.Other, TimeSpan.Zero)
-            : null;
+        FaultBlob(IdA, new GitResult(128, [], "fatal", SyncGit.FailureKind.Other, TimeSpan.Zero));
 
         await AssertNothing(_rig.B);
 
         B.Pull.Fault = _ => null;
         Assert.Equal([IdB], Assert.IsType<PushOutcome.Pushed>(await Remove(_rig.B)).Summary.Removed);
+    }
+
+    // ---- the canonical id held here ----
+
+    [GitTheory]
+    [InlineData("sync-row")]
+    [InlineData("review-item")]
+    [InlineData("knowledge")]
+    public async Task Nothing_WhenTheCanonicalHasOtherLocalState(string state)
+    {
+        await BuildPair();
+        switch (state)
+        {
+            case "sync-row":
+                WriteRow(Row(IdB) with { EntryId = IdA, State = SyncMerge.RowState.Forgotten });
+                break;
+            case "review-item":
+                GitSyncReviews.UpsertPinItem(B.Pull.Connection, new PinItem(IdA, "new-pin", "open", "h", "m", 1));
+                break;
+            case "knowledge":
+                B.Store.Insert(Tier.Cold, ContentType.Knowledge, new InsertEntryOpts(Content: "A document.", Id: IdA));
+                break;
+        }
+
+        await AssertNothing(_rig.B);
+        Assert.True(OnRemote(IdB));
+    }
+
+    // ---- the head ----
+
+    [GitFact]
+    public async Task Nothing_WhenTheHeadIsNotTheLastSyncedCommit()
+    {
+        await BuildPair();
+        var head = B.Pull.Last!;
+        B.Pull.SetLast(B.Pull.CloneGit("rev-parse", head + "~1").Trim());
+        var pushes = _rig.B.PushCalls();
+
+        Assert.Null(await B.Pusher().RemoveAliasedAsync(head, CancellationToken.None));
+
+        Assert.Equal(pushes, _rig.B.PushCalls());
+        Assert.True(OnRemote(IdB));
     }
 
     // ---- the cap and the rejected push ----
