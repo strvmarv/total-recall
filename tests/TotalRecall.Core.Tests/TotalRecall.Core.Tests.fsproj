@@ -43,6 +43,7 @@
     <Compile Include="SyncReportTests.fs" />
     <Compile Include="SyncRunnerTests.fs" />
     <Compile Include="SyncBudgetTests.fs" />
+    <Compile Include="SyncEtaTests.fs" />
     <Compile Include="AotSafeStringTests.fs" />
     <Compile Include="NoFormatStringsTests.fs" />
     <Compile Include="Program.fs" />
