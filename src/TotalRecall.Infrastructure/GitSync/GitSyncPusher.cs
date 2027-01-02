@@ -96,6 +96,9 @@ public sealed partial class GitSyncPusher
     /// <summary>Test seam: called immediately before the push command (a test makes the remote move here).</summary>
     internal Action? BeforePush { get; set; }
 
+    /// <summary>Called immediately before the network push, so not when there is nothing to push.</summary>
+    internal Action? Sending { get; set; }
+
     /// <summary>How many transactions were opened (the plan transaction and the finalize transaction).</summary>
     internal int TransactionCount { get; set; }
 

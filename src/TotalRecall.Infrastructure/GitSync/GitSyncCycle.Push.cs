@@ -4,6 +4,9 @@ namespace TotalRecall.Infrastructure.GitSync;
 
 public sealed partial class GitSyncCycle
 {
+    /// <summary>Test seam: called with the pusher the cycle builds for its push, before it runs.</summary>
+    internal Action<GitSyncPusher>? ConfigurePusher { get; set; }
+
     /// <summary>
     /// The push step (decision 6). Returns the outcome that ends the cycle, or null to run another attempt from the scan
     /// (another machine won the race for the branch, or the push found the clone damaged and it was replaced).
@@ -12,8 +15,10 @@ public sealed partial class GitSyncCycle
     {
         Enter(state, SyncCycle.Step.Push, ct);
         state.Attempts++;
-        var result = await new GitSyncPusher(_client, _store, _settings.Branch, _settings.MachineLabel)
-            .PushAsync(state.Apply!, state.Scan, ct).ConfigureAwait(false);
+        var pusher = new GitSyncPusher(_client, _store, _settings.Branch, _settings.MachineLabel);
+        pusher.Sending = () => _progress?.Enter(SyncPhase.Send, "sending changes");
+        ConfigurePusher?.Invoke(pusher);
+        var result = await pusher.PushAsync(state.Apply!, state.Scan, ct).ConfigureAwait(false);
         state.Push = result;
 
         // Once the push command has succeeded the push has finalized whatever the token says: that is a Done, and a

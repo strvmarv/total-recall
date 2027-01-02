@@ -196,6 +196,44 @@ public sealed class GitSyncCyclePullOnlyTests : IDisposable
         Assert.Equal(SyncPhase.Idle, progress.Snapshot().Phase);
     }
 
+    /// <summary>Runs one cycle and returns the phases read once the pusher's push callback has run.</summary>
+    private async Task<List<SyncPhase>> PhasesAtTheNetworkPush()
+    {
+        var progress = new SyncProgress(Tick);
+        var seen = new List<SyncPhase>();
+        var cycle = _rig.CycleWithProgress(progress);
+        cycle.ConfigurePusher = pusher =>
+        {
+            var sending = pusher.Sending;
+            pusher.Sending = () =>
+            {
+                sending?.Invoke();
+                seen.Add(progress.Snapshot().Phase);
+            };
+        };
+        Done(await cycle.RunAsync());
+        return seen;
+    }
+
+    [GitFact]
+    public async Task Progress_IsSend_AtTheNetworkPush()
+    {
+        _rig.Push.Seed(Rec(A, "Use bun."));
+        _rig.Push.AddMemory(Tier.Warm, B, "My own text.");
+
+        Assert.Equal([SyncPhase.Send], await PhasesAtTheNetworkPush());
+        Assert.Equal(1, _rig.PushCalls());
+    }
+
+    [GitFact]
+    public async Task Progress_IsNeverSend_WithNothingToPush()
+    {
+        _rig.Push.Seed(Rec(A, "Use bun."));
+
+        Assert.Empty(await PhasesAtTheNetworkPush());
+        Assert.Equal(0, _rig.PushCalls());
+    }
+
     [GitFact]
     public async Task Progress_ReadsLock_WhileAnotherHandleHoldsTheLockFile()
     {

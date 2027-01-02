@@ -126,6 +126,7 @@ public sealed partial class GitSyncPusher
             BeforePush?.Invoke();
             if (ct.IsCancellationRequested)
                 return await Abandon(head, temps, newPaths, Cancelled()).ConfigureAwait(false);
+            Sending?.Invoke();
             var pushed = await _client.PushAsync(_branch, cancellationToken: ct).ConfigureAwait(false);
             if (pushed.IsOk)
                 return new WriteOutcome.Committed(commit);

@@ -1,5 +1,6 @@
 using System.Globalization;
 using TotalRecall.Core;
+using static TotalRecall.Core.SyncEta;
 
 namespace TotalRecall.Infrastructure.GitSync;
 
@@ -11,14 +12,19 @@ public enum SyncPhase
     Check,
     Fetch,
     Apply,
+    Send,
 }
 
 /// <summary>
 /// One consistent reading of <see cref="SyncProgress"/>. <see cref="Done"/>, <see cref="Total"/> and
-/// <see cref="BytesReceived"/> belong to the stage that is running and are 0 when it has not reported them.
+/// <see cref="BytesReceived"/> belong to the stage that is running and are 0 when it has not reported them; in a fetch,
+/// the counts are those of git's current stage and the bytes those of the whole fetch. <see cref="Step"/> says whether
+/// the counts are those of a counted step, and <see cref="FirstDone"/> and <see cref="FirstAt"/> are the count and time
+/// of the first report that carried a count (null: none yet).
 /// </summary>
 public readonly record struct SyncProgressSnapshot(
-    SyncPhase Phase, long Done, long Total, long BytesReceived, DateTimeOffset LastProgressAt);
+    SyncPhase Phase, long Done, long Total, long BytesReceived, DateTimeOffset LastProgressAt,
+    SyncStep Step = SyncStep.Uncounted, long FirstDone = 0, DateTimeOffset? FirstAt = null);
 
 /// <summary>
 /// The progress of one sync run (#183): the writer side reports phases and counts, a reader on any thread takes a
@@ -40,6 +46,10 @@ public sealed class SyncProgress
     private long _done;
     private long _total;
     private long _bytes;
+    private SyncStep _step;
+    private long _firstDone;
+    private DateTimeOffset? _firstAt;
+    private string _fetchStage = "";
     private DateTimeOffset _lastProgressAt;
     private DateTimeOffset _lastLineAt;
 
@@ -53,13 +63,13 @@ public sealed class SyncProgress
     }
 
     /// <summary>A run starts: nothing of the previous one is left.</summary>
-    public void Begin() => Reset(SyncPhase.Idle, "");
+    public void Begin() => Reset(SyncPhase.Idle, "", SyncStep.Uncounted);
 
     /// <summary>A stage starts: its counters are 0. <paramref name="stage"/> is the name its lines start with.</summary>
-    public void Enter(SyncPhase phase, string stage) => Reset(phase, stage);
+    public void Enter(SyncPhase phase, string stage, SyncStep step = SyncStep.Uncounted) => Reset(phase, stage, step);
 
     /// <summary>The run is over, however it ended.</summary>
-    public void End() => Reset(SyncPhase.Idle, "");
+    public void End() => Reset(SyncPhase.Idle, "", SyncStep.Uncounted);
 
     public void Counted(long done, long total) => Advance(done, total, null);
 
@@ -67,7 +77,8 @@ public sealed class SyncProgress
 
     /// <summary>
     /// One segment of `git fetch --progress` standard error. A part the line does not have keeps its last value, and a
-    /// segment that is not a progress line still counts as progress. Outside <see cref="SyncPhase.Fetch"/> it does
+    /// segment that is not a progress line still counts as progress. A line of another git stage than the last one drops
+    /// that stage's counts and first report (not the bytes). Outside <see cref="SyncPhase.Fetch"/> it does
     /// nothing: standard error can arrive late, when the counters already belong to another stage.
     /// </summary>
     public void FetchLine(string stderrSegment)
@@ -80,38 +91,53 @@ public sealed class SyncProgress
             total = t.Value;
         }
 
-        Advance(done, total, line?.Bytes?.Value, only: SyncPhase.Fetch);
+        Advance(done, total, line?.Bytes?.Value, only: SyncPhase.Fetch, fetchStage: line?.Stage);
     }
 
     public SyncProgressSnapshot Snapshot()
     {
         lock (_gate)
-            return new SyncProgressSnapshot(_phase, _done, _total, _bytes, _lastProgressAt);
+            return new SyncProgressSnapshot(_phase, _done, _total, _bytes, _lastProgressAt, _step, _firstDone, _firstAt);
     }
 
-    private void Reset(SyncPhase phase, string stage)
+    private void Reset(SyncPhase phase, string stage, SyncStep step)
     {
         lock (_gate)
         {
             _phase = phase;
             _stage = stage;
-            _done = _total = _bytes = 0;
+            _step = step;
+            _fetchStage = "";
+            _done = _total = _bytes = _firstDone = 0;
+            _firstAt = null;
             _lastProgressAt = _lastLineAt = _clock();
         }
     }
 
-    private void Advance(long? done, long? total, long? bytes, SyncPhase? only = null)
+    private void Advance(long? done, long? total, long? bytes, SyncPhase? only = null, string? fetchStage = null)
     {
         string? text = null;
         lock (_gate)
         {
             if (only is { } phase && _phase != phase)
                 return;
+            if (fetchStage is not null && fetchStage != _fetchStage)
+            {
+                _fetchStage = fetchStage;
+                _step = isDownloadStage(fetchStage) ? SyncStep.Download : SyncStep.Uncounted;
+                _done = _total = _firstDone = 0;
+                _firstAt = null;
+            }
             _done = done ?? _done;
             _total = total ?? _total;
             _bytes = bytes ?? _bytes;
             var now = _clock();
             _lastProgressAt = now;
+            if (done is { } first && _firstAt is null)
+            {
+                _firstDone = first;
+                _firstAt = now;
+            }
             if (_report is not null && _phase != SyncPhase.Idle && _total > 0 && now - _lastLineAt >= _minInterval)
             {
                 _lastLineAt = now;

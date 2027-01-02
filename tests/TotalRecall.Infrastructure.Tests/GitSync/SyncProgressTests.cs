@@ -1,4 +1,5 @@
 using TotalRecall.Infrastructure.GitSync;
+using static TotalRecall.Core.SyncEta;
 using Xunit;
 
 namespace TotalRecall.Infrastructure.Tests.GitSync;
@@ -28,7 +29,9 @@ public sealed class SyncProgressTests
         Advance(Second);
         progress.Counted(3, 10);
 
-        Assert.Equal(new SyncProgressSnapshot(SyncPhase.Apply, 3, 10, 0, Start + Second + Second), progress.Snapshot());
+        Assert.Equal(
+            new SyncProgressSnapshot(SyncPhase.Apply, 3, 10, 0, Start + Second + Second, FirstDone: 3, FirstAt: Start + Second + Second),
+            progress.Snapshot());
     }
 
     [Fact]
@@ -169,7 +172,9 @@ public sealed class SyncProgressTests
 
         progress.FetchLine(segment!);
 
-        Assert.Equal(new SyncProgressSnapshot(SyncPhase.Fetch, 4, 8, 0, Start + Second), progress.Snapshot());
+        Assert.Equal(
+            new SyncProgressSnapshot(SyncPhase.Fetch, 4, 8, 0, Start + Second, FirstDone: 4, FirstAt: Start),
+            progress.Snapshot());
     }
 
     [Theory]
@@ -191,6 +196,111 @@ public sealed class SyncProgressTests
 
         Assert.Equal(before, progress.Snapshot());
         Assert.Empty(_lines);
+    }
+
+    // ---- the counted step ----
+
+    [Fact]
+    public void Counted_KeepsTheStepsFirstReport()
+    {
+        var progress = New();
+        progress.Begin();
+        progress.Enter(SyncPhase.Apply, "applying entries", SyncStep.ApplyEntries);
+
+        progress.Counted(1, 10);
+        Advance(TimeSpan.FromSeconds(3));
+        progress.Counted(4, 10);
+
+        var snapshot = progress.Snapshot();
+        Assert.Equal(SyncStep.ApplyEntries, snapshot.Step);
+        Assert.Equal(4, snapshot.Done);
+        Assert.Equal(1, snapshot.FirstDone);
+        Assert.Equal(Start, snapshot.FirstAt);
+    }
+
+    [Theory]
+    [InlineData("Receiving objects:  45% (81/180), 512.00 KiB | 1.20 MiB/s", 81)]
+    [InlineData("Unpacking objects:  10% (3/30)", 3)]
+    public void FetchLine_OfADownloadStage_IsTheDownloadStep(string segment, long first)
+    {
+        var progress = New();
+        progress.Begin();
+        progress.Enter(SyncPhase.Fetch, "fetching");
+
+        progress.FetchLine(segment);
+
+        var snapshot = progress.Snapshot();
+        Assert.Equal(SyncStep.Download, snapshot.Step);
+        Assert.Equal(first, snapshot.FirstDone);
+        Assert.Equal(Start, snapshot.FirstAt);
+    }
+
+    [Fact]
+    public void FetchLine_ANewGitStage_StartsItsCountsAgain_AndKeepsTheBytes()
+    {
+        var progress = New();
+        progress.Begin();
+        progress.Enter(SyncPhase.Fetch, "fetching");
+        progress.FetchLine("Receiving objects:  45% (81/180), 512.00 KiB | 1.20 MiB/s");
+        Advance(Second);
+
+        progress.FetchLine("Resolving deltas:  1% (1/90)");
+
+        Assert.Equal(
+            new SyncProgressSnapshot(
+                SyncPhase.Fetch, 1, 90, 512 * 1024, Start + Second, SyncStep.Uncounted, FirstDone: 1, FirstAt: Start + Second),
+            progress.Snapshot());
+    }
+
+    [Fact]
+    public void FetchLine_ANewGitStageWithoutCounts_LeavesNoCounts()
+    {
+        var progress = New();
+        progress.Begin();
+        progress.Enter(SyncPhase.Fetch, "fetching");
+        progress.FetchLine("remote: Compressing objects:  50% (2/4)");
+
+        progress.FetchLine("Receiving objects:   0%, 10 bytes");
+
+        Assert.Equal(
+            new SyncProgressSnapshot(SyncPhase.Fetch, 0, 0, 10, Start, SyncStep.Download),
+            progress.Snapshot());
+    }
+
+    [Fact]
+    public void FetchLine_ThatIsNotProgress_ChangesNeitherCountsNorFirstReport()
+    {
+        var progress = New();
+        progress.Begin();
+        progress.Enter(SyncPhase.Fetch, "fetching");
+        progress.FetchLine("Receiving objects:  45% (81/180)");
+        var before = progress.Snapshot();
+        Advance(Second);
+
+        progress.FetchLine("fatal: the remote end hung up unexpectedly");
+
+        Assert.Equal(before with { LastProgressAt = Start + Second }, progress.Snapshot());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EnterAndBegin_ClearTheStep(bool begin)
+    {
+        var progress = New();
+        progress.Begin();
+        progress.Enter(SyncPhase.Apply, "applying entries", SyncStep.ApplyEntries);
+        progress.Counted(2, 4);
+
+        if (begin)
+            progress.Begin();
+        else
+            progress.Enter(SyncPhase.Send, "sending changes");
+
+        var snapshot = progress.Snapshot();
+        Assert.Equal(SyncStep.Uncounted, snapshot.Step);
+        Assert.Equal(0, snapshot.FirstDone);
+        Assert.Null(snapshot.FirstAt);
     }
 
     [Fact]
