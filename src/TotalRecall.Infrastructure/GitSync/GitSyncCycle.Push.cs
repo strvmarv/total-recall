@@ -126,7 +126,7 @@ public sealed partial class GitSyncCycle
     }
 
     /// <summary>
-    /// The two applies of one attempt as one: the counts added and the lists merged by id, the later entry winning. What
+    /// Two applies of one run as one: the counts added and the lists merged by id, the later entry winning. What
     /// failed, was deferred or was not attempted is the later apply's alone, as it tries those again.
     /// </summary>
     private static ApplySummary Combine(ApplySummary first, ApplySummary second)

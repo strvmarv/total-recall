@@ -25,16 +25,11 @@ public sealed partial class GitSyncCycle
         // What earlier attempts pushed, applied and merged (#424): a retry must not lose it.
         private PushSummary? _pushedBefore;
         private ApplySummary? _applyBefore;
-        private int _mergedBefore;
 
         /// <summary>Keeps what the attempt that just ran did and clears its results for the next one.</summary>
         public void StartAttempt()
         {
-            if (Apply is { } apply)
-            {
-                _applyBefore = apply;
-                _mergedBefore += apply.Merged;
-            }
+            _applyBefore = AllApplied();
             if (Push is PushOutcome.Pushed pushed)
                 _pushedBefore = Add(_pushedBefore, pushed.Summary);
             Fetch = null;
@@ -45,9 +40,6 @@ public sealed partial class GitSyncCycle
 
         public CycleSummary ToSummary()
         {
-            var apply = Apply is { } last ? last with { Merged = _mergedBefore + last.Merged }
-                : _applyBefore is { } kept ? kept with { Merged = _mergedBefore }
-                : null;
             var push = _pushedBefore is null
                 ? Push
                 : new PushOutcome.Pushed(Push switch
@@ -56,8 +48,14 @@ public sealed partial class GitSyncCycle
                     PushOutcome.NothingToPush n => Add(_pushedBefore, n.Summary),
                     _ => _pushedBefore,
                 });
-            return new(Attempts, Scan, Fetch, apply, push, PushSkipped, Cloned, SidelinedClone);
+            return new(Attempts, Scan, Fetch, AllApplied(), push, PushSkipped, Cloned, SidelinedClone);
         }
+
+        /// <summary>What the earlier attempts and this one applied, as one (<see cref="Combine"/>).</summary>
+        private ApplySummary? AllApplied() =>
+            Apply is not { } last ? _applyBefore
+            : _applyBefore is { } before ? Combine(before, last)
+            : last;
 
         /// <summary>
         /// The records written and removed of both pushes, with the later commit; what is blocked, deferred, skipped or

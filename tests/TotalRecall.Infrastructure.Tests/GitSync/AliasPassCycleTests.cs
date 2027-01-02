@@ -144,6 +144,28 @@ public sealed class AliasPassCycleTests : IDisposable
         NoReviewItem(_rig.B);
     }
 
+    [GitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APairImportedBeforeAnyFirstSync_EndsAsOneMemory_UnderTheLowerId(bool lowerOnA)
+    {
+        _rig.Seed();
+        _rig.JoinB();
+        SeedLegacy(_rig.A, lowerOnA ? IdA : IdB);
+        SeedLegacy(_rig.B, lowerOnA ? IdB : IdA);
+
+        await Run(_rig.A);
+        await Run(_rig.B);
+        await Run(_rig.A);
+        await Run(_rig.B);
+
+        Assert.Equal([IdA], Ids(_rig.A));
+        Assert.Equal([IdA], Ids(_rig.B));
+        Assert.Equal([IdA], Records());
+        NoReviewItem(_rig.A);
+        NoReviewItem(_rig.B);
+    }
+
     [GitFact]
     public async Task TagsTierAndALocalPin_AreKept()
     {
@@ -271,6 +293,27 @@ public sealed class AliasPassCycleTests : IDisposable
         Assert.Equal(SyncCycle.maxAttempts, summary.Attempts);
         Assert.Equal([IdB], Ids(_rig.B));
         Assert.Equal([IdA, IdB], Records());
+    }
+
+    [GitFact]
+    public async Task ARejectedRemoval_KeepsWhatTheEarlierAttemptApplied()
+    {
+        await Pair();
+        await Run(_rig.A); // publishes IdA
+        _rig.A.Push.AddMemory(Tier.Warm, IdC, "An unrelated memory.");
+        await Run(_rig.A);
+
+        var outcome = await RunWithPushHook(_rig.B, call =>
+        {
+            if (call == 2) // 1: B's own record; 2: the removal
+                MoveRemote("other.txt");
+        });
+
+        var summary = Done(outcome);
+        Assert.Equal(2, summary.Attempts);
+        Assert.Equal(1, summary.Apply!.Inserted);
+        Assert.Equal(1, summary.Apply.Merged);
+        Assert.Equal([IdA, IdC], Ids(_rig.B));
     }
 
     // ---- the canonical id deleted ----
