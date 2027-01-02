@@ -234,7 +234,7 @@ public sealed partial class GitSyncApplier
         }
         foreach (var id in pinIds)
             groups[id] = VisitGroup.Pin;
-        Progress?.Enter(SyncPhase.Apply, "applying entries");
+        Progress?.Enter(SyncPhase.Apply, "applying entries", SyncEta.SyncStep.ApplyEntries);
 
         // The delete guard (D1 to D4).
         AliasPass aliases;

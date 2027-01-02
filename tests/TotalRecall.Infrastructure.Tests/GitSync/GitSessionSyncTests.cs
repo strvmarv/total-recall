@@ -2,6 +2,7 @@ using Microsoft.FSharp.Core;
 using TotalRecall.Core;
 using TotalRecall.Infrastructure.GitSync;
 using Xunit;
+using static TotalRecall.Core.SyncEta;
 using GitConfig = TotalRecall.Core.Config.GitSyncConfig;
 using SessionStart = TotalRecall.Core.Config.GitSessionStart;
 
@@ -169,6 +170,8 @@ public sealed class GitSessionSyncTests
 
         Assert.Equal("continuing", start.Outcome.State);
         Assert.InRange(start.Outcome.Seconds, 8, 9);
+        Assert.Null(start.Outcome.Reason);
+        Assert.Null(start.Outcome.EtaSeconds);
         Assert.Equal([GitSyncRunMode.PullOnly], rig.Runner.Starts);
         Assert.All(rig.Polls, p => Assert.True(p <= TimeSpan.FromMilliseconds(250)));
     }
@@ -178,12 +181,15 @@ public sealed class GitSessionSyncTests
     {
         var rig = new Rig();
         rig.Runner.Returns(Pending().Task);
-        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(SyncPhase.Apply, 3, 10, 0, rig.Now);
+        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(
+            SyncPhase.Apply, 3, 10, 0, rig.Now, SyncStep.ApplyEntries);
 
         using var start = await rig.Sync().StartAsync(default);
 
         Assert.Equal("continuing", start.Outcome.State);
         Assert.InRange(start.Outcome.Seconds, 20, 21);
+        Assert.Null(start.Outcome.Reason);
+        Assert.Null(start.Outcome.EtaSeconds);
         Assert.Equal(7, start.Outcome.Remaining);
         Assert.Null(start.Outcome.Applied);
         Assert.True(start.WaitedPastSoft);
@@ -200,6 +206,162 @@ public sealed class GitSessionSyncTests
 
         Assert.Equal("continuing", start.Outcome.State);
         Assert.Null(start.Outcome.Remaining);
+    }
+
+    [Fact]
+    public async Task Entries_still_being_read_are_not_reported_as_entries_left()
+    {
+        var rig = new Rig();
+        rig.Runner.Returns(Pending().Task);
+        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(SyncPhase.Apply, 3, 10, 0, rig.Now);
+
+        using var start = await rig.Sync().StartAsync(default);
+
+        Assert.Equal("continuing", start.Outcome.State);
+        Assert.Null(start.Outcome.Remaining);
+    }
+
+    // ---- start: the early hand-over ----
+
+    // 3 of 10 in the first 10 seconds: 23.3 seconds are left at the soft limit
+    [Theory]
+    [InlineData(SyncPhase.Apply, SyncStep.ApplyEntries, "many changes", 7L)]
+    [InlineData(SyncPhase.Fetch, SyncStep.Download, "slow connection", null)]
+    public async Task A_step_that_cannot_end_in_time_is_handed_over_at_the_soft_limit(
+        SyncPhase phase, SyncStep step, string reason, long? remaining)
+    {
+        var rig = new Rig();
+        rig.Runner.Returns(Pending().Task);
+        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(phase, 3, 10, 0, rig.Now, step, 0, T0);
+
+        using var start = await rig.Sync().StartAsync(default);
+
+        Assert.Equal("continuing", start.Outcome.State);
+        Assert.Equal(10, start.Outcome.Seconds);
+        Assert.Equal(reason, start.Outcome.Reason);
+        Assert.Equal(24, start.Outcome.EtaSeconds);
+        Assert.Equal(remaining, start.Outcome.Remaining);
+        Assert.True(start.WaitedPastSoft);
+        Assert.Equal(1, rig.Runner.Holds);
+    }
+
+    [Theory]
+    // 5 seconds left at the soft limit: ends within the ceiling
+    [InlineData(SyncPhase.Apply, SyncStep.ApplyEntries, 200, 300)]
+    // no projection
+    [InlineData(SyncPhase.Check, SyncStep.Uncounted, 0, 0)]
+    // counts of a step that is not projected
+    [InlineData(SyncPhase.Apply, SyncStep.Uncounted, 3, 10)]
+    public async Task A_wait_with_no_reason_to_hand_over_goes_on_past_the_soft_limit(
+        SyncPhase phase, SyncStep step, long done, long total)
+    {
+        var rig = new Rig();
+        var run = Pending();
+        rig.Runner.Returns(run.Task);
+        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(phase, done, total, 0, rig.Now, step, 0, T0);
+        rig.OnPoll = elapsed =>
+        {
+            if (elapsed >= TimeSpan.FromSeconds(12))
+                run.TrySetResult(Done());
+        };
+
+        using var start = await rig.Sync().StartAsync(default);
+
+        Assert.Equal("done", start.Outcome.State);
+        Assert.Equal(12, start.Outcome.Seconds);
+        Assert.Null(start.Outcome.EtaSeconds);
+    }
+
+    // ---- start: the progress messages ----
+
+    [Theory]
+    [InlineData(1.5, new int[0])]
+    [InlineData(7.0, new[] { 2, 4, 6 })]
+    public async Task A_message_goes_out_every_two_seconds_of_the_wait(double endsAfter, int[] at)
+    {
+        var rig = new Rig();
+        var run = Pending();
+        rig.Runner.Returns(run.Task);
+        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(
+            SyncPhase.Fetch, 3, 10, 2048, rig.Now, SyncStep.Download, 0, T0);
+        rig.OnPoll = elapsed =>
+        {
+            if (elapsed >= TimeSpan.FromSeconds(endsAfter))
+                run.TrySetResult(Done());
+        };
+        var messages = new List<(DateTimeOffset At, string Text)>();
+
+        using var start = await rig.Sync().StartAsync(default, text => messages.Add((rig.Now, text)));
+
+        Assert.Equal("done", start.Outcome.State);
+        Assert.Equal(
+            at.Select(s => (T0.AddSeconds(s), SyncEta.message(
+                SyncActivity.Fetching, SyncStep.Download, 3, 10, 2048, SyncEta.secondsLeft(3, 10, 0, TimeSpan.FromSeconds(s))))),
+            messages);
+    }
+
+    [Theory]
+    [InlineData(SyncPhase.Idle, SyncActivity.Starting)]
+    [InlineData(SyncPhase.Lock, SyncActivity.Waiting)]
+    [InlineData(SyncPhase.Check, SyncActivity.Checking)]
+    [InlineData(SyncPhase.Fetch, SyncActivity.Fetching)]
+    [InlineData(SyncPhase.Apply, SyncActivity.Applying)]
+    [InlineData(SyncPhase.Send, SyncActivity.Sending)]
+    public async Task A_message_says_what_the_phase_does(SyncPhase phase, SyncActivity activity)
+    {
+        var rig = new Rig();
+        var run = Pending();
+        rig.Runner.Returns(run.Task);
+        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(phase, 0, 0, 0, rig.Now);
+        rig.OnPoll = elapsed =>
+        {
+            if (elapsed >= TimeSpan.FromSeconds(3))
+                run.TrySetResult(Done());
+        };
+        var messages = new List<string>();
+
+        using var start = await rig.Sync().StartAsync(default, messages.Add);
+
+        Assert.Equal([SyncEta.message(activity, SyncStep.Uncounted, 0, 0, 0, null)], messages);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_start_that_does_not_wait_sends_no_message(bool off)
+    {
+        var rig = new Rig();
+        rig.Runner.Returns(Pending().Task);
+        var messages = new List<string>();
+
+        using var start = await rig.Sync(off ? SessionStart.Off : SessionStart.Background)
+            .StartAsync(default, messages.Add);
+
+        Assert.Empty(messages);
+    }
+
+    [Fact]
+    public async Task A_throwing_progress_action_changes_nothing()
+    {
+        var rig = new Rig();
+        var run = Pending();
+        rig.Runner.Returns(run.Task);
+        rig.Runner.ReadSnapshot = () => new SyncProgressSnapshot(SyncPhase.Fetch, 0, 0, 0, rig.Now);
+        rig.OnPoll = elapsed =>
+        {
+            if (elapsed >= TimeSpan.FromSeconds(7))
+                run.TrySetResult(Done());
+        };
+        var calls = 0;
+
+        using var start = await rig.Sync().StartAsync(default, _ =>
+        {
+            calls++;
+            throw new InvalidOperationException("closed");
+        });
+
+        Assert.Equal(new SessionSyncOutcome("done", null, 7, 0, null, null), start.Outcome);
+        Assert.Equal(3, calls);
     }
 
     [Fact]
@@ -365,6 +527,8 @@ public sealed class GitSessionSyncTests
         using var start = await rig.Sync(SessionStart.Background).StartAsync(default);
 
         Assert.Equal("continuing", start.Outcome.State);
+        Assert.Null(start.Outcome.Reason);
+        Assert.Null(start.Outcome.EtaSeconds);
         Assert.Empty(rig.Polls);
         Assert.Equal(1, rig.Runner.Holds);
     }

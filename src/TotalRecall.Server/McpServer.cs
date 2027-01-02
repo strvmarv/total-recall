@@ -6,6 +6,7 @@
 //
 //   Requests:        initialize, shutdown, ping, tools/list, tools/call
 //   Notifications:   notifications/initialized, notifications/cancelled
+//   Sends:           notifications/progress (a tools/call with a progressToken)
 //
 // Serialization goes through the source-generated JsonContext (Task 4.0) so
 // the server stays AOT- and trim-safe. No JsonNode, no untyped reflection
@@ -72,6 +73,8 @@ public sealed class McpServer
     private readonly TextReader _stdin;
     private readonly TextWriter _stdout;
     private readonly ToolRegistry _registry;
+    // Held for every write to stdout: a progress notification comes from another thread.
+    private readonly object _writeLock = new();
     private Func<Task>? _onInitialized;
 
     public McpServer(
@@ -244,9 +247,15 @@ public sealed class McpServer
         if (!_registry.TryGet(callParams.Name, out var handler) || handler is null)
             throw new InvalidOperationException($"Tool not found: {callParams.Name}");
 
+        var progress = handler is IProgressToolHandler && ProgressToken(callParams.Meta) is { } token
+            ? new ProgressSink(this, token)
+            : null;
         try
         {
-            return await handler.ExecuteAsync(callParams.Arguments, ct).ConfigureAwait(false);
+            return handler is IProgressToolHandler reporting
+                ? await reporting.ExecuteAsync(
+                    callParams.Arguments, progress is null ? null : progress.Send, ct).ConfigureAwait(false)
+                : await handler.ExecuteAsync(callParams.Arguments, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -258,6 +267,53 @@ public sealed class McpServer
             // stderr). Envelope-level failures above (missing params, unknown
             // tool) intentionally stay on the protocol-error path.
             return ErrorTranslator.Translate(ex);
+        }
+        finally
+        {
+            // before the result is written
+            progress?.Close();
+        }
+    }
+
+    private static JsonElement? ProgressToken(JsonElement? meta) =>
+        meta is { ValueKind: JsonValueKind.Object } m
+        && m.TryGetProperty("progressToken", out var token)
+        && token.ValueKind is JsonValueKind.String or JsonValueKind.Number
+            ? token
+            : null;
+
+    /// <summary>The progress notifications of one call.</summary>
+    private sealed class ProgressSink(McpServer server, JsonElement token)
+    {
+        private long _count;
+        private bool _closed;
+
+        public void Send(string message)
+        {
+            try
+            {
+                lock (server._writeLock)
+                {
+                    if (_closed) return;
+                    var note = new NotificationMessage
+                    {
+                        Method = "notifications/progress",
+                        Params = JsonSerializer.SerializeToElement(
+                            new ProgressParams { ProgressToken = token, Progress = ++_count, Message = message },
+                            JsonContext.Default.ProgressParams),
+                    };
+                    server.WriteLine(JsonSerializer.Serialize(note, JsonContext.Default.NotificationMessage));
+                }
+            }
+            catch
+            {
+                // best effort: a lost notification never fails the call
+            }
+        }
+
+        public void Close()
+        {
+            lock (server._writeLock) _closed = true;
         }
     }
 
@@ -282,8 +338,7 @@ public sealed class McpServer
             Id = id,
             Result = resultJson,
         };
-        _stdout.WriteLine(JsonSerializer.Serialize(resp, JsonContext.Default.JsonRpcResponse));
-        _stdout.Flush();
+        WriteLine(JsonSerializer.Serialize(resp, JsonContext.Default.JsonRpcResponse));
     }
 
     private void WriteError(JsonElement? id, int code, string message)
@@ -295,7 +350,15 @@ public sealed class McpServer
             Id = id ?? JsonNull,
             Error = new JsonRpcError { Code = code, Message = message },
         };
-        _stdout.WriteLine(JsonSerializer.Serialize(resp, JsonContext.Default.JsonRpcResponse));
-        _stdout.Flush();
+        WriteLine(JsonSerializer.Serialize(resp, JsonContext.Default.JsonRpcResponse));
+    }
+
+    private void WriteLine(string line)
+    {
+        lock (_writeLock)
+        {
+            _stdout.WriteLine(line);
+            _stdout.Flush();
+        }
     }
 }

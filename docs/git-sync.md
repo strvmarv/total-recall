@@ -89,6 +89,8 @@ Pins do not apply by themselves. A pinned memory from another machine arrives as
 - When a session starts and ends.
 - When you run `total-recall sync now`.
 
+A session start waits only so long for the pull. Then the session goes on and the sync finishes in the background. From the soft limit on (`session_start_soft_seconds`, 10 by default), a sync whose current step, at its measured rate, would end after `session_start_max_seconds` is handed to the background. The assistant is then told why (`slow connection` or `many changes`) and, as an estimate for the current step only, how many seconds that step still needs. While the call waits, the server also sends progress messages to a host that asks for them; whether the host shows them is up to the host.
+
 A server that is already running notices `init`, `join` and `leave` within about 10 seconds. No restart is needed.
 
 You change the timing in the `[git_sync]` table of `config.toml`, by editing the file by hand: `interval_seconds` (`0` turns the background sync off), `session_start`, `session_end` and their time limits. The values are in the [configuration reference](configuration.md).

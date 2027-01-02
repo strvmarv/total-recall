@@ -21,6 +21,7 @@ public sealed class FakeGitSessionSync : IGitSessionSync
     public List<string?> Cleared { get; } = new();
 
     public Action? OnStart { get; set; }
+    public Action<string>? Progress { get; private set; }
     /// <summary>The pull's own wait: <see cref="StartAsync"/> answers when it ends.</summary>
     public Task Pull { get; set; } = Task.CompletedTask;
     public Action? OnRead { get; set; }
@@ -29,9 +30,10 @@ public sealed class FakeGitSessionSync : IGitSessionSync
     public Action? OnEnd { get; set; }
     public List<bool> EndWaitAllowed { get; } = new();
 
-    public async Task<ISessionSyncStart> StartAsync(CancellationToken ct)
+    public async Task<ISessionSyncStart> StartAsync(CancellationToken ct, Action<string>? progress = null)
     {
         Events.Add("start");
+        Progress = progress;
         OnStart?.Invoke();
         await Pull;
         return new Start(this);

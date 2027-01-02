@@ -21,6 +21,7 @@ public sealed record GitSessionSyncDto(
     [property: JsonPropertyName("seconds")] double Seconds,
     [property: JsonPropertyName("applied")] int? Applied,
     [property: JsonPropertyName("remaining")] long? Remaining,
+    [property: JsonPropertyName("etaSeconds")] long? EtaSeconds,
     [property: JsonPropertyName("pinsAwaitingReview")] int PinsAwaitingReview,
     [property: JsonPropertyName("conflicts")] int Conflicts,
     [property: JsonPropertyName("deletionsHeld")] int DeletionsHeld,
@@ -34,6 +35,7 @@ public sealed record GitSessionSyncDto(
         outcome.Seconds,
         outcome.Applied,
         outcome.Remaining,
+        outcome.EtaSeconds,
         block.PinsAwaitingReview,
         block.Conflicts,
         block.HeldDeletions,
@@ -54,7 +56,7 @@ internal static class GitSyncGuard
         var reason = line.Length == 0 ? null : line;
         return run is null
             ? new SessionSyncOutcome("failed", reason, 0, null, null, null)
-            : run with { State = "failed", Reason = reason, Remaining = null };
+            : run with { State = "failed", Reason = reason, Remaining = null, EtaSeconds = null };
     }
 
     /// <summary>False for a cancel of this call, which is not a failed sync.</summary>

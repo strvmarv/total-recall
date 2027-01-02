@@ -396,7 +396,8 @@ public sealed class GitSyncSchedulerTests
 
         public void Dispose() => Disposals++;
 
-        public Task<ISessionSyncStart> StartAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<ISessionSyncStart> StartAsync(CancellationToken ct, Action<string>? progress = null) =>
+            throw new NotSupportedException();
 
         public Task<SessionSyncOutcome> EndAsync(bool waitAllowed, CancellationToken ct) => throw new NotSupportedException();
 

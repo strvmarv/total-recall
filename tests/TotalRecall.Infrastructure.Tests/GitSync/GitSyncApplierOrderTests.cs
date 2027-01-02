@@ -401,4 +401,32 @@ public sealed class GitSyncApplierOrderTests : IDisposable
             lines);
         Assert.Equal(SyncPhase.Apply, progress.Snapshot().Phase);
     }
+
+    [GitFact]
+    public async Task Progress_TheEntriesLoopIsTheCountedStep_TheRecordReadingIsNot()
+    {
+        Push(Cold(A), Warm(B), Hot(C));
+        var reading = new List<TotalRecall.Core.SyncEta.SyncStep>();
+        var applying = new List<TotalRecall.Core.SyncEta.SyncStep>();
+        SyncProgress progress = null!;
+        progress = new SyncProgress(
+            () => DateTimeOffset.UnixEpoch,
+            line =>
+            {
+                if (line.StartsWith("reading records", StringComparison.Ordinal))
+                    reading.Add(progress.Snapshot().Step);
+            },
+            TimeSpan.Zero);
+        _applier.Progress = progress;
+        _applier.Pacing = _ =>
+        {
+            applying.Add(progress.Snapshot().Step);
+            return Task.CompletedTask;
+        };
+
+        await Pull();
+
+        Assert.Equal(Enumerable.Repeat(TotalRecall.Core.SyncEta.SyncStep.Uncounted, 3), reading);
+        Assert.Equal(Enumerable.Repeat(TotalRecall.Core.SyncEta.SyncStep.ApplyEntries, 3), applying);
+    }
 }

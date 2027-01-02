@@ -197,6 +197,79 @@ public sealed class GitSyncCyclePullOnlyTests : IDisposable
     }
 
     [GitFact]
+    public async Task Progress_ReadsCheck_WhenADamagedCloneFoundByTheFetchIsReplaced()
+    {
+        _rig.Push.Seed(Rec(A, "Use bun."));
+        Done(await _rig.Run());
+        var faulted = false;
+        var probed = false;
+        _rig.Pull.Fault = c =>
+        {
+            if (c.IsLsRemote && !faulted)
+            {
+                faulted = true;
+                return FaultingGitProcess.Failure(SyncGit.FailureKind.Other, "remote: internal server error");
+            }
+            if (c.IsRevParse && faulted && !probed)
+            {
+                probed = true;
+                return new GitResult(1, [], "", null, TimeSpan.Zero); // the probe finds no commit: damage
+            }
+            return null;
+        };
+        var progress = new SyncProgress(Tick);
+        SyncPhase? atTheMove = null;
+        var cycle = _rig.CycleWithProgress(progress);
+        cycle.MoveDirectory = (from, to) =>
+        {
+            atTheMove = progress.Snapshot().Phase;
+            Directory.Move(from, to);
+        };
+
+        Done(await cycle.RunAsync());
+
+        Assert.Equal(SyncPhase.Check, atTheMove);
+    }
+
+    /// <summary>Runs one cycle and returns the phases read once the pusher's push callback has run.</summary>
+    private async Task<List<SyncPhase>> PhasesAtTheNetworkPush()
+    {
+        var progress = new SyncProgress(Tick);
+        var seen = new List<SyncPhase>();
+        var cycle = _rig.CycleWithProgress(progress);
+        cycle.ConfigurePusher = pusher =>
+        {
+            var sending = pusher.Sending;
+            pusher.Sending = () =>
+            {
+                sending?.Invoke();
+                seen.Add(progress.Snapshot().Phase);
+            };
+        };
+        Done(await cycle.RunAsync());
+        return seen;
+    }
+
+    [GitFact]
+    public async Task Progress_IsSend_AtTheNetworkPush()
+    {
+        _rig.Push.Seed(Rec(A, "Use bun."));
+        _rig.Push.AddMemory(Tier.Warm, B, "My own text.");
+
+        Assert.Equal([SyncPhase.Send], await PhasesAtTheNetworkPush());
+        Assert.Equal(1, _rig.PushCalls());
+    }
+
+    [GitFact]
+    public async Task Progress_IsNeverSend_WithNothingToPush()
+    {
+        _rig.Push.Seed(Rec(A, "Use bun."));
+
+        Assert.Empty(await PhasesAtTheNetworkPush());
+        Assert.Equal(0, _rig.PushCalls());
+    }
+
+    [GitFact]
     public async Task Progress_ReadsLock_WhileAnotherHandleHoldsTheLockFile()
     {
         _rig.Push.Seed(Rec(A, "Use bun."));

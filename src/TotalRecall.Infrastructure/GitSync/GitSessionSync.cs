@@ -37,10 +37,11 @@ internal sealed class GitSessionSync(
 
     private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan HoldLimit = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan MessageInterval = TimeSpan.FromSeconds(2);
 
     private TextWriter Errors => errors ?? Console.Error;
 
-    public async Task<ISessionSyncStart> StartAsync(CancellationToken ct)
+    public async Task<ISessionSyncStart> StartAsync(CancellationToken ct, Action<string>? progress = null)
     {
         var errorLine = LastErrorLine();
         var priorError = Shown(errorLine);
@@ -48,9 +49,11 @@ internal sealed class GitSessionSync(
             return new Start(this, new SessionSyncOutcome("off", null, 0, null, null, priorError), false, null);
 
         var waitStart = clock();
+        var lastMessage = waitStart;
         try
         {
             var run = _runner.StartOrJoin(GitSyncRunMode.PullOnly, out var joined);
+            SessionSyncOutcome? early = null;
             var background = settings.SessionStart.IsBackground || NetworkFailedRecently(errorLine);
             while (true)
             {
@@ -68,10 +71,21 @@ internal sealed class GitSessionSync(
 
                 if (background || HandOverDue(waitStart))
                     break;
+                var snapshot = _runner.Progress();
+                var left = SecondsLeft(snapshot);
+                early = CannotFinish(snapshot, left, waitStart, priorError);
+                if (early is not null)
+                    break;
+                if (progress is not null && clock() - lastMessage >= MessageInterval)
+                {
+                    lastMessage = clock();
+                    Send(progress, snapshot, left);
+                }
+
                 await PollAsync(run, ct).ConfigureAwait(false);
             }
 
-            var outcome = StillRunning(waitStart, priorError);
+            var outcome = early ?? StillRunning(_runner.Progress(), waitStart, priorError);
             var pastSoft = PastSoft(waitStart);
             // a joined run may yet end paused; the pull that then follows it is the one the follow-up waits for
             if (joined)
@@ -100,13 +114,13 @@ internal sealed class GitSessionSync(
             // a joined run may have started before the session's last change: a cycle of its own follows it
             var own = joined ? _runner.RunAfter(run, onlyIfDone: false) : Widen(run);
             if (!waitAllowed || NetworkFailedRecently(errorLine))
-                return StillRunning(waitStart, priorError);
+                return StillRunning(_runner.Progress(), waitStart, priorError);
 
             var limit = TimeSpan.FromSeconds(settings.SessionEndSeconds);
             while (!own.IsCompleted)
             {
                 if (clock() - waitStart >= limit)
-                    return StillRunning(waitStart, priorError);
+                    return StillRunning(_runner.Progress(), waitStart, priorError);
                 await PollAsync(own, ct).ConfigureAwait(false);
             }
 
@@ -171,6 +185,49 @@ internal sealed class GitSessionSync(
             settings.SessionStartStallSeconds, settings.SessionStartMaxSeconds);
     }
 
+    // the time left in the counted step that is running; null: no projection
+    private double? SecondsLeft(SyncProgressSnapshot progress) =>
+        progress is { Step: not SyncEta.SyncStep.Uncounted, FirstAt: { } first }
+            ? SyncEta.secondsLeft(progress.Done, progress.Total, progress.FirstDone, clock() - first)
+            : null;
+
+    // past the soft limit, a step that alone ends after the ceiling is not waited for
+    private SessionSyncOutcome? CannotFinish(
+        SyncProgressSnapshot progress, double? left, DateTimeOffset waitStart, string? priorError)
+    {
+        if (left is not { } seconds || !SyncEta.cannotFinish(
+                clock() - waitStart, seconds, settings.SessionStartSoftSeconds, settings.SessionStartMaxSeconds))
+            return null;
+
+        return StillRunning(progress, waitStart, priorError) with
+        {
+            Reason = progress.Step == SyncEta.SyncStep.Download ? "slow connection" : "many changes",
+            EtaSeconds = (long)Math.Ceiling(seconds),
+        };
+    }
+
+    private static void Send(Action<string> send, SyncProgressSnapshot progress, double? left)
+    {
+        var activity = progress.Phase switch
+        {
+            SyncPhase.Lock => SyncEta.SyncActivity.Waiting,
+            SyncPhase.Check => SyncEta.SyncActivity.Checking,
+            SyncPhase.Fetch => SyncEta.SyncActivity.Fetching,
+            SyncPhase.Apply => SyncEta.SyncActivity.Applying,
+            SyncPhase.Send => SyncEta.SyncActivity.Sending,
+            _ => SyncEta.SyncActivity.Starting,
+        };
+        try
+        {
+            send(SyncEta.message(
+                activity, progress.Step, progress.Done, progress.Total, progress.BytesReceived, left));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A progress message is best effort: it never fails the call or the sync.
+        }
+    }
+
     private async Task PollAsync(Task run, CancellationToken ct)
     {
         using var step = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -205,11 +262,11 @@ internal sealed class GitSessionSync(
         FSharpOption<DateTimeOffset>.get_IsSome(SyncRunner.networkRetryAt(
             clock(), errorLine is null ? FSharpOption<string>.None : FSharpOption<string>.Some(errorLine)));
 
-    private SessionSyncOutcome StillRunning(DateTimeOffset waitStart, string? priorError)
+    private SessionSyncOutcome StillRunning(
+        SyncProgressSnapshot progress, DateTimeOffset waitStart, string? priorError)
     {
-        var progress = _runner.Progress();
-        // a total of 0 is not counted yet, not nothing left
-        long? remaining = progress.Phase == SyncPhase.Apply && progress.Total > 0
+        // only entries being applied are left to apply; a total of 0 is not counted yet, not nothing left
+        long? remaining = progress.Step == SyncEta.SyncStep.ApplyEntries && progress.Total > 0
             ? Math.Max(0, progress.Total - progress.Done)
             : null;
         return new SessionSyncOutcome(Continuing, null, Since(waitStart), null, remaining, priorError);
