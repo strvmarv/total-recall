@@ -26,7 +26,7 @@ How a handler learns the progress token (`IToolHandler.ExecuteAsync` cannot see 
 - The token is `params._meta.progressToken` of the `tools/call`, a string or a number, echoed back with
   the same JSON type. No token, or any other type: no notifications, and nothing else changes.
 - Only `session_start`. Not `session_end`, `sync_review` or the CLI, which keep what they print today.
-- Notifications are sent only while the call waits for the sync: none before the run has taken 2 seconds
+- Notifications are sent only while the call waits for the sync: none before this call has waited 2 seconds
   (so the usual "nothing new" start sends none), then at most one every 2 seconds, and none once the
   result has been written. A sync mode of `off` or `background` sends none.
 - `progress` is a number that rises with each notification of the call (MCP requires it; the sync's own
@@ -45,10 +45,18 @@ How a handler learns the progress token (`IToolHandler.ExecuteAsync` cannot see 
 - The shim already forwards engine messages to the host; a test pins that for a progress notification.
 - The stderr lines stay as they are.
 
+## Which counts are used
+
+A phase has several counted sub-steps (git counts, compresses, receives and resolves; the apply reads
+records and then applies entries), and their counts restart. Only two give counts in messages,
+projections and hand-over: git's **"Receiving objects"** and the apply's **"applying entries"**, each
+timed from its own first report. Every other sub-step shows plain "fetching" or "applying" with no
+projection, so a slow one never hands over early; the stall limit and the ceiling cover it.
+
 ## Early hand-over
 
-- A **projection** exists when the running stage is fetch or apply, has a total, has done at least one
-  item and has run for at least 2 seconds. Time left = (total - done) × time in stage ÷ done.
+- A **projection** exists when the running sub-step is one of the two above, has a total, has done at
+  least one item and has run for at least 2 seconds. Time left = (total - done) × time in stage ÷ done.
 - At or after the soft limit, while the run is still going: hand over to the background when the
   projection says the current stage **alone** would end after the ceiling. The stages after it are not
   estimated, so the rule never hands over a sync that could have finished in time on the projection's
