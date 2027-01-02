@@ -11,8 +11,8 @@ namespace TotalRecall.Infrastructure.Tests.GitSync;
 /// sync, with a random id on each machine) are seeded directly with their host <c>import_log</c> row
 /// (<see cref="AliasTestSupport.SeedLegacy"/>): a current import derives its id from the hash, so the importer cannot
 /// produce the case. Two legacy copies leave neither machine with a duplicate and one alias row on each; a third machine
-/// that holds B's record as an entry converges onto A's canonical record once B's record is removed, carrying its tier,
-/// tags and pin, with the differing local text in a <c>conflict</c> item (a held <c>pin-edit</c> under a local pin).
+/// that holds B's record as an entry removes that record (#424) and converges onto A's canonical record, carrying its
+/// tier, tags and pin, with the differing local text in a <c>conflict</c> item (a held <c>pin-edit</c> under a local pin).
 /// </summary>
 public sealed class AliasCycleTests : IDisposable
 {
@@ -101,12 +101,12 @@ public sealed class AliasCycleTests : IDisposable
         }
     }
 
-    // ---- a third machine converges ----
+    // ---- a third machine removes the record and converges ----
 
     [GitTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AThirdMachine_ConvergesOntoTheCanonicalEntry_WhenTheOtherRecordIsRemoved(bool pinned)
+    public async Task AThirdMachine_RemovesTheOtherRecord_AndConvergesOntoTheCanonicalEntry(bool pinned)
     {
         const string textA = "Use bun.";
         const string textB = "Use bun, not npm.";
@@ -134,17 +134,11 @@ public sealed class AliasCycleTests : IDisposable
         Assert.Equal([$"{IdA}|warm"], Memories(_rig.A));
         Assert.Equal([$"{IdA}|{IdB}|{H}|open"], Aliases(_rig.A));
 
-        // T meets IdA: skipped as an alias of its IdB, still one entry
-        _rig.T.Push.Now += 60_000;
-        Done(await _rig.RunT());
-        Assert.Equal([$"{IdB}|hot"], Memories(_rig.T));
-        Assert.Equal([$"{IdA}|{IdB}|{H}|open"], Aliases(_rig.T));
-
-        // another machine removes IdB's record; T converges onto IdA
-        _rig.RemoveOnRemote(IdB);
+        // T meets IdA: skipped as an alias of its IdB; T then sends its own changes, removes IdB's record and converges
         _rig.T.Push.Now += 60_000;
         var t = Done(await _rig.RunT());
 
+        Assert.Equal(1, t.Apply!.Merged);
         Assert.Empty(t.Apply!.Deleted);
         Assert.Empty(t.Apply.GuardTripped);
         Assert.Equal([$"{IdA}|hot"], Memories(_rig.T));

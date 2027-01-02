@@ -16,7 +16,8 @@ public sealed record CycleSettings(
 /// <summary>
 /// What a finished cycle did, as plain data (decision 2): the parts' summaries of the last attempt, the push's outcome
 /// or null with <paramref name="PushSkipped"/> set, how many pushes were made, whether a clone was made and where a
-/// damaged clone went.
+/// damaged clone went. What an earlier attempt of the cycle pushed or merged is added (#424); the removal of a
+/// duplicate's record is not part of <paramref name="Push"/>.
 /// </summary>
 public sealed record CycleSummary(
     int Attempts,

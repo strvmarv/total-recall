@@ -258,7 +258,7 @@ public sealed partial class GitSyncApplier
         var preview = await PreviewDeletions(ids, skippedByScan, view, localDeletions, rows, held, fetch.Proven, activeRows, blobs, aliases, cancellationToken)
             .ConfigureAwait(false);
 
-        int inserted = 0, updated = 0, dropped = 0, unchanged = 0, notAttempted = 0;
+        int inserted = 0, updated = 0, dropped = 0, unchanged = 0, notAttempted = 0, merged = 0;
         var deferred = new List<DeferredEntry>();
         var failed = new List<FailedEntry>();
         var skipped = new List<SkippedItem>(scan.Skipped);
@@ -408,6 +408,8 @@ public sealed partial class GitSyncApplier
                 // row change).
                 var before = ReadForArrival(id);
                 var converged = ApplyConvergence(id, target, fetch.Proven);
+                if (converged is EntryResult.Carried)
+                    merged++;
                 Tally(converged, target.Record.Record, Changed(converged, before, target.CanonicalId));
                 continue;
             }
@@ -550,7 +552,7 @@ public sealed partial class GitSyncApplier
             inserted, updated, dropped, unchanged, notAttempted, complete, fetch.Head, fetch.Proven,
             Array.Empty<PostponedEntry>(), deferred, failed,
             rejectedNow.Select(p => new RejectedItem(p.Key, p.Value.Reason)).OrderBy(r => r.Key, StringComparer.Ordinal).ToList(),
-            skipped, colder, deleted, heldNow, preview.Trips, pushDeletions, closedHeld, notes, repushMarked));
+            skipped, colder, deleted, heldNow, preview.Trips, pushDeletions, closedHeld, notes, repushMarked, merged));
     }
 
     /// <summary>The order the entry loop visits the ids in (#183, D6).</summary>
