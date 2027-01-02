@@ -58,21 +58,22 @@
 ### Task 2: Progress records the counted step
 
 **Files:**
-- Modify: `src/TotalRecall.Infrastructure/GitSync/SyncProgress.cs`, `GitSyncApplier.Pull.cs` (the `"applying entries"` `Enter` after `"reading records"`), `GitSyncCycle.Attempt.cs` / `GitSyncCycle.Push.cs` (before the network push)
+- Modify: `src/TotalRecall.Infrastructure/GitSync/SyncProgress.cs`, `GitSyncApplier.Pull.cs` (the `"applying entries"` `Enter` after `"reading records"`), `GitSyncPusher.cs` and `GitSyncPusher.Write.cs` (the network push is `_client.PushAsync` there), `GitSyncCycle.Push.cs` or wherever the pusher is built
 - Test: `tests/TotalRecall.Infrastructure.Tests/GitSync/SyncProgressTests.cs`
 
 **Interfaces**
 - Consumes: `SyncEta.SyncStep`, `SyncEta.isDownloadStage`.
-- Produces: `SyncPhase.Send` (new last member); `Enter(SyncPhase phase, string stage, SyncStep step = SyncStep.Uncounted)`; `SyncProgressSnapshot(Phase, Done, Total, BytesReceived, LastProgressAt, Step, FirstDone, FirstAt)` with `DateTimeOffset? FirstAt`.
+- Produces: `SyncPhase.Send` (new last member); `Enter(SyncPhase phase, string stage, SyncStep step = SyncStep.Uncounted)`; `SyncProgressSnapshot(Phase, Done, Total, BytesReceived, LastProgressAt, Step, FirstDone, FirstAt)` with `DateTimeOffset? FirstAt`. The three new members are optional with defaults `Step = Uncounted`, `FirstDone = 0`, `FirstAt = null`, so existing five-argument constructions compile; update the existing record-equality asserts in `SyncProgressTests` for `FirstDone`/`FirstAt`.
 
 - [ ] **Step 1: Write the failing tests:**
   - After `Enter(Apply, "applying entries", ApplyEntries)`, `Counted(1,10)`, clock +3 s, `Counted(4,10)`: `Step == ApplyEntries`, `Done == 4`, `FirstDone == 1`, `FirstAt` is the first call's time.
   - `FetchLine("Receiving objects:  45% (81/180), 512.00 KiB | 1.20 MiB/s")` gives `Step == Download`, `FirstDone == 81`; `"Unpacking objects:  10% (3/30)"` gives `Download` too.
-  - After a download, `FetchLine("Resolving deltas:  1% (1/90)")` gives `Step == Uncounted`, `Done == 1`, `Total == 90`, `BytesReceived == 0`, and `FirstDone == 1`.
+  - After a download, `FetchLine("Resolving deltas:  1% (1/90)")` gives `Step == Uncounted`, `Done == 1`, `Total == 90`, and `FirstDone == 1`; `BytesReceived` keeps the download's value, so the existing stderr test still passes.
   - A non-progress segment changes neither counts nor `FirstAt`.
+  - Through the real applier (existing applier test setup): inside `Pacing` during the entries loop the snapshot's `Step` is `ApplyEntries`; during record reading it is not. Through the real cycle: the phase is `Send` at the pusher's push, and never `Send` when there is nothing to push.
   - `Enter` and `Begin` clear `Step` to `Uncounted`, `FirstDone` to 0, `FirstAt` to null.
 - [ ] **Step 2:** Run `SyncProgressTests`; they fail.
-- [ ] **Step 3: Implement.** Keep the last parsed fetch stage name; when it changes, clear done, total, bytes, `FirstDone`, `FirstAt` (not the line throttle) before applying the line. `FirstAt`/`FirstDone` are set by the first advance that carries a count. The applier's entries `Enter` passes `ApplyEntries`. The push path calls `Enter(SyncPhase.Send, "sending changes")` immediately before it pushes over the network (a retried attempt re-enters `Check` as today).
+- [ ] **Step 3: Implement.** Keep the last parsed fetch stage name; when it changes, clear done, total, `FirstDone`, `FirstAt` (not bytes, which the stderr line keeps showing, and not the line throttle) before applying the line. `FirstAt`/`FirstDone` are set by the first advance that carries a count. The applier's entries `Enter` passes `ApplyEntries`. The pusher gets an optional callback, which the cycle wires to `Enter(SyncPhase.Send, "sending changes")`, and calls it immediately before `PushAsync`, so nothing to push never shows it (a retried attempt re-enters `Check` as today).
 - [ ] **Step 4:** `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Infrastructure.Tests --filter "FullyQualifiedName~GitSync&Category!=Integration"` passes.
 - [ ] **Step 5:** Commit `feat: record which sync step is counted`.
 
@@ -86,7 +87,7 @@
 - Consumes: Task 1 rules, Task 2 snapshot.
 - Produces: `Task<ISessionSyncStart> StartAsync(CancellationToken ct, Action<string>? progress = null)`; `SessionSyncOutcome` gains a last member `long? EtaSeconds = null`; `GitSessionSyncDto` gains `[JsonPropertyName("etaSeconds")] long? EtaSeconds` after `remaining`.
 
-- [ ] **Step 1: Write the failing tests** (fake clock and delay, as the file already does):
+- [ ] **Step 1: Write the failing tests** (fake clock and delay, as the file already does; the existing `Remaining == 7` case needs `Step = ApplyEntries` in its snapshot):
   - Apply step slow (soft 10, max 20; projection 30 s left at 10 s): hands over at 10 s with state `continuing`, reason `"many changes"`, `EtaSeconds` the ceiling of the projection, `Remaining` = total − done.
   - Download step slow: reason `"slow connection"`, `Remaining` null.
   - Projection that ends within the ceiling, no projection (`Check`), and an `Uncounted` step with counts: still waiting past 10 s.
@@ -125,9 +126,9 @@
 ### Task 5: Instructions, description and docs
 
 **Files:**
-- Modify: `skills/commands/SKILL.md`, `skills/using-total-recall/SKILL.md`, `.kiro/steering/total-recall.md`, `Handlers/SessionStartHandler.cs` (`Description`), `catalog.json` (generated), `AGENTS.md` (the git sync progress row, and the MCP server notes), `src/TotalRecall.Infrastructure/AGENTS.md` (the session start and end paragraph), any `docs/*.md` page that describes the `sync` block or the session-start wait (`grep -rn "continuing\|session_start_soft_seconds" docs/*.md README.md`)
+- Modify: `kiro/hooks/total-recall-session-start.json` (the fourth carrier of the `sync` instructions, see `scripts/sync-instructions.test.js`), `docs/git-sync.md` (the session-start wait, about lines 85-94) and `docs/configuration.md` (about line 117): say a sync that cannot finish in time is now handed to the background at the soft limit; `skills/commands/SKILL.md`, `skills/using-total-recall/SKILL.md`, `.kiro/steering/total-recall.md`, `Handlers/SessionStartHandler.cs` (`Description`), `catalog.json` (generated), `AGENTS.md` (the git sync progress row, and the MCP server notes), `src/TotalRecall.Infrastructure/AGENTS.md` (the session start and end paragraph), any `docs/*.md` page that describes the `sync` block or the session-start wait (`grep -rn "continuing\|session_start_soft_seconds" docs/*.md README.md`)
 
-- [ ] **Step 1:** Add to each `sync` bullet: ``If its state is `continuing`, say why if a reason is given, and that `etaSeconds`, when present, estimates the current step only and later steps add to it.``
+- [ ] **Step 1:** Add to each `sync` bullet and to the Kiro hook's prompt: ``If its state is `continuing`, say why if a reason is given, and that `etaSeconds`, when present, estimates the current step only and later steps add to it.``
 - [ ] **Step 2:** Append to the description: `sync.etaSeconds, when set, estimates the sync's current step only.`
 - [ ] **Step 3:** Regenerate: `dotnet run --project src/TotalRecall.Host -- dump-catalog > catalog.json`; `git diff catalog.json` shows only that description.
 - [ ] **Step 4:** `npm run test:shim` passes (it holds the startup-text size limit and doc checks).
