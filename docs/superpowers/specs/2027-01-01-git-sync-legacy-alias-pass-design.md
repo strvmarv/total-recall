@@ -13,95 +13,88 @@ makes each such pair one memory under the canonical id, without losing a pin, a 
 
 New imports derive their id from the hash, so only old imports are affected.
 
+## What already exists (milestone 1b-iii)
+
+When the record of a memory X disappears from the repository while this machine has an `open` alias row
+`(C, X)` and C's record is there, the pull **converges** X onto C in one transaction: tags unioned, warmer
+tier and local pin kept, a differing text filed as a conflict (or, when X is pinned here, C's text held as
+a `pin-edit`), `import_log` rows moved, the row `resolved`. When C's record is gone too, X is kept and
+nothing is deleted. Nothing today removes X's record, so that never happens for a pair.
+
+## So milestone 5 is one step: remove the old record
+
+The new step removes X's record from the repository. The existing convergence then does the local merge,
+on this machine and on every other machine that holds X. The step changes no local memory.
+
 ## Approaches
 
-- **A step inside the sync cycle (picked):** after apply, before push. It reuses the lock, the
-  connection, the recovery and the convergence code that milestone 1b-iii built.
-- A separate background task with `backgroundTasks.syncDedupe` progress (the parent design): keeps a sync
-  lighter, but adds a second thing to schedule, lock and stop. It was designed before automatic sync
-  existed.
+- **A step inside the sync cycle (picked):** it reuses the lock, the connection, the push and the recovery.
+- A separate background task with `backgroundTasks.syncDedupe` progress (the parent design): adds a second
+  thing to schedule, lock and stop, and was designed before automatic sync existed.
 - Not building it: edits to old pairs keep not travelling.
+- Merging locally first and removing the record afterwards (the parent design's order): a deletion of C
+  arriving between the two steps, or two machines merging in opposite directions, can remove every copy.
 
 ## Behaviour
 
-Terms: on this machine, an `open` row `(C, X)` of `git_sync_alias` is **ready** when X is a memory here,
-C has no local state at all (no memory, knowledge entry, sync row or review item, so a C that was deleted
-here is never brought back), C's record is in the fetched tree and can be read, and X has no held
-deletion.
+An `open` row `(C, X)` is **removable** on a machine when all of these hold after that cycle's apply:
 
-### The pass
+1. C sorts before X (ordinal). A row naming the higher id as canonical is left to the existing behaviour.
+2. C's record is in the fetched tree and can be read, and C has no local state here (no memory, knowledge
+   entry, sync row or review item).
+3. X is a memory here with a synced record that is in the fetched tree and equals what was last synced (no
+   local change waiting to be pushed), no held deletion and no unresolved apply failure.
+4. X is the lowest such id for that C (the one the convergence would pick).
 
-- Runs in every cycle that may push (`sync now`, the timer, `session_end`), after apply and before push.
-  A pull-only run (`session_start`) does not run it, so a session never waits for it.
-- For each ready row, up to 20 rows a cycle in id order, it converges X onto C with the convergence
-  milestone 1b-iii built: one transaction; C's record applied; tags unioned; the warmer tier and the local
-  pin kept; a differing local text filed as a conflict, or, when X is pinned here, C's text held as a
-  `pin-edit`; X's conflict item and `import_log` rows moved to C.
-- The same pass handles an X that was never pushed (no synced base): the merge is the same first-sync
-  merge, and there is no record to remove.
-- The row becomes `converged` when X still has a record in the repository, else `resolved`.
-- A row that fails is left as it was and tried again next cycle; other rows still run.
+- A cycle that may push removes the records of removable rows, at most 20 per cycle in id order, in an
+  ordinary commit (history keeps them). A pull-only run (`session_start`) removes nothing.
+- The removal is pushed on the fetched head only. If the push is rejected, the cycle fetches, applies and
+  decides again from the new state, so a record is never removed from a head that no longer has C.
+- X's sync row is not changed by the removal: no `forgotten` mark, nothing toward any deletion guard.
+- After a removal is pushed, the same cycle applies once more, so this machine's merge happens at once.
+  If the cycle stops first, the next pull does it.
 
-### Removing the old record
+Consequences, all from existing behaviour:
 
-- The push of the same cycle removes X's record for each `converged` row, in an ordinary commit. The row
-  becomes `resolved` only once that commit is on the remote (or X's record is already gone).
-- So a stop between the two steps resumes: the next cycle pushes the removal. A `converged` X is never
-  re-inserted from its record, is not a user deletion, gets no `forgotten` mark, and does not count toward
-  this machine's deletion guard.
-- The removal goes ahead even if another machine changed X's record meanwhile. History keeps that text,
-  and the machine that wrote it files it in its own conflict review when it converges.
-- Other machines need no change: they already read the disappearance of X under an open alias as
-  convergence.
+- **C is deleted after the removal:** X is kept, on every machine that has not merged yet. Nothing is
+  deleted that the person did not delete.
+- **C is deleted before:** the row is not removable; X's record stays.
+- **Two machines holding X** may both try; one push is rejected, and on retry X's record is already gone.
+- **C and X both memories here:** not removable here; both stay as ordinary memories.
+- **An edit to X** before the removal is synced in X's record as usual, and the merge then files it for
+  review on C (owner's choice: a differing text is never picked automatically, because sync cannot tell
+  which side was edited).
 
-### Withholding
+## What the person sees
 
-- A push does not write X's record while a row `(C, X)` is ready. A local edit to X stays local until the
-  pass files it for review on C (owner's choice: a differing text is never picked automatically, because
-  sync cannot tell which side was edited). So the parent's "an edit to a withheld entry arrives in the
-  canonical entry" holds as a review item the person answers.
-- A row whose convergence fails stays ready, so X stays withheld, and `sync status` shows the failure as it
-  does for any entry that could not be applied.
-- Withholding applies to every push, including a run that hands over from session start.
-- A withheld X is not reported as an error.
-
-### When the group cannot converge
-
-- **C's record is gone** (its holder deleted it) while the row is `open`: the row becomes `abandoned`, X
-  stays and is pushed as an ordinary memory. Nothing is deleted.
-- **C has local state here** (both are memories, or C was deleted or waits for an answer): the row is not
-  ready. X is not withheld, merged or removed. Merging two live local memories is not done automatically.
-- **X has a held deletion:** the person's question stands; the pass skips the row until it is answered.
-
-### What the person sees
-
-- `sync now` adds one line when the pass merged something ("merged N duplicate memories").
-- A differing text (an edit on either side included) or a pin shows up as an ordinary conflict or pin review item.
+- `sync now` adds one line when it merged memories ("merged N duplicate memories").
+- A differing text or a pin shows up as an ordinary conflict or pin review item.
 - A merged memory's id changes to C. Records of past retrievals keep the old id.
 
 ## Departures from the parent design
 
-- A cycle step, not a background task; no `backgroundTasks.syncDedupe`, no separate connection.
-- Withholding only while the pair can converge; the parent withholds while the row is `open`, which would
-  block X's edits for ever when both memories exist here.
-- Any machine holding X (and not C) acts, whoever first wrote X's record: a machine cannot tell the two
-  apart, and the result is the same group either way.
-- The cap of 20 rows a cycle replaces "small resumable batches".
+- A cycle step, not a background task; no `backgroundTasks.syncDedupe`.
+- The record is removed first and the local merge follows, the reverse of the parent's order.
+- No withholding: X is pushed like any memory until its record is removed. So no `converged` row state is
+  used, and the draft's "an edit to a withheld entry arrives in the canonical entry" holds as a review
+  item on C.
+- Any machine holding X (and not C) may act, whoever first wrote X's record.
 
 ## Non-goals
 
 - Memories with the same text but no shared origin.
-- A command to run or list the pass by hand, a new setting, or a repository format change.
+- A command to run or list the step, a new setting, or a repository format change.
 
 ## Constraints
 
 - NativeAOT; no F# format strings; no new tool, schema or `catalog.json` change.
-- The decisions (ready, withheld, row state) are pure functions in `TotalRecall.Core`.
-- A record this machine cannot read or prove is never removed: when in doubt, the row stays `open`.
+- "Removable" is a pure function in `TotalRecall.Core`.
+- A record this machine cannot read or prove is never removed: when in doubt, it stays.
 
 ## Testing
 
-The six criteria of the draft list, each with two or three machines on one local bare repository: both id
-orders; what is carried; a stop between convergence and removal; an edit to a withheld entry; a deleted
-canonical record; a third machine's catch-up in either order. Plus: both memories present locally; a
-pull-only run; the 20-row cap.
+Two or three machines on one local bare repository: both id orders, two cycles each; what is carried; a
+stop between the removal and the local merge; an edit to X before removal; C deleted before and after the
+removal, including a rejected push with the deletion in between; two holders of X syncing at once; a third
+machine's catch-up; both memories present locally; a group of three, also with its canonical record
+deleted; a pull-only run removes nothing; the 20-row cap.
