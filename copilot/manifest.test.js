@@ -35,6 +35,10 @@ for (const key of ['skills', 'hooks']) {
   });
 }
 
+test('copilot manifest: the declared skills folder holds the sync-setup skill', () => {
+  assert.ok(fs.existsSync(path.join(root, manifest.skills, 'sync-setup', 'SKILL.md')));
+});
+
 test('copilot manifest declares no mcpServers: a root .mcp.json always wins, so it would be dead', () => {
   assert.equal('mcpServers' in manifest, false);
 });

@@ -126,6 +126,7 @@ New memories land in the **warm** tier, where they are searched for every questi
 | [Web UI](docs/web-ui.md) | The local dashboard and its sections |
 | [The panel](docs/panel.md) | The Claude Code sidebar and line bar: what they show, their buttons, turning them off |
 | [Configuration](docs/configuration.md) | `config.toml`, Postgres, remote embedders |
+| [Git sync](docs/git-sync.md) | Syncing memories between machines by hand: setup, review, turning it off, restoring, removing leaked text |
 | [Transcript archive](docs/transcripts.md) | The opt-in archive of conversation transcripts: enabling, archiving and embedding Claude Code and pi sessions, searching them by meaning and words, reading around a hit, listing sessions, status, forgetting |
 | [Relocating the database](docs/database-location.md) | Cloud-synced and shared databases |
 | [Connecting to Cortex](docs/cortex.md) | The shared backend for teams |

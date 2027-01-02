@@ -66,6 +66,10 @@ test('codex manifest: the skills and MCP targets exist', () => {
   assert.ok(fs.statSync(path.join(root, codexManifest.mcpServers)).isFile());
 });
 
+test('codex manifest: the declared skills folder holds the sync-setup skill', () => {
+  assert.ok(fs.existsSync(path.join(root, codexManifest.skills, 'sync-setup', 'SKILL.md')));
+});
+
 test('codex hooks file: the two intended events, braced ${PLUGIN_ROOT} only, with explicit context limits', () => {
   assert.ok(fs.statSync(path.join(root, codexManifest.hooks)).isFile());
   const { hooks } = readJson(codexManifest.hooks.replace(/^\.\//, ''));

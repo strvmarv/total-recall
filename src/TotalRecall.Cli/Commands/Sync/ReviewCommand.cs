@@ -24,7 +24,7 @@ namespace TotalRecall.Cli.Commands.Sync;
 /// accept-deletions --all | restore-deletions --all</c> (spec decisions D7 and D8, and D10 of sync now for
 /// <c>show</c>): lists, shows in full and answers the held deletions, the pin review items and the conflict items of git sync.
 /// </summary>
-public sealed class ReviewCommand : ICliCommand
+public sealed class ReviewCommand : ICliCommand, ISyncArgumentCheck
 {
     private const string Usage =
         "Usage: total-recall sync review list | show <id> [--loser <n>] | accept <id> [--shown <hash>] | restore <id> [--shown <hash>] | "
@@ -75,83 +75,116 @@ public sealed class ReviewCommand : ICliCommand
 
     public Task<int> RunAsync(string[] args) => SyncOutput.RunAsync(Name, Usage, args, ExecuteAsync);
 
-    private async Task<int> ExecuteAsync(SyncOutput output, string[] args)
+    public bool Accepts(string[] args) => SyncOutput.Accepts(Name, args, (output, rest) => Parse(output, rest) is not null);
+
+    /// <summary>A parsed form; a verb fills only what it takes. <c>File</c> is <c>merge</c>'s, not yet read.</summary>
+    private sealed record ReviewArgs(string Verb, string Id = "", string? Shown = null, int? Loser = null, string? File = null);
+
+    /// <summary>
+    /// The form in <paramref name="args"/>, or null after <see cref="SyncOutput.Usage"/>. Reads nothing; whether the bulk
+    /// forms have a terminal is asked when they run.
+    /// </summary>
+    private static ReviewArgs? Parse(SyncOutput output, string[] args)
     {
         if (args.Length == 0)
-            return output.Usage("a subcommand is required");
+        {
+            output.Usage("a subcommand is required");
+            return null;
+        }
+        var verb = args[0];
         var rest = args[1..];
         // the value is never echoed, so only a known one becomes part of the command's name
-        if (args[0] is "list" or "show" or "accept" or "restore" or "approve" or "decline" or "keep" or "swap" or "merge"
+        if (verb is "list" or "show" or "accept" or "restore" or "approve" or "decline" or "keep" or "swap" or "merge"
             or "accept-deletions" or "restore-deletions")
         {
-            output.Command = "review " + args[0];
+            output.Command = "review " + verb;
         }
-        switch (args[0])
+        switch (verb)
         {
             case "list":
                 if (rest.Length > 0)
-                    return output.Usage("unexpected extra argument");
-                return RunWithService(service => List(output, service));
+                    return Fail("unexpected extra argument");
+                return new ReviewArgs(verb);
 
             case "show":
-            {
-                var parsed = ParseShow(output, rest);
-                if (parsed is null)
-                    return 2;
-                var (id, loser) = parsed.Value;
-                return RunWithService(service => Show(output, service, id, loser));
-            }
+                return ParseShow(output, rest) is { } show ? new ReviewArgs(verb, show.Id, Loser: show.Loser) : null;
 
             case "accept":
             case "restore":
-            {
-                var accept = args[0] == "accept";
-                var parsed = ParseOne(output, rest);
-                if (parsed is null)
-                    return 2;
-                var (id, shown) = parsed.Value;
-                return await RunWithServiceAsync(service => AnswerOneAsync(output, service, accept, id, shown)).ConfigureAwait(false);
-            }
+                return ParseOne(output, rest) is { } one ? new ReviewArgs(verb, one.Id, one.Shown) : null;
 
             case "approve":
             case "decline":
-            {
-                var approve = args[0] == "approve";
-                var parsed = ParseOne(output, rest);
-                if (parsed is null)
-                    return 2;
-                var (id, shown) = parsed.Value;
-                if (shown is null)
-                    return output.Usage("--shown is required");
-                return await RunWithServiceAsync(service => AnswerPinAsync(output, service, approve, id, shown)).ConfigureAwait(false);
-            }
+                if (ParseOne(output, rest) is not { } pin)
+                    return null;
+                return pin.Shown is null ? Fail("--shown is required") : new ReviewArgs(verb, pin.Id, pin.Shown);
+
+            case "keep":
+            case "swap":
+            case "merge":
+                return ParseConflict(output, verb, rest);
+
+            case "accept-deletions":
+            case "restore-deletions":
+                if (rest.Length == 0 || rest[0] != "--all")
+                    return Fail("--all is required");
+                if (rest.Length > 1)
+                    return Fail("unexpected extra argument");
+                return new ReviewArgs(verb);
+
+            default:
+                // never echo the value: it may be something pasted by mistake
+                return Fail("unknown subcommand");
+        }
+
+        ReviewArgs? Fail(string message)
+        {
+            output.Usage(message);
+            return null;
+        }
+    }
+
+    private async Task<int> ExecuteAsync(SyncOutput output, string[] args)
+    {
+        var parsed = Parse(output, args);
+        if (parsed is null)
+            return 2;
+        var verb = parsed.Verb;
+        switch (verb)
+        {
+            case "list":
+                return RunWithService(service => List(output, service));
+
+            case "show":
+                return RunWithService(service => Show(output, service, parsed.Id, parsed.Loser));
+
+            case "accept":
+            case "restore":
+                return await RunWithServiceAsync(service => AnswerOneAsync(output, service, verb == "accept", parsed.Id, parsed.Shown)).ConfigureAwait(false);
+
+            case "approve":
+            case "decline":
+                return await RunWithServiceAsync(service => AnswerPinAsync(output, service, verb == "approve", parsed.Id, parsed.Shown!)).ConfigureAwait(false);
 
             case "keep":
             case "swap":
             case "merge":
             {
-                var parsed = ParseConflict(output, args[0], rest);
-                if (parsed is null)
-                    return 2;
-                return await RunWithServiceAsync(service => AnswerConflictAsync(output, service, args[0], parsed)).ConfigureAwait(false);
+                string? text = null;
+                if (verb == "merge")
+                {
+                    text = ReadTextFile(output, parsed.File!);
+                    if (text is null)
+                        return 2;
+                }
+                var conflict = new ConflictArgs(parsed.Id, parsed.Shown!, parsed.Loser, text);
+                return await RunWithServiceAsync(service => AnswerConflictAsync(output, service, verb, conflict)).ConfigureAwait(false);
             }
 
-            case "accept-deletions":
-            case "restore-deletions":
-            {
-                if (rest.Length == 0 || rest[0] != "--all")
-                    return output.Usage("--all is required");
-                if (rest.Length > 1)
-                    return output.Usage("unexpected extra argument");
+            default: // the bulk forms: Parse takes no other verb
                 if (!_isTerminal())
                     return output.Usage(NeedsATerminal);
-                var accept = args[0] == "accept-deletions";
-                return await RunWithServiceAsync(service => AnswerAllAsync(output, service, accept)).ConfigureAwait(false);
-            }
-
-            default:
-                // never echo the value: it may be something pasted by mistake
-                return output.Usage("unknown subcommand");
+                return await RunWithServiceAsync(service => AnswerAllAsync(output, service, verb == "accept-deletions")).ConfigureAwait(false);
         }
     }
 
@@ -483,7 +516,7 @@ public sealed class ReviewCommand : ICliCommand
     /// <c>--text-file</c> only, and always, for <c>merge</c>; a text file that cannot be read whole, as UTF-8, within the cap is
     /// a usage error, so nothing is changed. Null (after printing usage) on any of these, an unknown option or an extra argument.
     /// </summary>
-    private ConflictArgs? ParseConflict(SyncOutput output, string verb, string[] args)
+    private static ReviewArgs? ParseConflict(SyncOutput output, string verb, string[] args)
     {
         string? id = null;
         string? shown = null;
@@ -533,14 +566,8 @@ public sealed class ReviewCommand : ICliCommand
             }
             loser = n;
         }
-        string? text = null;
-        if (verb == "merge")
-        {
-            if (file is null) { output.Usage("--text-file is required"); return null; }
-            text = ReadTextFile(output, file);
-            if (text is null) return null;
-        }
-        return new ConflictArgs(id, shown, loser, text);
+        if (verb == "merge" && file is null) { output.Usage("--text-file is required"); return null; }
+        return new ReviewArgs(verb, id, shown, loser, file);
     }
 
     /// <summary>

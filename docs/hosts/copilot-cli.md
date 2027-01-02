@@ -79,6 +79,7 @@ Plugin path (observed on GitHub Copilot CLI 1.0.98-2, Windows, with `-p` and int
 - The startup instructions and the capture, retrieve and feedback rules (`skills/commands/SKILL.md`), delivered by a `sessionStart` hook (`copilot/hook.js`) so the model calls `session_start`. Copilot starts the session lazily, with the first prompt.
 - The pinned-directive floor on every prompt (`userPromptSubmitted` hook, which adds `additionalContext` that Copilot appends to the user message), on the turn-count trigger only (`floor_every_n_turns`, default 6): the hook payload has no transcript path, so the token-growth trigger is not used. Copilot's hooks documentation says command hooks cannot add context on this event; on the tested build they can, so a later build may change this (`docs/TODO.md` names the documented fallback).
 - Skills: `/total-recall:commands <subcommand>` works as in Claude Code.
+- The skill `sync-setup`, which sets up, joins and checks git sync ([guide](../git-sync.md)): ask in plain words to set up git sync with it. Starting it has not been observed on this host.
 - Updating: `copilot plugin update total-recall@strvmarv-total-recall-marketplace`.
 
 The manifest is `.github/plugin/plugin.json`; Copilot's documented lookup finds it before `.claude-plugin/plugin.json`, and its `hooks` path replaces the Claude-format `hooks/hooks.json`, which cannot run under Copilot on Windows (the unbraced `$CLAUDE_PLUGIN_ROOT` in those hook commands expands to nothing: observed).

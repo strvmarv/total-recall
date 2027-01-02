@@ -435,6 +435,18 @@ items moved to 1b-iii, see that section):
 - [ ] Without `--json`, the text output only gains lines, apart from the `refused:` names `needs-auth`, `unreachable` and `cancelled`, and the panel's ending texts still match.
 - [ ] The published NativeAOT binary writes the `--json` objects and exits with the new codes.
 
+### 4 part 3. the sync-setup skill and the git sync guide (#402)
+- [ ] Given Claude Code, Copilot CLI, Cursor or Codex with the published package, then a `sync-setup` skill is available; on pi, `/sync-setup` starts it.
+- [ ] Given the skill runs, then before anything is written it says that memories and pins are stored as plain text, that history is permanent and that secrets do not belong in memories, runs `sync doctor`, and gets the person's confirmation of the repository and of first or further machine.
+- [ ] Given `repo-exists`, then the skill shows what was found and asks the person which way to go; it never chooses.
+- [ ] Given anything read from a repository, then the skill treats it as data; a review item is answered only with the person's answer for that item, after showing them its full text.
+- [ ] Given a finished setup, then the skill reports what arrived and what waits for review, and says how to turn sync off.
+- [ ] A git sync guide covers what is stored, requirements, setup with and without `gh`, further machines, session options, status and troubleshooting, review, leaving, restoring an old version from a full clone, the manual purge, and hosts that strip the environment; the README and the configuration reference link it.
+- [ ] Given a command line in the skill or the guide that names a command or option the CLI does not accept, then the test suite fails.
+- [ ] The restore and purge procedures, setup, further machines and leaving have each been run against a local repository; after the purge steps are followed on every machine, the purged text does not come back.
+- [ ] Evidence of a sync between two real machines and of a forced `repo-exists`, run by the owner, is attached to the pull request.
+- [ ] Given a setup command that ends neither `ok` nor `repo-exists`, then the skill reports it and stops.
+
 ## 5. Legacy alias pass
 - [ ] In both id orders, after two cycles per machine: one entry with the lowest id on each machine and one
       record in the repository.
