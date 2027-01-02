@@ -85,9 +85,10 @@ The facts, per id X that is the `other_id` of at least one `open` row (spec "Beh
 - X is a memory here (`GitSyncAliases.MemoryExists`).
 - X's `git_sync_entry` row is `active`, has a `BaseJson`, no pending content/sticky/tier stamp, no `pushing_stamps`, no `repush_groups`, no `blocked_reason`.
 - X's record is in the tree at `head`, parses, and says what `BaseJson` says.
-- The live entry matches the base: text, tags, pin, tier, project and scope (no local change waiting, also one the
-  ordinary push deferred or skipped; tag changes carry no stamp, see `SyncPush.isCandidate` and
-  `GitSyncPusher.Prepare.cs` for how they are detected). Use the same comparison; do not write a second rule.
+- No local change is waiting (also one the ordinary push deferred or skipped): live text, project and scope equal the
+  base; normalised live tags equal the base tags (tag changes carry no stamp); live sticky and tier equal the **row's**
+  scanned `LocalSticky`/`LocalTier` (as `LocalEntryReader.AgreesWithRow` does), not the base's. A move to a colder tier
+  or a declined pin is local only and does not block.
 - No open or approved `held-delete` item of X, no pin item of X in state `open`, no open apply-failed issue of X.
 - `Target` = `SyncAlias.target` over the canonical ids of all X's open rows, with "parses" = accepted at `head` and parsing.
 - `TargetFree` = no local memory, no knowledge entry, no sync row, no review item under the target (the applier's `IsFree`; move it to one static helper both use; a check that throws means not free).
@@ -102,6 +103,7 @@ The facts, per id X that is the `other_id` of at least one `open` row (spec "Beh
 [GitFact] Removes_TheHigherIdsRecord_AndKeepsItsRowActive
 // outcome is Pushed, Summary.Removed == [IdB]; remote has IdA's record only;
 // B's row IdB: State active, BaseJson not null; B's memories unchanged; L == the new commit
+[GitFact] AnEntryMovedToColdAfterItsPush_IsStillRemoved
 [GitFact] Nothing_OnTheHolderOfTheLowerId            // A: returns null, no push call
 [GitTheory] Nothing_WhenTheOtherIsNotClean
 // cases: pending content stamp; a local tag change with no stamp; blocked_reason set; open pin item; held-delete item; apply-failed issue
@@ -134,10 +136,10 @@ Behaviour:
 
 - After an ordinary push that ends `Pushed` or `NothingToPush`, when `Options.PushAllowed`, `Apply.Complete` and `Apply.Proven`, call `RemoveAliasedAsync` with the new `L`.
 - `null`: done, as today.
-- `Pushed`: run a second apply with a `FetchResult(Head: removal commit, Last: previous head, Proven: true, NothingNew: false)`, built like the first (pacing, progress, `ConfigureApplier`). `Failed` ends the cycle with step apply and `Published.Yes`. Merge the two summaries into `state.Apply`: counts added, lists merged by id (rejected items by key) with the later entry winning, `Rejected` and `Skipped` taken so that no standing item is counted twice, `Head` from the second, `Complete` and `Proven` both. The removal commit is not added to `PushSummary`.
+- `Pushed`: run a second apply with a `FetchResult(Head: removal commit, Last: previous head, Proven: true, NothingNew: false)`, built like the first (pacing, progress, `ConfigureApplier`). `Failed` ends the cycle with step apply and `Published.Yes`. Merge the two summaries into `state.Apply`: counts added, lists merged by id (rejected items by key) with the later entry winning, `Failed`, `Deferred` and `NotAttempted` from the second apply alone (it retries them), `Rejected` and `Skipped` taken so that no standing item is counted twice, `Head` from the second, `Complete` and `Proven` both. The removal commit is not added to `PushSummary`; when the ordinary push had nothing to push, the report drops its "nothing to push" line if `Merged > 0` (Task 4).
 - `NonFastForward`: retry from the scan through `SyncCycle.nextAfterPush` as the ordinary push does, but when no tries are left the cycle is `Done` (the ordinary push already succeeded).
 - `Failed`: `Fail` with step push and its `Published`.
-- A retry must not lose what an earlier attempt pushed or merged: keep it in `RunState` and add it to the final summary (`PushSummary` counts of records written and removed added, their id lists united, latest commit; blocked, deferred and skipped from the latest attempt; `Merged` added).
+- A retry must not lose what an earlier attempt pushed or merged: keep it in `RunState` and add it to the final summary (`PushSummary` counts of records written and removed added, their id lists united, latest commit; blocked, deferred and skipped from the latest attempt; `Merged` added). When the latest attempt ended before its apply, the summary uses the kept `ApplySummary`.
 - Once a push has succeeded in the cycle, a later cancellation ends it as `Done`, and a later failure (second apply, removal, retry) is reported with `Published.Yes` (decision 11 in `GitSyncCycle.Push.cs`).
 
 - [ ] **Step 1: Write the failing tests** (`IdA < IdB`; text "Use bun, not npm."; helpers as in `AliasCycleTests`):
@@ -187,6 +189,7 @@ Behaviour:
 // renderNow with Merged = 2 contains "merged 2 duplicate memories"
 // Merged = 1 contains "merged 1 duplicate memory"
 // Merged = 0: no line starting with "merged "
+// Merged = 1 and PushReport NothingPushed: no "nothing to push" line
 // and in the Cli tests: `sync now --json` counts carry "merged": 2
 ```
 
