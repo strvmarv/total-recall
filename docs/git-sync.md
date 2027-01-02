@@ -6,6 +6,7 @@ Git sync copies your memories between your machines through a git repository you
 - [Requirements](#requirements)
 - [First machine](#first-machine)
 - [Further machines](#further-machines)
+- [Memories imported twice](#memories-imported-twice)
 - [When it syncs](#when-it-syncs)
 - [Checking and troubleshooting](#checking-and-troubleshooting)
 - [Review: what waits for you](#review-what-waits-for-you)
@@ -82,6 +83,24 @@ For a GitHub repository, `total-recall sync join <owner>/<name>` works too. `joi
 `join` of an empty repository is refused with `nothing-to-join`: run `init` on the first machine instead. Running `join` again on a joined machine with the same address changes nothing.
 
 Pins do not apply by themselves. A pinned memory from another machine arrives as an ordinary memory and waits for your [review](#review-what-waits-for-you).
+
+## Memories imported twice
+
+An older version could import the same file, for example from another assistant's memory folder, on two machines before you set up sync. Each machine then has its own copy, and an edit to one never reaches the other. Sync merges such copies into one memory. Only copies from the same imported file are merged, not memories that merely have the same text.
+
+- **When.** A sync that sends changes does it. The pull a session start waits for removes nothing. A machine's first sync removes nothing either, so the merge can take two syncs. At most 20 duplicates are merged in one sync. `total-recall sync now` says `merged N duplicate memories`.
+- **What is kept.** The merged memory has the lower of the two ids. Tags from both copies and the warmer tier are kept. A pin you set on this machine stays; a pin from another machine waits for your [review](#review-what-waits-for-you). They reach the repository with this machine's next sync.
+- **Different texts.** Sync does not pick one for you. The memory keeps one text and the other waits in your review list. On a machine where the copy is pinned, the pinned text stays and the other waits as a `pin-edit`.
+- **Not yet.** A copy with a change still to be sent, or with a pin or deletion waiting for your answer, is left for a later sync.
+
+The higher copy's file is removed from the repository; git history keeps it.
+
+Be careful with deleting a merged memory before every machine has synced the merge:
+
+- A machine that has the higher copy and has received the lower one, but has not merged them yet, keeps its copy.
+- A machine that has the higher copy and never received the lower one deletes it, like any deletion. A pinned copy is asked about first.
+
+If you delete the lower copy before the merge, the other copy stays. A copy kept this way may no longer be in the repository: it stays on that machine only, until you edit its text.
 
 ## When it syncs
 

@@ -220,6 +220,7 @@ internal sealed record NowCountsJson
     public int PulledUpdated { get; init; }
     public int PulledDeleted { get; init; }
     public int PulledColder { get; init; }
+    public int Merged { get; init; }
     public int Held { get; init; }
     public int ApplyFailed { get; init; }
     public int Rejected { get; init; }
@@ -244,6 +245,7 @@ internal sealed record NowCountsJson
         PulledUpdated = s.PulledUpdated,
         PulledDeleted = s.PulledDeleted,
         PulledColder = s.PulledColder,
+        Merged = s.Merged,
         Held = s.Held,
         ApplyFailed = s.ApplyFailed,
         Rejected = s.Rejected,

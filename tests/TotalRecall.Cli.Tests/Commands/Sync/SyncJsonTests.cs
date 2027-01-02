@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.FSharp.Core;
 using TotalRecall.Cli;
 using TotalRecall.Cli.Commands.Sync;
 using TotalRecall.Cli.Tests.Commands;
@@ -638,6 +639,19 @@ public sealed class SyncJsonTests : SyncCommandRig
         Assert.Equal(SyncOutcome.ReviewList, Text(json, "next"));
     }
 
+    [Fact]
+    public void NowCounts_CarryTheMergedDuplicates()
+    {
+        var counts = NowCountsJson.Of(new SyncReport.NowSummary(
+            cloned: false, sidelinedClone: FSharpOption<string>.None, localNew: 0, localContent: 0, localTags: 0,
+            localSticky: 0, localTier: 0, localDeleted: 0, newlyBlocked: 0, nothingNew: true, pulledNew: 0,
+            pulledUpdated: 0, pulledDeleted: 0, pulledColder: 0, merged: 2, held: 0, guardTripped: false, proven: true,
+            applyFailed: 0, rejected: 0, pullDeferred: 0, push: SyncReport.PushReport.NothingPushed, pushedNew: 0,
+            pushedChanged: 0, pushedRemoved: 0, pushBlocked: 0, pushDeferred: 0, attempts: 1));
+
+        Assert.Equal(2, counts.Merged);
+    }
+
     // ---- the fields -----------------------------------------------------------------------------------------------
 
     private static void AssertNowFields(JsonElement now)
@@ -646,7 +660,7 @@ public sealed class SyncJsonTests : SyncCommandRig
         Assert.Equal(
             [
                 "applyFailed", "attempts", "held", "localContent", "localDeleted", "localNew", "localSticky", "localTags",
-                "localTier", "newlyBlocked", "pullDeferred", "pulledColder", "pulledDeleted", "pulledNew", "pulledUpdated",
+                "localTier", "merged", "newlyBlocked", "pullDeferred", "pulledColder", "pulledDeleted", "pulledNew", "pulledUpdated",
                 "pushBlocked", "pushDeferred", "pushedChanged", "pushedNew", "pushedRemoved", "rejected",
             ],
             Names(counts).Order(StringComparer.Ordinal));

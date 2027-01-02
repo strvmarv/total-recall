@@ -126,6 +126,7 @@ public sealed class SyncNowService(ReviewEnvironment env, string? machineLabel =
             pulledUpdated: apply?.Updated ?? 0,
             pulledDeleted: apply?.Deleted.Count ?? 0,
             pulledColder: apply?.ColderTier.Count ?? 0,
+            merged: apply?.Merged ?? 0,
             held: apply?.Held.Count ?? 0,
             guardTripped: (apply?.GuardTripped.Count ?? 0) > 0,
             proven: apply?.Proven ?? true,

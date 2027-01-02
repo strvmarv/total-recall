@@ -235,6 +235,8 @@ type NowSummary =
       PulledUpdated: int
       PulledDeleted: int
       PulledColder: int
+      /// Duplicate memories merged into one (#424).
+      Merged: int
       Held: int
       GuardTripped: bool
       Proven: bool
@@ -324,6 +326,9 @@ let private summaryLines (s: NowSummary) : string list =
           with
           | Some p -> "pulled: " + p
           | None -> ()
+      // outside the "nothing new" branch: a cycle that finishes a stopped merge has nothing new to fetch
+      if s.Merged = 1 then "merged 1 duplicate memory"
+      elif s.Merged <> 0 then "merged " + string s.Merged + " duplicate memories"
       if s.Held <> 0 then
           string s.Held + " deletions held for your answer" + (if s.GuardTripped then " (the delete guard stopped them)" else "")
       if not s.Proven then "the repository's history could not be proven: nothing was deleted"
@@ -337,7 +342,8 @@ let private summaryLines (s: NowSummary) : string list =
           match parts [ s.PushedNew, "new"; s.PushedChanged, "changed"; s.PushedRemoved, "removed" ] with
           | Some p -> String.Concat("pushed ", short, ": ", p)
           | None -> "pushed " + short
-      | NothingPushed -> "nothing to push"
+      // a merge pushes the removal of a record, which the push counts do not include
+      | NothingPushed -> if s.Merged = 0 then "nothing to push"
       | PushNotRun -> "not pushed: the pull is not complete; the next sync pushes"
       if s.PushBlocked <> 0 then string s.PushBlocked + " not pushed: total-recall sync status lists them"
       if s.PushDeferred <> 0 then string s.PushDeferred + " changed during the push and wait for the next sync"

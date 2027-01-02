@@ -20,6 +20,7 @@ let private summary : NowSummary =
       PulledUpdated = 0
       PulledDeleted = 0
       PulledColder = 0
+      Merged = 0
       Held = 0
       GuardTripped = false
       Proven = true
@@ -126,6 +127,7 @@ let private knownPrefixes =
       "held back from the push: "
       "the repository: nothing new"
       "pulled: "
+      "merged "
       "the repository's history could not be proven: nothing was deleted"
       "pushed "
       "nothing to push"
@@ -180,6 +182,17 @@ let renderNowTests =
                 (renderNow (finished { summary with PulledNew = 1; PulledUpdated = 2; PulledDeleted = 3; PulledColder = 4 } None))
                 "pulled: 1 new, 2 updated, 3 deleted, 4 moved to a colder tier"
                 "all"
+        testCase "merged duplicates, one and many" <| fun () ->
+            Expect.contains (renderNow (finished { summary with Merged = 2 } None)) "merged 2 duplicate memories" "many"
+            Expect.contains (renderNow (finished { summary with Merged = 1 } None)) "merged 1 duplicate memory" "one"
+            Expect.isFalse
+                (renderNow (finished summary None) |> List.exists (fun l -> l.StartsWith "merged "))
+                "none"
+        testCase "a merge is printed with nothing new, and instead of nothing to push" <| fun () ->
+            Expect.equal
+                (renderNow (finished { summary with NothingNew = true; Merged = 1 } None))
+                [ "this machine: no changes"; "the repository: nothing new"; "merged 1 duplicate memory" ]
+                "lines"
         testCase "held deletions with and without the guard" <| fun () ->
             Expect.contains
                 (renderNow (finished { summary with Held = 2; GuardTripped = true } None))
@@ -235,13 +248,13 @@ let renderNowTests =
             let s =
                 { summary with
                     Cloned = true; LocalNew = 1; LocalContent = 1; LocalTags = 1; LocalSticky = 1; LocalTier = 1; LocalDeleted = 1
-                    NewlyBlocked = 1; PulledNew = 1; PulledUpdated = 1; PulledDeleted = 1; PulledColder = 1; Held = 1
+                    NewlyBlocked = 1; PulledNew = 1; PulledUpdated = 1; PulledDeleted = 1; PulledColder = 1; Merged = 1; Held = 1
                     GuardTripped = true; Proven = false; ApplyFailed = 1; Rejected = 1; PullDeferred = 1
                     Push = PushedCommit "0123456789abcdef"; PushedNew = 1; PushedChanged = 1; PushedRemoved = 1
                     PushBlocked = 1; PushDeferred = 1; Attempts = 2 }
             let b = { block with PinsAwaitingReview = 1; Conflicts = 1; HeldDeletions = 1 }
             let lines = renderNow (finished s (Some b))
-            Expect.equal lines.Length 14 "count"
+            Expect.equal lines.Length 15 "count"
             for l in lines do
                 let known =
                     knownPrefixes |> List.exists (fun p -> l.StartsWith(p, StringComparison.Ordinal))

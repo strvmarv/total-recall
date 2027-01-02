@@ -185,6 +185,32 @@ public sealed class SyncNowServiceCycleTests
     // ---- two machines (AC 1, 2) ----
 
     [GitFact]
+    public async Task ARunThatMergesADuplicate_ReportsIt()
+    {
+        using var a = new NowRig();
+        using var b = new NowRig(a.Remote) { Seed = 7 };
+        await a.InitAsync();
+        await b.JoinAsync();
+        await a.Now();
+        await b.Now(); // a first sync is unproven and removes nothing
+        string[] ids = ["3f9c2a7e-0000-4000-8000-0000000000a1", "3f9c2a7e-0000-4000-8000-0000000000b2"];
+        foreach (var (rig, id) in new[] { (a, ids[0]), (b, ids[1]) })
+        {
+            rig.Inserted.Add(id);
+            using var conn = SyncDb.OpenMigrated(rig.DbPath);
+            AliasTestSupport.SeedLegacy(
+                new SqliteStore(conn), conn, id, "Use bun. " + Marker, AliasTestSupport.Hash("use-bun.md"));
+        }
+        await a.Now();
+
+        var result = await b.Now();
+
+        AssertDone(result, [a, b]);
+        Assert.Contains("merged 1 duplicate memory", result.Lines);
+        Assert.Equal(1, Assert.IsType<NowSyncFacts>(result.Facts).Now.Summary.Value.Merged);
+    }
+
+    [GitFact]
     public async Task TwoMachines_PushAndPullThroughSyncNow()
     {
         using var pair = new Pair();
