@@ -39,7 +39,7 @@ How a handler learns the progress token (`IToolHandler.ExecuteAsync` cannot see 
     ("fetching 81 of 180 objects, 3.1 MiB");
   - applying, with entries done of the total ("applying 120 of 480 entries");
   - sending changes (the push, which has no counts; the run enters this uncounted step before it);
-  - plus ", about N s left" when the current stage has a measured projection (below).
+  - plus ", about N s left in this step" when the current stage has a measured projection (below).
 - The message holds counts and sizes only: no memory text, machine name, repository address or git output.
 - Sending is best effort: a failed write is ignored and never fails the call or the sync.
 - Server messages are written one at a time, so a notification can never split or interleave with a
@@ -78,12 +78,15 @@ sub-step changes, so one sub-step's numbers are never shown for another.
   early hand-over does.
 - The result's `sync` block for an early hand-over has `state: "continuing"`, `reason`
   ("slow connection" during fetch, "many changes" during apply), and `etaSeconds`, the projected time
-  left **of that stage**, in whole seconds. It is a lower bound for the whole sync. `etaSeconds` is null
+  left **of that stage**, in whole seconds. It is an estimate for that stage only: the
+  real time can be shorter or longer, and later stages add to it. `etaSeconds` is null
   for every other outcome.
 - The startup instructions (`skills/commands/SKILL.md`, `skills/using-total-recall/SKILL.md`,
   `.kiro/steering/total-recall.md`) add to their `sync` bullet: "If its state is `continuing`, say why
-  if a reason is given, and that `etaSeconds`, when present, is at least how long it still needs." The
-  `session_start` tool description says that `etaSeconds` is a lower bound.
+  if a reason is given, and that `etaSeconds`, when present, estimates the current step only and later steps add to it." The
+  `session_start` tool description says the same of `etaSeconds`.
+- The block's `remaining` (entries still to apply) is filled only during "applying entries" and is
+  null otherwise; today it would also count records not yet read.
 
 ## Departures from the parent design
 
