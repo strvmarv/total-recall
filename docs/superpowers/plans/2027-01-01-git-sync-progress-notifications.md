@@ -70,7 +70,7 @@
   - `FetchLine("Receiving objects:  45% (81/180), 512.00 KiB | 1.20 MiB/s")` gives `Step == Download`, `FirstDone == 81`; `"Unpacking objects:  10% (3/30)"` gives `Download` too.
   - After a download, `FetchLine("Resolving deltas:  1% (1/90)")` gives `Step == Uncounted`, `Done == 1`, `Total == 90`, and `FirstDone == 1`; `BytesReceived` keeps the download's value, so the existing stderr test still passes.
   - A non-progress segment changes neither counts nor `FirstAt`.
-  - Through the real applier (existing applier test setup): inside `Pacing` during the entries loop the snapshot's `Step` is `ApplyEntries`; during record reading it is not. Through the real cycle: the phase is `Send` at the pusher's push, and never `Send` when there is nothing to push.
+  - Through the real applier (existing applier test setup): inside `Pacing` during the entries loop the snapshot's `Step` is `ApplyEntries`; during record reading it is not. Through the real cycle: the phase is `Send` once the pusher's push callback has run (add an internal `ConfigurePusher` seam like `ConfigureApplier` and wrap the callback), and never `Send` when there is nothing to push.
   - `Enter` and `Begin` clear `Step` to `Uncounted`, `FirstDone` to 0, `FirstAt` to null.
 - [ ] **Step 2:** Run `SyncProgressTests`; they fail.
 - [ ] **Step 3: Implement.** Keep the last parsed fetch stage name; when it changes, clear done, total, `FirstDone`, `FirstAt` (not bytes, which the stderr line keeps showing, and not the line throttle) before applying the line. `FirstAt`/`FirstDone` are set by the first advance that carries a count. The applier's entries `Enter` passes `ApplyEntries`. The pusher gets an optional callback, which the cycle wires to `Enter(SyncPhase.Send, "sending changes")`, and calls it immediately before `PushAsync`, so nothing to push never shows it (a retried attempt re-enters `Check` as today).
@@ -97,7 +97,7 @@
   - A `progress` action that throws: same outcome as without it.
   - DTO JSON holds `etaSeconds` (null for `done`).
 - [ ] **Step 2:** Run them; they fail.
-- [ ] **Step 3: Implement.** In the loop: the existing `HandOverDue` first (reason and eta null, as today); else, if the snapshot's `Step` is not `Uncounted` and `FirstAt` is set, `SyncEta.secondsLeft(..., clock() - FirstAt)` and `SyncEta.cannotFinish(clock() - waitStart, ...)` hand over with reason and eta; else, when `progress` is set and at least 2 s passed since `waitStart` and since the last call, call it inside a `try`. Phase to activity: Idle→Starting, Lock→Waiting, Check→Checking, Fetch→Fetching, Apply→Applying, Send→Sending. `left` in a message is the same `secondsLeft`. `GitSyncGuard.Failed` also clears `EtaSeconds`.
+- [ ] **Step 3: Implement.** `StillRunning` fills `Remaining` only when `Step == ApplyEntries`. In the loop: the existing `HandOverDue` first (reason and eta null, as today); else, if the snapshot's `Step` is not `Uncounted` and `FirstAt` is set, `SyncEta.secondsLeft(..., clock() - FirstAt)` and `SyncEta.cannotFinish(clock() - waitStart, ...)` hand over with reason and eta; else, when `progress` is set and at least 2 s passed since `waitStart` and since the last call, call it inside a `try`. Phase to activity: Idle→Starting, Lock→Waiting, Check→Checking, Fetch→Fetching, Apply→Applying, Send→Sending. `left` in a message is the same `secondsLeft`. `GitSyncGuard.Failed` also clears `EtaSeconds`.
 - [ ] **Step 4:** Both test files pass.
 - [ ] **Step 5:** Commit `feat: hand a slow session-start sync to the background at the soft limit`.
 
