@@ -84,7 +84,10 @@ The facts, per id X that is the `other_id` of at least one `open` row (spec "Beh
 
 - X is a memory here (`GitSyncAliases.MemoryExists`).
 - X's `git_sync_entry` row is `active`, has a `BaseJson`, no pending content/sticky/tier stamp, no `pushing_stamps`, no `repush_groups`, no `blocked_reason`.
-- X's record is in the tree at `head` and parses.
+- X's record is in the tree at `head`, parses, and says what `BaseJson` says.
+- The live entry matches the base: text, tags, pin, tier, project and scope (no local change waiting, also one the
+  ordinary push deferred or skipped; tag changes carry no stamp, see `SyncPush.isCandidate` and
+  `GitSyncPusher.Prepare.cs` for how they are detected). Use the same comparison; do not write a second rule.
 - No open or approved `held-delete` item of X, no pin item of X in state `open`, no open apply-failed issue of X.
 - `Target` = `SyncAlias.target` over the canonical ids of all X's open rows, with "parses" = accepted at `head` and parsing.
 - `TargetFree` = no local memory, no knowledge entry, no sync row, no review item under the target (the applier's `IsFree`; move it to one static helper both use; a check that throws means not free).
@@ -92,7 +95,8 @@ The facts, per id X that is the `other_id` of at least one `open` row (spec "Beh
 
 `Planned` gains `bool ForgetRemovals = true`; `FinalizeAsync` calls `Forget` only when it is true. The removal plan has no entries, `Removals` = the ids, `ForgetRemovals = false`. Before writing, reset the clone to `head` as the other write paths do.
 
-- [ ] **Step 1: Write the failing tests** on `TwoMachineRig` with `AliasTestSupport.SeedLegacy` (as `AliasCycleTests` does), building the pair with ordinary cycles (A run, B join, B run, A run), then calling `RemoveAliasedAsync` on B (the holder of the higher id):
+- [ ] **Step 1: Write the failing tests** on `TwoMachineRig` with `AliasTestSupport.SeedLegacy` (as `AliasCycleTests` does), building the pair **without** full cycles (which, from Task 3 on, would remove and merge): on each rig
+`PushRig.PullAsync()` then `PushRig.Push(apply, scan)`, which never runs the removal, in the order A, B, A. Then call `RemoveAliasedAsync` on B (the holder of the higher id):
 
 ```csharp
 [GitFact] Removes_TheHigherIdsRecord_AndKeepsItsRowActive
@@ -100,7 +104,7 @@ The facts, per id X that is the `other_id` of at least one `open` row (spec "Beh
 // B's row IdB: State active, BaseJson not null; B's memories unchanged; L == the new commit
 [GitFact] Nothing_OnTheHolderOfTheLowerId            // A: returns null, no push call
 [GitTheory] Nothing_WhenTheOtherIsNotClean
-// cases: pending content stamp; blocked_reason set; open pin item; held-delete item; apply-failed issue
+// cases: pending content stamp; a local tag change with no stamp; blocked_reason set; open pin item; held-delete item; apply-failed issue
 [GitFact] Nothing_WhenTheCanonicalRecordIsAbsent
 [GitFact] Nothing_WhenTheCanonicalRecordDoesNotParse
 [GitFact] Nothing_WhenTheCanonicalIsHeldHere          // a memory under IdA inserted on B
@@ -130,10 +134,11 @@ Behaviour:
 
 - After an ordinary push that ends `Pushed` or `NothingToPush`, when `Options.PushAllowed`, `Apply.Complete` and `Apply.Proven`, call `RemoveAliasedAsync` with the new `L`.
 - `null`: done, as today.
-- `Pushed`: run a second apply with a `FetchResult(Head: removal commit, Last: previous head, Proven: true, NothingNew: false)`, built like the first (pacing, progress, `ConfigureApplier`). `Failed` ends the cycle as the first apply's failure does; cancellation as today. Merge the two summaries into `state.Apply`: counts added, lists concatenated, `Head` from the second, `Complete` and `Proven` both. The removal commit is not added to `PushSummary`.
+- `Pushed`: run a second apply with a `FetchResult(Head: removal commit, Last: previous head, Proven: true, NothingNew: false)`, built like the first (pacing, progress, `ConfigureApplier`). `Failed` ends the cycle with step apply and `Published.Yes`. Merge the two summaries into `state.Apply`: counts added, lists merged by id (rejected items by key) with the later entry winning, `Rejected` and `Skipped` taken so that no standing item is counted twice, `Head` from the second, `Complete` and `Proven` both. The removal commit is not added to `PushSummary`.
 - `NonFastForward`: retry from the scan through `SyncCycle.nextAfterPush` as the ordinary push does, but when no tries are left the cycle is `Done` (the ordinary push already succeeded).
 - `Failed`: `Fail` with step push and its `Published`.
-- A retry must not lose what an earlier attempt pushed or merged: keep it in `RunState` and add it to the final summary (`PushSummary` counts added, id lists concatenated, latest commit; `Merged` added).
+- A retry must not lose what an earlier attempt pushed or merged: keep it in `RunState` and add it to the final summary (`PushSummary` counts of records written and removed added, their id lists united, latest commit; blocked, deferred and skipped from the latest attempt; `Merged` added).
+- Once a push has succeeded in the cycle, a later cancellation ends it as `Done`, and a later failure (second apply, removal, retry) is reported with `Published.Yes` (decision 11 in `GitSyncCycle.Push.cs`).
 
 - [ ] **Step 1: Write the failing tests** (`IdA < IdB`; text "Use bun, not npm."; helpers as in `AliasCycleTests`):
 
@@ -142,13 +147,17 @@ Behaviour:
 // after two cycles each: both machines hold [IdA]; remote has one record; no review item
 [GitFact] TagsTierAndALocalPin_AreKept
 [GitFact] AnEditToTheMergedAwayCopy_BecomesAConflictOnTheSurvivor   // text is IdA's, one conflict item holding the edit
-[GitFact] AStopAfterTheRemovalPush_IsFinishedByTheNextCycle         // fault the second apply (ConfigureApplier), run again: [IdA], no held item
-[GitFact] TheCanonicalDeletedAndSyncedFirst_TheOtherStays           // B keeps IdB, no held item
+[GitFact] AStopAfterTheRemovalPush_IsFinishedByTheNextCycle         // ConfigureApplier runs for both applies: arm the fault on the second call only; run again: [IdA], no held item
+[GitFact] TheCanonicalDeletedAndSyncedFirst_TheOtherStays
+// order: B full run (publishes IdB); A full run; B pull-only run (records the row); A deletes IdA and runs; B full run.
+// B keeps IdB, no held item
 [GitFact] ACanonicalDeletedDuringARejectedRemoval_LosesNothing      // BeforePush on the removal: A deletes and pushes IdA; B keeps its memory
 [GitFact] AfterTheRemoval_DeletingTheSurvivor_OnAMachineThatNeverSawIt_DeletesTheOther
 [GitFact] TwoHoldersOfTheOther_EndWithOneMemoryEach
 [GitTheory] AThirdMachine_EndsWithOneMemory(bool joinsBeforeTheMerge)   // no held item, id IdA
-[GitFact] ANewMachineThatReceivesTheHigherIdFirst_EndsUnderTheLowerId   // IdB's record pinned, so applied first
+[GitFact] ANewMachineThatReceivesTheHigherIdFirst_EndsUnderTheLowerId
+// publish IdB before IdA; IdB's record hot and not pinned, IdA's warm, so IdB is applied first (a pinned record would
+// open a new-pin item and rightly block the removal)
 [GitFact] AGroupOfThree_EndsAsOne
 [GitFact] AGroupOfThree_WithTheCanonicalRecordDeleted_RemovesNoLastRecord
 [GitFact] APullOnlyRun_RemovesNothing                                // PushAllowed false
@@ -157,7 +166,7 @@ Behaviour:
 
 - [ ] **Step 2:** `TR_GITSYNC_TESTS=1 dotnet test tests/TotalRecall.Infrastructure.Tests --filter AliasPassCycleTests` — fails.
 - [ ] **Step 3:** Implement. For an attempt that ran no removal, behaviour is exactly as today.
-- [ ] **Step 4:** Same command passes; then `--filter "FullyQualifiedName~GitSync|FullyQualifiedName~Alias"` passes. A test in `AliasCycleTests` that asserted a pair stays split after more cycles is updated to the merged result, not deleted.
+- [ ] **Step 4:** Same command passes; then `--filter "FullyQualifiedName~GitSync|FullyQualifiedName~Alias"` passes. A test in `AliasCycleTests` that asserted a pair stays split after more cycles is updated to the merged result, not deleted. In `AThirdMachine...`, the third machine now removes the record itself in a full run: make its runs after the skip pull-only, or drop the manual `RemoveOnRemote` and assert the merge it performs.
 - [ ] **Step 5:** Commit `feat: merge duplicate memories during git sync (#424)`.
 
 ---
@@ -165,7 +174,7 @@ Behaviour:
 ### Task 4: The report and the documents
 
 **Files:**
-- Modify: `src/TotalRecall.Core/SyncReport.fs` (`NowSummary`, `summaryLines`), `src/TotalRecall.Infrastructure/GitSync/SyncNowService.cs`, `docs/git-sync.md`, `AGENTS.md` (the git sync alias row and the cycle row of "WHERE TO LOOK")
+- Modify: `src/TotalRecall.Core/SyncReport.fs` (`NowSummary`, `summaryLines`), `src/TotalRecall.Infrastructure/GitSync/SyncNowService.cs`, `src/TotalRecall.Cli/Commands/Sync/SyncJson.cs` (`NowCountsJson`), `docs/git-sync.md`, `AGENTS.md` (the git sync alias row and the cycle row of "WHERE TO LOOK")
 - Test: the `SyncReport` tests in `tests/TotalRecall.Core.Tests/` and `SyncNowService` tests (update every `NowSummary` construction)
 
 **Interfaces:**
@@ -178,9 +187,10 @@ Behaviour:
 // renderNow with Merged = 2 contains "merged 2 duplicate memories"
 // Merged = 1 contains "merged 1 duplicate memory"
 // Merged = 0: no line starting with "merged "
+// and in the Cli tests: `sync now --json` counts carry "merged": 2
 ```
 
 - [ ] **Step 2:** `dotnet test tests/TotalRecall.Core.Tests` — fails.
-- [ ] **Step 3:** Add the field, the line after the `pulled:` line, and `merged: apply?.Merged ?? 0` in `SyncNowService`. In `docs/git-sync.md`, say in the person's words: duplicates from the same imported file are merged by a sync (not at session start), at most 20 per sync; tags, the warmer tier and the pin are kept; differing texts are asked about; the merged memory has the lower id; deleting it before every machine has merged can delete or keep the other copy as the spec's "Consequences" says. Replace any sentence there or in `AGENTS.md` that says nothing removes an alias record or that the background pass is not built.
+- [ ] **Step 3:** Add the field, the line after the `pulled:` line, `merged: apply?.Merged ?? 0` in `SyncNowService`, and `merged` in `NowCountsJson.Of`. In `docs/git-sync.md`, say in the person's words: duplicates from the same imported file are merged by a sync (not at session start), at most 20 per sync; tags, the warmer tier and the pin are kept; differing texts are asked about; the merged memory has the lower id; deleting it before every machine has merged can delete or keep the other copy as the spec's "Consequences" says. Replace any sentence there or in `AGENTS.md` that says nothing removes an alias record or that the background pass is not built.
 - [ ] **Step 4:** `dotnet build src/TotalRecall.sln` with no warnings added; the two test projects' `Sync` tests pass; `npm run test:shim` passes (document checks).
 - [ ] **Step 5:** Commit `feat: report merged duplicate memories in sync now (#424)`.
