@@ -21,10 +21,11 @@ tier and local pin kept, a differing text filed as a conflict (or, when X is pin
 a `pin-edit`), `import_log` rows moved, the row `resolved`. When C's record is gone too, X is kept and
 nothing is deleted. Nothing today removes X's record, so that never happens for a pair.
 
-## So milestone 5 is one step: remove the old record
+## So milestone 5 is two parts: remove the old record, and merge where both are held
 
 The new step removes X's record from the repository. The existing convergence then does the local merge,
-on this machine and on every other machine that holds X. The step changes no local memory.
+on every machine with an alias row. The removal step itself changes no local memory. A machine that holds
+both C and X as memories has no alias row, so it needs a pull rule of its own (below).
 
 ## Approaches
 
@@ -69,10 +70,29 @@ Consequences, all from existing behaviour:
 - **An X kept that way has no record:** it stays on that machine only. Its tag, tier and pin changes do not
   travel and new machines do not get it; a later text edit writes the record back.
 - **Two machines holding X** may both try; one push is rejected, and on retry X's record is already gone.
-- **C and X both memories here:** not removable here; both stay as ordinary memories.
+- **C and X both memories here:** not removable here. They are merged when another machine removes X's
+  record (below).
 - **An edit to X** before the removal is synced in X's record as usual, and the merge then files it for
   review on C (owner's choice: a differing text is never picked automatically, because sync cannot tell
   which side was edited).
+
+## A machine that holds both
+
+A machine that received both records through sync (a new third computer, say) shows two memories and has no
+alias row. When a pull finds that X's record is gone, and the fetched tree holds a readable record C with a
+lower id and the same origin hash as X's last synced record (the lowest such), the removal is a **merge**,
+not a deletion:
+
+- X is folded into C in one transaction: tags unioned, warmer tier, a local pin kept, `import_log` rows and
+  X's review items' subject moved to C, X removed here with no `forgotten` mark.
+- Texts that differ, including an unsynced edit of X, are never dropped: the loser is filed as a conflict
+  item on C. A pinned text stays active (if only X is pinned, its text is the memory's and C's is held as a
+  `pin-edit`; if both are, C's stays and X's is filed).
+- It is never asked about as a deletion and never counts toward the deletion guard.
+- If C is not yet a memory here, it is taken first in the same pull. While a deletion of C waits here to be
+  pushed or answered, X is left as it is.
+- A person who deletes the higher copy by hand while the lower one exists gets the same result on other
+  machines: sync cannot tell the two apart, and nothing is lost.
 
 ## What the person sees
 
@@ -84,6 +104,7 @@ Consequences, all from existing behaviour:
 
 - A cycle step, not a background task; no `backgroundTasks.syncDedupe`.
 - The record is removed first and the local merge follows, the reverse of the parent's order.
+- A new pull rule merges on a machine that holds both (the draft left both as they were; owner's choice).
 - No withholding: X is pushed like any memory until its record is removed. So no `converged` row state is
   used, and the draft's "an edit to a withheld entry arrives in the canonical entry" holds as a review
   item on C.
@@ -97,7 +118,7 @@ Consequences, all from existing behaviour:
 ## Constraints
 
 - NativeAOT; no F# format strings; no new tool, schema or `catalog.json` change.
-- "Removable" is a pure function in `TotalRecall.Core`.
+- "Removable" and "this removal is a merge" are pure functions in `TotalRecall.Core`.
 - A record this machine cannot read or prove is never removed: when in doubt, it stays.
 
 ## Testing
@@ -106,5 +127,6 @@ Two or three machines on one local bare repository: both id orders, two cycles e
 stop between the removal and the local merge; an edit to X before removal; C deleted before and after the
 removal, including a rejected push with the deletion in between, and on a machine that never saw C; two
 open rows for one X where the lower canonical is not free; an X with an open pin item; two holders of X syncing at once; a third
-machine's catch-up; both memories present locally; a group of three, also with its canonical record
+machine's catch-up; a machine holding both, with more than 10 pairs at once, a pinned X, an edited X and C not yet
+pulled; a group of three, also with its canonical record
 deleted; a pull-only run removes nothing; the 20-row cap.
