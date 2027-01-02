@@ -19,6 +19,23 @@ test('handshake completes and tools/call is forwarded and returned', async () =>
   proxy.stop();
 });
 
+test('an engine progress notification is forwarded unchanged, before the response', async () => {
+  const forwarded = [];
+  const proxy = new EngineProxy({ command: process.execPath, args: [fake, '--send-progress'], stderr: process.stderr });
+  proxy.onForward = (m) => forwarded.push(m);
+  await proxy.startAndHandshake();
+  proxy.send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'x', _meta: { progressToken: 'abc' } } });
+  assert.deepEqual(proxy.pendingIds(), [7]);
+  const start = Date.now();
+  while (forwarded.length < 2 && Date.now() - start < 2000) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(forwarded[0], {
+    jsonrpc: '2.0', method: 'notifications/progress',
+    params: { progressToken: 'abc', progress: 1, message: 'Syncing memories: starting' },
+  });
+  assert.equal(forwarded[1].id, 7);
+  proxy.stop();
+});
+
 test('pendingIds tracks requests, clears on response, ignores notifications and handshake', async () => {
   const proxy = new EngineProxy({ command: process.execPath, args: [fake], stderr: process.stderr });
   proxy.onForward = () => {};

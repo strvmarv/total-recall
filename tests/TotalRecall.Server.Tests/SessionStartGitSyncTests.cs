@@ -75,6 +75,22 @@ public sealed class SessionStartGitSyncTests
     }
 
     [Fact]
+    public async Task TheProgressSink_IsPassedToThePull()
+    {
+        var fake = new FakeGitSessionSync();
+        var handler = new SessionStartHandler(new Lifecycle(fake.Events), gitSession: () => fake);
+        Action<string> sink = _ => { };
+
+        await handler.ExecuteAsync(null, sink, CancellationToken.None);
+
+        Assert.Same(sink, fake.Progress);
+
+        await handler.ExecuteAsync(null, CancellationToken.None);
+
+        Assert.Null(fake.Progress);
+    }
+
+    [Fact]
     public async Task ThePullIsDisposed_WhenTheInitThrows()
     {
         var fake = new FakeGitSessionSync();

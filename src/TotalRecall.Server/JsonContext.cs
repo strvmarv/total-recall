@@ -167,6 +167,22 @@ public sealed record ToolsCallParams
 
     [JsonPropertyName("arguments")]
     public JsonElement? Arguments { get; init; }
+
+    // Any JSON: only an object with a string or number progressToken is read.
+    [JsonPropertyName("_meta")]
+    public JsonElement? Meta { get; init; }
+}
+
+public sealed record ProgressParams
+{
+    [JsonPropertyName("progressToken")]
+    public JsonElement ProgressToken { get; init; }
+
+    [JsonPropertyName("progress")]
+    public long Progress { get; init; }
+
+    [JsonPropertyName("message")]
+    public string Message { get; init; } = "";
 }
 
 public sealed record ToolCallResult
@@ -1030,6 +1046,7 @@ public sealed record InsightsResultDto(
 [JsonSerializable(typeof(ToolsListResult))]
 [JsonSerializable(typeof(ToolSpec))]
 [JsonSerializable(typeof(ToolsCallParams))]
+[JsonSerializable(typeof(ProgressParams))]
 [JsonSerializable(typeof(ToolCallResult))]
 [JsonSerializable(typeof(ToolContent))]
 [JsonSerializable(typeof(ModelNotReadyPayload))]

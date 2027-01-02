@@ -17,7 +17,7 @@ namespace TotalRecall.Server.Handlers;
 /// cached result of) session initialization and returns the assembled
 /// context, hints, and tier summary.
 /// </summary>
-public sealed class SessionStartHandler : IToolHandler
+public sealed class SessionStartHandler : IProgressToolHandler
 {
     private static readonly JsonElement _inputSchema = JsonDocument.Parse("""
         {"type":"object","properties":{},"required":[]}
@@ -67,7 +67,11 @@ public sealed class SessionStartHandler : IToolHandler
 
     public JsonElement InputSchema => _inputSchema;
 
-    public async Task<ToolCallResult> ExecuteAsync(JsonElement? arguments, CancellationToken ct)
+    public Task<ToolCallResult> ExecuteAsync(JsonElement? arguments, CancellationToken ct) =>
+        ExecuteAsync(arguments, null, ct);
+
+    public async Task<ToolCallResult> ExecuteAsync(
+        JsonElement? arguments, Action<string>? progress, CancellationToken ct)
     {
         // First, so the transcript tools know the host even when the rest of session_start fails; never fails it.
         if (_currentHost is not null)
@@ -90,7 +94,7 @@ public sealed class SessionStartHandler : IToolHandler
             session = _gitSession?.Invoke();
             if (session is not null)
             {
-                sync = await session.StartAsync(ct).ConfigureAwait(false);
+                sync = await session.StartAsync(ct, progress).ConfigureAwait(false);
                 outcome = sync.Outcome;
             }
         }

@@ -24,6 +24,7 @@
 //   - The CancellationToken parameter is cheap future-proofing for cooperative
 //     cancellation; early handlers may ignore it.
 
+using System;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,4 +65,14 @@ public interface IToolHandler
     /// <see langword="null"/> if the field was absent.
     /// </summary>
     Task<ToolCallResult> ExecuteAsync(JsonElement? arguments, CancellationToken ct);
+}
+
+/// <summary>A tool that can say how far it is while a call runs.</summary>
+public interface IProgressToolHandler : IToolHandler
+{
+    /// <summary>
+    /// <see cref="IToolHandler.ExecuteAsync"/> with a sink for one-line progress messages, null when the client
+    /// asked for none. The sink writes nothing once the call has ended and never throws.
+    /// </summary>
+    Task<ToolCallResult> ExecuteAsync(JsonElement? arguments, Action<string>? progress, CancellationToken ct);
 }

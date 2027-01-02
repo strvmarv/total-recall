@@ -12,6 +12,7 @@
 
 namespace TotalRecall.Server.Tests;
 
+using System;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -401,5 +402,133 @@ public sealed class McpServerTests
         var resp = ParseResponse(Lines(output.ToString())[0]);
         Assert.Equal(42, resp.GetProperty("id").GetInt32());
         Assert.Equal(JsonValueKind.Object, resp.GetProperty("result").ValueKind);
+    }
+
+    private sealed class ProgressHandler : IProgressToolHandler
+    {
+        public Action<string>? Progress { get; private set; }
+        public bool Called { get; private set; }
+        public Exception? Throw { get; init; }
+        public string Name => "slow";
+        public string Description => "";
+        public JsonElement InputSchema => EmptyObjectSchema();
+
+        public Task<ToolCallResult> ExecuteAsync(JsonElement? arguments, CancellationToken ct) =>
+            ExecuteAsync(arguments, null, ct);
+
+        public Task<ToolCallResult> ExecuteAsync(
+            JsonElement? arguments, Action<string>? progress, CancellationToken ct)
+        {
+            Called = true;
+            Progress = progress;
+            progress?.Invoke("one");
+            progress?.Invoke("two \"quoted\"\nline");
+            if (Throw is not null) throw Throw;
+            return Task.FromResult(new ToolCallResult { Content = new[] { new ToolContent { Text = "ok" } } });
+        }
+    }
+
+    private static string CallLine(string meta, string name = "slow") =>
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"" + name + "\""
+        + meta + "}}\n";
+
+    private static async Task<string[]> Run(IToolHandler handler, string input, System.IO.TextWriter? output = null)
+    {
+        var writer = output ?? new System.IO.StringWriter();
+        var registry = new ToolRegistry();
+        registry.Register(handler);
+        await new McpServer(new System.IO.StringReader(input), writer, registry).RunAsync();
+        return Lines(writer.ToString()!);
+    }
+
+    [Theory]
+    [InlineData("\"abc\"")]
+    [InlineData("7")]
+    public async Task ToolsCall_WithAProgressToken_SendsNotificationsBeforeTheResponse(string token)
+    {
+        var lines = await Run(new ProgressHandler(), CallLine(",\"_meta\":{\"progressToken\":" + token + "}"));
+
+        Assert.Equal(3, lines.Length);
+        var messages = new[] { "one", "two \"quoted\"\nline" };
+        for (var i = 0; i < 2; i++)
+        {
+            var note = ParseResponse(lines[i]);
+            Assert.Equal("2.0", note.GetProperty("jsonrpc").GetString());
+            Assert.Equal("notifications/progress", note.GetProperty("method").GetString());
+            Assert.False(note.TryGetProperty("id", out _));
+            var p = note.GetProperty("params");
+            Assert.Equal(token, p.GetProperty("progressToken").GetRawText());
+            Assert.Equal(i + 1, p.GetProperty("progress").GetInt32());
+            Assert.Equal(messages[i], p.GetProperty("message").GetString());
+            Assert.False(p.TryGetProperty("total", out _));
+        }
+        Assert.Equal(5, ParseResponse(lines[2]).GetProperty("id").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(",\"_meta\":null")]
+    [InlineData(",\"_meta\":\"abc\"")]
+    [InlineData(",\"_meta\":{}")]
+    [InlineData(",\"_meta\":{\"progressToken\":true}")]
+    [InlineData(",\"_meta\":{\"progressToken\":{}}")]
+    [InlineData(",\"_meta\":{\"progressToken\":null}")]
+    public async Task ToolsCall_WithoutAUsableToken_SendsOnlyTheResponse(string meta)
+    {
+        var handler = new ProgressHandler();
+
+        var lines = await Run(handler, CallLine(meta));
+
+        Assert.True(handler.Called);
+        Assert.Null(handler.Progress);
+        Assert.Equal(5, ParseResponse(Assert.Single(lines)).GetProperty("id").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Progress_AfterTheHandlerEnded_WritesNothing(bool throws)
+    {
+        var handler = new ProgressHandler { Throw = throws ? new InvalidOperationException("boom") : null };
+        var output = new System.IO.StringWriter();
+        await Run(handler, CallLine(",\"_meta\":{\"progressToken\":1}"), output);
+        var before = output.ToString();
+
+        handler.Progress!("late");
+
+        Assert.Equal(before, output.ToString());
+        Assert.Equal(3, Lines(before).Length);
+    }
+
+    [Fact]
+    public async Task ToolsCall_ThatCannotWriteProgress_StillAnswers()
+    {
+        var output = new NotificationRefusingWriter();
+
+        var lines = await Run(new ProgressHandler(), CallLine(",\"_meta\":{\"progressToken\":1}"), output);
+
+        var resp = ParseResponse(Assert.Single(lines));
+        Assert.Equal("ok", resp.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    private sealed class NotificationRefusingWriter : System.IO.StringWriter
+    {
+        public override void WriteLine(string? value)
+        {
+            if (value!.Contains("notifications/progress")) throw new System.IO.IOException("closed");
+            base.WriteLine(value);
+        }
+    }
+
+    [Fact]
+    public async Task ToolsCall_ToAHandlerWithoutProgress_IsUnchangedByAToken()
+    {
+        var handler = new InlineHandler(
+            "plain", "", EmptyObjectSchema(),
+            _ => new ToolCallResult { Content = new[] { new ToolContent { Text = "ok" } } });
+
+        var lines = await Run(handler, CallLine(",\"_meta\":{\"progressToken\":1}", "plain"));
+
+        Assert.Equal(5, ParseResponse(Assert.Single(lines)).GetProperty("id").GetInt32());
     }
 }
