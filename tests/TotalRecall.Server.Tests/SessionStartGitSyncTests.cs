@@ -117,7 +117,7 @@ public sealed class SessionStartGitSyncTests
         var last = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
         var fake = new FakeGitSessionSync
         {
-            Outcome = new SessionSyncOutcome(state, "why", 1.5, 3, 7L, "old error"),
+            Outcome = new SessionSyncOutcome(state, "why", 1.5, 3, 7L, "old error", 24L),
         };
         fake.Report = FakeGitSessionSync.MakeReport(
             FakeGitSessionSync.MakeBlock(lastSuccess: last, pins: 1, conflicts: 2, held: 3));
@@ -129,6 +129,7 @@ public sealed class SessionStartGitSyncTests
         Assert.Equal(1.5, sync.GetProperty("seconds").GetDouble());
         Assert.Equal(3, sync.GetProperty("applied").GetInt32());
         Assert.Equal(7, sync.GetProperty("remaining").GetInt64());
+        Assert.Equal(24, sync.GetProperty("etaSeconds").GetInt64());
         Assert.Equal(1, sync.GetProperty("pinsAwaitingReview").GetInt32());
         Assert.Equal(2, sync.GetProperty("conflicts").GetInt32());
         Assert.Equal(3, sync.GetProperty("deletionsHeld").GetInt32());
@@ -149,12 +150,12 @@ public sealed class SessionStartGitSyncTests
     [Fact]
     public async Task NullFieldsOfSync_AreWrittenAsNull()
     {
-        var fake = new FakeGitSessionSync { Outcome = new("off", null, 0, null, null, null) };
+        var fake = new FakeGitSessionSync { Outcome = new("done", null, 0, null, null, null) };
 
         var root = await Call(fake);
 
         var sync = root.GetProperty("sync");
-        foreach (var name in new[] { "reason", "applied", "remaining", "lastError" })
+        foreach (var name in new[] { "reason", "applied", "remaining", "etaSeconds", "lastError" })
             Assert.Equal(JsonValueKind.Null, sync.GetProperty(name).ValueKind);
         Assert.Equal(JsonValueKind.Null, root.GetProperty("syncArrivals").ValueKind);
     }
@@ -191,6 +192,21 @@ public sealed class SessionStartGitSyncTests
         Assert.Equal(new[] { "sync_stale", "content" }, HintTypes(root));
         Assert.Contains("last error: \"push failed\"", Single(root, "sync_stale").Summary);
         Assert.Empty(fake.Cleared);
+    }
+
+    [Fact]
+    public async Task AThrowingRead_DropsTheEtaOfAHandOver()
+    {
+        var fake = new FakeGitSessionSync
+        {
+            Outcome = new("continuing", "many changes", 10, null, 7L, null, 24L),
+            OnRead = () => throw new InvalidOperationException("kaput"),
+        };
+
+        var sync = (await Call(fake)).GetProperty("sync");
+
+        Assert.Equal("failed", sync.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, sync.GetProperty("etaSeconds").ValueKind);
     }
 
     [Fact]

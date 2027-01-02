@@ -29,7 +29,7 @@ public sealed class FakeGitSessionSync : IGitSessionSync
     public Action? OnEnd { get; set; }
     public List<bool> EndWaitAllowed { get; } = new();
 
-    public async Task<ISessionSyncStart> StartAsync(CancellationToken ct)
+    public async Task<ISessionSyncStart> StartAsync(CancellationToken ct, Action<string>? progress = null)
     {
         Events.Add("start");
         OnStart?.Invoke();

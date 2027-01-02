@@ -12,7 +12,11 @@ namespace TotalRecall.Infrastructure.GitSync;
 public interface IGitSessionSync
 {
     /// <summary>Pulls before the session starts, waiting as the settings say; dispose the result once the response is built.</summary>
-    Task<ISessionSyncStart> StartAsync(CancellationToken ct);
+    /// <remarks>
+    /// While the call waits, <paramref name="progress"/> gets one line of counts and sizes no more than every 2 seconds;
+    /// what it throws is ignored.
+    /// </remarks>
+    Task<ISessionSyncStart> StartAsync(CancellationToken ct, Action<string>? progress = null);
 
     /// <summary>
     /// Runs a full cycle at the end of a session and waits for it within the end limit;
@@ -48,8 +52,12 @@ public interface ISessionSyncStart : IDisposable
 /// <param name="Applied">Entries a done run inserted, updated or removed.</param>
 /// <param name="Remaining">Entries still to apply, when <c>continuing</c> in the apply phase.</param>
 /// <param name="PriorError">The stored error line, sanitised, as it was before this call's run.</param>
+/// <param name="EtaSeconds">
+/// For an early hand-over only: the estimated seconds left in the step that was running, not in the whole sync.
+/// </param>
 public sealed record SessionSyncOutcome(
-    string State, string? Reason, double Seconds, int? Applied, long? Remaining, string? PriorError);
+    string State, string? Reason, double Seconds, int? Applied, long? Remaining, string? PriorError,
+    long? EtaSeconds = null);
 
 /// <param name="ArrivalsRaw">The stored arrivals value as read, to clear it by; null: clear nothing.</param>
 public sealed record SessionSyncReport(
