@@ -32,11 +32,13 @@ How a handler learns the progress token (`IToolHandler.ExecuteAsync` cannot see 
 - `progress` is a number that rises with each notification of the call (MCP requires it; the sync's own
   counts restart with each stage). No `total` is sent.
 - `message` is one line: "Syncing memories: " followed by what the run is doing:
+  - starting (before the run has reached a phase: the runner's own checks and setup);
   - waiting for another sync run;
   - checking for changes;
   - fetching, with objects received of the total and the size received when git has reported them
     ("fetching 81 of 180 objects, 3.1 MiB");
   - applying, with entries done of the total ("applying 120 of 480 entries");
+  - sending changes (the push, which has no counts; the run enters this uncounted step before it);
   - plus ", about N s left" when the current stage has a measured projection (below).
 - The message holds counts and sizes only: no memory text, machine name, repository address or git output.
 - Sending is best effort: a failed write is ignored and never fails the call or the sync.
@@ -49,14 +51,22 @@ How a handler learns the progress token (`IToolHandler.ExecuteAsync` cannot see 
 
 A phase has several counted sub-steps (git counts, compresses, receives and resolves; the apply reads
 records and then applies entries), and their counts restart. Only two give counts in messages,
-projections and hand-over: git's **"Receiving objects"** and the apply's **"applying entries"**, each
-timed from its own first report. Every other sub-step shows plain "fetching" or "applying" with no
-projection, so a slow one never hands over early; the stall limit and the ceiling cover it.
+projections and hand-over:
+
+- the **download**: git's "Receiving objects", or "Unpacking objects", which git prints instead for a
+  small fetch (fewer than `transfer.unpackLimit` objects, 100 by default). Both are the same stage;
+- the apply's **"applying entries"**.
+
+Every other sub-step shows plain "fetching" or "applying" with no projection, so a slow one never hands
+over early; the stall limit and the ceiling cover it. The progress snapshot therefore also says which
+sub-step is running, and when it first reported and with what count. The counts reset when the
+sub-step changes, so one sub-step's numbers are never shown for another.
 
 ## Early hand-over
 
-- A **projection** exists when the running sub-step is one of the two above, has a total, has done at
-  least one item and has run for at least 2 seconds. Time left = (total - done) × time in stage ÷ done.
+- A **projection** exists when the running sub-step is one of the two above, has a total, has done more
+  than at its first report but less than the total, and first reported at least 2 seconds ago. Time
+  left = (total - done) × time since the first report ÷ (done - count at the first report).
 - At or after the soft limit, while the run is still going: hand over to the background when the
   projection says the current stage **alone** would end after the ceiling. The stages after it are not
   estimated, so the rule never hands over a sync that could have finished in time on the projection's
@@ -69,13 +79,20 @@ projection, so a slow one never hands over early; the stall limit and the ceilin
 - The result's `sync` block for an early hand-over has `state: "continuing"`, `reason`
   ("slow connection" during fetch, "many changes" during apply), and `etaSeconds`, the projected time
   left **of that stage**, in whole seconds. It is a lower bound for the whole sync. `etaSeconds` is null
-  for every other outcome. The tool description and startup instructions that describe the block say so.
+  for every other outcome.
+- The startup instructions (`skills/commands/SKILL.md`, `skills/using-total-recall/SKILL.md`,
+  `.kiro/steering/total-recall.md`) add to their `sync` bullet: "If its state is `continuing`, say why
+  if a reason is given, and that `etaSeconds`, when present, is at least how long it still needs." The
+  `session_start` tool description says that `etaSeconds` is a lower bound.
 
 ## Departures from the parent design
 
 - No "3.1 of 5.4 MB": git reports no total size, only objects and the bytes received.
 - The reason during apply is "many changes", not "slow connection": the time is spent embedding locally.
 - Notifications are not sent for a run that ends within 2 seconds.
+- The server advertises protocol `2024-11-05`, whose progress notification has no `message` field (MCP
+  added it in 2025-03-26). The field is sent anyway; a host that follows only the older protocol
+  ignores it and sees the rising number alone. The protocol version is not changed here.
 - `bytesPerSecond` is not part of any output.
 
 ## Non-goals
