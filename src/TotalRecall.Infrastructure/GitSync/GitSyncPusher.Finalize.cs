@@ -12,7 +12,7 @@ public sealed partial class GitSyncPusher
     /// commit was pushed) <c>_meta.git_sync_last_sha</c>, then the protective ref. Returns
     /// the failure, or null. <paramref name="commit"/> is null when nothing was pushed (only the unchanged entries are
     /// finalized then, and <c>L</c> does not move). After a pushed commit each removed id's row becomes <c>forgotten</c>
-    /// (milestone 1b-ii, D14), in the same transaction: see <see cref="Forget"/>. Every finalized row also loses its
+    /// (milestone 1b-ii, D14), in the same transaction, unless the plan says not to forget: see <see cref="Forget"/>. Every finalized row also loses its
     /// <c>repush_groups</c> (D16): its base becomes the record now in the repository, so no group of that record is older
     /// than the base. That covers a pushed repush, a repush whose record already said what the base says (an unchanged
     /// entry), and a write-back (D15), whose record was written from the base. A failed or non-fast-forward push finalizes
@@ -67,7 +67,7 @@ public sealed partial class GitSyncPusher
 
                 if (commit is not null)
                 {
-                    foreach (var id in plan.Removals)
+                    foreach (var id in plan.ForgetRemovals ? plan.Removals : [])
                         Forget(tx, id);
                     phase = "Meta";
                     Step("", "meta");
